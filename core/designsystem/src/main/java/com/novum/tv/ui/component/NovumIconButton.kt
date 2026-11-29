@@ -38,7 +38,7 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param modifier 外部修饰符。
  * @param onLongClick 长按 OK 回调。
  * @param enabled 是否可用。
- * @param selected 供调用方表达选中态。
+ * @param selected 无障碍选中态；图标变体表达状态，底色仍与同行按钮一致。
  * @param size 正方形按钮尺寸。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -69,7 +69,6 @@ fun NovumIconButton(
             .background(
                 when {
                     focused -> NovumPalette.Paper
-                    selected -> NovumPalette.RowSelected
                     enabled -> NovumPalette.Glass
                     else -> NovumPalette.GlassDisabled
                 },

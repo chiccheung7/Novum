@@ -116,7 +116,9 @@ class DefaultPlaybackRepository @Inject constructor(
                     assBurnIn = snapshot?.assBurnIn ?: false,
                     mediaSourceId = mediaSourceId,
                     subtitleStreamIndex = subtitleStreamIndex,
-                    startPositionMs = if (explicitSubtitle || requireTranscode) startPositionMs.coerceAtLeast(0L) else null,
+                    // Resume is playback context, not a request to disable direct playback. The
+                    // server also needs it when it selects a positioned transcode on its own.
+                    startPositionMs = startPositionMs.coerceAtLeast(0L),
                     forceSubtitleBurnIn = forceSubtitleBurnIn,
                     failedVideoCodecs = snapshot?.failedVideoCodecs
                         ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet(),
@@ -141,8 +143,24 @@ class DefaultPlaybackRepository @Inject constructor(
                         }) {
                         return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable))
                     }
-                    if (requiresPositionedTranscode && source.TranscodingUrl.toAbsoluteUrl(mediaServer) == null) {
-                        return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SeekUnavailable))
+                    if (requiresPositionedTranscode) {
+                        val transcodeUrl = source.TranscodingUrl.toAbsoluteUrl(mediaServer)
+                        if (transcodeUrl == null) {
+                            val resumePastDuration = source.RunTimeTicks?.let { durationTicks ->
+                                startPositionMs.coerceAtLeast(0L) > durationTicks / TICKS_PER_MS
+                            } ?: false
+                            logger.w(
+                                TAG,
+                                "Resumed transcode unavailable: sourceCount=${info.MediaSources.size}, " +
+                                    "transcodingSupported=${source.SupportsTranscoding}, " +
+                                    "transcodingUrlPresent=${!source.TranscodingUrl.isNullOrBlank()}, " +
+                                    "resumePastDuration=$resumePastDuration",
+                                null,
+                            )
+                            return@withContext failureOf(
+                                NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SeekUnavailable),
+                            )
+                        }
                     }
                     // 服务端按我们声明的能力判断，但它不知道「双层 DV 解不了」这类细节；
                     // 一旦片源超出本机能力，立刻换成「只声明转码」的请求，让服务端给转码流。
@@ -270,7 +288,7 @@ class DefaultPlaybackRepository @Inject constructor(
             EnableDirectStream = false.takeIf { forceTranscode },
             EnableTranscoding = true.takeIf { forceTranscode || subtitleStreamIndex != null },
             AllowVideoStreamCopy = false.takeIf { forceSubtitleBurnIn },
-            IsPlayback = true.takeIf { subtitleStreamIndex != null },
+            IsPlayback = true,
         ),
     )
 
@@ -551,7 +569,7 @@ class DefaultPlaybackRepository @Inject constructor(
  * 判断片源是否超出本机解码能力。
  *
  * 目前覆盖两类真实会翻车的场景：
- * - **Dolby Vision**：显示端不支持 DV 时，ExoPlayer 会在解码器初始化阶段直接失败；
+ * - **Dolby Vision**：仅显示端不支持 DV 时，才需要服务端转码；
  * - **编码缺硬解**：例如只有 h264 解码器的老盒子拿到 hevc 4K。
  *
  * **仅诊断日志用**（`ForLog` 后缀 = 契约测试的日志文案豁免标记，勿改名）：
@@ -562,8 +580,8 @@ class DefaultPlaybackRepository @Inject constructor(
  */
 private fun MediaSourceDto.unsupportedReasonForLog(capabilities: DeviceCapabilities): String? {
     val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return null
-    if (isDolbyVision()) {
-        // Dolby Vision 统一使用服务端转码，避免普通 HEVC 解码路径错误处理 DV 色彩信息。
+    if (isDolbyVision() && !capabilities.supportsDolbyVision) {
+        // 设备声明支持 DV 时保留直放与本地 seek；不支持时才请求服务端转换色彩空间。
         return "Dolby Vision（${video.VideoRangeType.orEmpty().ifBlank { "DOVI" }}，一律转码保色彩正确）"
     }
     return unsupportedVideoCodec(capabilities)?.let { "缺少 $it 硬件解码" }

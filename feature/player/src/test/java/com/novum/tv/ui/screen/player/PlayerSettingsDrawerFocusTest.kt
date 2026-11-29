@@ -16,7 +16,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -183,13 +182,12 @@ class PlayerSettingsDrawerFocusTest {
     }
 
     @Test
-    fun qualityProbeRemainsReachableAndScrollsIntoViewAtLargeFontSize() {
+    fun qualityTabKeepsPlaybackStatsWithoutNetworkDiagnosticsAtLargeFontSize() {
         var tabsFocused = false
         val stats = PlayerLiveStats().apply {
             videoWidth = 3840; videoHeight = 2160; displayMode = "3840×2160 @ 60Hz"
             audioOutput = "PCM"; bufferedAheadSeconds = 60
         }
-        val probe = mutableStateOf(MediaProbeUiState())
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
@@ -204,20 +202,28 @@ class PlayerSettingsDrawerFocusTest {
                                 audioTracks = emptyList(), subtitleTracks = emptyList(), subtitles = emptyList(),
                                 durationMs = null, startPositionMs = 0,
                                 videoSpec = VideoSpec(3840, 2160, "HEVC", 30_000_000, 23.976f, "HDR10", "MKV", "EAC3", 6),
+                                lineLabel = "不应展示的媒体线路",
                             ),
                             subtitle = "Direct Play", audioLabel = "Chinese", subtitleLabel = "ASS", chapters = emptyList(),
                             onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {}, onSelectChapter = {},
-                            liveStats = stats, mediaProbeState = probe,
+                            liveStats = stats,
                         )
                     }
                 }
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("3840×2160").assertExists()
+        composeRule.onNodeWithText("所选线路").assertDoesNotExist()
+        composeRule.onNodeWithText("不应展示的媒体线路").assertDoesNotExist()
+        composeRule.onNodeWithText("实际媒体出口").assertDoesNotExist()
+        composeRule.onNodeWithText("实时网速").assertDoesNotExist()
+        composeRule.onNodeWithText("传输期间平均").assertDoesNotExist()
+        composeRule.onNodeWithText("测试当前媒体速度").assertDoesNotExist()
+        composeRule.onNodeWithText("取消测速").assertDoesNotExist()
         press("信息", NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithText("测试当前媒体速度").assertIsFocused().assertIsDisplayed()
-        press("测试当前媒体速度", NativeKeyEvent.KEYCODE_DPAD_UP)
-        composeRule.runOnIdle { assertTrue("测速行按上应返回固定页签", tabsFocused) }
+        composeRule.runOnIdle { assertTrue("只读信息页滚动时焦点应保留在固定页签", tabsFocused) }
+        composeRule.onNodeWithText("信息").assertIsFocused()
     }
 
     private fun press(text: String, keyCode: Int) {

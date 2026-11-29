@@ -156,7 +156,6 @@ internal class PlayerLiveStats {
     /** 音频输出路径文案（实时）：如「PCM 解码」「bitstream 直通」；null = 拿不到。 */
     var audioOutput by mutableStateOf<String?>(null)
     var network by mutableStateOf(NetworkTransferSample())
-    var mediaOrigin by mutableStateOf<String?>(null)
 }
 
 /**
@@ -265,9 +264,6 @@ internal fun PlayerSettingsDrawer(
     onSelectServerSubtitle: (Int) -> Unit = {},
     subtitleSwitching: Boolean = false,
     subtitleSwitchError: String? = null,
-    mediaProbeState: androidx.compose.runtime.State<MediaProbeUiState>? = null,
-    onRunMediaProbe: () -> Unit = {},
-    onCancelMediaProbe: () -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -476,9 +472,6 @@ internal fun PlayerSettingsDrawer(
                             audioLabel = audioLabel,
                             subtitleLabel = subtitleLabel,
                             liveStats = liveStats,
-                            mediaProbeState = mediaProbeState,
-                            onRunMediaProbe = onRunMediaProbe,
-                            onCancelMediaProbe = onCancelMediaProbe,
                         )
 
                         DrawerTab.Chapter -> ChapterTab(
@@ -1181,9 +1174,6 @@ private fun QualityTab(
     audioLabel: String,
     subtitleLabel: String,
     liveStats: PlayerLiveStats?,
-    mediaProbeState: androidx.compose.runtime.State<MediaProbeUiState>?,
-    onRunMediaProbe: () -> Unit,
-    onCancelMediaProbe: () -> Unit,
 ) {
     // 页签就叫「信息」，页内不再重复小标题
     val spec = plan.videoSpec
@@ -1227,7 +1217,6 @@ private fun QualityTab(
             ),
         )
     }
-    liveStats?.let { NetworkDiagnostics(plan, it, mediaProbeState, onRunMediaProbe, onCancelMediaProbe) }
 }
 
 /** 章节 tab：OK 跳转该章并关闭抽屉。 */

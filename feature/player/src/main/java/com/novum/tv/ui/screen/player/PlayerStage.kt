@@ -173,10 +173,6 @@ internal fun PlayerStage(
     /** 带宽估计（bps）：缓冲时展示网速。 */
     bandwidthEstimate: () -> Long = { 0L },
     networkSample: (() -> NetworkTransferSample)? = null,
-    mediaOrigin: () -> String? = { null },
-    mediaProbeState: androidx.compose.runtime.State<MediaProbeUiState>? = null,
-    onRunMediaProbe: (PlaybackPlan) -> Unit = {},
-    onCancelMediaProbe: () -> Unit = {},
     /** 当前显示模式文本（画质 tab 实时分区；null = 拿不到 Display）。 */
     displayModeText: () -> String? = { null },
     /** 自动连播（设置，默认开）：片尾窗口倒计时 10 秒归零换集。 */
@@ -243,10 +239,6 @@ internal fun PlayerStage(
         VideoScaleMode.Crop -> stringResource(R.string.player_scale_crop)
     }
     var drawerVisible by remember { mutableStateOf(false) }
-    val cancelMediaProbeLive by rememberUpdatedState(onCancelMediaProbe)
-    LaunchedEffect(drawerVisible) {
-        if (!drawerVisible) cancelMediaProbeLive()
-    }
     // 播放设置默认打开「选集」，字幕与音轨通过抽屉 tab 切换。
     var drawerTab by remember { mutableStateOf(DrawerTab.Episodes) }
     // 抽屉换集待选版本的集（多版本 + 每次询问）
@@ -284,7 +276,6 @@ internal fun PlayerStage(
     val bandwidthBps = remember { mutableLongStateOf(-1L) }
     val bandwidthEstimateLive by rememberUpdatedState(bandwidthEstimate)
     val networkSampleLive by rememberUpdatedState(networkSample)
-    val mediaOriginLive by rememberUpdatedState(mediaOrigin)
 
     // 播放实时状态：listener 写画面尺寸/丢帧，轮询写显示
     // 模式/缓冲/带宽；只在抽屉·画质 tab 在场时被读取（常态零重组成本）
@@ -548,7 +539,6 @@ internal fun PlayerStage(
             val sample = networkSampleLive?.invoke()
             bandwidthBps.longValue = sample?.receivedBitsPerSecond ?: bandwidthEstimateLive()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthBps.longValue)
-            liveStats.mediaOrigin = mediaOriginLive()
             // 实时状态（画质 tab）：显示模式切换异步生效，500ms 轮询正好捕捉落地
             liveStats.bufferedPercentage = player.bufferedPercentage
             liveStats.bufferedAheadSeconds =
@@ -1169,9 +1159,6 @@ internal fun PlayerStage(
                 audioLabel = audioLabel,
                 subtitleLabel = subtitleLabel,
                 liveStats = liveStats,
-                mediaProbeState = mediaProbeState,
-                onRunMediaProbe = { onRunMediaProbe(activePlan) },
-                onCancelMediaProbe = onCancelMediaProbe,
                 chapters = chapters,
                 audioDelayMs = audioDelayMs,
                 onAudioDelayChanged = onAudioDelayChanged,

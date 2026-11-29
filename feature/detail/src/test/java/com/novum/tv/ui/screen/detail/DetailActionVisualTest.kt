@@ -18,6 +18,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -59,12 +61,19 @@ class DetailActionVisualTest {
     fun renderMovieActions() = render(episode = null, filename = "detail-movie-actions.png")
 
     @Test
+    fun favoritedMovieKeepsTheSameBackgroundAsItsSiblingActions() = render(
+        episode = null,
+        filename = "detail-favorited-movie-actions.png",
+        isFavorite = true,
+    )
+
+    @Test
     fun renderEpisodeActions() = render(
         episode = Episode("offline-episode", "新的旅程", 2, 7, false, 60_000L, 45, null, overview = null),
         filename = "detail-episode-actions.png",
     )
 
-    private fun render(episode: Episode?, filename: String) {
+    private fun render(episode: Episode?, filename: String, isFavorite: Boolean = false) {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.enableEdgeToEdge()
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -83,7 +92,10 @@ class DetailActionVisualTest {
                         Text("星海来信", style = NovumType.Title, color = NovumPalette.Paper)
                         Text("2026 · 剧情 · 4K · 8.7", style = NovumType.Body, color = NovumPalette.PaperMuted)
                         ActionRow(
-                            data = previewDetail.copy(type = if (episode == null) "Movie" else "Series"),
+                            data = previewDetail.copy(
+                                type = if (episode == null) "Movie" else "Series",
+                                isFavorite = isFavorite,
+                            ),
                             episode = episode,
                             playFocus = remember { FocusRequester() },
                             onPlay = {},
@@ -103,8 +115,12 @@ class DetailActionVisualTest {
         composeRule.waitForIdle()
         val play = composeRule.onNodeWithText(playLabel).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val replay = composeRule.onNodeWithText("从头播放").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val favorite = composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
+        val favoriteNode = composeRule.onNodeWithContentDescription(if (isFavorite) "已收藏" else "收藏")
+            .assertIsDisplayed()
+        if (isFavorite) favoriteNode.assertIsSelected() else favoriteNode.assertIsNotSelected()
+        val favorite = favoriteNode.fetchSemanticsNode().boundsInRoot
+        val played = composeRule.onNodeWithContentDescription("标为已看")
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Movie and episode playback actions must be narrower than 280dp", play.width < 280f)
         assertTrue("Replay should fit the arrow and its four-character label", replay.width in 160f..200f)
         assertTrue("Focused play must remain separate from replay", play.right < replay.left)
@@ -128,6 +144,14 @@ class DetailActionVisualTest {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.invalidate()
             view.draw(Canvas(bitmap))
+            // Sample inside the pill, away from its outline and centered icon.
+            // A selected heart must use the same glass as an ordinary action;
+            // only its glyph/tint and selected semantics express the saved state.
+            assertEquals(
+                "Favorite and watched actions share the same idle background",
+                bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt()),
+                bitmap.getPixel(favorite.center.x.toInt(), (favorite.top + 10f).toInt()),
+            )
             val output = RepoPaths.root.resolve("build/reports/ui-preview/$filename")
             val directory = requireNotNull(output.parentFile)
             assertTrue(directory.isDirectory || directory.mkdirs())

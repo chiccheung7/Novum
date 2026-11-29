@@ -15,7 +15,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,8 +23,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -43,18 +40,12 @@ import com.novum.tv.data.remote.emby.addCleartextOriginGuard
 import com.novum.tv.data.remote.emby.addEmbySessionAuthentication
 import com.novum.tv.data.remote.emby.PlanMediaUrlReuse
 import com.novum.tv.data.remote.emby.addPlanMediaUrlReuse
-import com.novum.tv.data.line.MediaRangeProbe
-import com.novum.tv.data.line.MediaRangeProbeOutcome
-import com.novum.tv.core.designsystem.R
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.common.userMessage
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 
 /**
@@ -95,11 +86,6 @@ fun PlayerScreen(
     val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
     val networkSpeed = remember { NetworkSpeedMeter() }
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
-    val rangeProbe = remember(viewModel.sessionHolder) { MediaRangeProbe(viewModel.sessionHolder) }
-    val mediaProbeState = remember { mutableStateOf(MediaProbeUiState()) }
-    val probeScope = rememberCoroutineScope()
-    var probeJob by remember { mutableStateOf<Job?>(null) }
-    var probeGeneration by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val player = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute) {
         val okHttp = OkHttpClient.Builder()
@@ -151,33 +137,10 @@ fun PlayerScreen(
                 playWhenReady = true
             }
     }
-    val probeRecovery = remember(player, lifecycleOwner, viewModel) {
-        MediaProbePlaybackRecovery(
-            currentItem = { player.currentMediaItem },
-            currentOwner = { viewModel.sessionHolder.capture() },
-            isForeground = { lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
-            restore = { positionMs, playWhenReady ->
-                networkSpeed.reset()
-                player.seekTo(positionMs)
-                player.prepare()
-                player.playWhenReady = playWhenReady
-            },
-        )
-    }
     DisposableEffect(player, lifecycleOwner) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle)
-        val probeObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                probeJob?.cancel()
-            }
-            if (event == Lifecycle.Event.ON_START) probeRecovery.onForeground()
-        }
-        lifecycleOwner.lifecycle.addObserver(probeObserver)
         onDispose {
-            probeRecovery.invalidate()
-            probeJob?.cancel()
             mediaRoute.clear()
-            lifecycleOwner.lifecycle.removeObserver(probeObserver)
             removeObserver()
         }
     }
@@ -220,9 +183,6 @@ fun PlayerScreen(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-                probeJob?.cancel()
-                probeRecovery.invalidate()
-                mediaProbeState.value = MediaProbeUiState()
                 networkSpeed.reset()
                 val activePlan = mediaItem?.localConfiguration?.tag as? com.novum.tv.model.PlaybackPlan
                 if (activePlan != null && activePlan.accountNamespace != null &&
@@ -471,61 +431,6 @@ fun PlayerScreen(
                     onSpeedChanged = { speed -> viewModel.setPlaybackSpeed(speed) },
                     bandwidthEstimate = networkSpeed::sampleBitsPerSecond,
                     networkSample = networkSpeed::sample,
-                    mediaOrigin = { mediaRoute.status.value.origin },
-                    mediaProbeState = mediaProbeState,
-                    onCancelMediaProbe = { probeJob?.cancel() },
-                    onRunMediaProbe = runProbe@{ activePlan ->
-                        if (probeJob != null) return@runProbe
-                        val mediaItem = player.currentMediaItem ?: return@runProbe
-                        if (mediaItem.localConfiguration?.tag !== activePlan) return@runProbe
-                        val probeOwner = viewModel.sessionHolder.capture()
-                        if (activePlan.accountNamespace == null || activePlan.accountNamespace != probeOwner.playbackPrefsNamespace()) {
-                            mediaProbeState.value = MediaProbeUiState(statusRes = R.string.player_network_probe_expired)
-                            mediaRoute.clear()
-                            return@runProbe
-                        }
-                        val resumeAfter = player.playWhenReady
-                        val recoveryToken = probeRecovery.begin(mediaItem, probeOwner, player.currentPosition, resumeAfter)
-                        val generation = ++probeGeneration
-                        player.pause()
-                        // Pause alone still lets Media3 prefetch. Stop loading while retaining the
-                        // MediaItem/position, otherwise the probe competes with the same movie.
-                        player.stop()
-                        mediaProbeState.value = MediaProbeUiState(running = true)
-                        probeJob = probeScope.launch {
-                            try {
-                                val result = rangeProbe.probe(activePlan)
-                                if (player.currentMediaItem === mediaItem && generation == probeGeneration &&
-                                    viewModel.sessionHolder.capture() === probeOwner
-                                ) {
-                                    mediaProbeState.value = MediaProbeUiState(
-                                        statusRes = when (result.outcome) {
-                                            MediaRangeProbeOutcome.Success -> R.string.player_network_probe_ok
-                                            MediaRangeProbeOutcome.Timeout -> if (result.averageBitsPerSecond != null)
-                                                R.string.player_network_probe_partial else R.string.player_network_probe_failure
-                                            MediaRangeProbeOutcome.Unsupported, MediaRangeProbeOutcome.InvalidRange -> R.string.player_network_probe_unsupported
-                                            MediaRangeProbeOutcome.Unauthorized, MediaRangeProbeOutcome.SessionChanged -> R.string.player_network_probe_expired
-                                            else -> R.string.player_network_probe_failure
-                                        },
-                                        averageBps = result.averageBitsPerSecond,
-                                        sustainedBps = result.sustainedBitsPerSecond,
-                                        minimumBps = result.minimumWindowBitsPerSecond,
-                                        firstByteMs = result.timeToFirstByteMs,
-                                        origin = result.finalOrigin,
-                                    )
-                                }
-                            } catch (cancelled: CancellationException) {
-                                if (generation == probeGeneration) mediaProbeState.value = MediaProbeUiState()
-                                throw cancelled
-                            } finally {
-                                if (generation == probeGeneration) {
-                                    probeJob = null
-                                    probeRecovery.complete(recoveryToken)
-                                    if (viewModel.sessionHolder.capture() !== probeOwner) mediaRoute.clear()
-                                }
-                            }
-                        }
-                    },
                     displayModeText = { activity?.let(DisplayModeSwitcher::currentModeText) },
                     autoPlayNext = state.autoPlayNext,
                     danmu = state.danmu,

@@ -215,22 +215,80 @@ class DefaultPlaybackRepositoryTest {
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(subtitleSource())))
         val plan = (repository(api).plan("movie") as NovumResult.Success).value
         assertNull(api.requests.single().SubtitleStreamIndex)
-        assertNull(api.requests.single().StartTimeTicks)
+        assertEquals(0L, api.requests.single().StartTimeTicks)
+        assertEquals(true, api.requests.single().IsPlayback)
         assertEquals("source-4k", plan.mediaSourceId)
         assertTrue(!plan.serverSubtitleSelection)
         assertEquals(7, plan.fallbackBurnedInSubtitleIndex)
     }
 
     @Test
-    fun automaticResumeKeepsThePositionWithoutRequestingAServerSideSeek() = runTest(dispatcher) {
+    fun automaticResumeSendsThePositionWhileKeepingDirectPlaybackAvailable() = runTest(dispatcher) {
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(subtitleSource())))
 
         val plan = (repository(api).plan("movie", startPositionMs = 60_000L) as NovumResult.Success).value
 
         assertEquals(60_000L, plan.startPositionMs)
         assertEquals(PlayMethod.DirectPlay, plan.method)
-        assertNull(api.requests.single().StartTimeTicks)
+        assertEquals(600_000_000L, api.requests.single().StartTimeTicks)
+        assertEquals(true, api.requests.single().IsPlayback)
         assertNull(api.requests.single().EnableDirectPlay)
+        assertNull(api.requests.single().EnableDirectStream)
+        assertTrue(api.requests.single().DeviceProfile.DirectPlayProfiles.isNotEmpty())
+    }
+
+    @Test
+    fun automaticResumeCanUseTheOriginalDirectOnlySignedUrlAndNativeSeek() = runTest(dispatcher) {
+        val signedUrl = "https://cdn.example/provider/movie.mkv?signature=fixture&expires=123"
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "source", SupportsDirectPlay = true, DirectStreamUrl = signedUrl,
+        ))))
+
+        val plan = (repository(api).plan("movie", startPositionMs = 60_000L) as NovumResult.Success).value
+
+        assertEquals(600_000_000L, api.requests.single().StartTimeTicks)
+        assertEquals(true, api.requests.single().IsPlayback)
+        assertTrue(api.requests.single().DeviceProfile.DirectPlayProfiles.isNotEmpty())
+        assertEquals(signedUrl, plan.url)
+        assertEquals(PlayMethod.DirectPlay, plan.method)
+        assertEquals(60_000L, plan.startPositionMs)
+        assertEquals(0L, plan.streamStartPositionMs)
+        assertNull(plan.fallbackUrl)
+    }
+
+    @Test
+    fun automaticResumeUsesTheServersActualProgressiveOffsetWithoutSeekingItTwice() = runTest(dispatcher) {
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "source", TranscodingUrl = "/provider/stream.ts?StartTimeTicks=600000000",
+        ))))
+
+        val plan = (repository(api).plan("movie", startPositionMs = 60_000L) as NovumResult.Success).value
+
+        assertEquals(600_000_000L, api.requests.single().StartTimeTicks)
+        assertNull(api.requests.single().EnableDirectPlay)
+        assertEquals(PlayMethod.Transcode, plan.method)
+        assertEquals(60_000L, plan.startPositionMs)
+        assertEquals(60_000L, plan.streamStartPositionMs)
+    }
+
+    @Test
+    fun automaticResumeKeepsTheFullTimelineForHlsAndTimestampPreservingTranscodes() = runTest(dispatcher) {
+        for (url in listOf(
+            "/provider/master.m3u8?StartTimeTicks=600000000",
+            "/provider/stream?StartTimeTicks=600000000&Protocol=hls",
+            "/provider/stream.ts?StartTimeTicks=600000000&CopyTimestamps=true",
+        )) {
+            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+                Id = "source", TranscodingUrl = url,
+            ))))
+
+            val plan = (repository(api).plan("movie", startPositionMs = 60_000L) as NovumResult.Success).value
+
+            assertEquals(600_000_000L, api.requests.single().StartTimeTicks)
+            assertEquals(PlayMethod.Transcode, plan.method)
+            assertEquals(60_000L, plan.startPositionMs)
+            assertEquals(0L, plan.streamStartPositionMs)
+        }
     }
 
     @Test
@@ -659,7 +717,7 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
-    fun transcodesDolbyVisionEvenWhenSupported() = runTest(dispatcher) {
+    fun playsDolbyVisionDirectlyWhenDisplaySupportsIt() = runTest(dispatcher) {
         val api = StubPlaybackApi(
             info = PlaybackInfoDto(
                 MediaSources = listOf(
@@ -684,11 +742,9 @@ class DefaultPlaybackRepositoryTest {
 
         val plan = (repository(api, capability = dvTv).plan("movie-1") as NovumResult.Success).value
 
-        // Dolby Vision 使用转码，避免 ExoPlayer 按样例 MIME（hevc）选择
-        // 解码器，DV profile 5 被普通 HEVC 解码器硬解 → 画面发绿（钢铁侠2
-        // 普通解码器，服务端 tone-map 转码保持色彩正确。
-        assertEquals(PlayMethod.Transcode, plan.method)
-        assertEquals("https://smart.uhdnow.com/videos/dv/master.m3u8?api_key=abc", plan.url)
+        // 显示端支持 DV 时保留服务端提供的直连地址与本地续播能力。
+        assertEquals(PlayMethod.DirectPlay, plan.method)
+        assertEquals("https://smart.uhdnow.com/play/video/dv", plan.url)
     }
 
     @Test
