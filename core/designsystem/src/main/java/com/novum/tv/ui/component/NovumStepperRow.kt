@@ -1,11 +1,11 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -27,6 +27,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +43,7 @@ import com.novum.tv.ui.theme.NovumType
  * 三档及以下按 OK 循环，不显示控制条；更多档位显示控制条，可用左右键调节。
  * OK 在所有档位行均按 +1 循环。
  *
- * 焦点只描 2dp 白边、不反白：这类行是"当前值"，不是"待选中的选项"。
+ * 标签保持静态，只有右侧控制条/数值区域可聚焦；焦点描 2dp 白边，文字恒亮。
  *
  * @param label 行文案。
  * @param value 当前档位文案（如 `80%` / `大`）。
@@ -77,67 +78,72 @@ fun NovumStepperRow(
         pending = clamped
         onLevelChange(clamped)
     }
-    val textColor = if (focused) NovumPalette.Paper else NovumPalette.PaperMuted
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(NovumShapes.Card)
-            .border(
-                width = 2.dp,
-                color = if (focused) NovumPalette.Paper else Color.Transparent,
-                shape = NovumShapes.Card,
-            )
-            .onPreviewKeyEvent { event ->
-                if (!usesControlBar || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    // 到端点不消费：让焦点能左移到分区栏 / 右移到下一个控件
-                    Key.DirectionLeft -> if (shown > 0) {
-                        emit(shown - 1)
-                        true
-                    } else {
-                        false
-                    }
-
-                    Key.DirectionRight -> if (shown < safeCount - 1) {
-                        emit(shown + 1)
-                        true
-                    } else {
-                        false
-                    }
-
-                    else -> false
-                }
-            }
-            // OK：按 +1 循环（到顶回到第一档）
-            .clickable { emit(if (shown >= safeCount - 1) 0 else shown + 1) }
-            .semantics { stateDescription = value }
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
     ) {
         Text(
             text = label,
             style = NovumType.Body,
             color = NovumPalette.Paper,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(end = 16.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (usesControlBar) {
-            NovumAdjustmentBar(fraction = shown.toFloat() / (safeCount - 1), stepCount = safeCount)
-            Spacer(modifier = Modifier.width(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .clip(NovumShapes.Card)
+                .border(
+                    width = 2.dp,
+                    color = if (focused) NovumPalette.Paper else Color.Transparent,
+                    shape = NovumShapes.Card,
+                )
+                .onPreviewKeyEvent { event ->
+                    if (!usesControlBar || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        // 到端点不消费：让焦点能左移到分区栏 / 右移到下一个控件
+                        Key.DirectionLeft -> if (shown > 0) {
+                            emit(shown - 1)
+                            true
+                        } else {
+                            false
+                        }
+
+                        Key.DirectionRight -> if (shown < safeCount - 1) {
+                            emit(shown + 1)
+                            true
+                        } else {
+                            false
+                        }
+
+                        else -> false
+                    }
+                }
+                // OK：按 +1 循环（到顶回到第一档）
+                .clickable { emit(if (shown >= safeCount - 1) 0 else shown + 1) }
+                .semantics { contentDescription = label; stateDescription = value }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            if (usesControlBar) {
+                NovumAdjustmentBar(fraction = shown.toFloat() / (safeCount - 1), stepCount = safeCount)
+                Spacer(modifier = Modifier.width(14.dp))
+            }
+            Text(
+                text = value,
+                style = NovumType.Caption,
+                color = NovumPalette.Paper,
+                modifier = Modifier.width(112.dp),
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            text = value,
-            style = NovumType.Caption,
-            color = textColor,
-            modifier = Modifier.width(112.dp),
-            textAlign = TextAlign.End,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

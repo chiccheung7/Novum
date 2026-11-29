@@ -61,8 +61,6 @@ import com.novum.tv.ui.component.NovumTopBar
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
-import com.novum.tv.ui.common.userMessage
-import com.novum.tv.feature.home.R as HomeR
 import kotlinx.coroutines.launch
 
 /**
@@ -104,9 +102,6 @@ fun HomeScreen(
 ) {
     val feedState by viewModel.feed.collectAsStateWithLifecycle()
     val focusEpoch by viewModel.focusEpoch.collectAsStateWithLifecycle()
-    val heroRefreshing by viewModel.heroRefreshInProgress.collectAsStateWithLifecycle()
-    val heroRefreshEpoch by viewModel.heroRefreshEpoch.collectAsStateWithLifecycle()
-    val heroRefreshNotice by viewModel.heroRefreshNotice.collectAsStateWithLifecycle()
     val reauthenticating by viewModel.reauthenticating.collectAsStateWithLifecycle()
     val reauthenticationError by viewModel.reauthenticationError.collectAsStateWithLifecycle()
     // Back 二次退出要 finish Activity（组合期取一次，非读资源）
@@ -135,16 +130,6 @@ fun HomeScreen(
     }
 
     val toastSink = LocalNovumToast.current
-    val heroRefreshMessage = heroRefreshNotice?.let { notice ->
-        when {
-            notice.error != null -> stringResource(HomeR.string.hero_refresh_failed, notice.error.userMessage())
-            notice.empty -> stringResource(HomeR.string.hero_refresh_empty)
-            else -> stringResource(HomeR.string.hero_refresh_done)
-        }
-    }
-    LaunchedEffect(heroRefreshNotice?.id) {
-        heroRefreshMessage?.let(toastSink::show)
-    }
     val exitGate = remember { ExitConfirmGate() }
     // 文案在组合期解析，回调里不再读资源
     val exitHint = stringResource(R.string.home_exit_confirm)
@@ -196,12 +181,6 @@ fun HomeScreen(
                 onNavigateTab = onNavigateTab,
                 firstFocus = firstFocus,
                 isPageVisible = isHomeResumed,
-                onRefreshHero = viewModel::refreshHero,
-                heroRefreshing = heroRefreshing,
-                heroRefreshEpoch = heroRefreshEpoch,
-                heroRefreshMessage = heroRefreshMessage.takeIf {
-                    heroRefreshNotice?.let { it.error != null || it.empty } == true
-                },
                 onHeroPlayFocusChanged = { heroPlayHasFocus = it },
                 onHeroAvailabilityChanged = { heroPresentationAvailable = it },
                 listState = listState,
@@ -260,10 +239,6 @@ fun HomeContent(
     listState: LazyListState = rememberLazyListState(),
     heroRotateIdleMs: Long = HERO_ROTATE_IDLE_MS,
     isPageVisible: Boolean = true,
-    onRefreshHero: (() -> Unit)? = null,
-    heroRefreshing: Boolean = false,
-    heroRefreshEpoch: Int = 0,
-    heroRefreshMessage: String? = null,
     onHeroAvailabilityChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -295,19 +270,16 @@ fun HomeContent(
     var heroRotateIndex by remember { mutableIntStateOf(0) }
     var settledBackdropUrl by remember { mutableStateOf<String?>(null) }
     var heroActionsHaveFocus by remember { mutableStateOf(false) }
-    var appliedHeroRefreshEpoch by remember { mutableIntStateOf(heroRefreshEpoch) }
     val currentBackdropUrl = displayEntry?.let { it.backdropUrl ?: it.imageUrl }
     SideEffect { onHeroAvailabilityChanged?.invoke(displayEntry != null) }
 
-    LaunchedEffect(feed.hero, heroActionsHaveFocus, heroRefreshEpoch) {
+    LaunchedEffect(feed.hero, heroActionsHaveFocus) {
         val heroes = feed.hero
-        val explicitRefresh = heroRefreshEpoch != appliedHeroRefreshEpoch
-        appliedHeroRefreshEpoch = heroRefreshEpoch
         val current = displayEntry
         val matchedIndex = current?.let { entry -> heroes.indexOfFirst { it.id == entry.id } } ?: -1
         // 普通更新可补同一作品的元信息，但不能改掉用户正准备确认的作品。
         // 即使候选变空，仍保留这组焦点节点，失焦后再移除。
-        if (!explicitRefresh && heroActionsHaveFocus && current != null) {
+        if (heroActionsHaveFocus && current != null) {
             if (matchedIndex >= 0) {
                 heroRotateIndex = matchedIndex
                 displayEntry = heroes[matchedIndex]
@@ -319,20 +291,15 @@ fun HomeContent(
             heroRotateIndex = 0
             return@LaunchedEffect
         }
-        heroRotateIndex = if (explicitRefresh) {
-            // 主动换批成功允许立即切换；保持按钮节点与焦点，优先呈现另一作品。
-            heroes.indexOfFirst { it.id != current?.id }.takeIf { it >= 0 } ?: 0
-        } else {
-            matchedIndex.takeIf { it >= 0 } ?: heroRotateIndex.coerceIn(0, heroes.lastIndex)
-        }
+        heroRotateIndex = matchedIndex.takeIf { it >= 0 } ?: heroRotateIndex.coerceIn(0, heroes.lastIndex)
         displayEntry = heroes[heroRotateIndex]
     }
 
     // 用户操作信号：任何按键 +1（轮播计时重置；DPAD 导航本身就是按键事件）
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    // 页面可见且无遥控操作、Hero CTA 未聚焦时轮播；选择 CTA 时保持作品稳定。
-    // 任意按键或焦点变化都会重新开始静默计时。
+    // 聚焦操作时留出更长的确认时间，仍在到期后继续轮播。
+    // 按键或进出操作区会重新计时；静默数据更新只在此期间保留确认目标。
     LaunchedEffect(
         feed.hero,
         interactionTick,
@@ -341,16 +308,17 @@ fun HomeContent(
         displayEntry?.id,
         currentBackdropUrl,
     ) {
-        if (!isPageVisible || heroActionsHaveFocus || feed.hero.size < 2) return@LaunchedEffect
-        while (true) {
-            awaitHeroRotationInterval(
-                settledBackdropUrl = snapshotFlow { settledBackdropUrl },
-                currentBackdropUrl = currentBackdropUrl,
-                intervalMs = heroRotateIdleMs,
-            )
-            heroRotateIndex = (heroRotateIndex + 1) % feed.hero.size
-            displayEntry = feed.hero[heroRotateIndex]
-        }
+        if (!isPageVisible || feed.hero.isEmpty() ||
+            feed.hero.size == 1 && feed.hero.single().id == displayEntry?.id
+        ) return@LaunchedEffect
+        awaitHeroRotationInterval(
+            settledBackdropUrl = snapshotFlow { settledBackdropUrl },
+            currentBackdropUrl = currentBackdropUrl,
+            intervalMs = heroRotationInterval(heroRotateIdleMs, heroActionsHaveFocus),
+        )
+        val currentIndex = feed.hero.indexOfFirst { it.id == displayEntry?.id }
+        heroRotateIndex = if (currentIndex >= 0) (currentIndex + 1) % feed.hero.size else 0
+        displayEntry = feed.hero[heroRotateIndex]
     }
 
     // 背景视差、变暗和溶解由 Hero 行位移驱动。
@@ -472,7 +440,7 @@ fun HomeContent(
                     Box(
                         modifier = Modifier
                             .padding(top = HERO_ZONE_TOP_OFFSET)
-                            // 操作目标在用户确认前保持稳定，离开后重新开始完整轮播计时。
+                            // 操作区获焦后使用较长轮播间隔，离开后恢复普通间隔。
                             .onFocusChanged { heroActionsHaveFocus = it.hasFocus },
                     ) {
                         HeroSection(
@@ -481,9 +449,6 @@ fun HomeContent(
                             onDetail = onOpenDetail,
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
-                            onRefreshHero = onRefreshHero,
-                            refreshing = heroRefreshing,
-                            refreshMessage = heroRefreshMessage,
                         )
                     }
                 }
@@ -538,7 +503,7 @@ private const val FOCUS_REQUEST_FRAMES = 3
 
 /**
  * Hero 自动轮播：当前背景图加载结束后，再静默等待 [HERO_ROTATE_IDLE_MS] 推进下一部作品。
- * 任意按键重置计时；离开首页暂停，返回后重新计时。
+ * 操作区聚焦时延长至 1.5 倍；任意按键重置计时，离开首页暂停，返回后重新计时。
  */
 private const val HERO_ROTATE_IDLE_MS = 6_000L
 

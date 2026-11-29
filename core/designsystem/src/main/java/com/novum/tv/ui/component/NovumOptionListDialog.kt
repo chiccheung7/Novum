@@ -8,6 +8,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -18,6 +19,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -27,6 +32,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
@@ -53,8 +59,7 @@ import kotlinx.coroutines.launch
  * @param awaitKeyRelease 长按呼出时传 true（见上方收尾吞键说明）。
  * @param onSelect 选中回调（携带下标）。
  * @param onDismiss 关闭回调。
- * @param width 浮层宽度；默认 [OPTION_DIALOG_WIDTH]（容纳「名 · SxxExx · 清晰度 ·
- *  动态范围 · 码率」整行不截断）。
+ * @param width 列表宽度；短选项使用默认紧凑宽度，长规格列表可按语境显式加宽。
  */
 @Composable
 fun NovumOptionListDialog(
@@ -92,20 +97,21 @@ fun NovumOptionListDialog(
                         false
                     }
                 }
-                .padding(vertical = NovumDimens.SafeVertical),
+                .padding(horizontal = 24.dp, vertical = NovumDimens.SafeVertical),
             contentAlignment = Alignment.Center,
         ) {
             Column(
                 modifier = Modifier
                     .width(width)
                     .novumGlassPanel()
-                    .padding(vertical = 12.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .padding(vertical = 12.dp),
             ) {
                 Text(
                     text = title,
                     style = NovumType.Section,
                     color = NovumPalette.Paper,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(
                         horizontal = NovumDimens.OverlayPaddingHorizontal,
                         vertical = NovumDimens.OverlayPaddingVertical,
@@ -113,20 +119,47 @@ fun NovumOptionListDialog(
                 )
                 // selectedIndex 为 null / 越界（持久化值不在选项里）时不高亮任何行，
                 // 但初始焦点仍要落到首行——否则没有任何行持有索取器，遥控器按 OK 无处可去
-                options.forEachIndexed { index, option ->
-                    val bringIntoView = remember { BringIntoViewRequester() }
-                    NovumOptionRow(
-                        text = option,
-                        selected = index == selectedIndex,
-                        onClick = { onSelect(index) },
-                        focusRequester = currentRowFocus.takeIf { index == focusIndex },
-                        onFocused = { focused ->
-                            if (focused) scope.launch { bringIntoView.bringIntoView() }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = 8.dp)
-                            .bringIntoViewRequester(bringIntoView),
-                    )
+                val scrollState = rememberScrollState()
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = OPTION_LIST_MAX_HEIGHT)
+                        .drawWithContent {
+                            drawContent()
+                            if (scrollState.maxValue > 0) {
+                                val trackHeight = size.height
+                                val thumbHeight = (trackHeight * trackHeight / (trackHeight + scrollState.maxValue))
+                                    .coerceAtLeast(24.dp.toPx()).coerceAtMost(trackHeight)
+                                val barWidth = 3.dp.toPx()
+                                val x = size.width - 5.dp.toPx()
+                                val thumbY = (trackHeight - thumbHeight) * scrollState.value / scrollState.maxValue
+                                drawRoundRect(
+                                    NovumPalette.ScrollbarTrack, Offset(x, 0f), Size(barWidth, trackHeight),
+                                    CornerRadius(barWidth / 2),
+                                )
+                                drawRoundRect(
+                                    NovumPalette.ScrollbarThumb, Offset(x, thumbY), Size(barWidth, thumbHeight),
+                                    CornerRadius(barWidth / 2),
+                                )
+                            }
+                        }
+                        .verticalScroll(scrollState),
+                ) {
+                    options.forEachIndexed { index, option ->
+                        val bringIntoView = remember { BringIntoViewRequester() }
+                        NovumOptionRow(
+                            text = option,
+                            selected = index == selectedIndex,
+                            textMaxLines = 2,
+                            onClick = { onSelect(index) },
+                            focusRequester = currentRowFocus.takeIf { index == focusIndex },
+                            onFocused = { focused ->
+                                if (focused) scope.launch { bringIntoView.bringIntoView() }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp)
+                                .bringIntoViewRequester(bringIntoView),
+                        )
+                    }
                 }
             }
         }
@@ -140,5 +173,8 @@ private fun KeyEvent.isOkKey(): Boolean =
 /** 浮层遮罩（与用户菜单/确认框同一档）。 */
 private const val OPTION_DIALOG_SCRIM_ALPHA = 0.55f
 
-/** 浮层宽度：容纳「电影名 · SxxExx · 清晰度 · 动态范围 · 码率」整行。 */
-private val OPTION_DIALOG_WIDTH = 900.dp
+/** 单选项列表宽度；常规电视画布下不再占满信息区。 */
+private val OPTION_DIALOG_WIDTH = 560.dp
+
+/** 默认字号下约六行；更多选项在固定标题下滚动，选中行自动进入视口。 */
+private val OPTION_LIST_MAX_HEIGHT = 348.dp

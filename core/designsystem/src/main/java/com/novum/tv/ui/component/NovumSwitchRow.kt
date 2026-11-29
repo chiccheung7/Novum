@@ -50,13 +50,13 @@ import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /**
- * 开关行：布尔设置的整行形态（设置页、播放抽屉）。
+ * 开关行：说明标签与独立开关（设置页、播放抽屉）。
  *
  * 为什么不是文字「已开启/已关闭」：文字值在远处只剩一行灰字，扫视时根本看不出
  * 当前是开还是关；轨道 + 圆点的位置本身就是形状信号，不依赖阅读。
  *
- * 焦点不用整行反白：布尔项是"开关"不是"选项"，反白会让人误以为要按 OK 选中；
- * 聚焦时只描 2dp 白边，同时**左右键直接切换**（左=关、右=开，方向语义固定，
+ * 标签保持静态，只有右侧开关本体进入焦点链；聚焦时只在本体描 2dp 白边。
+ * **左右键直接切换**（左=关、右=开，方向语义固定，
  * 连按不会来回抖）。切换动效 150ms，与全站焦点动画同档。
  *
  * @param text 行文案。
@@ -88,7 +88,7 @@ fun NovumSwitchRow(
         focusRequester = focusRequester,
         onFocused = onFocused,
         horizontalPadding = 20.dp,
-        verticalPadding = 16.dp,
+        verticalPadding = 8.dp,
         consumeAtBoundary = consumeAtBoundary,
         enabled = enabled,
     )
@@ -114,10 +114,6 @@ fun NovumSwitchInline(
     onFocused: ((Boolean) -> Unit)? = null,
     labelSpacing: Dp = 8.dp,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val stateText = stringResource(
-        if (checked) R.string.settings_state_on else R.string.settings_state_off,
-    )
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(labelSpacing, Alignment.End),
@@ -131,56 +127,12 @@ fun NovumSwitchInline(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
-        Box(
-            modifier = Modifier
-                .size(width = 72.dp, height = 48.dp)
-                .clip(NovumShapes.Pill)
-                .background(if (focused) NovumPalette.RowSelected else Color.Transparent)
-                .border(
-                    width = if (focused) 2.dp else 0.dp,
-                    color = if (focused) NovumPalette.Paper else Color.Transparent,
-                    shape = NovumShapes.Pill,
-                )
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionLeft -> if (checked) {
-                            onCheckedChange(false)
-                            true
-                        } else {
-                            false
-                        }
-
-                        Key.DirectionRight -> if (!checked) {
-                            onCheckedChange(true)
-                            true
-                        } else {
-                            false
-                        }
-
-                        else -> false
-                    }
-                }
-                .toggleable(
-                    value = checked,
-                    role = Role.Switch,
-                    onValueChange = onCheckedChange,
-                )
-                .semantics {
-                    contentDescription = text
-                    stateDescription = stateText
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            NovumSwitch(checked = checked)
-        }
+        SwitchControl(text, checked, onCheckedChange, focusRequester, onFocused)
     }
 }
 
 /**
- * 开关行的共同实现：文案 + 右侧开关，焦点只描白边，左右键直接切换。
+ * 全宽布局只负责标签与留白，不接收点击或焦点。
  */
 @Composable
 private fun SwitchRow(
@@ -195,21 +147,49 @@ private fun SwitchRow(
     consumeAtBoundary: Boolean,
     enabled: Boolean,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val stateText = stringResource(
-        if (checked) R.string.settings_state_on else R.string.settings_state_off,
-    )
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
+            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+    ) {
+        Text(
+            text = text,
+            style = NovumType.Body,
+            color = if (enabled) NovumPalette.Paper else NovumPalette.PaperFaint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        SwitchControl(text, checked, onCheckedChange, focusRequester, onFocused, consumeAtBoundary, enabled)
+    }
+}
+
+/** 唯一的布尔交互目标：焦点、命名、checked 状态与遥控按键均归属开关本体。 */
+@Composable
+private fun SwitchControl(
+    text: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    focusRequester: FocusRequester?,
+    onFocused: ((Boolean) -> Unit)?,
+    consumeAtBoundary: Boolean = false,
+    enabled: Boolean = true,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val stateText = stringResource(if (checked) R.string.settings_state_on else R.string.settings_state_off)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(width = 72.dp, height = 48.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
-            .clip(NovumShapes.Card)
-            // 焦点只描边不反白（与卡片同一套"白描边 = 焦点"语义）
+            .clip(NovumShapes.Pill)
+            .background(if (focused) NovumPalette.RowSelected else Color.Transparent)
             .border(
                 width = 2.dp,
                 color = if (focused) NovumPalette.Paper else Color.Transparent,
-                shape = NovumShapes.Card,
+                shape = NovumShapes.Pill,
             )
             .onPreviewKeyEvent { event ->
                 if (!enabled) return@onPreviewKeyEvent false
@@ -235,23 +215,13 @@ private fun SwitchRow(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = { if (enabled) onCheckedChange(it) },
             )
             .semantics {
+                contentDescription = text
                 stateDescription = stateText
-            }
-            .padding(horizontal = horizontalPadding, vertical = verticalPadding),
+            },
     ) {
-        Text(
-            text = text,
-            style = NovumType.Body,
-            // 不可操作：灰字（与禁用行同口径），一眼看出"这一项现在没法动"
-            color = if (enabled) NovumPalette.Paper else NovumPalette.PaperFaint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(modifier = Modifier.width(16.dp))
         NovumSwitch(
             checked = checked,
             modifier = Modifier.alpha(if (enabled) 1f else 0.4f),

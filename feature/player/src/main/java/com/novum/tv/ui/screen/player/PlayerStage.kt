@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -775,16 +776,23 @@ internal fun PlayerStage(
         interactionTick++
     }
 
-    // 返回键**直接在按键管线里消费并分层**，不走 BackHandler（
-    // 「第一下返回只丢焦点、第二下才生效」——OnBackPressedDispatcher 在焦点交接
-    // 场景下的触发时序不稳定，管线消费保证每一发到达应用的返回键都先经过这里）。
-    // 分层：抽屉开 → 关抽屉 + 焦点回「播放设置」；控制条可见 → 收起控制条
+    // 遥控器按键与系统返回共用一条分层逻辑。按键管线同时消费松键与长按重复，
+    // 避免一次返回先收起控制条又被系统处理为退出。
+    // 分层：抽屉开 → 关抽屉 + 焦点回「播放设置」；控制条可见（含暂停/快进提示）→ 收起控制条
     // 都没有 → 弹退出确认。确认框打开时按键在它自己的窗口里，不经过这里。
     // 焦点交接不能同步 requestFocus（抽屉打开期间控制条按钮 canFocus 还是旧值
     // 同步调用会静默失败、焦点落到根节点失去高亮）——只改状态
     // 由 backFocusTick 副作用等一帧后落焦点（见下方 LaunchedEffect）。
     fun handleBackKey(): Boolean {
+        if (autoNextSecondsLeft.intValue > 0) autoNextCancelled = true
         when {
+            drawerVisible -> {
+                drawerVisible = false
+                controlsVisible = true
+                focusedItem = ControlItem.Settings
+                backFocusTick++
+            }
+
             skipFocused -> {
                 skipDismissed = true
                 runCatching { rootRequester.requestFocus() }
@@ -797,14 +805,7 @@ internal fun PlayerStage(
                 runCatching { rootRequester.requestFocus() }
             }
 
-            drawerVisible -> {
-                drawerVisible = false
-                controlsVisible = true
-                focusedItem = ControlItem.Settings
-                backFocusTick++
-            }
-
-            controlsVisible -> {
+            controlsVisible || peeked -> {
                 controlsVisible = false
                 peeked = false
             }
@@ -813,6 +814,10 @@ internal fun PlayerStage(
         }
         return true
     }
+    // Gesture/system Back can bypass Compose's key pipeline. Independent Dialog
+    // windows keep their own dismissal behavior and must close before this layer.
+    val dialogVisible = confirmExit || speedPickerVisible || versionPickEpisode != null
+    BackHandler(enabled = !dialogVisible) { handleBackKey() }
 
     Box(
         modifier = Modifier
@@ -820,6 +825,10 @@ internal fun PlayerStage(
             .focusRequester(rootRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                if (event.key == Key.Back && !dialogVisible) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) handleBackKey()
+                    return@onPreviewKeyEvent true
+                }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
 
                 // 自动连播倒计时：任意键取消且键照常生效——放在管线
@@ -858,9 +867,6 @@ internal fun PlayerStage(
                         else -> {}
                     }
                 }
-
-                // 返回键：管线内分层消费（见 handleBackKey 注释）
-                if (event.key == Key.Back) return@onPreviewKeyEvent handleBackKey()
 
                 // 设置抽屉打开：内容行的左右键在此消费（不逃逸到控制条）
                 // 焦点在 tab 芯片行上时必须放行——tab 行自己处理左右切 tab

@@ -12,11 +12,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,11 +37,11 @@ class NovumStepperRowTest {
         showRow(level, count = 3)
         composeRule.onAllNodes(progressMatcher, useUnmergedTree = true).assertCountEquals(0)
 
-        composeRule.onNodeWithText("setting").performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("setting").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.runOnIdle { assertEquals(1, level.value) }
-        composeRule.onNodeWithText("setting").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("setting").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals(2, level.value) }
-        composeRule.onNodeWithText("setting").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("setting").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals(0, level.value) }
     }
 
@@ -48,10 +51,14 @@ class NovumStepperRowTest {
         showRow(level, count = 4)
         composeRule.onAllNodes(progressMatcher, useUnmergedTree = true).assertCountEquals(1)
 
-        composeRule.onNodeWithText("setting").performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("setting").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.runOnIdle { assertEquals(2, level.value) }
-        composeRule.onNodeWithText("setting").performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNodeWithContentDescription("setting").performKeyInput { pressKey(Key.DirectionLeft) }
         composeRule.runOnIdle { assertEquals(1, level.value) }
+        composeRule.onNodeWithContentDescription("setting").assertIsFocused()
+        val label = composeRule.onNodeWithText("setting").fetchSemanticsNode().config
+        assertFalse("调节标签不接收焦点", label.contains(SemanticsActions.RequestFocus))
+        assertFalse("调节标签不接收点击", label.contains(SemanticsActions.OnClick))
     }
 
     private fun showRow(level: androidx.compose.runtime.MutableState<Int>, count: Int) {

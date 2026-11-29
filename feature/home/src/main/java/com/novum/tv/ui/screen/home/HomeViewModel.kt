@@ -44,13 +44,6 @@ class HomeViewModel @Inject constructor(
     private val _focusEpoch = MutableStateFlow(0)
     val focusEpoch: StateFlow<Int> = _focusEpoch.asStateFlow()
 
-    private val _heroRefreshInProgress = MutableStateFlow(false)
-    val heroRefreshInProgress: StateFlow<Boolean> = _heroRefreshInProgress.asStateFlow()
-    private val _heroRefreshEpoch = MutableStateFlow(0)
-    val heroRefreshEpoch: StateFlow<Int> = _heroRefreshEpoch.asStateFlow()
-    private val _heroRefreshNotice = MutableStateFlow<HeroRefreshNotice?>(null)
-    val heroRefreshNotice: StateFlow<HeroRefreshNotice?> = _heroRefreshNotice.asStateFlow()
-
     private val _reauthenticating = MutableStateFlow(false)
     val reauthenticating: StateFlow<Boolean> = _reauthenticating.asStateFlow()
 
@@ -80,14 +73,8 @@ class HomeViewModel @Inject constructor(
      * 回到首页时由页面重新组合触发初始焦点逻辑，和数据刷新解耦。
      */
     fun refresh() {
-        if (_feed.value !is UiState.Success || _heroRefreshInProgress.value) return
+        if (_feed.value !is UiState.Success) return
         requestFeed(silent = true)
-    }
-
-    /** 明确的换批意图：请求期间保留当前画面，重复确认不会重复发请求。 */
-    fun refreshHero() {
-        if (_feed.value !is UiState.Success || _heroRefreshInProgress.value) return
-        requestFeed(silent = true, refreshHero = true)
     }
 
     /** Only an explicit action on a rejected session clears it; network failures keep the session. */
@@ -108,25 +95,18 @@ class HomeViewModel @Inject constructor(
     }
 
     /** 页面反复恢复或重试时，仅最新请求可以提交状态。 */
-    private fun requestFeed(silent: Boolean, refreshHero: Boolean = false) {
+    private fun requestFeed(silent: Boolean) {
         val request = ++feedRequest
         feedJob?.cancel()
-        _heroRefreshInProgress.value = refreshHero
-        if (refreshHero) _heroRefreshNotice.value = null
         if (!silent) _feed.update { UiState.Loading }
         feedJob = viewModelScope.launch {
-            val result = if (refreshHero) repository.refreshHero() else repository.feed()
+            val result = repository.feed()
             if (request != feedRequest) return@launch
-            _heroRefreshInProgress.value = false
             when (result) {
                 is NovumResult.Success -> {
                     _feed.update {
                         // 空池也通过原组合交接焦点；静默刷新不能销毁正聚焦的 Hero CTA。
                         if (!silent && result.value.isEmpty) UiState.Empty() else UiState.Success(result.value)
-                    }
-                    if (refreshHero) {
-                        _heroRefreshEpoch.value += 1
-                        _heroRefreshNotice.value = HeroRefreshNotice(request, empty = result.value.hero.isEmpty())
                     }
                     if (!silent) _focusEpoch.value += 1
                 }
@@ -136,12 +116,8 @@ class HomeViewModel @Inject constructor(
                     if (!silent || result.error is NovumError.Unauthorized) {
                         _feed.update { UiState.Error(result.error) }
                     }
-                    if (refreshHero) _heroRefreshNotice.value = HeroRefreshNotice(request, error = result.error)
                 }
             }
         }
     }
 }
-
-/** 完成编号保证同种错误重试后仍能重新通知用户。 */
-data class HeroRefreshNotice(val id: Int, val error: NovumError? = null, val empty: Boolean = false)

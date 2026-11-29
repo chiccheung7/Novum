@@ -36,9 +36,9 @@ class NovumSelectionStateTest {
                 NovumSwitchRow("自动连播", checked.value, { checked.value = it })
             }
         }
-        composeRule.onNodeWithText("自动连播").assertIsOff()
+        composeRule.onNodeWithContentDescription("自动连播").assertIsOff()
             .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("自动连播").assertIsOn()
+        composeRule.onNodeWithContentDescription("自动连播").assertIsOn()
     }
 
     @Test

@@ -85,10 +85,10 @@ class HomeHeroContentLayoutTest {
     fun largeTextCanGrowAndScrollWithoutCrushingTheActions() = checkContent(logo = true, fontScale = 2f)
 
     @Test
-    fun largeTextWrapsTheBusyRefreshActionAndKeepsItsFocus() =
-        checkContent(logo = true, fontScale = 2f, includeRefresh = true)
+    fun largeTextKeepsTheDetailActionFocusableAndClickable() =
+        checkContent(logo = false, fontScale = 2f, checkDetailFocus = true)
 
-    private fun checkContent(logo: Boolean, fontScale: Float, includeRefresh: Boolean = false) {
+    private fun checkContent(logo: Boolean, fontScale: Float, checkDetailFocus: Boolean = false) {
         val overview = "一段具有足够长度的剧情简介，保证元信息齐全时仍然保留完整的操作按钮。".repeat(20)
         composeRule.setContent {
             val density = LocalDensity.current
@@ -113,8 +113,6 @@ class HomeHeroContentLayoutTest {
                             onPlay = {},
                             onDetail = {},
                             firstFocus = null,
-                            onRefreshHero = if (includeRefresh) ({}) else null,
-                            refreshing = includeRefresh,
                         )
                         Text("下一内容区")
                     }
@@ -129,14 +127,15 @@ class HomeHeroContentLayoutTest {
         val next = composeRule.onNodeWithText("下一内容区").fetchSemanticsNode().boundsInRoot
         assertTrue("操作区应排列在简介下方", action.top >= synopsis.bottom)
         assertTrue("后续内容不能覆盖操作区", next.top >= action.bottom)
-        if (includeRefresh) {
-            val refresh = composeRule.onNodeWithText("正在更换…")
-            refresh.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(60.dp)
+        composeRule.onNodeWithText("换一批").assertDoesNotExist()
+        if (checkDetailFocus) {
+            val detail = composeRule.onNodeWithText("详情")
+            detail.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(60.dp)
                 .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
                 .performSemanticsAction(SemanticsActions.OnClick).assertIsFocused()
-            val refreshBounds = refresh.fetchSemanticsNode().boundsInRoot
+            val detailBounds = detail.fetchSemanticsNode().boundsInRoot
             val followingBounds = composeRule.onNodeWithText("下一内容区").fetchSemanticsNode().boundsInRoot
-            assertTrue("大字体换行后的附加动作不能被后续内容覆盖", followingBounds.top >= refreshBounds.bottom)
+            assertTrue("大字体详情动作不能被后续内容覆盖", followingBounds.top >= detailBounds.bottom)
         }
     }
 }

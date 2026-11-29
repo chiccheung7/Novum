@@ -49,54 +49,47 @@ class HomeViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
-    fun explicitHeroRefreshDeduplicatesAndOnlyCommitsAfterSuccess() = runTest {
+    fun aPendingSilentRefreshKeepsTheExistingFeedAndFocusUntilItsResponseArrives() = runTest {
         val response = CompletableDeferred<NovumResult<HomeFeed>>()
         var calls = 0
         val viewModel = HomeViewModel(object : FakeMediaRepository(testFeed()) {
-            override suspend fun refreshHero(): NovumResult<HomeFeed> {
-                calls++
-                return response.await()
-            }
+            override suspend fun feed(): NovumResult<HomeFeed> =
+                if (calls++ == 0) NovumResult.Success(testFeed()) else response.await()
         }, NoopAuthRepository)
         advanceUntilIdle()
-        viewModel.refreshHero()
-        viewModel.refreshHero()
         viewModel.refresh()
         runCurrent()
-        assertEquals(1, calls)
-        assertTrue(viewModel.heroRefreshInProgress.value)
+        assertEquals(2, calls)
         assertEquals("h1", successFeed(viewModel).hero.single().id)
-        assertEquals(0, viewModel.heroRefreshEpoch.value)
+        assertEquals(1, viewModel.focusEpoch.value)
 
         response.complete(NovumResult.Success(testFeed().copy(hero = listOf(HomeEntry("h2", "新推荐")))))
         advanceUntilIdle()
-        assertEquals(false, viewModel.heroRefreshInProgress.value)
         assertEquals("h2", successFeed(viewModel).hero.single().id)
-        assertEquals(1, viewModel.heroRefreshEpoch.value)
         assertEquals(1, viewModel.focusEpoch.value)
-        assertEquals(null, viewModel.heroRefreshNotice.value?.error)
     }
 
     @Test
-    fun failedHeroRefreshKeepsTheCurrentFeedAndCanBeRetried() = runTest {
-        var fail = true
+    fun failedSilentRefreshKeepsContentAndALaterRefreshCanRecover() = runTest {
+        var fail = false
+        var current = testFeed()
         val viewModel = HomeViewModel(object : FakeMediaRepository(testFeed()) {
-            override suspend fun refreshHero(): NovumResult<HomeFeed> =
+            override suspend fun feed(): NovumResult<HomeFeed> =
                 if (fail) NovumResult.Failure(NovumError.Network())
-                else NovumResult.Success(testFeed().copy(hero = listOf(HomeEntry("h2", "新推荐"))))
+                else NovumResult.Success(current)
         }, NoopAuthRepository)
         advanceUntilIdle()
-        viewModel.refreshHero()
+        fail = true
+        viewModel.refresh()
         advanceUntilIdle()
         assertEquals("h1", successFeed(viewModel).hero.single().id)
-        assertEquals(false, viewModel.heroRefreshInProgress.value)
-        assertTrue(viewModel.heroRefreshNotice.value?.error is NovumError.Network)
-        assertEquals(0, viewModel.heroRefreshEpoch.value)
+        assertEquals(1, viewModel.focusEpoch.value)
         fail = false
-        viewModel.refreshHero()
+        current = testFeed().copy(hero = listOf(HomeEntry("h2", "新推荐")))
+        viewModel.refresh()
         advanceUntilIdle()
         assertEquals("h2", successFeed(viewModel).hero.single().id)
-        assertEquals(1, viewModel.heroRefreshEpoch.value)
+        assertEquals(1, viewModel.focusEpoch.value)
     }
 
     @Test

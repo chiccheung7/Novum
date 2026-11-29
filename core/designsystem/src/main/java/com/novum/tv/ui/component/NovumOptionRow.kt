@@ -91,6 +91,8 @@ fun NovumOptionRow(
     adjustmentCenterFraction: Float? = null,
     /** 已看分集以对勾标记，状态文字仅用于无障碍朗读。 */
     played: Boolean = false,
+    /** 单选列表允许长名称换行；带行尾值的设置行保持默认单行。 */
+    textMaxLines: Int = 1,
 ) {
     var focused by remember { mutableStateOf(false) }
     // 调节行没有"选中"语义：值本身就是状态，选中标记只会让人以为还能 OK 切换
@@ -147,7 +149,7 @@ fun NovumOptionRow(
             text = text,
             style = NovumType.Body,
             color = textColor,
-            maxLines = 1,
+            maxLines = textMaxLines.coerceAtLeast(1),
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

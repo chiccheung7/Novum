@@ -75,64 +75,49 @@ class HomeHeroRefreshTest {
     }
 
     @Test
-    fun explicitEmptyResultKeepsTheRefreshTargetReachableUntilFocusLeaves() {
+    fun aFocusedTargetChangesAtTheExtendedDeadlineEvenWithOnlyOneReplacement() {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
-        val epoch = mutableStateOf(0)
+        var played: String? = null
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
-                    feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
-                    onRefreshHero = {}, heroRefreshEpoch = epoch.value,
-                    heroRefreshMessage = if (epoch.value > 0) "暂无可推荐的新内容" else null,
+                    feed.value, onOpenDetail = {}, onPlay = { played = it }, onOpenLibrary = { _, _ -> },
+                    heroRotateIdleMs = 1_000L,
                 )
             }
         }
-        composeRule.onNodeWithText("换一批").performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.runOnIdle { feed.value = feed.value.copy(hero = emptyList()); epoch.value++ }
-        composeRule.onNodeWithText("换一批").assertIsFocused()
-        composeRule.onNodeWithText("暂无可推荐的新内容").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.onNodeWithText("换一批").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(200L)
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
+        composeRule.runOnIdle { feed.value = heroFeed("h2", "新推荐") }
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(1_100L)
+        composeRule.onNodeWithText("原推荐").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onNodeWithText("新推荐").assertIsDisplayed()
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("h2", played) }
     }
 
     @Test
-    fun explicitRefreshKeepsItsFocusDuringLoadingFailureAndSuccessfulReplacement() {
+    fun automaticMetadataRefreshKeepsOnlyPlayAndDetailWithoutRefreshFeedback() {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
-        val loading = mutableStateOf(false)
-        val epoch = mutableStateOf(0)
-        val message = mutableStateOf<String?>(null)
-        var requests = 0
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
                     feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
-                    onRefreshHero = { requests++; loading.value = true; message.value = null },
-                    heroRefreshing = loading.value,
-                    heroRefreshEpoch = epoch.value,
-                    heroRefreshMessage = message.value,
                 )
             }
         }
-        composeRule.onNodeWithText("换一批").performSemanticsAction(SemanticsActions.RequestFocus)
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("正在更换…").assertIsFocused()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertEquals(1, requests) }
-        composeRule.onNodeWithText("原推荐").assertIsDisplayed()
-        composeRule.runOnIdle { loading.value = false; message.value = "更换推荐失败" }
-        composeRule.onNodeWithText("更换推荐失败").assertIsDisplayed()
-        composeRule.onNodeWithText("换一批").assertIsFocused()
-        composeRule.onNodeWithText("原推荐").assertIsDisplayed()
-        composeRule.onNodeWithText("换一批").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle {
-            feed.value = heroFeed("h2", "新推荐")
-            epoch.value++
-            loading.value = false
-        }
-        composeRule.onNodeWithText("新推荐").assertIsDisplayed()
-        composeRule.onNodeWithText("换一批").assertIsFocused()
-        composeRule.runOnIdle { assertEquals(2, requests) }
+        composeRule.onNodeWithText("详情").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { feed.value = heroFeed("h1", "资料已补全") }
+        composeRule.onNodeWithText("资料已补全").assertIsDisplayed()
+        composeRule.onNodeWithText("详情").assertIsFocused()
+        composeRule.onNodeWithText("立即播放").assertIsDisplayed()
+        composeRule.onNodeWithText("换一批").assertDoesNotExist()
+        composeRule.onNodeWithText("推荐已更新").assertDoesNotExist()
+        composeRule.onNodeWithText("正在更换…").assertDoesNotExist()
     }
 
     private fun heroFeed(id: String, title: String) = HomeFeed(

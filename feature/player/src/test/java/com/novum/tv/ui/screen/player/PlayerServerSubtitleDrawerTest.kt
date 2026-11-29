@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
@@ -51,7 +52,7 @@ class PlayerServerSubtitleDrawerTest {
     @Test
     fun closingBurnedSubtitlesUsesTheServerAndKeepsTracksAvailableForReopening() {
         showDrawer()
-        click("字幕开关")
+        composeRule.onNodeWithContentDescription("字幕开关").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle {
             assertEquals(listOf(-1), serverSelections)
             currentPlan.value = burnedPlan().copy(
@@ -77,7 +78,7 @@ class PlayerServerSubtitleDrawerTest {
         showDrawer()
         composeRule.runOnIdle { switching.value = true }
         composeRule.onNodeWithText("正在切换字幕…").assertExists()
-        composeRule.onNodeWithText("字幕开关").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("字幕开关").assertIsNotEnabled()
         composeRule.onNodeWithText("简体中文 ASS").assertIsNotEnabled()
         composeRule.onNodeWithText("繁體中文 ASS").assertIsNotEnabled()
         // Even a queued semantics action cannot dispatch another server request.
@@ -140,7 +141,7 @@ class PlayerServerSubtitleDrawerTest {
         currentPlan.value = burnedPlan().copy(mediaSourceId = null)
         showDrawer()
         composeRule.onNodeWithText("此片源不支持字幕操作").assertExists()
-        composeRule.onNodeWithText("字幕开关").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("字幕开关").assertIsNotEnabled()
         composeRule.onNodeWithText("繁體中文 ASS").assertIsNotEnabled()
         click("繁體中文 ASS")
         composeRule.runOnIdle { assertEquals(emptyList<Int>(), serverSelections) }

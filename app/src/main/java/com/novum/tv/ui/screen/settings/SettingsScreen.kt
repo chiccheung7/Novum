@@ -72,7 +72,6 @@ import kotlinx.coroutines.withContext
 enum class SettingsSection(val labelRes: Int) {
     Account(R.string.settings_group_account),
     Appearance(R.string.settings_group_appearance),
-    Home(R.string.settings_group_home),
     Playback(R.string.settings_group_playback),
     Subtitle(R.string.settings_group_subtitle),
     Data(R.string.settings_group_data),
@@ -111,7 +110,7 @@ fun SettingsScreen(
 
     var selected by rememberSaveable { mutableStateOf(SettingsSection.Account.name) }
     // 升级后 savedState 可能残留已删除/重命名的分区名，不能直接 valueOf 崩页面
-    val selectedSection = runCatching { SettingsSection.valueOf(selected) }
+    val selectedSection = runCatching { SettingsSection.valueOf(if (selected == "Home") "Appearance" else selected) }
         .getOrDefault(SettingsSection.Account)
     val leftSelectedRowFocus = remember { FocusRequester() }
     var rightPaneFocused by remember { mutableStateOf(false) }
@@ -413,7 +412,6 @@ private fun SectionContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (section) {
-                SettingsSection.Home -> HomeRecommendationSettings(settings, viewModel)
                 SettingsSection.Account -> {
                     InfoRow(
                         label = stringResource(R.string.settings_connection),
@@ -442,6 +440,7 @@ private fun SectionContent(
                         levelCount = UI_SCALE_STEPS.size,
                         onLevelChange = viewModel::setUiScaleLevel,
                     )
+                    HomeRecommendationSettings(settings, viewModel)
                 }
 
                 SettingsSection.Playback -> {

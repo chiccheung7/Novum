@@ -4,6 +4,10 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -18,9 +22,12 @@ import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.NovumToastController
+import com.novum.tv.ui.component.NovumToastHost
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -31,16 +38,16 @@ class HomeBackFocusTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun backReturnsToTheVisiblePlayActionAfterAnExplicitEmptyPoolResult() {
+    fun backReturnsToTheVisiblePlayActionAfterASilentEmptyPoolResult() {
         val initial = HomeFeed(
             hero = listOf(HomeEntry("h1", "原推荐", type = "Movie")),
             resume = null,
             nextUp = null,
             latest = emptyList(),
         )
+        var current = initial
         val viewModel = HomeViewModel(object : MediaRepository by NoopMediaRepository {
-            override suspend fun feed() = NovumResult.Success(initial)
-            override suspend fun refreshHero() = NovumResult.Success(initial.copy(hero = emptyList()))
+            override suspend fun feed() = NovumResult.Success(current)
         }, NoopAuthRepository)
         val toast = NovumToastController()
         lateinit var backDispatcher: OnBackPressedDispatcher
@@ -56,14 +63,61 @@ class HomeBackFocusTest {
                 }
             }
         }
-        composeRule.onNodeWithText("换一批")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("暂无可推荐的新内容").assertIsDisplayed()
-        composeRule.onNodeWithText("换一批").assertIsFocused()
+        composeRule.onNodeWithText("详情").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle {
+            current = initial.copy(hero = emptyList())
+            viewModel.refresh()
+        }
+        composeRule.onNodeWithText("原推荐").assertIsDisplayed()
+        composeRule.onNodeWithText("详情").assertIsFocused()
+        composeRule.onNodeWithText("换一批").assertDoesNotExist()
 
         composeRule.runOnIdle { backDispatcher.onBackPressed() }
         composeRule.onNodeWithText("立即播放").assertIsFocused()
         composeRule.onNodeWithText("原推荐").assertIsDisplayed()
+    }
+
+    @Test
+    fun returningToHomeRefreshesTheFeedWithoutShowingAToast() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this).apply { currentState = Lifecycle.State.CREATED }
+            override val lifecycle: Lifecycle get() = registry
+        }
+        var title = "原推荐"
+        var calls = 0
+        val viewModel = HomeViewModel(object : MediaRepository by NoopMediaRepository {
+            override suspend fun feed(): NovumResult<HomeFeed> {
+                calls++
+                return NovumResult.Success(HomeFeed(
+                    hero = listOf(HomeEntry("h1", title, type = "Movie")),
+                    resume = null, nextUp = null, latest = emptyList(),
+                ))
+            }
+        }, NoopAuthRepository)
+        val toast = NovumToastController()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalNovumToast provides toast) {
+                NovumTheme {
+                    HomeScreen({}, {}, {}, { _, _ -> }, viewModel = viewModel)
+                    NovumToastHost(toast)
+                }
+            }
+        }
+        composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.waitForIdle()
+        val beforeReturn = calls
+        composeRule.runOnIdle {
+            owner.registry.currentState = Lifecycle.State.STARTED
+            title = "返回时更新的作品资料"
+            owner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("返回时更新的作品资料").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(beforeReturn + 1, calls)
+            assertNull("Refreshing home must not publish a completion toast", toast.current.value)
+        }
+        composeRule.onNodeWithText("推荐已更新").assertDoesNotExist()
+        composeRule.onNodeWithText("换一批").assertDoesNotExist()
     }
 }

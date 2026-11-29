@@ -6,17 +6,30 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NovumOptionListDialogTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -39,6 +52,11 @@ class NovumOptionListDialogTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("选项 19").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithText("版本").assertIsDisplayed()
+        val list = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+        list.assertWidthIsEqualTo(560.dp)
+        val bounds = list.fetchSemanticsNode().boundsInRoot
+        assertTrue("列表高度不超过348dp", bounds.height <= bounds.width * (348f / 560f) + 1f)
     }
 
     @Test
@@ -62,5 +80,22 @@ class NovumOptionListDialogTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("选项 19").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    fun longSourceNamesWrapAndDpadMovesWithinTheCompactList() {
+        val name = "很长的媒体库名称".repeat(6)
+        composeRule.setContent {
+            NovumTheme {
+                NovumOptionListDialog("推荐来源", listOf(name, "其他媒体库"), 0, {}, {})
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(name)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertEquals(2, layouts.single().lineCount)
+        composeRule.onNodeWithText(name).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("其他媒体库").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
     }
 }

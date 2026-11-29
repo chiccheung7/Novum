@@ -48,11 +48,13 @@ internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: Settin
         )
     }
     if (pickerOpen) {
-        val ids = listOf("") + libraries.map { it.id }
+        val defaultLibrary = libraries.firstOrNull { it.name.contains(defaultLabel) }
+        val choices = libraries.filterNot { it.id == defaultLibrary?.id }
+        val ids = listOf(defaultLibrary?.id ?: "") + choices.map { it.id }
         NovumOptionListDialog(
             title = stringResource(R.string.settings_home_source),
-            options = listOf(defaultLabel) + libraries.map { it.name },
-            selectedIndex = ids.indexOf(sourceId).takeIf { it >= 0 },
+            options = listOf(defaultLabel) + choices.map { it.name },
+            selectedIndex = if (sourceId.isEmpty()) 0 else ids.indexOf(sourceId).takeIf { it >= 0 },
             onSelect = { index ->
                 viewModel.setHomeHeroSource(ids[index])
                 pickerOpen = false

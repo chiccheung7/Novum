@@ -23,10 +23,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.foundation.layout.Column
+import com.novum.tv.ui.theme.NovumPalette
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
@@ -118,15 +122,15 @@ class SettingsScreenLayoutTest {
     @Test
     fun homeRecommendationsExposeTheDefaultSourceAndPersistentRewatchSwitch() {
         showSettings()
-        selectSection("首页推荐")
+        selectSection("外观与界面")
         composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
-        composeRule.onNodeWithText("默认（全库追新）").assertIsDisplayed()
-        val rewatch = composeRule.onNode(hasText("包含已看作品") and hasClickAction())
+        composeRule.onNodeWithText("全库追新").assertIsDisplayed()
+        val rewatch = composeRule.onNodeWithContentDescription("包含已看作品")
         assertEquals("关", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         rewatch.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         selectSection("账号")
-        selectSection("首页推荐")
+        selectSection("外观与界面")
         assertEquals("开", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         savePreview("settings-home.png")
     }
@@ -143,9 +147,9 @@ class SettingsScreenLayoutTest {
         assertEquals("调节行与动作行尾值同列", textBounds("默认").right, textBounds("90 秒").right, 0.5f)
         val actionRow = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
-        val switchRow = composeRule.onNode(hasText("优先直连播放") and hasClickAction())
+        val switchRow = composeRule.onNodeWithContentDescription("优先直连播放")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals("开关行保持同一行尾边界", actionRow.right, switchRow.right, 0.5f)
+        assertEquals("独立开关与行尾值对齐，保留20dp内边距", actionRow.right - 20f, switchRow.right, 0.5f)
         assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, textBounds("默认").right, 0.5f)
         assertHintAbsent("播放行为")
         assertHintAbsent("弹幕显示")
@@ -159,7 +163,7 @@ class SettingsScreenLayoutTest {
     fun assBurnInStartsEnabledAndKeepsAnExplicitOptOutAcrossSections() {
         showSettings()
         selectSection("字幕与音轨")
-        val row = composeRule.onNode(hasText("ASS 字幕烧录保样式") and hasClickAction())
+        val row = composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
         row.performScrollTo().assertIsDisplayed()
         assertEquals("开", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
 
@@ -175,11 +179,35 @@ class SettingsScreenLayoutTest {
     fun savedAssBurnInOptOutStaysOffWhenOpeningSettings() {
         showSettings(AppSettings(assBurnIn = false))
         selectSection("字幕与音轨")
-        val row = composeRule.onNode(hasText("ASS 字幕烧录保样式") and hasClickAction())
+        val row = composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
 
         row.performScrollTo().assertIsDisplayed()
 
         assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+    }
+
+    @Test
+    fun rightPaneActionLabelsAndValuesStayBrightAcrossFocusChanges() {
+        composeRule.setContent {
+            NovumTheme {
+                Column {
+                    SettingRow("画质", "当前画质", {})
+                    SettingRow("播放线路", "当前线路", {})
+                }
+            }
+        }
+        fun assertBright(text: String) {
+            val results = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            assertEquals(NovumPalette.Paper, results.single().layoutInput.style.color)
+        }
+        composeRule.onNode(hasText("画质") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        listOf("画质", "当前画质", "播放线路", "当前线路").forEach(::assertBright)
+        composeRule.onNode(hasText("播放线路") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        listOf("画质", "当前画质", "播放线路", "当前线路").forEach(::assertBright)
     }
 
     private fun showSettings(snapshot: AppSettings = AppSettings(), onBack: () -> Unit = {}) {
