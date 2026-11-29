@@ -24,9 +24,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
@@ -141,6 +143,7 @@ class DetailActionRowTest {
                         onToggleFavorite = {},
                         onTogglePlayed = {},
                         onMarkSeasonMenuOpen = {},
+                        onReadOverview = {},
                     )
                 }
             }
@@ -149,6 +152,7 @@ class DetailActionRowTest {
         composeRule.onNodeWithText("从头播放").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         val finalButton = composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val overview = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("播放 S100E101", useUnmergedTree = true)
@@ -156,8 +160,32 @@ class DetailActionRowTest {
 
         composeRule.runOnIdle {
             assertTrue("最大字体下续播操作行不能越出屏幕", finalButton.right <= root.right)
+            assertTrue("大字体下完整简介可随操作组自然换行且不能越出视口", overview.right <= root.right && overview.bottom <= root.bottom)
             assertTrue(layouts.isNotEmpty())
             assertFalse(layouts.any { it.hasVisualOverflow })
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun fullOverviewSharesTheNormalSizeActionRowWithPlaybackAndStateButtons() {
+        composeRule.setContent {
+            NovumTheme {
+                ActionRow(
+                    data = detail("Movie"), episode = null, playFocus = remember { FocusRequester() },
+                    onPlay = {}, onPlayLongClick = null, onReplayLongClick = null, onToggleFavorite = {},
+                    onTogglePlayed = {}, onMarkSeasonMenuOpen = {}, onReadOverview = {},
+                )
+            }
+        }
+        val overview = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        listOf("继续播放", "从头播放").forEach { label ->
+            val button = composeRule.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals("$label 应与完整简介同行", overview.center.y, button.center.y, 1f)
+        }
+        listOf("收藏", "标为已看").forEach { label ->
+            val button = composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals("$label 应与完整简介同行", overview.center.y, button.center.y, 1f)
         }
     }
 

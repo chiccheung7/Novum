@@ -219,6 +219,7 @@ private fun DetailBody(
     var seasonMarkMenuOpen by remember { mutableStateOf(false) }
     var seasonMarkByLongPress by remember { mutableStateOf(false) }
     var overviewOpen by remember(data.id, data.overview) { mutableStateOf(false) }
+    var overviewOverflows by remember(data.id, data.overview) { mutableStateOf(false) }
 
     // 版本选择浮层：优先视频质量为「每次询问」时点击播放先弹出；长按播放或从头播放可手动选版本。
     // 携带待起播位置（null 续播规则 / 0 从头），选中即按该版本起播。
@@ -406,7 +407,7 @@ private fun DetailBody(
                             data.audioFormat?.let(::audioBadgeLabel)?.let { add(it) }
                         },
                         overview = data.overview,
-                        onReadOverview = { overviewOpen = true },
+                        onOverviewOverflowChanged = { overviewOverflows = it },
                     )
                     Spacer(modifier = Modifier.height(26.dp))
                     Box {
@@ -422,6 +423,7 @@ private fun DetailBody(
                             onReplayLongClick = longPressPick?.let { open -> { open(0L) } },
                             onToggleFavorite = onToggleFavorite,
                             onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
+                            onReadOverview = if (overviewOverflows) ({ overviewOpen = true }) else null,
                             onMarkSeasonMenuOpen = { byLongPress ->
                                 seasonMarkByLongPress = byLongPress
                                 seasonMarkMenuOpen = true

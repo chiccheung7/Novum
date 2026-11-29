@@ -37,11 +37,11 @@ internal fun formatBitrate(bps: Long): String =
     if (bps >= 1_000_000) "%.1f Mbps".format(bps / 1_000_000f) else "${bps / 1000} kbps"
 
 /**
- * 与网站测速和片源码率统一使用 Mbps；诊断页另外显示字节单位，避免 8 倍误读。
+ * 播放网速沿用 MB/s、KB/s；诊断页补充等价 Mbps，片源码率仍以比特表示。
  *
  * @param bps 实际接收字节采样换算的比特/秒。
  */
-internal fun formatSpeed(bps: Long): String = formatBitrate(bps.coerceAtLeast(0L))
+internal fun formatSpeed(bps: Long): String = formatByteSpeed(bps)
 
 internal fun formatByteSpeed(bps: Long): String {
     val bytesPerSec = bps.coerceAtLeast(0L) / 8f

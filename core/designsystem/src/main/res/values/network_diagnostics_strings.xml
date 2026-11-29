@@ -1,13 +1,12 @@
 <resources>
-    <string name="player_network_receiving">接收 %1$s</string>
     <string name="player_network_buffered">已缓冲 %1$d 秒</string>
     <string name="player_network_waiting">正在等待媒体数据</string>
     <string name="player_network_selected_line">所选线路</string>
     <string name="player_network_actual_origin">实际媒体出口</string>
     <string name="player_network_origin_waiting">等待媒体响应</string>
-    <string name="player_network_current_rate">当前接收</string>
+    <string name="player_network_current_rate">实时网速</string>
     <string name="player_network_active_rate">传输期间平均</string>
-    <string name="player_network_rate_note">接收按当前区间统计；传输平均排除暂停预取时间。缓冲足够后停止下载属于正常行为，数字不代表线路上限。</string>
+    <string name="player_network_rate_note">实时网速按当前区间统计；传输平均排除暂停预取时间。缓冲足够后停止下载属于正常行为，数字不代表线路上限。</string>
     <string name="player_network_probe">测试当前媒体速度</string>
     <string name="player_network_probe_cancel">取消测速</string>
     <string name="player_network_probe_note">会暂停播放，单次最多读取 8 MiB、持续 8 秒。测试结束后继续播放。仅支持可直接读取的媒体，转码与播放列表不参与测速。</string>

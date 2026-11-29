@@ -55,28 +55,33 @@ class DetailScreenFocusTest {
     @Test
     fun overflowingOverviewOpensScrollableFullTextAndReturnsToItsEntry() {
         val overview = "这是作品完整的剧情简介。\n".repeat(100)
-        val repository = object : MediaRepository by NoopMediaRepository {
-            override suspend fun detail(itemId: String) = NovumResult.Success(
-                series().copy(type = "Movie", overview = overview),
-            )
-        }
-        val viewModel = DetailViewModel(
-            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
-            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
-            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
-            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
-        )
-        composeRule.setContent {
-            NovumTheme {
-                DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = viewModel)
-            }
-        }
-        composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.RequestFocus).performClick()
+        mountMovieOverview(overview)
+        val play = composeRule.onNodeWithText("立即播放").assertIsFocused()
+        val overviewAction = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
+        val actionY = overviewAction.fetchSemanticsNode().boundsInRoot.center.y
+        assertEquals("完整简介应与播放同行", play.fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
+        assertEquals("完整简介应与收藏同行",
+            composeRule.onNodeWithContentDescription("收藏").fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
+        assertEquals("完整简介应与已看同行",
+            composeRule.onNodeWithContentDescription("标为已看").fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
+        play.performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("标为已看").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        overviewAction.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNodeWithText("剧情简介").assertIsDisplayed()
-        composeRule.onNodeWithText("关闭").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("关闭").assertIsDisplayed().assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("查看完整简介").assertIsFocused()
+    }
+
+    @Test
+    fun shortOverviewDoesNotCreateAnActionInTheButtonGroup() {
+        mountMovieOverview("简短剧情介绍。")
+        composeRule.onNodeWithText("立即播放").assertIsDisplayed()
+        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
     }
 
     @Test
@@ -258,6 +263,24 @@ class DetailScreenFocusTest {
             assertEquals("一次返回就应交给主页导航", 1, backCalls)
             assertEquals("返回不应先重置当前集", "ep-2", viewModel.state.value.episodeContextId)
         }
+    }
+
+    private fun mountMovieOverview(overview: String) {
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(series().copy(type = "Movie", overview = overview))
+        }
+        val viewModel = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        composeRule.setContent {
+            NovumTheme {
+                DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
     }
 
     private fun series() = MediaDetail(

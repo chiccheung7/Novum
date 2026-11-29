@@ -221,9 +221,9 @@ class NovumMediaInfoBlockTest {
     }
 
     @Test
-    fun fullOverviewEntryAppearsOnlyAfterActualOverflowAndReactsToFontScale() {
+    fun actualOverviewOverflowIsReportedAcrossFontScaleChangesWithoutCreatingActions() {
         val scale = mutableFloatStateOf(1f)
-        var reads = 0
+        var overflows: Boolean? = null
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale.floatValue)) {
@@ -232,21 +232,22 @@ class NovumMediaInfoBlockTest {
                         NovumMediaInfoBlock(
                             title = null, metaParts = emptyList(), genreTags = emptyList(), formatBadges = emptyList(),
                             overview = "甲乙丙丁戊己庚辛壬癸".repeat(5), overviewLines = 3,
-                            onReadOverview = { reads++ },
+                            onOverviewOverflowChanged = { overflows = it },
                         )
                     }
                 }
             }
         }
         composeRule.waitForIdle()
+        composeRule.runOnIdle { assertEquals(false, overflows) }
         composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
         composeRule.runOnIdle { scale.floatValue = 2f }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertEquals(1, reads) }
+        composeRule.runOnIdle { assertEquals(true, overflows) }
+        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
         composeRule.runOnIdle { scale.floatValue = 1f }
         composeRule.waitForIdle()
+        composeRule.runOnIdle { assertEquals(false, overflows) }
         composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
     }
 

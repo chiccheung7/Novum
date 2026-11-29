@@ -2,7 +2,8 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,7 +36,7 @@ import com.novum.tv.ui.theme.NovumType
 
 /**
  * 操作行：立即播放/继续播放 + 从头播放 +
- * 收藏 + 标为已看/未看。
+ * 收藏 + 标为已看/未看 + 实际溢出时查看完整简介。
  *
  * 剧集播放按钮显示当前目标集号；电影使用「立即播放 / 继续播放」。
  * 多版本时若优先视频质量策略为「每次询问」，播放点击先弹版本层；长按播放/从头播放可手动选版本。
@@ -57,6 +58,7 @@ import com.novum.tv.ui.theme.NovumType
  * @param onMarkSeasonMenuOpen 呼出整季标记浮层（已看图标的菜单键/长按；电影无季不挂）
  *   参数 = 是否长按进入（长按的浮层要吞掉「松手」那一下 OK）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ActionRow(
     data: MediaDetail,
@@ -68,6 +70,7 @@ internal fun ActionRow(
     onToggleFavorite: () -> Unit,
     onTogglePlayed: () -> Unit,
     onMarkSeasonMenuOpen: (byLongPress: Boolean) -> Unit,
+    onReadOverview: (() -> Unit)? = null,
 ) {
     // 剧集分集尚未加载/加载失败时无可播目标：主按钮禁用占位（防误播剧集 id），
     // 已看按钮同理禁用——否则会退化成「整条剧集标记已看」这种批量语义
@@ -120,9 +123,10 @@ internal fun ActionRow(
     BoxWithConstraints {
         val compact = maxWidth < COMPACT_ACTION_ROW_BREAKPOINT
         val actionGap = if (compact) COMPACT_ACTION_ROW_GAP else ACTION_ROW_GAP
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            itemVerticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(actionGap),
+            verticalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
         ) {
         key("play") {
             NovumButton(
@@ -199,6 +203,20 @@ internal fun ActionRow(
                     }
                 },
             )
+        }
+        if (onReadOverview != null) {
+            key("overview") {
+                NovumButton(onClick = onReadOverview) {
+                    Icon(NovumIcons.Info, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
+                    Spacer(Modifier.width(ACTION_ICON_GAP))
+                    Text(
+                        text = stringResource(R.string.detail_overview_read_full),
+                        style = NovumType.ButtonLg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
     }

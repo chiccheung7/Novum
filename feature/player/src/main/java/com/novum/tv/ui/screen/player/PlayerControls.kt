@@ -194,10 +194,10 @@ private fun PlayerTextTitle(title: String) {
 
 /** Keep half-second speed samples out of the controls' recomposition scope. */
 @Composable
-private fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modifier: Modifier = Modifier) {
+internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modifier: Modifier = Modifier) {
     val value = speed.value
     val text = when {
-        value > 0L -> stringResource(R.string.player_network_receiving, formatSpeed(value))
+        value > 0L -> formatSpeed(value)
         stats != null && !stats.network.transferring && stats.bufferedAheadSeconds > 0L ->
             stringResource(R.string.player_network_buffered, stats.bufferedAheadSeconds)
         else -> return

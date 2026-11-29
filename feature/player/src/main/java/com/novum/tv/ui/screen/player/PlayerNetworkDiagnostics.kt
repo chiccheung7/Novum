@@ -80,7 +80,7 @@ internal fun NetworkDiagnostics(
     }
 }
 
-internal fun dualRate(bps: Long): String = "${formatSpeed(bps)} · ${formatByteSpeed(bps)}"
+internal fun dualRate(bps: Long): String = "${formatSpeed(bps)} · ${formatBitrate(bps.coerceAtLeast(0L))}"
 
 @Composable
 private fun DiagnosticLine(label: String, value: String?) {
