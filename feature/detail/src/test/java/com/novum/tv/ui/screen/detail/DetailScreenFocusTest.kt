@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -50,6 +51,33 @@ class DetailScreenFocusTest {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun overflowingOverviewOpensScrollableFullTextAndReturnsToItsEntry() {
+        val overview = "这是作品完整的剧情简介。\n".repeat(100)
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(
+                series().copy(type = "Movie", overview = overview),
+            )
+        }
+        val viewModel = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        composeRule.setContent {
+            NovumTheme {
+                DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = viewModel)
+            }
+        }
+        composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.RequestFocus).performClick()
+        composeRule.onNodeWithText("剧情简介").assertIsDisplayed()
+        composeRule.onNodeWithText("关闭").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看完整简介").assertIsFocused()
+    }
 
     @Test
     fun resumeRefreshesMovieWithoutRecompositionRequestsOrStealingFavoriteFocus() {

@@ -8,12 +8,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,8 +31,11 @@ import androidx.tv.material3.Text
 import com.novum.tv.model.Episode
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.model.VideoSpec
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -125,6 +135,89 @@ class PlayerSettingsDrawerFocusTest {
         composeRule.runOnIdle { drawerVisible.value = false }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("outside controls").assertIsFocused()
+    }
+
+    @Test
+    fun subtitleAdjustmentsUseOnlyTheirRightControlsAndKeepTrackRowsSelectable() {
+        val delay = mutableStateOf(0L)
+        composeRule.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerSettingsDrawer(
+                        visible = true, initialTab = DrawerTab.Subtitle, onTabsFocusChanged = {},
+                        modifier = Modifier.align(Alignment.CenterEnd), audioTracks = emptyList(),
+                        textTracks = listOf(
+                            TrackOption(id = "zh", label = "中文字幕", codec = "ass", selected = true),
+                            TrackOption(id = "en", label = "English", codec = "srt", selected = false),
+                        ),
+                        passthrough = false,
+                        plan = PlaybackPlan(
+                            url = "https://example.test/video", method = PlayMethod.DirectPlay,
+                            audioTracks = emptyList(), subtitleTracks = emptyList(), subtitles = emptyList(),
+                            durationMs = null, startPositionMs = 0,
+                        ),
+                        subtitle = "", audioLabel = "", subtitleLabel = "", chapters = emptyList(),
+                        onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {}, onSelectChapter = {},
+                        subtitleDelayMs = delay.value, onSubtitleDelayChanged = { delay.value = it },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val control = composeRule.onNodeWithContentDescription("字幕延迟")
+        control.performSemanticsAction(SemanticsActions.RequestFocus)
+        control.assertIsFocused()
+        val label = composeRule.onNodeWithText("字幕延迟").fetchSemanticsNode().config
+        assertFalse(label.contains(SemanticsActions.RequestFocus))
+        assertFalse(label.contains(SemanticsActions.OnClick))
+        control.performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_LEFT, 0)))
+        control.assertIsFocused()
+        composeRule.runOnIdle { assertEquals(0L, delay.value) }
+        control.performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0)))
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { assertEquals(100L, delay.value) }
+        control.performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN, 0)))
+        composeRule.onNodeWithContentDescription("字幕字号").assertIsFocused()
+        // 真正的字幕轨仍然整行可选择，不因调节行拆分而改变。
+        composeRule.onNodeWithText("English").performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+    }
+
+    @Test
+    fun qualityProbeRemainsReachableAndScrollsIntoViewAtLargeFontSize() {
+        var tabsFocused = false
+        val stats = PlayerLiveStats().apply {
+            videoWidth = 3840; videoHeight = 2160; displayMode = "3840×2160 @ 60Hz"
+            audioOutput = "PCM"; bufferedAheadSeconds = 60
+        }
+        val probe = mutableStateOf(MediaProbeUiState())
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerSettingsDrawer(
+                            visible = true, initialTab = DrawerTab.Quality, onTabsFocusChanged = { tabsFocused = it },
+                            modifier = Modifier.align(Alignment.CenterEnd), audioTracks = emptyList(), textTracks = emptyList(),
+                            passthrough = false,
+                            plan = PlaybackPlan(
+                                url = "https://example.test/video", method = PlayMethod.DirectPlay,
+                                audioTracks = emptyList(), subtitleTracks = emptyList(), subtitles = emptyList(),
+                                durationMs = null, startPositionMs = 0,
+                                videoSpec = VideoSpec(3840, 2160, "HEVC", 30_000_000, 23.976f, "HDR10", "MKV", "EAC3", 6),
+                            ),
+                            subtitle = "Direct Play", audioLabel = "Chinese", subtitleLabel = "ASS", chapters = emptyList(),
+                            onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {}, onSelectChapter = {},
+                            liveStats = stats, mediaProbeState = probe,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        press("信息", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("测试当前媒体速度").assertIsFocused().assertIsDisplayed()
+        press("测试当前媒体速度", NativeKeyEvent.KEYCODE_DPAD_UP)
+        composeRule.runOnIdle { assertTrue("测速行按上应返回固定页签", tabsFocused) }
     }
 
     private fun press(text: String, keyCode: Int) {

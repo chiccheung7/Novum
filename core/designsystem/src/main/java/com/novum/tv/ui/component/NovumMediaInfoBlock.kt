@@ -26,12 +26,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -55,8 +57,11 @@ fun NovumMediaInfoBlock(
     logoUrl: String? = null,
     titleMaxLines: Int = 1,
     overviewLines: Int = MEDIA_INFO_OVERVIEW_LINES,
+    /** 详情页按实际排版溢出提供全文入口；首页不传，保持摘要。 */
+    onReadOverview: (() -> Unit)? = null,
 ) {
     var logoFailed by remember(logoUrl) { mutableStateOf(false) }
+    var overviewOverflows by remember(overview, overviewLines) { mutableStateOf(false) }
     val showLogo = !logoUrl.isNullOrBlank() && !logoFailed
     Column(modifier = modifier) {
         if (showLogo) {
@@ -145,7 +150,16 @@ fun NovumMediaInfoBlock(
                 color = NovumPalette.PaperFaint,
                 maxLines = overviewLines,
                 overflow = TextOverflow.Ellipsis,
+                onTextLayout = { overviewOverflows = it.hasVisualOverflow },
             )
+            if (overviewOverflows && onReadOverview != null) {
+                Spacer(Modifier.height(12.dp))
+                NovumChip(
+                    label = stringResource(R.string.detail_overview_read_full),
+                    selected = false,
+                    onClick = onReadOverview,
+                )
+            }
         }
     }
 }

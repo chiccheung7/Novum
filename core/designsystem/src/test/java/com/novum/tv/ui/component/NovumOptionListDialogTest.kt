@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.input.key.Key
@@ -97,5 +98,28 @@ class NovumOptionListDialogTest {
         composeRule.onNodeWithText(name).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onNodeWithText("其他媒体库").assertIsFocused().assertIsDisplayed()
         composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
+    }
+
+    @Test
+    fun detailsOpenForTheFocusedVersionWithoutSelectingAndReturnToThatRow() {
+        var selections = 0
+        composeRule.setContent {
+            NovumTheme {
+                NovumOptionListDialog(
+                    title = "版本", options = listOf("4K · HDR", "1080p · SDR"), selectedIndex = 0,
+                    onSelect = { selections++ }, onDismiss = {},
+                    optionDetails = listOf("4K 参数", "1080p 参数"),
+                )
+            }
+        }
+        composeRule.onNodeWithText("4K · HDR").performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("1080p · SDR").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("1080p 参数").assertIsDisplayed()
+        composeRule.onNodeWithText("4K 参数").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, selections) }
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1080p · SDR").assertIsFocused().performClick()
+        composeRule.runOnIdle { assertEquals(1, selections) }
     }
 }

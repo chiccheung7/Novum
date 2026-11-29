@@ -23,6 +23,28 @@ import org.junit.Test
 
 class LineProbeSessionTest {
     @Test
+    fun fastHttpErrorsAndRedirectsAreNotHealthyApiLatencySamples() = runTest {
+        listOf(302, 401, 403, 404, 500).forEach { status ->
+            ProbeServer(status).use { server ->
+                val holder = SessionHolder().apply { update(sessionAt(server.httpUrl)) }
+                val lines = lineProbe(holder, server.httpUrl + "/alternate").lines()
+                assertTrue("HTTP $status cannot be ranked as healthy", lines.all { it.latencyMs == Long.MAX_VALUE })
+            }
+        }
+    }
+
+    @Test
+    fun successfulHeadRecordsApiLatencyAndSingleUnmeasuredLineDoesNotClaimZeroMs() = runTest {
+        ProbeServer(204).use { server ->
+            val holder = SessionHolder().apply { update(sessionAt(server.httpUrl)) }
+            val lines = lineProbe(holder, server.httpUrl + "/alternate").lines()
+            assertTrue(lines.all { it.latencyMs in 1 until Long.MAX_VALUE })
+            val single = LineProbe(provider(object : EmbyApiStub() {}), holder, NoopNovumLogger).lines()
+            assertEquals(Long.MAX_VALUE, single.single().latencyMs)
+        }
+    }
+
+    @Test
     fun unapprovedHttpLinesAreNeitherProbedNorReturnedForAutomaticSelection() = runTest {
         ProbeServer().use { server ->
             val holder = SessionHolder().apply { update(sessionAt(server.httpsUrl)) }
@@ -115,7 +137,7 @@ class LineProbeSessionTest {
     }
 }
 
-private class ProbeServer : AutoCloseable {
+private class ProbeServer(private val status: Int = 204) : AutoCloseable {
     val requests = CopyOnWriteArrayList<String>()
     private val requestExecutor = Executors.newCachedThreadPool { task ->
         Thread(task, "line-probe-test-server").apply { isDaemon = true }
@@ -133,7 +155,7 @@ private class ProbeServer : AutoCloseable {
     private fun respond(exchange: HttpExchange) {
         try {
             requests += exchange.requestMethod
-            exchange.sendResponseHeaders(204, -1L)
+            exchange.sendResponseHeaders(status, -1L)
         } finally {
             exchange.close()
         }

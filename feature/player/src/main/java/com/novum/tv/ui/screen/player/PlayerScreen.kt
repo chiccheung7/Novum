@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,6 +24,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -38,12 +41,20 @@ import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
 import com.novum.tv.data.remote.emby.addEmbySessionAuthentication
+import com.novum.tv.data.remote.emby.PlanMediaUrlReuse
+import com.novum.tv.data.remote.emby.addPlanMediaUrlReuse
+import com.novum.tv.data.line.MediaRangeProbe
+import com.novum.tv.data.line.MediaRangeProbeOutcome
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.common.userMessage
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
 
 /**
@@ -83,8 +94,15 @@ fun PlayerScreen(
     // （ExoPlayer.Builder 默认内部建的不外露）；Stage 轮询 bitrateEstimate 展示
     val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
     val networkSpeed = remember { NetworkSpeedMeter() }
+    val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
+    val rangeProbe = remember(viewModel.sessionHolder) { MediaRangeProbe(viewModel.sessionHolder) }
+    val mediaProbeState = remember { mutableStateOf(MediaProbeUiState()) }
+    val probeScope = rememberCoroutineScope()
+    var probeJob by remember { mutableStateOf<Job?>(null) }
+    var probeGeneration by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var probeMayResume by remember { mutableStateOf(true) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
-    val player = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter) {
+    val player = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -101,6 +119,7 @@ fun PlayerScreen(
             // active Emby origin and strip credentials on cross-origin redirects.
             .addEmbySessionAuthentication(viewModel.sessionHolder)
             .addCleartextOriginGuard(viewModel.sessionHolder)
+            .addPlanMediaUrlReuse(mediaRoute)
             .build()
         val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttp))
             .setTransferListener(networkSpeed)
@@ -135,7 +154,20 @@ fun PlayerScreen(
     }
     DisposableEffect(player, lifecycleOwner) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle)
-        onDispose { removeObserver() }
+        val probeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                probeMayResume = false
+                probeJob?.cancel()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(probeObserver)
+        onDispose {
+            probeMayResume = false
+            probeJob?.cancel()
+            mediaRoute.clear()
+            lifecycleOwner.lifecycle.removeObserver(probeObserver)
+            removeObserver()
+        }
     }
     // release 跟随 player 身份：remember key 变化重建播放器时旧实例先释放（不泄漏 Surface）
     DisposableEffect(player) {
@@ -175,6 +207,16 @@ fun PlayerScreen(
     var videoAspectRatio by remember { mutableStateOf<Float?>(null) }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                probeJob?.cancel()
+                mediaProbeState.value = MediaProbeUiState()
+                networkSpeed.reset()
+                val activePlan = mediaItem?.localConfiguration?.tag as? com.novum.tv.model.PlaybackPlan
+                if (activePlan != null && activePlan.accountNamespace != null &&
+                    activePlan.accountNamespace == viewModel.sessionHolder.capture().playbackPrefsNamespace()
+                ) mediaRoute.activate(activePlan, activePlan.url) else mediaRoute.clear()
+            }
+
             // 比例同时用于 Surface 定型与字幕黑边定位（见 PlayerStage）。
             // 来源用 onVideoSizeChanged（解码器上报帧尺寸 + SAR/DAR），
             // onTracksChanged 的 format 可能还没带尺寸。
@@ -415,6 +457,59 @@ fun PlayerScreen(
                     initialSpeed = state.playbackSpeed,
                     onSpeedChanged = { speed -> viewModel.setPlaybackSpeed(speed) },
                     bandwidthEstimate = networkSpeed::sampleBitsPerSecond,
+                    networkSample = networkSpeed::sample,
+                    mediaOrigin = { mediaRoute.status.value.origin },
+                    mediaProbeState = mediaProbeState,
+                    onCancelMediaProbe = { probeJob?.cancel() },
+                    onRunMediaProbe = runProbe@{ activePlan ->
+                        if (probeJob != null) return@runProbe
+                        val mediaItem = player.currentMediaItem ?: return@runProbe
+                        if (mediaItem.localConfiguration?.tag !== activePlan) return@runProbe
+                        val resumeAfter = player.playWhenReady
+                        probeMayResume = true
+                        val generation = ++probeGeneration
+                        player.pause()
+                        // Pause alone still lets Media3 prefetch. Stop loading while retaining the
+                        // MediaItem/position, otherwise the probe competes with the same movie.
+                        player.stop()
+                        mediaProbeState.value = MediaProbeUiState(running = true)
+                        probeJob = probeScope.launch {
+                            try {
+                                val result = rangeProbe.probe(activePlan)
+                                if (player.currentMediaItem === mediaItem && generation == probeGeneration) {
+                                    mediaProbeState.value = MediaProbeUiState(
+                                        statusRes = when (result.outcome) {
+                                            MediaRangeProbeOutcome.Success -> R.string.player_network_probe_ok
+                                            MediaRangeProbeOutcome.Timeout -> if (result.averageBitsPerSecond != null)
+                                                R.string.player_network_probe_partial else R.string.player_network_probe_failure
+                                            MediaRangeProbeOutcome.Unsupported, MediaRangeProbeOutcome.InvalidRange -> R.string.player_network_probe_unsupported
+                                            MediaRangeProbeOutcome.Unauthorized, MediaRangeProbeOutcome.SessionChanged -> R.string.player_network_probe_expired
+                                            else -> R.string.player_network_probe_failure
+                                        },
+                                        averageBps = result.averageBitsPerSecond,
+                                        sustainedBps = result.sustainedBitsPerSecond,
+                                        minimumBps = result.minimumWindowBitsPerSecond,
+                                        firstByteMs = result.timeToFirstByteMs,
+                                        origin = result.finalOrigin,
+                                    )
+                                }
+                            } catch (cancelled: CancellationException) {
+                                if (generation == probeGeneration) mediaProbeState.value = MediaProbeUiState()
+                                throw cancelled
+                            } finally {
+                                if (generation == probeGeneration) {
+                                    probeJob = null
+                                    if (probeMayResume && player.currentMediaItem === mediaItem &&
+                                        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                                    ) {
+                                        networkSpeed.reset()
+                                        player.prepare()
+                                        player.playWhenReady = resumeAfter
+                                    }
+                                }
+                            }
+                        }
+                    },
                     displayModeText = { activity?.let(DisplayModeSwitcher::currentModeText) },
                     autoPlayNext = state.autoPlayNext,
                     danmu = state.danmu,

@@ -79,7 +79,7 @@ class PlayerDrawerControlsTest {
         press("音频延迟", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.runOnIdle { assertEquals(2_000L, audioDelay.value) }
         assertProgress("音频延迟", 1f)
-        composeRule.onNodeWithText("音频延迟").assertIsFocused()
+        composeRule.onNodeWithContentDescription("音频延迟").assertIsFocused()
         composeRule.runOnIdle { audioDelay.value = -2_000L }
         press("音频延迟", NativeKeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.runOnIdle { assertEquals(-2_000L, audioDelay.value) }
@@ -145,7 +145,7 @@ class PlayerDrawerControlsTest {
     fun threeChoiceRowsCycleWithOkWithoutBarsOrArrowAdjustments() {
         showDrawer(DrawerTab.Subtitle)
         focus("字幕粗细")
-        composeRule.onNodeWithText("字幕粗细").assert(
+        composeRule.onNodeWithContentDescription("字幕粗细").assert(
             SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo),
         )
         press("字幕粗细", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
@@ -160,7 +160,7 @@ class PlayerDrawerControlsTest {
         composeRule.onNodeWithText("弹幕").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         focus("显示区域")
-        composeRule.onNodeWithText("显示区域").assert(
+        composeRule.onNodeWithContentDescription("显示区域").assert(
             SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo),
         )
         press("显示区域", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
@@ -264,25 +264,31 @@ class PlayerDrawerControlsTest {
     }
 
     private fun focus(text: String) {
-        composeRule.onNodeWithText(text).performSemanticsAction(SemanticsActions.RequestFocus)
+        target(text).performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(text).assertIsFocused()
+        target(text).assertIsFocused()
     }
 
     private fun press(text: String, key: Int) {
-        composeRule.onNodeWithText(text).performKeyPress(
+        target(text).performKeyPress(
             ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
         )
-        composeRule.onNodeWithText(text).performKeyPress(
+        target(text).performKeyPress(
             ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, key, 0)),
         )
         composeRule.waitForIdle()
     }
 
     private fun assertProgress(text: String, current: Float, steps: Int = 0) {
-        composeRule.onNodeWithText(text).assert(SemanticsMatcher.expectValue(
+        target(text).assert(SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(current, 0f..1f, steps),
         ))
+    }
+
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移")) {
+        composeRule.onNodeWithContentDescription(text)
+    } else {
+        composeRule.onNodeWithText(text)
     }
 
     private fun savePreview(filename: String) {

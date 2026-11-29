@@ -1,0 +1,31 @@
+<resources>
+    <string name="player_network_receiving">接收 %1$s</string>
+    <string name="player_network_buffered">已缓冲 %1$d 秒</string>
+    <string name="player_network_waiting">正在等待媒体数据</string>
+    <string name="player_network_selected_line">所选线路</string>
+    <string name="player_network_actual_origin">实际媒体出口</string>
+    <string name="player_network_origin_waiting">等待媒体响应</string>
+    <string name="player_network_current_rate">当前接收</string>
+    <string name="player_network_active_rate">传输期间平均</string>
+    <string name="player_network_rate_note">接收按当前区间统计；传输平均排除暂停预取时间。缓冲足够后停止下载属于正常行为，数字不代表线路上限。</string>
+    <string name="player_network_probe">测试当前媒体速度</string>
+    <string name="player_network_probe_cancel">取消测速</string>
+    <string name="player_network_probe_note">会暂停播放，单次最多读取 8 MiB、持续 8 秒。测试结束后继续播放。仅支持可直接读取的媒体，转码与播放列表不参与测速。</string>
+    <string name="player_network_probe_running">正在测试当前媒体…</string>
+    <string name="player_network_probe_result">本次全程平均</string>
+    <string name="player_network_probe_sustained">正文传输平均</string>
+    <string name="player_network_probe_minimum">最低有效区间</string>
+    <string name="player_network_probe_ttfb">首字节等待</string>
+    <string name="player_network_probe_ttfb_fmt">%1$d ms</string>
+    <string name="player_network_probe_status">测速结果</string>
+    <string name="player_network_probe_ok">采样完成</string>
+    <string name="player_network_probe_partial">有限时间内的采样</string>
+    <string name="player_network_probe_unsupported">当前媒体不支持有限 Range 测速</string>
+    <string name="player_network_probe_failure">本次测速未完成，请稍后重试</string>
+    <string name="player_network_probe_expired">播放会话已变更，请重新打开播放</string>
+    <string name="player_network_probe_headroom">片源码率参考</string>
+    <string name="player_network_probe_headroom_ok">本次样本有播放余量；仍需观察持续播放</string>
+    <string name="player_network_probe_headroom_low">本次样本余量不足，可尝试换线或降低码率</string>
+    <string name="line_api_latency">API %1$d ms</string>
+    <string name="line_api_latency_unknown">API 延迟未测</string>
+</resources>

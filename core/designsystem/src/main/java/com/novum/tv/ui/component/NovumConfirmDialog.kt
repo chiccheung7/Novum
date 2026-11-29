@@ -1,22 +1,43 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -24,6 +45,7 @@ import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import kotlinx.coroutines.launch
 
 /**
  * 通用确认框：使用 Dialog 独立窗口，焦点自然限制在框内。
@@ -49,6 +71,11 @@ fun NovumConfirmDialog(
     scrimAlpha: Float = SCRIM_ALPHA,
 ) {
     val cancelRequester = remember { FocusRequester() }
+    val messageRequester = remember { FocusRequester() }
+    val messageScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    var messageFocused by remember { mutableStateOf(false) }
+    val scrollableMessage = messageScroll.maxValue > 0
     val actionWidth = 132.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
 
     Dialog(
@@ -67,6 +94,7 @@ fun NovumConfirmDialog(
                 modifier = Modifier
                     .widthIn(max = DIALOG_WIDTH)
                     .fillMaxWidth()
+                    .heightIn(max = DIALOG_MAX_HEIGHT)
                     .novumGlassPanel(RoundedCornerShape(20.dp))
                     .padding(horizontal = 32.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(NovumDimens.TextBlockGap),
@@ -77,11 +105,60 @@ fun NovumConfirmDialog(
                     // 否则 560dp 面板里一行字就占满，整块显得"糊脸"
                     style = NovumType.BodyStrong,
                     color = NovumPalette.Paper,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = message,
                     style = NovumType.Caption,
                     color = NovumPalette.PaperMuted,
+                    // Measure the title/actions first. Only the body may shrink or scroll,
+                    // so long notes and large text never push the actions off screen.
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .drawWithContent {
+                            drawContent()
+                            if (messageScroll.maxValue > 0) {
+                                val thumbHeight = (size.height * size.height / (size.height + messageScroll.maxValue))
+                                    .coerceAtLeast(24.dp.toPx()).coerceAtMost(size.height)
+                                val barWidth = 3.dp.toPx()
+                                val x = size.width - barWidth
+                                val thumbY = (size.height - thumbHeight) * messageScroll.value / messageScroll.maxValue
+                                drawRoundRect(
+                                    NovumPalette.ScrollbarTrack, Offset(x, 0f), Size(barWidth, size.height),
+                                    CornerRadius(barWidth / 2),
+                                )
+                                drawRoundRect(
+                                    if (messageFocused) NovumPalette.Paper else NovumPalette.ScrollbarThumb,
+                                    Offset(x, thumbY), Size(barWidth, thumbHeight),
+                                    CornerRadius(barWidth / 2),
+                                )
+                            }
+                        }
+                        .focusRequester(messageRequester)
+                        .onFocusChanged { messageFocused = it.isFocused }
+                        .focusProperties { down = cancelRequester }
+                        .onPreviewKeyEvent { event ->
+                            val direction = when (event.key) {
+                                Key.DirectionUp -> -1
+                                Key.DirectionDown -> 1
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            val canScroll = if (direction < 0) {
+                                messageScroll.canScrollBackward
+                            } else {
+                                messageScroll.canScrollForward
+                            }
+                            if (!canScroll) return@onPreviewKeyEvent false
+                            if (event.type == KeyEventType.KeyDown) {
+                                // Keep a little overlap between pages for remote reading.
+                                scope.launch { messageScroll.scrollBy(direction * messageScroll.viewportSize * 0.8f) }
+                            }
+                            true
+                        }
+                        .focusable(enabled = scrollableMessage)
+                        .verticalScroll(messageScroll)
+                        .padding(end = 12.dp),
                 )
                 Row(
                     modifier = Modifier
@@ -95,6 +172,9 @@ fun NovumConfirmDialog(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .widthIn(max = actionWidth)
+                            .focusProperties {
+                                up = if (scrollableMessage) messageRequester else FocusRequester.Default
+                            }
                             .focusRequester(cancelRequester),
                         centerContent = true,
                     ) {
@@ -102,7 +182,12 @@ fun NovumConfirmDialog(
                     }
                     NovumButton(
                         onClick = onConfirm,
-                        modifier = Modifier.weight(1f, fill = false).widthIn(max = actionWidth),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(max = actionWidth)
+                            .focusProperties {
+                                up = if (scrollableMessage) messageRequester else FocusRequester.Default
+                            },
                         centerContent = true,
                     ) {
                         Text(text = confirmText, style = NovumType.Button)
@@ -118,3 +203,6 @@ private const val SCRIM_ALPHA = 0.78f
 
 /** 对话框宽度（dp）。 */
 private val DIALOG_WIDTH = 520.dp
+
+/** Includes the fixed title/actions; the parent still clamps this on shorter windows. */
+private val DIALOG_MAX_HEIGHT = 560.dp

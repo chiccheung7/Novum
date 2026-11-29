@@ -86,14 +86,13 @@ internal fun SettingsUpdate(
         )
     }
     if (confirmDownload && state.release != null) {
+        val notes = remember(state.release.notes) { formatUpdateReleaseNotes(state.release.notes) }
         NovumConfirmDialog(
             title = stringResource(R.string.update_download_title),
             message = stringResource(R.string.update_download_message,
                 state.release.version,
                 String.format(Locale.US, "%.1f", state.release.size / (1024.0 * 1024)),
-                state.release.notes.ifBlank { stringResource(R.string.update_notes_empty) }.let {
-                    if (it.length > 240) it.take(240) + "…" else it
-                }),
+                notes.ifBlank { stringResource(R.string.update_notes_empty) }),
             confirmText = stringResource(R.string.update_download),
             cancelText = stringResource(R.string.update_later),
             onConfirm = { confirmDownload = false; onDownload() },

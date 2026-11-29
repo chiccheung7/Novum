@@ -99,6 +99,7 @@ internal fun PlayerControlOverlay(
     progressRequester: FocusRequester,
     onFocusedItemChange: (ControlItem) -> Unit,
     onActivate: (ControlItem) -> Unit,
+    liveStats: PlayerLiveStats? = null,
 ) {
     var logoLoaded by remember(logoUrl) { mutableStateOf(false) }
     Box(
@@ -144,7 +145,7 @@ internal fun PlayerControlOverlay(
             }
         }
 
-        NetworkSpeedLabel(networkSpeed, Modifier.align(Alignment.TopEnd)
+        NetworkSpeedLabel(networkSpeed, liveStats, Modifier.align(Alignment.TopEnd)
             .padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.SafeVertical))
 
         Column(
@@ -193,10 +194,15 @@ private fun PlayerTextTitle(title: String) {
 
 /** Keep half-second speed samples out of the controls' recomposition scope. */
 @Composable
-private fun NetworkSpeedLabel(speed: State<Long>, modifier: Modifier = Modifier) {
+private fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modifier: Modifier = Modifier) {
     val value = speed.value
-    if (value < 0L) return
-    Text(text = formatSpeed(value), style = NovumType.Caption, color = NovumPalette.Paper, modifier = modifier)
+    val text = when {
+        value > 0L -> stringResource(R.string.player_network_receiving, formatSpeed(value))
+        stats != null && !stats.network.transferring && stats.bufferedAheadSeconds > 0L ->
+            stringResource(R.string.player_network_buffered, stats.bufferedAheadSeconds)
+        else -> return
+    }
+    Text(text = text, style = NovumType.Caption, color = NovumPalette.Paper, modifier = modifier)
 }
 
 /** 顶部章节提示：「· 第 3 章 夜航」。 */

@@ -79,6 +79,7 @@ internal fun VersionDialog(
     NovumOptionListDialog(
         title = stringResource(R.string.detail_pref_dialog_version),
         options = lines,
+        optionDetails = versions.map { it.detailsText() },
         selectedIndex = selectedIndex,
         onSelect = { index -> versions.getOrNull(index)?.let { onSelect(it.sourceId) } },
         onDismiss = onDismiss,

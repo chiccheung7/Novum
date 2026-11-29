@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -24,6 +25,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.res.stringResource
+import com.novum.tv.core.designsystem.R
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -60,6 +63,7 @@ import kotlinx.coroutines.launch
  * @param onSelect 选中回调（携带下标）。
  * @param onDismiss 关闭回调。
  * @param width 列表宽度；短选项使用默认紧凑宽度，长规格列表可按语境显式加宽。
+ * @param optionDetails 当前聚焦项可按右键或详情按钮展开；查看参数不触发选中回调。
  */
 @Composable
 fun NovumOptionListDialog(
@@ -70,19 +74,24 @@ fun NovumOptionListDialog(
     onDismiss: () -> Unit,
     awaitKeyRelease: Boolean = false,
     width: Dp = OPTION_DIALOG_WIDTH,
+    /** 可选详情按当前聚焦项展开；纯单选菜单不传，继续保持原布局。 */
+    optionDetails: List<String?> = emptyList(),
 ) {
-    val currentRowFocus = remember { FocusRequester() }
+    val rowFocuses = remember(options.size) { List(options.size) { FocusRequester() } }
     val scope = rememberCoroutineScope()
     val focusIndex = selectedIndex?.takeIf { it in options.indices } ?: 0
+    var focusedIndex by remember(options) { mutableIntStateOf(focusIndex) }
+    var requestedFocusIndex by remember(options, selectedIndex) { mutableIntStateOf(focusIndex) }
+    var detailsIndex by remember(options) { mutableStateOf<Int?>(null) }
     // 长按呼出：先不武装焦点，等「松手」那一下过去
     var armed by remember { mutableStateOf(!awaitKeyRelease) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        if (armed && options.isNotEmpty()) {
+        if (armed && options.isNotEmpty() && detailsIndex == null) {
             // 异步选项到达、选中项改变或长按松开后，目标挂载完成才抓焦。
-            NovumInitialFocus(currentRowFocus, key = focusIndex to options[focusIndex])
+            NovumInitialFocus(rowFocuses[requestedFocusIndex], key = requestedFocusIndex to options[requestedFocusIndex])
         }
         Box(
             modifier = Modifier
@@ -92,6 +101,11 @@ fun NovumOptionListDialog(
                 .onPreviewKeyEvent { event ->
                     if (!armed && event.isOkKey()) {
                         if (event.type == KeyEventType.KeyUp) armed = true
+                        true
+                    } else if (armed && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight &&
+                        !optionDetails.getOrNull(focusedIndex).isNullOrBlank()
+                    ) {
+                        detailsIndex = focusedIndex
                         true
                     } else {
                         false
@@ -151,9 +165,12 @@ fun NovumOptionListDialog(
                             selected = index == selectedIndex,
                             textMaxLines = 2,
                             onClick = { onSelect(index) },
-                            focusRequester = currentRowFocus.takeIf { index == focusIndex },
+                            focusRequester = rowFocuses[index],
                             onFocused = { focused ->
-                                if (focused) scope.launch { bringIntoView.bringIntoView() }
+                                if (focused) {
+                                    focusedIndex = index
+                                    scope.launch { bringIntoView.bringIntoView() }
+                                }
                             },
                             modifier = Modifier
                                 .padding(horizontal = 8.dp)
@@ -161,8 +178,26 @@ fun NovumOptionListDialog(
                         )
                     }
                 }
+                if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
+                    NovumButton(
+                        onClick = { detailsIndex = focusedIndex },
+                        modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Text(stringResource(R.string.version_details_action))
+                    }
+                }
             }
         }
+    }
+    detailsIndex?.let { index ->
+        NovumScrollableInfoDialog(
+            title = stringResource(R.string.version_details_title),
+            text = optionDetails.getOrNull(index).orEmpty(),
+            onDismiss = {
+                requestedFocusIndex = index
+                detailsIndex = null
+            },
+        )
     }
 }
 

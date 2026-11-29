@@ -10,8 +10,10 @@ fun OkHttpClient.Builder.addEmbySessionAuthentication(
 ): OkHttpClient.Builder =
     addInterceptor { chain ->
         val request = chain.request()
-        val session = request.tag(SessionSnapshot::class.java) ?: sessionHolder.capture()
-        val authentication = CallAuthentication(request.url, session.tokenForUrl(request.url.toString()))
+        val mediaScope = request.tag(MediaRequestOrigin::class.java)
+        val session = mediaScope?.owner ?: request.tag(SessionSnapshot::class.java) ?: sessionHolder.capture()
+        val origin = mediaScope?.origin ?: request.url
+        val authentication = CallAuthentication(origin, session.tokenForUrl(origin.toString()))
         val builder = request.newBuilder()
             .removeHeader(TOKEN_HEADER)
             .tag(CallAuthentication::class.java, authentication)

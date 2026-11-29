@@ -159,8 +159,24 @@ private fun MediaSourceDto.toVersionOption(index: Int, strings: MediaStrings): M
         resolution = resolution,
         dynamicRange = video?.videoRangeLabel(),
         bitrate = video?.BitRate?.takeIf { it > 0 }?.let(::formatBitrate),
+        width = video?.Width?.takeIf { it > 0 },
+        height = video?.Height?.takeIf { it > 0 },
+        codec = video?.Codec?.takeIf { it.isNotBlank() },
+        container = Container?.takeIf { it.isNotBlank() },
+        frameRate = listOfNotNull(video?.FrameRate, video?.AverageFrameRate, video?.RealFrameRate)
+            .firstOrNull { it.isFinite() && it > 0f },
+        sizeBytes = Size?.takeIf { it > 0 },
+        durationMs = RunTimeTicks?.takeIf { it > 0 }?.div(10_000L),
+        bitDepth = video?.BitDepth?.takeIf { it > 0 },
+        audioDetails = MediaStreams.filter { it.Type == "Audio" }.mapNotNull { it.versionTrackDetail() },
+        subtitleDetails = MediaStreams.filter { it.Type == "Subtitle" }.mapNotNull { it.versionTrackDetail() },
     )
 }
+
+private fun MediaStreamDto.versionTrackDetail(): String? =
+    DisplayTitle?.takeIf { it.isNotBlank() } ?: Title?.takeIf { it.isNotBlank() }
+    ?: listOfNotNull(Language?.takeIf { it.isNotBlank() }, Codec?.takeIf { it.isNotBlank() },
+        Channels?.takeIf { it > 0 }?.toString()).joinToString(" · ").takeIf { it.isNotBlank() }
 
 /** 视频码率 → 展示串（1 Mbps 以上给一位小数，否则 kbps）。 */
 private fun formatBitrate(bps: Long): String = when {

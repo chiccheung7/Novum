@@ -3,6 +3,12 @@ package com.novum.tv.ui.component
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.input.InputMode
@@ -13,11 +19,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * 线路选择面板测试：覆盖渲染、选中态、单选回调及加载/失败态。
@@ -25,6 +33,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1920dp-h1080dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NovumLinePickerTest {
 
     @get:Rule
@@ -53,9 +62,11 @@ class NovumLinePickerTest {
         composeRule.onNodeWithText("香港线路").assertIsDisplayed()
         composeRule.onNodeWithText("美国线路").assertIsDisplayed()
         // 线路延迟显示在列表行中。
-        composeRule.onNodeWithText("180ms").assertIsDisplayed()
+        composeRule.onNodeWithText("API 180 ms").assertIsDisplayed()
         // 锁定线路 = 当前项（行 contentDescription）
         composeRule.onNodeWithContentDescription("美国线路（当前）").assertIsDisplayed()
+            .assertIsSelected()
+        composeRule.onNodeWithContentDescription("香港线路").assertIsNotSelected()
     }
 
     @Test
@@ -222,5 +233,62 @@ class NovumLinePickerTest {
 
         composeRule.onNodeWithText("重试").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertTrue("失败态应提供可执行的重试动作", retries == 1) }
+    }
+
+    @Test
+    fun longNamesAtDoubleFontSizeLeaveTheHttpStatusFullyReadable() {
+        val longName = "这是一条名称很长的大陆备用线路".repeat(10)
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    NovumLinePickerPanel(
+                        lines = listOf(LineOption("http://line.example", longName, "line.example", Long.MAX_VALUE, true)),
+                        pinnedUrl = null, onSelectLine = {}, loading = false, failed = false,
+                    )
+                }
+            }
+        }
+        // clickable 行合并子文本；精确测量需读取未合并的 Text，避免拿到长名称的布局结果。
+        val name = composeRule.onNodeWithText(longName, useUnmergedTree = true).assertIsDisplayed()
+        val status = composeRule.onNodeWithText("HTTP · 需确认", useUnmergedTree = true).assertIsDisplayed()
+        val nameLayouts = mutableListOf<TextLayoutResult>()
+        val statusLayouts = mutableListOf<TextLayoutResult>()
+        name.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(nameLayouts) }
+        status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(statusLayouts) }
+        composeRule.runOnIdle {
+            assertTrue(nameLayouts.single().hasVisualOverflow)
+            val layout = statusLayouts.single()
+            assertEquals("HTTP · 需确认", layout.layoutInput.text.text)
+            assertTrue("状态不能被长名称挤压：size=${layout.size}, constraints=${layout.layoutInput.constraints}, " +
+                "lines=${layout.lineCount}, widthOverflow=${layout.didOverflowWidth}, heightOverflow=${layout.didOverflowHeight}, " +
+                "font=${layout.layoutInput.style.fontSize}, density=${layout.layoutInput.density}", !layout.hasVisualOverflow)
+        }
+        assertTrue(name.fetchSemanticsNode().boundsInRoot.right <= status.fetchSemanticsNode().boundsInRoot.left)
+    }
+
+    @Test
+    fun doubleFontSizeAlsoKeepsTheApiLatencyCompleteBesideLongNames() {
+        val longName = "这是一条名称很长的大陆主线路".repeat(10)
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    NovumLinePickerPanel(
+                        lines = listOf(LineOption("https://line.example", longName, "line.example", 180L)),
+                        pinnedUrl = null, onSelectLine = {}, loading = false, failed = false,
+                    )
+                }
+            }
+        }
+        val name = composeRule.onNodeWithText(longName, useUnmergedTree = true).assertIsDisplayed()
+        val status = composeRule.onNodeWithText("API 180 ms", useUnmergedTree = true).assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        composeRule.runOnIdle {
+            assertEquals("API 180 ms", layouts.single().layoutInput.text.text)
+            assertTrue("API 延迟应完整显示", !layouts.single().hasVisualOverflow)
+        }
+        assertTrue(name.fetchSemanticsNode().boundsInRoot.right <= status.fetchSemanticsNode().boundsInRoot.left)
     }
 }

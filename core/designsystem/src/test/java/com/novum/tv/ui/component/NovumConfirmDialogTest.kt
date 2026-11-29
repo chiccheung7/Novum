@@ -1,9 +1,15 @@
 package com.novum.tv.ui.component
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -11,6 +17,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumType
 import org.junit.Assert.assertEquals
@@ -82,5 +89,78 @@ class NovumConfirmDialogTest {
         // 312dp panel minus 64dp padding and a 24dp action gap.
         composeRule.onNodeWithText("退出").assertWidthIsEqualTo(112.dp)
         composeRule.onNodeWithText("取消").assertIsFocused()
+    }
+
+    @Test
+    fun manyNewlinesKeepTitleAndActionsFixedWhileRemoteScrollsTheBody() {
+        checkLongMessage(fontScale = 1f)
+    }
+
+    @Test
+    fun doubleFontScaleKeepsLongNotesAndBothActionsReachable() {
+        checkLongMessage(fontScale = 2f)
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun shortWindowReservesActionsBeforeMeasuringLongBody() {
+        checkLongMessage(fontScale = 2f)
+    }
+
+    private fun checkLongMessage(fontScale: Float) {
+        var confirmations = 0
+        val message = (1..60).joinToString("\n\n") { "更新说明 $it：" + "修复长段落换行与大字体显示。".repeat(4) }
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                NovumTheme {
+                    NovumConfirmDialog(
+                        title = "更新说明",
+                        message = message,
+                        confirmText = "下载更新",
+                        cancelText = "稍后再说",
+                        onConfirm = { confirmations++ },
+                        onCancel = {},
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(500L)
+        val title = composeRule.onNodeWithText("更新说明")
+        val cancel = composeRule.onNodeWithText("稍后再说")
+        val confirm = composeRule.onNodeWithText("下载更新")
+        val body = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+        val titleBounds = title.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val cancelBounds = cancel.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val confirmBounds = confirm.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val bodyBounds = body.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val windowBounds = composeRule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+        assertTrue("Body must have a nonzero viewport", bodyBounds.height > 0f)
+        assertTrue("Title is outside the body viewport", titleBounds.bottom <= bodyBounds.top)
+        assertTrue("Actions are outside the body viewport", bodyBounds.bottom <= cancelBounds.top)
+        assertTrue("Actions must not overlap", cancelBounds.right < confirmBounds.left)
+        listOf(cancelBounds, confirmBounds).forEach { bounds ->
+            assertTrue("Whole action remains within the window", bounds.left >= windowBounds.left &&
+                bounds.right <= windowBounds.right && bounds.top >= windowBounds.top && bounds.bottom <= windowBounds.bottom)
+        }
+        val scrollRange = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("Long body must scroll", scrollRange.maxValue() > 0f)
+
+        cancel.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        body.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        assertTrue("Remote down advances the text", body.fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
+        assertEquals("Title stays fixed", titleBounds, title.fetchSemanticsNode().boundsInRoot)
+        assertEquals("Cancel stays fixed", cancelBounds.center.y, cancel.fetchSemanticsNode().boundsInRoot.center.y, 0.5f)
+        assertEquals("Confirm stays fixed", confirmBounds.center.y, confirm.fetchSemanticsNode().boundsInRoot.center.y, 0.5f)
+
+        // At the body end, Down returns to the safe action; Right then reaches Confirm.
+        body.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, Float.MAX_VALUE) }
+        composeRule.waitForIdle()
+        body.performKeyInput { pressKey(Key.DirectionDown) }
+        cancel.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionRight) }
+        confirm.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(1, confirmations) }
     }
 }

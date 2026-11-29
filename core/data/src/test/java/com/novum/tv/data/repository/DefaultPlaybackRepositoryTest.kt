@@ -706,6 +706,39 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
+    fun missingSourcesAndPlaybackInfoFailureKeepThePinnedLineWithoutLeakingLoginToken() = runTest(dispatcher) {
+        val holder = SessionHolder().apply { update(holderSession("current")) }
+        val settings = FakeSettingsRepository(AppSettings(
+            pinnedLineUrl = "https://selected-cdn.example/emby",
+            pinnedLineAccountKey = holder.playbackPrefsNamespace().orEmpty(),
+        ))
+        listOf(StubPlaybackApi(), StubPlaybackApi(error = IOException("fixture"))).forEach { api ->
+            val plan = (repository(api, settings = settings, sessionHolder = holder).plan("movie-1") as NovumResult.Success).value
+            assertEquals("https://selected-cdn.example/emby/Videos/movie-1/stream?Static=true", plan.url)
+            assertEquals("https://selected-cdn.example/emby", plan.lineBaseUrl)
+            assertEquals(holder.playbackPrefsNamespace(), plan.accountNamespace)
+            assertTrue(!plan.lineLabel.orEmpty().contains("0ms"))
+        }
+    }
+
+    @Test
+    fun selectedLineDoesNotRewriteAbsoluteSignedMediaUrls() = runTest(dispatcher) {
+        val holder = SessionHolder().apply { update(holderSession("current")) }
+        val settings = FakeSettingsRepository(AppSettings(
+            pinnedLineUrl = "https://selected-cdn.example",
+            pinnedLineAccountKey = holder.playbackPrefsNamespace().orEmpty(),
+        ))
+        val signed = "https://signed-cdn.example/path/movie.mkv?signature=a%2Fb%2Bz&expires=9999999999"
+        val api = StubPlaybackApi(PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "src", SupportsDirectPlay = true, DirectStreamUrl = signed,
+        ))))
+        val plan = (repository(api, settings = settings, sessionHolder = holder).plan("movie-1") as NovumResult.Success).value
+        assertEquals(signed, plan.url)
+        assertEquals("https://selected-cdn.example", plan.lineBaseUrl)
+        assertEquals(holder.playbackPrefsNamespace(), plan.accountNamespace)
+    }
+
+    @Test
     fun returnsUnauthorizedWithoutSession() = runTest(dispatcher) {
         val repository = DefaultPlaybackRepository(
             clients = FixedPlaybackProvider(StubPlaybackApi()),

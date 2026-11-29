@@ -48,6 +48,16 @@ data class MediaVersionOption(
     val resolution: String? = null,
     val dynamicRange: String? = null,
     val bitrate: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val codec: String? = null,
+    val container: String? = null,
+    val frameRate: Float? = null,
+    val sizeBytes: Long? = null,
+    val durationMs: Long? = null,
+    val bitDepth: Int? = null,
+    val audioDetails: List<String> = emptyList(),
+    val subtitleDetails: List<String> = emptyList(),
 ) {
     /** 规格三段（清晰度 · 动态范围 · 码率），全缺为空列表。 */
     val specs: List<String> get() = listOfNotNull(resolution, dynamicRange, bitrate)
@@ -169,4 +179,6 @@ data class PlaybackPlan(
     /** 局部转码流的本地时间 0 对应的全片位置；完整时间轴（含普通 HLS）为 0。 */
     val streamStartPositionMs: Long = 0L,
     val fallbackStreamStartPositionMs: Long = 0L,
+    /** Account/server namespace that owns this plan; never contains a credential. */
+    val accountNamespace: String? = null,
 )

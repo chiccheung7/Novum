@@ -71,6 +71,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
+import com.novum.tv.ui.component.NovumAdjustmentRow
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumSwitchRow
@@ -154,6 +155,8 @@ internal class PlayerLiveStats {
 
     /** 音频输出路径文案（实时）：如「PCM 解码」「bitstream 直通」；null = 拿不到。 */
     var audioOutput by mutableStateOf<String?>(null)
+    var network by mutableStateOf(NetworkTransferSample())
+    var mediaOrigin by mutableStateOf<String?>(null)
 }
 
 /**
@@ -262,6 +265,9 @@ internal fun PlayerSettingsDrawer(
     onSelectServerSubtitle: (Int) -> Unit = {},
     subtitleSwitching: Boolean = false,
     subtitleSwitchError: String? = null,
+    mediaProbeState: androidx.compose.runtime.State<MediaProbeUiState>? = null,
+    onRunMediaProbe: () -> Unit = {},
+    onCancelMediaProbe: () -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -470,6 +476,9 @@ internal fun PlayerSettingsDrawer(
                             audioLabel = audioLabel,
                             subtitleLabel = subtitleLabel,
                             liveStats = liveStats,
+                            mediaProbeState = mediaProbeState,
+                            onRunMediaProbe = onRunMediaProbe,
+                            onCancelMediaProbe = onCancelMediaProbe,
                         )
 
                         DrawerTab.Chapter -> ChapterTab(
@@ -1172,6 +1181,9 @@ private fun QualityTab(
     audioLabel: String,
     subtitleLabel: String,
     liveStats: PlayerLiveStats?,
+    mediaProbeState: androidx.compose.runtime.State<MediaProbeUiState>?,
+    onRunMediaProbe: () -> Unit,
+    onCancelMediaProbe: () -> Unit,
 ) {
     // 页签就叫「信息」，页内不再重复小标题
     val spec = plan.videoSpec
@@ -1215,6 +1227,7 @@ private fun QualityTab(
             ),
         )
     }
+    liveStats?.let { NetworkDiagnostics(plan, it, mediaProbeState, onRunMediaProbe, onCancelMediaProbe) }
 }
 
 /** 章节 tab：OK 跳转该章并关闭抽屉。 */
@@ -1339,20 +1352,28 @@ private fun DrawerRow(
     val cycleOnly = segmentCount != null && segmentCount <= 3
     val usesBar = !cycleOnly && (adjustmentFraction != null || segmentCount != null)
     val step = onStep.takeIf { usesBar }
-    val modifier = Modifier
-        .bringIntoViewRequester(bringIntoView)
-        .then(
-            if (step != null) {
-                Modifier.onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionLeft -> { step(-1); true }
-                        Key.DirectionRight -> { step(1); true }
-                        else -> false
-                    }
-                }
-            } else Modifier,
+    val modifier = Modifier.bringIntoViewRequester(bringIntoView)
+    if (onStep != null || segmentCount != null || adjustmentFraction != null) {
+        NovumAdjustmentRow(
+            label = label,
+            value = value.orEmpty(),
+            onClick = onClick,
+            onStep = step,
+            fraction = if (!usesBar) null else adjustmentFraction ?: segmentCount?.takeIf { it > 3 }?.let {
+                segmentLevel.toFloat() / (it - 1)
+            },
+            stepCount = segmentCount ?: 0,
+            centerFraction = adjustmentCenterFraction,
+            focusRequester = focusRequester,
+            onFocused = { focused ->
+                if (focused) scope.launch { bringIntoView.bringIntoView() }
+                onAdjustFocus?.invoke(focused)
+            },
+            enabled = enabled,
+            modifier = modifier,
         )
+        return
+    }
     NovumOptionRow(
         text = label,
         value = value,
@@ -1360,20 +1381,11 @@ private fun DrawerRow(
         played = played,
         onClick = onClick,
         focusRequester = focusRequester,
-        // 调节项以控制条表达当前值；整行持有焦点，方向键直接调节。
-        adjustable = usesBar,
         onFocused = { focused ->
             if (focused) scope.launch { bringIntoView.bringIntoView() }
-            if (step != null) onAdjustFocus?.invoke(focused)
         },
         modifier = modifier,
-        segmentCount = segmentCount.takeIf { usesBar },
-        segmentLevel = segmentLevel,
         enabled = enabled,
-        adjustmentFraction = if (!usesBar) null else adjustmentFraction ?: segmentCount?.takeIf { it > 3 }?.let {
-            segmentLevel.toFloat() / (it - 1)
-        },
-        adjustmentCenterFraction = adjustmentCenterFraction,
     )
 }
 

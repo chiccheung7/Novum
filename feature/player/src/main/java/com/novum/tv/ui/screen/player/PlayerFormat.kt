@@ -37,17 +37,14 @@ internal fun formatBitrate(bps: Long): String =
     if (bps >= 1_000_000) "%.1f Mbps".format(bps / 1_000_000f) else "${bps / 1000} kbps"
 
 /**
- * 网速展示（缓冲指示器下方）：3.4 MB/s / 850 KB/s。
- *
- * 与 [formatBitrate] 的口径区分（缓冲网速用 MB/s）：
- * **网络传输习惯用字节**（MB/s），**流媒体码率习惯用比特**（Mbps）——
- * 网络字节采样器输出比特/秒，这里 ÷8 转字节。
- * [PlayerSettingsDrawer] 画质 tab 的规格行继续走 [formatBitrate]。
+ * 与网站测速和片源码率统一使用 Mbps；诊断页另外显示字节单位，避免 8 倍误读。
  *
  * @param bps 实际接收字节采样换算的比特/秒。
  */
-internal fun formatSpeed(bps: Long): String {
-    val bytesPerSec = bps / 8f
+internal fun formatSpeed(bps: Long): String = formatBitrate(bps.coerceAtLeast(0L))
+
+internal fun formatByteSpeed(bps: Long): String {
+    val bytesPerSec = bps.coerceAtLeast(0L) / 8f
     return if (bytesPerSec >= 1_000_000f) {
         "%.1f MB/s".format(bytesPerSec / 1_000_000f)
     } else {

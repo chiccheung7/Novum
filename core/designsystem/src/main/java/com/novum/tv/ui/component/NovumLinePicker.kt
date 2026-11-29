@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,9 +26,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -37,6 +45,7 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.launch
 
@@ -181,7 +190,7 @@ fun NovumLinePickerPanel(
                     val detail = when {
                         line.cleartextNeedsConfirmation -> stringResource(R.string.line_picker_http_confirmation_needed)
                         line.latencyMs == Long.MAX_VALUE -> stringResource(R.string.line_picker_unmeasured)
-                        else -> "${line.latencyMs}ms"
+                        else -> stringResource(R.string.line_api_latency, line.latencyMs)
                     }
                     LineRow(
                         title = line.displayName,
@@ -197,7 +206,7 @@ fun NovumLinePickerPanel(
     }
 }
 
-/** 线路行以 Paper 白底黑字表达焦点，以 Paper/PaperMuted 文字亮度表达选中态。 */
+/** 线路行沿用公共列表的选中底色、形状标记和白底焦点；名称为尾部状态让出空间。 */
 @Composable
 private fun LineRow(
     title: String,
@@ -226,9 +235,29 @@ private fun LineRow(
                 focused = it.isFocused
                 if (it.isFocused) scope.launch { bringIntoView.bringIntoView() }
             }
-            .background(if (focused) NovumPalette.Paper else Color.Transparent)
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = rowLabel }
+            .clip(NovumShapes.Card)
+            .background(when {
+                focused -> NovumPalette.Paper
+                selected -> NovumPalette.RowSelected
+                else -> Color.Transparent
+            })
+            .drawBehind {
+                if (selected && !focused) {
+                    val barWidth = 4.dp.toPx()
+                    val inset = 12.dp.toPx()
+                    drawRoundRect(
+                        NovumPalette.Paper,
+                        Offset(0f, inset),
+                        Size(barWidth, size.height - inset * 2),
+                        CornerRadius(barWidth / 2f),
+                    )
+                }
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = rowLabel
+                this[SemanticsProperties.Selected] = selected
+            }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
@@ -236,17 +265,23 @@ private fun LineRow(
         Text(
             text = title,
             style = NovumType.Body,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
             color = when {
                 focused -> NovumPalette.Ink
                 selected -> NovumPalette.Paper
                 else -> NovumPalette.PaperMuted
             },
         )
-        Spacer(modifier = Modifier.weight(1f))
         Text(
             text = detail,
             style = NovumType.Caption,
             color = if (focused) NovumPalette.Ink else NovumPalette.Accent,
+            modifier = Modifier.widthIn(max = 184.dp),
+            maxLines = 2,
+            textAlign = TextAlign.End,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

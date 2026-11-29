@@ -25,7 +25,7 @@ import kotlinx.serialization.json.contentOrNull
  * 一条可用线路。
  *
  * @param baseUrl 线路根地址（含 scheme 与端口，不带尾部斜杠）。
- * @param latencyMs 测速结果；探测失败的线路为 [Long.MAX_VALUE]。
+ * @param latencyMs API HEAD 延迟（不是视频吞吐）；未测量或探测失败为 [Long.MAX_VALUE]。
  * @param name 线路显示名（官方 `data[].name`；递归兜底解析无 name 时为 null，
  *   展示层回退 [shortName]）。
  */
@@ -106,7 +106,7 @@ class LineProbe @Inject constructor(
                 (excludeBaseUrl == null || it.baseUrl != excludeBaseUrl) && it.baseUrl != pinned
             }
             // 锁线已由调用方核对账号归属；暂未发现/下线的同账号线路仍尊重手动选择。
-            listOfNotNull(pinnedEntry ?: pinned?.let { ServerLine(it, 0L) }) + rest
+            listOfNotNull(pinnedEntry ?: pinned?.let { ServerLine(it, Long.MAX_VALUE) }) + rest
         }
     }
 
@@ -125,7 +125,8 @@ class LineProbe @Inject constructor(
             listOf(ServerLine(server.trimEnd('/'), 0L))
         }
         if (discovered.size == 1) {
-            return discovered
+            // 单线路无需为了排序额外联网；0 是发现阶段的占位值，不能当作实测最快。
+            return discovered.map { it.copy(latencyMs = Long.MAX_VALUE) }
         }
         return coroutineScope {
             discovered.map { line ->
@@ -143,7 +144,7 @@ class LineProbe @Inject constructor(
     }
 
     /**
-     * HEAD 请求测首字节耗时；失败返回 [Long.MAX_VALUE]（排到最后）。
+     * HEAD 请求测 API 响应头耗时；非 2xx/失败返回 [Long.MAX_VALUE]（排到最后）。
      *
      * 用 HttpURLConnection 而非 OkHttp：探测发生在 IO 线程，避免为 3 条线路
      * 引入新的客户端实例与连接池。
@@ -160,8 +161,8 @@ class LineProbe @Inject constructor(
                 instanceFollowRedirects = false
             }
             try {
-                connection.responseCode
-                (System.nanoTime() - start) / 1_000_000
+                if (connection.responseCode !in 200..299) Long.MAX_VALUE
+                else ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1L)
             } finally {
                 connection.disconnect()
             }

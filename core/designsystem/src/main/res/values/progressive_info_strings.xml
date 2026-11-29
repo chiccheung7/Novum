@@ -1,0 +1,12 @@
+<resources>
+    <string name="info_dialog_close">关闭</string>
+    <string name="detail_overview_read_full">查看完整简介</string>
+    <string name="detail_overview_full_title">剧情简介</string>
+    <string name="version_details_action">版本详情</string>
+    <string name="version_details_title">版本参数</string>
+    <string name="version_details_name">版本名称</string>
+    <string name="version_details_size">文件大小</string>
+    <string name="version_details_duration">时长</string>
+    <string name="version_details_duration_value">%1$d 分 %2$d 秒</string>
+    <string name="version_details_unavailable">服务端未提供版本参数</string>
+</resources>

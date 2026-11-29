@@ -52,6 +52,7 @@ import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumMediaInfoBlock
+import com.novum.tv.ui.component.NovumScrollableInfoDialog
 import com.novum.tv.ui.component.NovumSkeletonDetail
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.backdropRequestSize
@@ -217,6 +218,7 @@ private fun DetailBody(
     // 避免直接触发首行「标记整季为已看」。
     var seasonMarkMenuOpen by remember { mutableStateOf(false) }
     var seasonMarkByLongPress by remember { mutableStateOf(false) }
+    var overviewOpen by remember(data.id, data.overview) { mutableStateOf(false) }
 
     // 版本选择浮层：优先视频质量为「每次询问」时点击播放先弹出；长按播放或从头播放可手动选版本。
     // 携带待起播位置（null 续播规则 / 0 从头），选中即按该版本起播。
@@ -404,6 +406,7 @@ private fun DetailBody(
                             data.audioFormat?.let(::audioBadgeLabel)?.let { add(it) }
                         },
                         overview = data.overview,
+                        onReadOverview = { overviewOpen = true },
                     )
                     Spacer(modifier = Modifier.height(26.dp))
                     Box {
@@ -490,6 +493,14 @@ private fun DetailBody(
                     CastRow(cast = cast, onOpenPerson = onOpenPerson)
                 }
             }
+        }
+
+        if (overviewOpen) {
+            NovumScrollableInfoDialog(
+                title = stringResource(R.string.detail_overview_full_title),
+                text = data.overview.orEmpty(),
+                onDismiss = { overviewOpen = false },
+            )
         }
 
         // 选季浮层（从操作行的选季按钮呼出）

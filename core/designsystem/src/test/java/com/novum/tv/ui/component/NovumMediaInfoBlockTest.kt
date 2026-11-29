@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -214,6 +218,51 @@ class NovumMediaInfoBlockTest {
         }
 
         composeRule.onNodeWithText("测试作品").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullOverviewEntryAppearsOnlyAfterActualOverflowAndReactsToFontScale() {
+        val scale = mutableFloatStateOf(1f)
+        var reads = 0
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale.floatValue)) {
+                NovumTheme {
+                    Box(Modifier.width(420.dp)) {
+                        NovumMediaInfoBlock(
+                            title = null, metaParts = emptyList(), genreTags = emptyList(), formatBadges = emptyList(),
+                            overview = "甲乙丙丁戊己庚辛壬癸".repeat(5), overviewLines = 3,
+                            onReadOverview = { reads++ },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
+        composeRule.runOnIdle { scale.floatValue = 2f }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals(1, reads) }
+        composeRule.runOnIdle { scale.floatValue = 1f }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
+    }
+
+    @Test
+    fun homeSummaryDoesNotGainAFullOverviewEntry() {
+        composeRule.setContent {
+            NovumTheme {
+                Box(Modifier.width(420.dp)) {
+                    NovumMediaInfoBlock(
+                        title = null, metaParts = emptyList(), genreTags = emptyList(), formatBadges = emptyList(),
+                        overview = "很长的首页简介".repeat(100),
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
     }
 
     private fun awaitLogoDisplayed(): SemanticsNodeInteraction {

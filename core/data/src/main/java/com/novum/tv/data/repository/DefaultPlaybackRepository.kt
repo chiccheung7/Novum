@@ -102,7 +102,10 @@ class DefaultPlaybackRepository @Inject constructor(
             }.getOrNull()
             if (!isCurrent(owner)) return@withContext failureOf(NovumError.Unauthorized())
             val mediaServer = bestLine?.baseUrl ?: server
-            val lineLabel = bestLine?.let { "${it.displayName} · ${it.latencyMs}ms" }
+            val lineLabel = bestLine?.let {
+                if (it.latencyMs in 1 until Long.MAX_VALUE) "${it.displayName} · API ${it.latencyMs}ms"
+                else it.displayName
+            }
             val audioPassthrough = snapshot?.audioPassthrough ?: true
             try {
                 val info = requestPlan(
@@ -129,7 +132,9 @@ class DefaultPlaybackRepository @Inject constructor(
                     if (explicitSubtitle || requiresPositionedTranscode) {
                         return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
                     }
-                    successOf(fallbackPlan(server, itemId, startPositionMs, owner.tokenForUrl(server)))
+                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer))
+                        .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
+                            accountNamespace = owner.playbackPrefsNamespace()))
                 } else {
                     if (forceSubtitleBurnIn && source.MediaStreams.none {
                             it.Type == "Subtitle" && it.Index == subtitleStreamIndex
@@ -190,6 +195,7 @@ class DefaultPlaybackRepository @Inject constructor(
                             startPositionMs = startPositionMs,
                             lineLabel = lineLabel,
                             lineBaseUrl = mediaServer,
+                            accountNamespace = owner.playbackPrefsNamespace(),
                             videoSpec = source.videoSpec(),
                             fallbackUrl = urls.fallbackUrl,
                             fallbackMethod = urls.fallbackMethod,
@@ -220,7 +226,9 @@ class DefaultPlaybackRepository @Inject constructor(
                     failureOf(error)
                 } else {
                     logger.w(TAG, "PlaybackInfo 失败，回落到静态流", throwable)
-                    successOf(fallbackPlan(server, itemId, startPositionMs, owner.tokenForUrl(server)))
+                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer))
+                        .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
+                            accountNamespace = owner.playbackPrefsNamespace()))
                 }
             }
         }
