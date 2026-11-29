@@ -48,7 +48,12 @@ internal class HomeHeroPool(private val sessions: SessionHolder) {
         val fresh = heroCandidates(rawFresh)
         val freshById = rawFresh.associateBy { it.Id }
         val catalog = if (stable && sourceItems?.isEmpty() != true) {
-            previous!!.candidates.map { old -> freshById[old.Id]?.let { mergeHeroMetadata(old, it) } ?: old } + fresh
+            // A successful source response defines current membership. Retaining
+            // vanished items ahead of fresh ones would fill all 96 catalog slots
+            // and prevent new unwatched items from replacing exhausted candidates.
+            previous!!.candidates
+                .filter { old -> sourceItems == null || old.Id in freshById }
+                .map { old -> freshById[old.Id]?.let { mergeHeroMetadata(old, it) } ?: old } + fresh
         } else fresh
         val bounded = heroCandidates(catalog).take(HERO_CANDIDATE_LIMIT)
         val ids = bounded.mapNotNull { it.Id }

@@ -82,6 +82,27 @@ class HomeHeroPoolTest {
         assertTrue(select(null).isEmpty())
     }
 
+    @Test fun fullCatalogDropsVanishedMembersSoNewUnwatchedItemsCanBackfillWithoutLosingOutageCache() = runTest {
+        val originalSource = (1..HERO_CANDIDATE_LIMIT).map { candidate("old-$it") }
+        val initial = select(originalSource)
+        assertEquals(HERO_LIMIT, initial.size)
+        // A failed source request has no membership information; retain the pool.
+        assertEquals(initial, select(null, enrich = { null }))
+
+        val newSource = listOf(candidate("new-unwatched")) + originalSource.drop(1)
+        var enrichedIds = emptyList<String>()
+        val updated = select(newSource, enrich = { ids ->
+            enrichedIds = ids
+            ids.map { id -> candidate(id).copy(UserData = UserDataDto(Played = id.startsWith("old-"))) }
+        })
+
+        assertEquals(HERO_CANDIDATE_LIMIT, enrichedIds.size)
+        assertTrue("A fresh item must enter a previously full catalog", "new-unwatched" in enrichedIds)
+        assertFalse("A successful source response removes vanished members", "old-1" in enrichedIds)
+        assertEquals(listOf("new-unwatched"), updated.map { it.Id })
+        assertEquals(updated, select(null, enrich = { null }))
+    }
+
     @Test fun loggedOutOrReloggedAccountCannotReadAPreviousSessionPool() = runTest {
         val owner = sessions.capture()
         assertEquals(1, select(listOf(candidate("private-movie"))).size)
