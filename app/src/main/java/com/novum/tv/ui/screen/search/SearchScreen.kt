@@ -159,16 +159,18 @@ fun SearchScreen(
             }
 
             if (!submitted) {
-                SearchHistory(
-                    searches = recentSearches,
-                    onSelect = { selectedQuery ->
-                        category = SearchCategory.All
-                        query = selectedQuery
-                        runCatching { inputFocus.requestFocus() }
-                    },
-                    onClear = historyViewModel::clear,
-                    modifier = Modifier.weight(1f),
-                )
+                if (recentSearches.isNotEmpty()) {
+                    SearchHistory(
+                        searches = recentSearches,
+                        onSelect = { selectedQuery ->
+                            category = SearchCategory.All
+                            query = selectedQuery
+                            runCatching { inputFocus.requestFocus() }
+                        },
+                        onClear = historyViewModel::clear,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             } else {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (val current = state) {
@@ -216,28 +218,18 @@ private fun SearchHistory(
                 color = NovumPalette.PaperMuted,
             )
             Spacer(Modifier.weight(1f))
-            if (searches.isNotEmpty()) {
-                NovumChip(
-                    label = stringResource(R.string.search_history_clear),
-                    selected = false,
-                    onClick = onClear,
-                )
-            }
-        }
-        if (searches.isEmpty()) {
-            Text(
-                text = stringResource(R.string.search_history_empty),
-                style = NovumType.Body,
-                color = NovumPalette.PaperMuted,
+            NovumChip(
+                label = stringResource(R.string.search_history_clear),
+                selected = false,
+                onClick = onClear,
             )
-        } else {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                searches.forEach { term ->
-                    NovumChip(label = term, selected = false, onClick = { onSelect(term) })
-                }
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            searches.forEach { term ->
+                NovumChip(label = term, selected = false, onClick = { onSelect(term) })
             }
         }
     }

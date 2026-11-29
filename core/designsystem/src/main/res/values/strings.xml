@@ -71,7 +71,6 @@
     <string name="search_category_series">剧集</string>
     <string name="search_history_title">最近搜索</string>
     <string name="search_history_clear">清除</string>
-    <string name="search_history_empty">搜索记录会显示在这里</string>
     <string name="person_works_empty">还没有找到这位人物的作品</string>
 
     <!-- 通用状态 -->
