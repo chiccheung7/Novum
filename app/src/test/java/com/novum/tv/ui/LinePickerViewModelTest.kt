@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -164,6 +165,21 @@ class LinePickerViewModelTest {
         assertEquals(true, settings.settings.first().pinnedLineCleartextConfirmed)
         assertEquals(true, holder.isCleartextAllowed("${httpLine.baseUrl}/Videos/one"))
         assertEquals(false, holder.isCleartextAllowed("http://other.example/Videos/one"))
+    }
+
+    @Test
+    fun reverseProxyLinesOnTheSameHostKeepTheirOwnIdentity() {
+        assertNotEquals(lineKey("https://proxy.example/emby-a"), lineKey("https://proxy.example/emby-b"))
+        assertNotEquals(lineKey("https://proxy.example/Emby"), lineKey("https://proxy.example/emby"))
+        assertNotEquals(lineKey("https://proxy.example/emby?route=a"), lineKey("https://proxy.example/emby?route=b"))
+    }
+
+    @Test
+    fun equivalentLineAliasesStillDeduplicate() {
+        assertEquals(lineKey("https://PROXY.example:443/emby/"), lineKey("https://proxy.example/emby"))
+        assertEquals(lineKey("http://proxy.example:80"), lineKey("http://proxy.example/"))
+        assertNotEquals(lineKey("https://proxy.example/emby"), lineKey("http://proxy.example/emby"))
+        assertNotEquals(lineKey("https://proxy.example:9443/emby"), lineKey("https://proxy.example/emby"))
     }
 
     private fun TestScope.collectPinned(viewModel: LinePickerViewModel) {

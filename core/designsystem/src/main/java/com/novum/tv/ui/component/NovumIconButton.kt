@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,7 +52,7 @@ fun NovumIconButton(
     enabled: Boolean = true,
     selected: Boolean = false,
     size: Dp = 64.dp,
-    /** 图标颜色覆盖（收藏红心等语义色用）；null = 按状态明暗反转。 */
+    /** 未聚焦图标颜色覆盖；聚焦和禁用时仍遵循控件状态配色。 */
     tintOverride: Color? = null,
     /** 未聚焦时的底色覆盖；首页浮层入口可用透明底避免在海报上形成硬块。 */
     idleContainerColor: Color? = null,
@@ -83,24 +84,31 @@ fun NovumIconButton(
             )
             .combinedClickable(
                 enabled = enabled,
+                role = Role.Button,
                 onLongClick = onLongClick,
                 onClick = onClick,
             )
             // 无障碍描述挂在可点击容器上（整钮一个语义节点）；Icon 本身 cd 置空，
             // 避免双层播报（tv.material3.Icon 的语义节点在测试里也不可靠）。
             // 用属性键显式赋值：同名参数会遮蔽扩展属性 contentDescription
-            .semantics { this[SemanticsProperties.ContentDescription] = listOf(description) },
+            .semantics {
+                this[SemanticsProperties.ContentDescription] = listOf(description)
+                this[SemanticsProperties.Selected] = selected
+            },
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             // tint 负责明暗反转；选中语义由调用方的实心或描边图标变体承载。
-            tint = tintOverride ?: when {
-                !enabled -> NovumPalette.PaperMuted
-                focused -> NovumPalette.Ink
-                else -> NovumPalette.Paper
-            },
+            tint = iconButtonTint(focused, enabled, tintOverride),
             modifier = Modifier.size(size * 0.4f),
         )
     }
+}
+
+/** 焦点白底必须使用深色图标；红心/绿勾的形状仍保留当前状态。 */
+internal fun iconButtonTint(focused: Boolean, enabled: Boolean, tintOverride: Color?): Color = when {
+    !enabled -> NovumPalette.PaperMuted
+    focused -> NovumPalette.Ink
+    else -> tintOverride ?: NovumPalette.Paper
 }

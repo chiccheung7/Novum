@@ -70,6 +70,15 @@ interface PlaybackReporter {
         playSessionId: String? = null,
     )
 
+    /** A seek or pause must be saved immediately, including the actual pause state. */
+    suspend fun reportState(
+        itemId: String,
+        positionMs: Long,
+        method: PlayMethod,
+        playSessionId: String? = null,
+        isPaused: Boolean,
+    ) = reportProgress(itemId, positionMs, method, playSessionId)
+
     /**
      * 上报「停止播放」，服务端据此落库最终进度。
      *

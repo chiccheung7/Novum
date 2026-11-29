@@ -6,6 +6,8 @@ import com.novum.tv.core.log.NovumLogger
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
+import com.novum.tv.data.remote.emby.ItemDto
+import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.remote.emby.MediaSourceDto
 import com.novum.tv.data.remote.emby.MediaStreamDto
 import com.novum.tv.data.remote.emby.PlaybackInfoDto
@@ -24,11 +26,14 @@ import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.remote.emby.PlaybackProgressDto
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -871,6 +876,136 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
+    fun finalStopWaitsForOlderProgressAndDetailWaitsForTheFinalSavedPosition() = runTest(dispatcher) {
+        val holder = activeHolder()
+        val sync = PlaybackProgressSync(holder)
+        val releaseProgress = CompletableDeferred<Unit>()
+        val calls = mutableListOf<String>()
+        var savedTicks = 0L
+        val api = object : EmbyApiStub() {
+            override suspend fun reportPlaybackProgress(body: PlaybackProgressDto) {
+                calls += "progress-start"
+                releaseProgress.await()
+                savedTicks = body.PositionTicks
+                calls += "progress-end"
+            }
+            override suspend fun reportPlaybackStopped(body: PlaybackProgressDto) {
+                savedTicks = body.PositionTicks
+                calls += "stopped"
+            }
+            override suspend fun detail(uid: String, itemId: String, fields: String): ItemDto {
+                calls += "detail"
+                return ItemDto(Id = itemId, UserData = UserDataDto(PlaybackPositionTicks = savedTicks))
+            }
+        }
+        val playback = repository(api, sessionHolder = holder, playbackSync = sync)
+        val media = DefaultMediaRepository(FixedPlaybackProvider(api), holder, dispatchers, FakeMediaStrings, NoopLogger, sync)
+
+        val progress = launch(start = CoroutineStart.UNDISPATCHED) {
+            playback.reportProgress("movie", 5_000, PlayMethod.DirectPlay)
+        }
+        val stop = launch(start = CoroutineStart.UNDISPATCHED) {
+            playback.reportStopped("movie", 7_000, PlayMethod.DirectPlay)
+        }
+        val detail = async(start = CoroutineStart.UNDISPATCHED) { media.detail("movie") }
+        runCurrent()
+        assertEquals(listOf("progress-start"), calls)
+        assertTrue(!detail.isCompleted)
+
+        releaseProgress.complete(Unit)
+        advanceUntilIdle()
+
+        progress.join()
+        stop.join()
+        assertEquals(listOf("progress-start", "progress-end", "stopped", "detail"), calls)
+        assertEquals(7_000L, (detail.await() as NovumResult.Success).value.resumePositionMs)
+    }
+
+    @Test
+    fun pausedStateAndSeekPositionAreSentWithoutWaitingForAnotherPlayingTick() = runTest(dispatcher) {
+        var reported: PlaybackProgressDto? = null
+        val api = object : EmbyApiStub() {
+            override suspend fun reportPlaybackProgress(body: PlaybackProgressDto) { reported = body }
+        }
+        repository(api).sessionReporter().reportState("movie", 41_000, PlayMethod.Transcode, "session", isPaused = true)
+        assertEquals(410_000_000L, reported?.PositionTicks)
+        assertEquals(true, reported?.IsPaused)
+        assertEquals("session", reported?.PlaySessionId)
+        assertEquals("Transcode", reported?.PlayMethod)
+    }
+
+    @Test
+    fun slowNetworkCoalescesQueuedProgressAndLetsFinalStopBypassObsoletePositions() = runTest(dispatcher) {
+        for (stopping in listOf(false, true)) {
+            val release = CompletableDeferred<Unit>()
+            val calls = mutableListOf<Pair<String, PlaybackProgressDto>>()
+            val api = object : EmbyApiStub() {
+                override suspend fun reportPlaybackProgress(body: PlaybackProgressDto) {
+                    calls += "progress" to body
+                    if (calls.size == 1) release.await()
+                }
+                override suspend fun reportPlaybackStopped(body: PlaybackProgressDto) { calls += "stopped" to body }
+            }
+            val reporter = repository(api).sessionReporter()
+            val first = launch(start = CoroutineStart.UNDISPATCHED) {
+                reporter.reportProgress("movie", 1_000L, PlayMethod.DirectPlay, "session")
+            }
+            // This represents repeated polling/seek events while the first HTTP
+            // write is blocked. None of these obsolete positions should hit HTTP.
+            val queued = (2..101).map { position ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    reporter.reportProgress("movie", position * 1_000L, PlayMethod.DirectPlay, "session")
+                }
+            }
+            val final = launch(start = CoroutineStart.UNDISPATCHED) {
+                if (stopping) reporter.reportStopped("movie", 999_000L, PlayMethod.DirectPlay, "session")
+                else reporter.reportState("movie", 999_000L, PlayMethod.DirectPlay, "session", isPaused = true)
+            }
+            runCurrent()
+            assertEquals(1, calls.size)
+
+            release.complete(Unit)
+            advanceUntilIdle()
+            first.join()
+            queued.forEach { it.join() }
+            final.join()
+
+            // At most the in-flight write plus the latest progress/final stop,
+            // regardless of how many old events accumulated during the delay.
+            assertEquals(listOf("progress", if (stopping) "stopped" else "progress"), calls.map { it.first })
+            assertEquals(listOf(10_000_000L, 9_990_000_000L), calls.map { it.second.PositionTicks })
+            assertEquals(!stopping, calls.last().second.IsPaused)
+        }
+    }
+
+    @Test
+    fun coalescingCannotMoveProgressAcrossAStartedBoundaryOrAcrossPlaySessions() = runTest(dispatcher) {
+        val release = CompletableDeferred<Unit>()
+        val calls = mutableListOf<String>()
+        val api = object : EmbyApiStub() {
+            override suspend fun reportPlaybackProgress(body: PlaybackProgressDto) {
+                calls += "progress:${body.PlaySessionId}:${body.PositionTicks}"
+                if (calls.size == 1) release.await()
+            }
+            override suspend fun reportPlaybackStarted(body: PlaybackProgressDto) { calls += "started:${body.PlaySessionId}" }
+            override suspend fun reportPlaybackStopped(body: PlaybackProgressDto) { calls += "stopped:${body.PlaySessionId}" }
+        }
+        val reporter = repository(api).sessionReporter()
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportProgress("movie", 1L, PlayMethod.DirectPlay, "old") }
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportProgress("movie", 2L, PlayMethod.DirectPlay, "same") }
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStarted("movie", 3L, PlayMethod.DirectPlay, "same") }
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportProgress("movie", 4L, PlayMethod.DirectPlay, "same") }
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportProgress("movie", 5L, PlayMethod.DirectPlay, "other") }
+        launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped("movie", 6L, PlayMethod.DirectPlay, "same") }
+        runCurrent()
+
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf("progress:old:10000", "progress:same:20000", "started:same", "progress:other:50000", "stopped:same"), calls)
+    }
+
+    @Test
     fun directReportWaitingForIoDoesNotUseANewAccount() = runTest(dispatcher) {
         val holder = activeHolder()
         val calls = mutableListOf<String>()
@@ -956,6 +1091,7 @@ class DefaultPlaybackRepositoryTest {
         token: String = "token",
         sessionHolder: SessionHolder? = null,
         dispatcherProvider: DispatcherProvider = dispatchers,
+        playbackSync: PlaybackProgressSync? = null,
     ): DefaultPlaybackRepository {
         val holder = sessionHolder ?: SessionHolder().apply {
             update(
@@ -979,6 +1115,7 @@ class DefaultPlaybackRepositoryTest {
             logger = NoopLogger,
             lineProbe = LevelProbeForTest(provider, holder),
             strings = FakeMediaStrings,
+            playbackSync = playbackSync ?: PlaybackProgressSync(holder),
         )
     }
 }

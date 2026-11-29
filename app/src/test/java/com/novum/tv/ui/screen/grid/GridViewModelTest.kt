@@ -287,6 +287,22 @@ class GridViewModelTest {
         assertEquals("A stale server count must not repeatedly request the same empty page", 2, repository.calls.size)
         assertEquals(60, successItems(viewModel).size)
     }
+
+    @Test
+    fun changingSourcesClearsThePreviousCountEvenWhenTheNewRequestFails() = runTest {
+        val repository = FakeGridRepository(total = 90)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Library("old-library"))
+        advanceUntilIdle()
+        assertEquals(90, viewModel.totalCount.value)
+        repository.response = { NovumResult.Failure(NovumError.NotFound()) }
+
+        viewModel.start(GridSource.Library("new-library"))
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value is UiState.Error)
+        assertEquals("The new library must not display the previous library's count", 0, viewModel.totalCount.value)
+    }
 }
 
 /** 记录式 FakeMediaRepository：记录每次 items 调用的关键参数，页数可配。 */

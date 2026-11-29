@@ -5,15 +5,22 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.result.NovumResult
+import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.testing.MainDispatcherRule
 import com.novum.tv.testing.RecordingToastSink
 import com.novum.tv.testing.NoopNovumLogger
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopAuthRepository
+import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.session.Session
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +71,83 @@ class SettingsViewModelTest {
     fun loggedOutSessionHasNoAccountLabel() = runTest {
         val (viewModel, _) = viewModel(FakeSettingsRepository())
         assertEquals("", viewModel.sessionLabel.value)
+    }
+
+    @Test
+    fun savesHeroLibraryByIdForTheCurrentAccountAndKeepsTheRewatchPreference() = runTest {
+        val holder = SessionHolder().apply {
+            update(Session("https://media.example", "test-token", "user-1", "User", "", "device-1"))
+        }
+        val repository = FakeSettingsRepository()
+        val (viewModel, _) = viewModel(repository, holder = holder)
+        viewModel.uiState.test {
+            awaitSuccess()
+            viewModel.setHomeHeroSource("library-1")
+            val selected = awaitSuccess().data
+            assertEquals("library-1", selected.homeHeroSourceId)
+            assertEquals(holder.playbackPrefsNamespace(), selected.homeHeroSourceAccountKey)
+            assertEquals("library-1", viewModel.homeHeroSourceId(selected))
+            viewModel.setHomeHeroIncludeWatched(true)
+            val rewatch = awaitSuccess().data
+            assertTrue(rewatch.homeHeroIncludeWatched)
+            assertEquals("library-1", rewatch.homeHeroSourceId)
+            holder.update(Session("https://media.example", "other-token", "user-2", "Other", "", "device-1"))
+            assertEquals("", viewModel.homeHeroSourceId(rewatch))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun heroLibraryLoadingDeduplicatesRequestsAndOffersRetryAfterFailure() = runTest {
+        var requests = 0
+        val pending = CompletableDeferred<Unit>()
+        val expected = MediaLibrary("movies-1", "Movies", "movies", null, null)
+        val mixed = MediaLibrary("mixed-1", "Mixed", null, null, null)
+        val media = object : MediaRepository by NoopMediaRepository {
+            override suspend fun libraries(): NovumResult<List<MediaLibrary>> {
+                requests++
+                pending.await()
+                return if (requests == 1) NovumResult.Failure(NovumError.Network())
+                else NovumResult.Success(listOf(expected, mixed, MediaLibrary("music", "Music", "music", null, null)))
+            }
+        }
+        val (viewModel, _) = viewModel(FakeSettingsRepository(), media = media)
+        viewModel.loadHomeHeroSources()
+        viewModel.loadHomeHeroSources()
+        runCurrent()
+        assertEquals(1, requests)
+        pending.complete(Unit)
+        runCurrent()
+        assertTrue(viewModel.homeHeroSources.value is UiState.Error)
+        viewModel.loadHomeHeroSources(retry = true)
+        runCurrent()
+        assertEquals(2, requests)
+        assertEquals(listOf(expected, mixed), (viewModel.homeHeroSources.value as UiState.Success).data)
+        viewModel.loadHomeHeroSources()
+        runCurrent()
+        assertEquals(2, requests)
+    }
+
+    @Test
+    fun heroLibrariesAreReloadedWhenTheAccountChanges() = runTest {
+        val holder = SessionHolder().apply {
+            update(Session("https://media.example", "token-1", "user-1", "User", "", "device-1"))
+        }
+        var requests = 0
+        val media = object : MediaRepository by NoopMediaRepository {
+            override suspend fun libraries(): NovumResult<List<MediaLibrary>> {
+                requests++
+                return NovumResult.Success(listOf(MediaLibrary(holder.userId, "Movies", "movies", null, null)))
+            }
+        }
+        val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder, media = media)
+        viewModel.loadHomeHeroSources()
+        runCurrent()
+        holder.update(Session("https://media.example", "token-2", "user-2", "Other", "", "device-1"))
+        viewModel.loadHomeHeroSources()
+        runCurrent()
+        assertEquals(2, requests)
+        assertEquals("user-2", (viewModel.homeHeroSources.value as UiState.Success).data.single().id)
     }
 
     @Test
@@ -189,6 +273,7 @@ private fun viewModel(
     repository: FakeSettingsRepository,
     toast: RecordingToastSink = RecordingToastSink(),
     holder: SessionHolder = SessionHolder(),
+    media: MediaRepository? = null,
 ): Pair<SettingsViewModel, RecordingToastSink> {
     val vm = SettingsViewModel(
         settingsRepository = repository,
@@ -197,6 +282,7 @@ private fun viewModel(
         toast = toast,
         logger = NoopNovumLogger,
         appContext = ApplicationProvider.getApplicationContext<Context>(),
+        mediaRepository = media,
     )
     return vm to toast
 }

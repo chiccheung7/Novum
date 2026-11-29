@@ -259,6 +259,9 @@ class HomeScreenTest {
         composeRule.onNodeWithText("立即播放").assertIsNotFocused()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("海报一").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
 
         composeRule.mainClock.advanceTimeBy(1_000L)
@@ -281,7 +284,10 @@ class HomeScreenTest {
         )
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("立即播放").performKeyPress(
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.onNodeWithContentDescription("收藏").performKeyPress(
             ComposeKeyEvent(
                 NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0),
             ),
@@ -321,6 +327,8 @@ class HomeScreenTest {
         }
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.runOnIdle { pageVisible.value = false }
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(3_000L)
@@ -334,6 +342,36 @@ class HomeScreenTest {
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("海报二").assertIsDisplayed()
+    }
+
+    @Test
+    fun heroAutoplayKeepsTheActionTargetStableUntilFocusLeavesBothCtas() {
+        composeRule.mainClock.autoAdvance = false
+        var playedId: String? = null
+        mountContent(
+            emptyFeed.copy(hero = listOf(
+                HomeEntry(id = "h1", title = "海报一", type = "Movie"),
+                HomeEntry(id = "h2", title = "海报二", type = "Movie"),
+            )),
+            heroRotateIdleMs = 1_000L,
+            onPlay = { playedId = it },
+        )
+        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(3_000L)
+        composeRule.onNodeWithText("海报一").assertIsDisplayed()
+        composeRule.onNodeWithText("立即播放").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("h1", playedId) }
+
+        composeRule.onNodeWithText("详情").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.mainClock.advanceTimeBy(3_000L)
+        composeRule.onNodeWithText("海报一").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onNodeWithText("海报一").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(600L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
     }
 

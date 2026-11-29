@@ -7,18 +7,25 @@ import com.novum.tv.core.common.feedback.ToastSink
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.log.NovumLogger
+import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.AuthRepository
+import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
+import com.novum.tv.data.settings.homeHeroSourceIdFor
 import com.novum.tv.model.DanmuArea
+import com.novum.tv.model.MediaLibrary
+import com.novum.tv.update.AppUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -91,7 +98,69 @@ class SettingsViewModel @Inject constructor(
     private val toast: ToastSink,
     private val logger: NovumLogger,
     @ApplicationContext private val appContext: Context,
+    private val appUpdater: AppUpdater = AppUpdater(appContext),
+    private val mediaRepository: MediaRepository? = null,
 ) : ViewModel() {
+
+    val updateState = appUpdater.state
+    fun checkForUpdate() = appUpdater.check()
+    fun downloadUpdate() = appUpdater.download()
+    fun cancelUpdateDownload() = appUpdater.cancelDownload()
+
+    private val _homeHeroSources = MutableStateFlow<UiState<List<MediaLibrary>>>(UiState.Loading)
+    val homeHeroSources = _homeHeroSources.asStateFlow()
+    private var homeHeroSourcesJob: Job? = null
+    private var homeHeroSourcesOwner: SessionSnapshot? = null
+
+    fun loadHomeHeroSources(retry: Boolean = false) {
+        val owner = sessionHolder.capture()
+        if (homeHeroSourcesOwner !== owner) {
+            homeHeroSourcesJob?.cancel()
+            homeHeroSourcesJob = null
+            homeHeroSourcesOwner = owner
+            _homeHeroSources.value = UiState.Loading
+        }
+        if (homeHeroSourcesJob?.isActive == true ||
+            (!retry && _homeHeroSources.value is UiState.Success)
+        ) return
+        _homeHeroSources.value = UiState.Loading
+        homeHeroSourcesJob = viewModelScope.launch {
+            val result = runCatchingSuspend { mediaRepository?.libraries() }
+            if (sessionHolder.capture() !== owner) return@launch
+            result.onSuccess { response ->
+                when (response) {
+                    is NovumResult.Success -> {
+                        val libraries = response.value.filter {
+                            it.kind == "movies" || it.kind == "tvshows" ||
+                                it.kind.isNullOrBlank() || it.kind == "mixed" || it.isRecentUpdatesSource
+                        }
+                        _homeHeroSources.value = UiState.Success(libraries)
+                    }
+                    is NovumResult.Failure ->
+                        _homeHeroSources.value = UiState.Error(response.error)
+                    null -> _homeHeroSources.value = UiState.Success(emptyList())
+                }
+            }.onFailure { _homeHeroSources.value = UiState.Error(NovumError.Unknown(it)) }
+        }
+    }
+
+    fun homeHeroSourceId(settings: AppSettings): String =
+        settings.homeHeroSourceIdFor(sessionHolder.playbackPrefsNamespace()).orEmpty()
+
+    fun setHomeHeroSource(sourceId: String) {
+        val owner = sessionHolder.capture()
+        val accountKey = owner.playbackPrefsNamespace() ?: return
+        update {
+            if (sessionHolder.capture() !== owner) it else it.copy(
+                homeHeroSourceId = sourceId,
+                homeHeroSourceAccountKey = if (sourceId.isBlank()) "" else accountKey,
+            )
+        }
+    }
+
+    fun setHomeHeroIncludeWatched(enabled: Boolean) {
+        update { it.copy(homeHeroIncludeWatched = enabled) }
+    }
 
     private val reloadTrigger = MutableSharedFlow<Unit>(replay = 1).apply { tryEmit(Unit) }
 

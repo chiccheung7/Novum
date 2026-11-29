@@ -31,6 +31,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -129,6 +131,9 @@ fun NovumOptionRow(
             }
             // 不可操作的行不进入焦点链（clickable(enabled=false) 不产生焦点节点）
             .clickable(enabled = enabled, onClick = onClick)
+            .semantics {
+                if (!adjustable) this[SemanticsProperties.Selected] = selected
+            }
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         val textColor = when {

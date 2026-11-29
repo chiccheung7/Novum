@@ -15,6 +15,13 @@ import com.novum.tv.model.HomeFeed
 import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.NoopNovumLogger
+import com.novum.tv.testing.FakeSettingsRepository
+import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.SettingsRepository
+import retrofit2.HttpException
+import retrofit2.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -82,8 +89,8 @@ class DefaultMediaRepositoryFeedTest {
         )
         assertEquals(api.latestCalls.size, api.latestCalls.map { it.parentId }.distinct().size)
         val enrichment = api.itemsCalls.single()
-        assertEquals(feed.hero.map { it.id }.toSet(), enrichment.ids!!.split(',').toSet())
-        assertEquals(HERO_LIMIT, enrichment.limit)
+        assertEquals(availableIds, enrichment.ids!!.split(',').toSet())
+        assertEquals(HERO_CANDIDATE_LIMIT, enrichment.limit)
         assertNull(enrichment.includeItemTypes)
         assertNull(enrichment.minPremiereDate)
         assertNull(enrichment.minDateCreated)
@@ -131,11 +138,78 @@ class DefaultMediaRepositoryFeedTest {
         repository.heroSeedProvider = { 1L }
         val first = (repository.feed() as NovumResult.Success).value.hero.map { it.id }
         repository.heroSeedProvider = { 2L }
-        val second = (repository.feed() as NovumResult.Success).value.hero.map { it.id }
+        val second = (repository.refreshHero() as NovumResult.Success).value.hero.map { it.id }
 
         assertTrue(first != second)
         assertEquals(HERO_LIMIT, first.distinct().size)
         assertEquals(HERO_LIMIT, second.distinct().size)
+    }
+
+    @Test
+    fun selectedLibraryIdIsUsedAcrossRenamesAndIgnoredForAnotherAccount() = runTest(dispatcher) {
+        val holder = activeHolder()
+        val settings = FakeSettingsRepository(AppSettings(
+            homeHeroSourceId = MOVIE_LIBRARY_ID,
+            homeHeroSourceAccountKey = holder.playbackPrefsNamespace().orEmpty(),
+        ))
+        val api = FeedApi(libraryItems = defaultLibraries().map { if (it.Id == MOVIE_LIBRARY_ID) it.copy(Name = "已改名") else it })
+        val repo = repository(api, holder, settings)
+
+        val selected = (repo.feed() as NovumResult.Success).value
+        assertEquals(listOf("other-movie"), selected.hero.map { it.id })
+        assertEquals(HERO_CANDIDATE_LIMIT, api.latestCalls.single { it.parentId == MOVIE_LIBRARY_ID }.limit)
+        assertEquals(HOME_LATEST_ROW_LIMIT, api.latestCalls.single { it.parentId == SOURCE_LIBRARY_ID }.limit)
+
+        holder.update(fixtureSession().copy(userId = "another-account"))
+        val another = (repo.feed() as NovumResult.Success).value
+        assertEquals(setOf("source-one", "source-two"), another.hero.map { it.id }.toSet())
+    }
+
+    @Test
+    fun heroExcludesResumeAndNextUpBySeriesIdentityBeforeTheirVisibleRowLimit() = runTest(dispatcher) {
+        val api = FeedApi(
+            sourceItems = listOf(candidate("series-resume").copy(Type = "Series"), candidate("series-next").copy(Type = "Series"), candidate("keep")),
+            resumeItems = listOf(episode("resume", "series-resume", 1)),
+            nextUpItems = (1..20).map { episode("next-$it", if (it == 20) "series-next" else "other-series-$it", it) },
+        )
+        assertEquals(listOf("keep"), feed(api).hero.map { it.id })
+    }
+
+    @Test
+    fun temporarySourceFailureUsesTheSamePoolButUnauthorizedNeverFallsBackToCachedContent() = runTest(dispatcher) {
+        var failure = 0
+        val api = FeedApi(beforeLatest = { id ->
+            if (id == SOURCE_LIBRARY_ID && failure == 1) error("temporary source outage")
+            if (id == SOURCE_LIBRARY_ID && failure == 2) throw HttpException(Response.error<Any>(401, "unauthorized".toResponseBody()))
+        })
+        val repo = repository(api)
+        val first = (repo.feed() as NovumResult.Success).value.hero
+        failure = 1
+        assertEquals(first, (repo.feed() as NovumResult.Success).value.hero)
+        failure = 2
+        val rejected = repo.feed()
+        assertTrue(rejected is NovumResult.Failure)
+        assertTrue((rejected as NovumResult.Failure).error is NovumError.Unauthorized)
+    }
+
+    @Test
+    fun explicitHeroReplacementReportsSourceFailureWhileQuietRefreshKeepsTheSuccessfulPool() = runTest(dispatcher) {
+        var sourceUnavailable = false
+        val api = FeedApi(beforeLatest = { id ->
+            if (id == SOURCE_LIBRARY_ID && sourceUnavailable) throw IOException("source temporarily unavailable")
+        })
+        val repo = repository(api)
+        val initial = (repo.feed() as NovumResult.Success).value.hero
+        assertTrue(initial.isNotEmpty())
+
+        sourceUnavailable = true
+        val replacement = repo.refreshHero()
+        assertTrue(replacement is NovumResult.Failure)
+        assertTrue((replacement as NovumResult.Failure).error is NovumError.Network)
+
+        val quietRefresh = repo.feed()
+        assertTrue(quietRefresh is NovumResult.Success)
+        assertEquals(initial, (quietRefresh as NovumResult.Success).value.hero)
     }
 
     @Test
@@ -418,6 +492,25 @@ class DefaultMediaRepositoryFeedTest {
     }
 
     @Test
+    fun staleCompletedResumeEntriesDoNotHideTheNextEpisode() = runTest(dispatcher) {
+        val api = FeedApi(
+            resumeItems = listOf(
+                episode("watched", "series-one", 1).copy(UserData = UserDataDto(Played = true)),
+                episode("complete", "series-two", 1).copy(UserData = UserDataDto(PlayedPercentage = 100.0)),
+            ),
+            nextUpItems = listOf(
+                episode("next-one", "series-one", 2),
+                episode("next-two", "series-two", 2),
+            ),
+        )
+
+        val entries = feed(api).resume!!.items
+
+        assertEquals(listOf("next-one", "next-two"), entries.map { it.id })
+        assertTrue(entries.all { it.isNextUp })
+    }
+
+    @Test
     fun feedFromThePreviousAccountIsDiscardedWhenSourceLatestFinishesAfterASwitch() = runTest(dispatcher) {
         val entered = CompletableDeferred<Unit>()
         val released = CompletableDeferred<Unit>()
@@ -443,7 +536,7 @@ class DefaultMediaRepositoryFeedTest {
     private suspend fun feed(api: EmbyApi): HomeFeed =
         (repository(api).feed() as NovumResult.Success).value
 
-    private fun repository(api: EmbyApi, holder: SessionHolder = activeHolder()): DefaultMediaRepository {
+    private fun repository(api: EmbyApi, holder: SessionHolder = activeHolder(), settings: SettingsRepository = FakeSettingsRepository()): DefaultMediaRepository {
         val clients = object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = api
         }
@@ -453,6 +546,7 @@ class DefaultMediaRepositoryFeedTest {
             dispatchers = dispatchers,
             strings = FakeMediaStrings,
             logger = NoopNovumLogger,
+            settings = settings,
         ).apply { heroSeedProvider = { 42L } }
     }
 }

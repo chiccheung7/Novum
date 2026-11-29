@@ -3,9 +3,9 @@ package com.novum.tv.ui.screen.home
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +20,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -32,6 +35,8 @@ import com.novum.tv.ui.component.NovumMediaInfoBlock
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.feature.home.R as HomeR
 
 /**
  * 首页 Hero 区：信息块与大号双 CTA。
@@ -40,13 +45,13 @@ import com.novum.tv.ui.theme.NovumType
 /** Hero 信息块宽度（字阶放大后容纳 64sp 标题与三行简介）。 */
 private val HERO_INFO_WIDTH = 720.dp
 
-/** Hero 双 CTA 间距。 */
+/** Hero 操作间距。 */
 private val HERO_CTA_GAP = 20.dp
 
 /** Hero 双 CTA 高度（= 全站统一按钮高度 [NovumDimens.ButtonHeight]）。 */
 private val HERO_CTA_HEIGHT = NovumDimens.ButtonHeight
 
-/** Hero 区在短屏幕收紧高度，但保留 CTA 与元信息所需的最低空间。 */
+/** Hero 区在短屏幕收紧最低高度，丰富元信息/大字体可继续向下生长。 */
 private val HERO_INFO_ZONE_MIN_H = 360.dp
 private val HERO_INFO_ZONE_MAX_H = 420.dp
 
@@ -71,6 +76,9 @@ internal fun HeroSection(
     onDetail: (String) -> Unit,
     firstFocus: FocusRequester?,
     onPlayFocused: ((Boolean) -> Unit)? = null,
+    onRefreshHero: (() -> Unit)? = null,
+    refreshing: Boolean = false,
+    refreshMessage: String? = null,
 ) {
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val zoneHeight = adaptiveHeroInfoZoneHeight(windowHeight)
@@ -78,13 +86,16 @@ internal fun HeroSection(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(zoneHeight),
+            .heightIn(min = zoneHeight),
     ) {
         if (entry != null) {
             HeroInfoBlock(
                 entry = entry,
                 firstFocus = firstFocus,
                 onPlayFocused = onPlayFocused,
+                onRefreshHero = onRefreshHero,
+                refreshing = refreshing,
+                refreshMessage = refreshMessage,
                 overviewLines = overviewLines,
                 onDetail = { onDetail(entry.seriesId ?: entry.id) },
                 onPlay = {
@@ -111,6 +122,7 @@ internal fun HeroSection(
  * @param onPlay 「播放」CTA。
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun HeroInfoBlock(
     entry: HomeEntry,
     firstFocus: FocusRequester?,
@@ -118,11 +130,13 @@ private fun HeroInfoBlock(
     overviewLines: Int,
     onDetail: () -> Unit,
     onPlay: () -> Unit,
+    onRefreshHero: (() -> Unit)?,
+    refreshing: Boolean,
+    refreshMessage: String?,
 ) {
     Column(
         modifier = Modifier
             .width(HERO_INFO_WIDTH)
-            .fillMaxHeight()
             // 与全局内容对齐线一致。
             .padding(start = NovumDimens.SafeHorizontal),
     ) {
@@ -153,9 +167,10 @@ private fun HeroInfoBlock(
         )
         // 简介与双 CTA 之间使用固定间距。
         Spacer(modifier = Modifier.height(HERO_OVERVIEW_TO_CTA))
-        // 双 CTA 使用全站按钮规格；聚焦时白底黑字。
-        Row(
+        // 主操作保留原排布；大字体时附加换批入口自然换行。
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(HERO_CTA_GAP),
+            verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
         ) {
             HeroPlayButton(
                 onClick = onPlay,
@@ -175,6 +190,25 @@ private fun HeroInfoBlock(
                     maxLines = 1,
                 )
             }
+            if (onRefreshHero != null) {
+                // 请求期间保持可聚焦；重复确认由回调和 ViewModel 双重去重。
+                NovumButton(onClick = { if (!refreshing) onRefreshHero() }) {
+                    Text(
+                        text = stringResource(if (refreshing) HomeR.string.hero_refresh_loading else HomeR.string.hero_refresh),
+                        style = NovumType.ButtonLg,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        if (refreshMessage != null) {
+            Text(
+                text = refreshMessage,
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+                modifier = Modifier.padding(top = NovumDimens.Gutter)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
     }
 }

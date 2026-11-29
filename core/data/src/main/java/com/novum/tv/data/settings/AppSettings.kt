@@ -88,7 +88,16 @@ data class AppSettings(
      * 同一套比例在不同尺寸/观看距离的电视上仍需微调，这一档由用户决定。
      */
     val uiScale: Float = 1f,
+    /** 首页推荐来源库；空值自动识别「全库追新」。库 id 只对所属账号有效。 */
+    val homeHeroSourceId: String = "",
+    val homeHeroSourceAccountKey: String = "",
+    /** 允许重温已看作品；已看作品仍降低推荐权重。 */
+    val homeHeroIncludeWatched: Boolean = false,
 )
+
+fun AppSettings.homeHeroSourceIdFor(accountKey: String?): String? = homeHeroSourceId.takeIf {
+    it.isNotBlank() && !accountKey.isNullOrBlank() && homeHeroSourceAccountKey == accountKey
+}
 
 /** 锁线只属于原服务器/用户；无归属的旧设置不能自动绑定到下次登录的账号。 */
 fun AppSettings.pinnedLineUrlFor(accountKey: String?): String? = pinnedLineUrl.takeIf {

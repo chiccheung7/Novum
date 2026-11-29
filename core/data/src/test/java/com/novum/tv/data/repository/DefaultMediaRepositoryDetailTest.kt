@@ -182,6 +182,24 @@ class DefaultMediaRepositoryDetailTest {
         assertEquals("season-1", hint?.seasonId)
     }
 
+    @Test
+    fun seriesNextUpSkipsStaleCompletedEpisodesInBothEndpoints() = runTest(dispatcher) {
+        val api = object : EmbyApiStub() {
+            override suspend fun nextUp(uid: String, limit: Int, fields: String, seriesId: String?): QueryResultDto<ItemDto> =
+                QueryResultDto(Items = listOf(ItemDto(Id = "old-next", SeriesId = "series-1", UserData = UserDataDto(Played = true))))
+            override suspend fun resume(uid: String, limit: Int, parentId: String?, mediaTypes: String, fields: String): QueryResultDto<ItemDto> =
+                QueryResultDto(Items = listOf(
+                    ItemDto(Id = "old-resume", SeriesId = "series-1", UserData = UserDataDto(PlayedPercentage = 100.0)),
+                    ItemDto(Id = "unfinished", SeriesId = "series-1", UserData = UserDataDto(PlaybackPositionTicks = 2_000_000L)),
+                ))
+        }
+
+        val hint = (repository(api).seriesNextUp("series-1") as NovumResult.Success).value
+
+        assertEquals("unfinished", hint?.id)
+        assertEquals(200L, hint?.progressMs)
+    }
+
     /**
      * 回归：服务端把同一集下发两次（多版本/虚拟集）时，选集列表必须按 id 去重。
      *

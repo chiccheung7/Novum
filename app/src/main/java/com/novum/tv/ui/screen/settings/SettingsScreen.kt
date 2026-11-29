@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -27,14 +28,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,6 +72,7 @@ import kotlinx.coroutines.withContext
 enum class SettingsSection(val labelRes: Int) {
     Account(R.string.settings_group_account),
     Appearance(R.string.settings_group_appearance),
+    Home(R.string.settings_group_home),
     Playback(R.string.settings_group_playback),
     Subtitle(R.string.settings_group_subtitle),
     Data(R.string.settings_group_data),
@@ -113,15 +114,12 @@ fun SettingsScreen(
     val selectedSection = runCatching { SettingsSection.valueOf(selected) }
         .getOrDefault(SettingsSection.Account)
     val leftSelectedRowFocus = remember { FocusRequester() }
+    var rightPaneFocused by remember { mutableStateOf(false) }
 
-    // Back 分层：右栏先回左栏，左栏才退出设置页。
-    // 不再依赖右栏 Column 的 onFocusChanged（那会让整栏重组闪烁）——
-    // 用 moveFocus(Left) 探测：焦点在右栏时该方向有可聚焦目标，左栏时没有
-    val focusManager = LocalFocusManager.current
+    // Back targets the selected menu item explicitly: geometric Left navigation
+    // can land on a different section or a surrounding app navigation control.
     BackHandler {
-        // moveFocus 返回是否成功移动焦点，用于判断是否仍在右栏。
-        val movedToLeft = focusManager.moveFocus(FocusDirection.Left)
-        if (!movedToLeft) onBack()
+        if (rightPaneFocused) leftSelectedRowFocus.requestFocus() else onBack()
     }
 
     // 本页 Back 返回上一页。
@@ -200,12 +198,12 @@ fun SettingsScreen(
                     }
 
                     // ---- 右详情 ----
-                    // 不在右栏 Column 上观察焦点，避免整栏重组并重置 SettingRow 的焦点状态。
-                    // Back 分层通过焦点树直接判断（见 BackHandler）。
+                    // Only Back reads this state; changing rows does not recompose the panel.
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .fillMaxHeight()
+                            .onFocusChanged { rightPaneFocused = it.hasFocus },
                     ) {
                         Text(
                             text = stringResource(selectedSection.labelRes),
@@ -415,6 +413,7 @@ private fun SectionContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (section) {
+                SettingsSection.Home -> HomeRecommendationSettings(settings, viewModel)
                 SettingsSection.Account -> {
                     InfoRow(
                         label = stringResource(R.string.settings_connection),
@@ -606,6 +605,13 @@ private fun SectionContent(
                         label = stringResource(R.string.settings_version),
                         value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     )
+                    val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+                    SettingsUpdate(
+                        state = updateState,
+                        onCheck = viewModel::checkForUpdate,
+                        onDownload = viewModel::downloadUpdate,
+                        onCancelDownload = viewModel::cancelUpdateDownload,
+                    )
                 }
 
                 SettingsSection.Data -> {
@@ -639,7 +645,7 @@ private fun SectionContent(
  * 布尔项一律用 [NovumSwitchRow]（形状可扫视），这里只承载"点一下换一档/开一层"的行。
  */
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     label: String,
     value: String,
     onAction: () -> Unit,
@@ -672,6 +678,9 @@ private fun SettingRow(
         )
         Text(
             text = value,
+            modifier = Modifier.widthIn(max = 360.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             // 行尾值比标签小一档：设置页此前和标签同字号同色，读起来像两段并列正文
             style = NovumType.Caption,
             color = NovumPalette.Paper,

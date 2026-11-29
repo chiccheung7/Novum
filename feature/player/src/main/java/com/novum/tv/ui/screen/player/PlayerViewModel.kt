@@ -35,6 +35,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -116,7 +117,7 @@ data class PlayerUiState(
  * @param media 媒体仓储，用于取标题与续播位置。
  * @param capability 设备能力：决定是否开启音频 offload。
  * @param logger 日志门面（偏好写入失败留痕）。
- * @param appScope 进程级作用域：只给「页面离场也必须送达」的停止上报用。
+ * @param appScope 进程级作用域：保证有序播放上报不随页面离场被取消。
  * @param savedStateHandle 路由参数载体。
  */
 @HiltViewModel
@@ -153,6 +154,7 @@ class PlayerViewModel @Inject constructor(
 
     /** PlaybackInfo 会话 id，进度上报原样回传；换线/强转码重取计划后同步更新。 */
     private var playSessionId: String? = null
+    private var stopped = false
 
     /** 当前计划的资源文件名（弹幕自动匹配锚点）。 */
     private var planFileName: String? = null
@@ -846,7 +848,7 @@ class PlayerViewModel @Inject constructor(
         )
         _state.update { it.copy(subtitleSwitching = false, subtitleSwitchError = null, rememberedPrefs = nextPrefs) }
         val previous = change.previous
-        appScope.launch {
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
             reporter.reportStopped(itemId, change.positionMs, previous.method, previous.playSessionId)
         }
         viewModelScope.launch {
@@ -876,7 +878,7 @@ class PlayerViewModel @Inject constructor(
             subtitleSwitching = false, subtitleSwitchError = NovumError.Unknown(),
         ) }
         val failed = requireNotNull(change.next)
-        appScope.launch { reporter.reportStopped(itemId, change.positionMs, failed.method, failed.playSessionId) }
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, change.positionMs, failed.method, failed.playSessionId) }
         return true
     }
 
@@ -902,7 +904,7 @@ class PlayerViewModel @Inject constructor(
                     // Close only the replaced session, after a live request has succeeded.
                     // A failed/cancelled rebuild must leave the old stream running.
                     if (plan.playSessionId != result.value.playSessionId) {
-                        appScope.launch {
+                        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             reporter.reportStopped(itemId, targetPositionMs, plan.method, plan.playSessionId)
                         }
                     }
@@ -995,7 +997,7 @@ class PlayerViewModel @Inject constructor(
                         playbackAttempt = it.playbackAttempt + 1,
                     ) }
                     if (previous.playSessionId != result.value.playSessionId) {
-                        appScope.launch { reporter.reportStopped(itemId, position, previous.method, previous.playSessionId) }
+                        appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, position, previous.method, previous.playSessionId) }
                     }
                 }
                 is NovumResult.Failure -> _state.update { it.copy(plan = UiState.Error(result.error)) }
@@ -1040,9 +1042,12 @@ class PlayerViewModel @Inject constructor(
      *   写死 0 会把服务端「继续观看」进度先打回开头。
      */
     fun onStarted(positionMs: Long) {
+        if (stopped) return
         val eventMethod = method
         val eventSessionId = playSessionId
-        viewModelScope.launch { reporter.reportStarted(itemId, positionMs, eventMethod, eventSessionId) }
+        // Register the write before returning to Compose/navigation. The data-layer
+        // barrier then orders it with progress, final stop and subsequent media reads.
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStarted(itemId, positionMs, eventMethod, eventSessionId) }
     }
 
     /**
@@ -1050,10 +1055,15 @@ class PlayerViewModel @Inject constructor(
      *
      * @param positionMs 当前位置。
      */
-    fun onProgress(positionMs: Long) {
-        val eventMethod = method
-        val eventSessionId = playSessionId
-        viewModelScope.launch { reporter.reportProgress(itemId, positionMs, eventMethod, eventSessionId) }
+    fun onProgress(positionMs: Long, isPaused: Boolean = false, activePlan: PlaybackPlan? = null) {
+        // The outgoing Compose screen may stay alive for a navigation animation.
+        // A late timer/seek/pause callback must never overwrite its final stop.
+        if (stopped) return
+        val eventMethod = activePlan?.method ?: method
+        val eventSessionId = if (activePlan != null) activePlan.playSessionId else playSessionId
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            reporter.reportState(itemId, positionMs, eventMethod, eventSessionId, isPaused)
+        }
     }
 
     /**
@@ -1067,15 +1077,17 @@ class PlayerViewModel @Inject constructor(
      * @param positionMs 退出位置（片尾附近由界面传完整时长，见 PlayerScreen）。
      */
     fun onStopped(positionMs: Long) {
+        if (stopped) return
+        stopped = true
         // appScope 在 IO 线程执行前可能已经重取计划；事件属于调用瞬间的会话。
         val eventMethod = method
         val eventSessionId = playSessionId
         val pending = pendingSubtitleSwitch?.takeIf { it.next != null }
         pendingSubtitleSwitch = null
         if (pending != null) {
-            appScope.launch { reporter.reportStopped(itemId, positionMs, pending.previous.method, pending.previous.playSessionId) }
+            appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, positionMs, pending.previous.method, pending.previous.playSessionId) }
         }
-        appScope.launch { reporter.reportStopped(itemId, positionMs, eventMethod, eventSessionId) }
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, positionMs, eventMethod, eventSessionId) }
     }
 }
 

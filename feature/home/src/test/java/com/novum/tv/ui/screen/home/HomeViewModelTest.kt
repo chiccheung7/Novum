@@ -49,6 +49,71 @@ class HomeViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
+    fun explicitHeroRefreshDeduplicatesAndOnlyCommitsAfterSuccess() = runTest {
+        val response = CompletableDeferred<NovumResult<HomeFeed>>()
+        var calls = 0
+        val viewModel = HomeViewModel(object : FakeMediaRepository(testFeed()) {
+            override suspend fun refreshHero(): NovumResult<HomeFeed> {
+                calls++
+                return response.await()
+            }
+        }, NoopAuthRepository)
+        advanceUntilIdle()
+        viewModel.refreshHero()
+        viewModel.refreshHero()
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(1, calls)
+        assertTrue(viewModel.heroRefreshInProgress.value)
+        assertEquals("h1", successFeed(viewModel).hero.single().id)
+        assertEquals(0, viewModel.heroRefreshEpoch.value)
+
+        response.complete(NovumResult.Success(testFeed().copy(hero = listOf(HomeEntry("h2", "新推荐")))))
+        advanceUntilIdle()
+        assertEquals(false, viewModel.heroRefreshInProgress.value)
+        assertEquals("h2", successFeed(viewModel).hero.single().id)
+        assertEquals(1, viewModel.heroRefreshEpoch.value)
+        assertEquals(1, viewModel.focusEpoch.value)
+        assertEquals(null, viewModel.heroRefreshNotice.value?.error)
+    }
+
+    @Test
+    fun failedHeroRefreshKeepsTheCurrentFeedAndCanBeRetried() = runTest {
+        var fail = true
+        val viewModel = HomeViewModel(object : FakeMediaRepository(testFeed()) {
+            override suspend fun refreshHero(): NovumResult<HomeFeed> =
+                if (fail) NovumResult.Failure(NovumError.Network())
+                else NovumResult.Success(testFeed().copy(hero = listOf(HomeEntry("h2", "新推荐"))))
+        }, NoopAuthRepository)
+        advanceUntilIdle()
+        viewModel.refreshHero()
+        advanceUntilIdle()
+        assertEquals("h1", successFeed(viewModel).hero.single().id)
+        assertEquals(false, viewModel.heroRefreshInProgress.value)
+        assertTrue(viewModel.heroRefreshNotice.value?.error is NovumError.Network)
+        assertEquals(0, viewModel.heroRefreshEpoch.value)
+        fail = false
+        viewModel.refreshHero()
+        advanceUntilIdle()
+        assertEquals("h2", successFeed(viewModel).hero.single().id)
+        assertEquals(1, viewModel.heroRefreshEpoch.value)
+    }
+
+    @Test
+    fun emptySilentRefreshKeepsThePresentationMountedForFocusHandoff() = runTest {
+        var current = testFeed()
+        val viewModel = HomeViewModel(object : FakeMediaRepository(testFeed()) {
+            override suspend fun feed() = NovumResult.Success(current)
+        }, NoopAuthRepository)
+        advanceUntilIdle()
+        current = HomeFeed(hero = emptyList(), resume = null, nextUp = null, latest = emptyList())
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertTrue(successFeed(viewModel).isEmpty)
+        assertEquals(1, viewModel.focusEpoch.value)
+    }
+
+    @Test
     fun loadsFeedIntoSuccess() = runTest {
         val viewModel = HomeViewModel(FakeMediaRepository(feed = testFeed()), NoopAuthRepository)
         advanceUntilIdle()

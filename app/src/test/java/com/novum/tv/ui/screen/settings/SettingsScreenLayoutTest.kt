@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -82,7 +83,23 @@ class SettingsScreenLayoutTest {
         composeRule.onNodeWithText("Novum").assertIsDisplayed()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
         composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
+        composeRule.onNodeWithText("检查更新").assertIsDisplayed()
         savePreview("settings-about.png")
+    }
+
+    @Test
+    fun backFromAnAboutActionReturnsToTheSelectedSectionThenLeavesSettings() {
+        var backCount = 0
+        showSettings(onBack = { backCount++ })
+        selectSection("关于")
+        composeRule.onNode(hasText("检查更新") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNode(hasText("关于") and hasClickAction()).assertIsFocused()
+        assertEquals(0, backCount)
+
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertEquals(1, backCount)
     }
 
     @Test
@@ -96,6 +113,22 @@ class SettingsScreenLayoutTest {
         assertHintAbsent("画面显示不全就调小，字太小就调大")
 
         savePreview("settings-appearance.png")
+    }
+
+    @Test
+    fun homeRecommendationsExposeTheDefaultSourceAndPersistentRewatchSwitch() {
+        showSettings()
+        selectSection("首页推荐")
+        composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
+        composeRule.onNodeWithText("默认（全库追新）").assertIsDisplayed()
+        val rewatch = composeRule.onNode(hasText("包含已看作品") and hasClickAction())
+        assertEquals("关", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        rewatch.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        selectSection("账号")
+        selectSection("首页推荐")
+        assertEquals("开", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        savePreview("settings-home.png")
     }
 
     @Test
@@ -149,7 +182,7 @@ class SettingsScreenLayoutTest {
         assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
     }
 
-    private fun showSettings(snapshot: AppSettings = AppSettings()) {
+    private fun showSettings(snapshot: AppSettings = AppSettings(), onBack: () -> Unit = {}) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = FakeSettingsRepository(snapshot)
         val session = SessionHolder()
@@ -184,7 +217,7 @@ class SettingsScreenLayoutTest {
             ) {
                 NovumTheme {
                     Box(Modifier.requiredSize(1280.dp, 720.dp)) {
-                        SettingsScreen({}, {}, viewModel = viewModel, linePickerViewModel = lines)
+                        SettingsScreen(onBack, {}, viewModel = viewModel, linePickerViewModel = lines)
                     }
                 }
             }

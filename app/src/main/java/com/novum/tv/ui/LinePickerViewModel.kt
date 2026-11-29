@@ -97,7 +97,7 @@ class LinePickerViewModel @Inject constructor(
                 _failed.value = true
             } else {
                 _lines.value = probed
-                    // 按协议、主机名和非默认端口归一化去重，避免把 HTTP 与 HTTPS 合并。
+                    // 归一化默认端口和末尾斜杠，保留反代路径与查询参数。
                     // 同组优先保留服务端命名的线路，再取延迟较低者。
                     .groupBy { lineKey(it.baseUrl) }
                     .map { (_, group) ->
@@ -170,13 +170,13 @@ data class PinnedLine(
 }
 
 /**
- * 线路去重键：去协议头/尾斜杠 + 剥默认端口（:443/:80）+ 小写——
- * 「中国大陆优化」与 smart.uhdnow.com（:443）这类同址别名归一成同键。
+ * 线路去重键：规范化协议、主机、默认端口与尾斜杠，保留区分反代路由的路径及查询参数。
+ * URL 路径区分大小写，不能像主机名一样整体转为小写。
  */
-private fun lineKey(url: String): String {
-    val parsed = url.toHttpUrlOrNull() ?: return url.trimEnd('/').lowercase()
-    val host = parsed.host.takeIf { ':' !in it } ?: "[${parsed.host}]"
-    val defaultPort = if (parsed.scheme == "https") 443 else 80
-    val port = parsed.port.takeIf { it != defaultPort }?.let { ":$it" }.orEmpty()
-    return "${parsed.scheme}://$host$port"
-}
+internal fun lineKey(url: String): String = url.toHttpUrlOrNull()?.let { parsed ->
+    parsed.newBuilder()
+        .fragment(null)
+        .encodedPath(parsed.encodedPath.trimEnd('/').ifEmpty { "/" })
+        .build()
+        .toString()
+} ?: url.trimEnd('/')

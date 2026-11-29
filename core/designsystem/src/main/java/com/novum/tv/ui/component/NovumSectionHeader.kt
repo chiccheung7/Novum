@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
@@ -45,6 +46,9 @@ fun NovumSectionHeader(
             text = title,
             style = NovumType.Section,
             color = NovumPalette.Paper,
+            modifier = Modifier.weight(1f).padding(end = NovumDimens.TextBlockGap),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (trailingContent != null) {
             trailingContent()

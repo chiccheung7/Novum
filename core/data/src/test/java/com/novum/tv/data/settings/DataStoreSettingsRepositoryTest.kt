@@ -73,6 +73,27 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun heroSourceAndRewatchPreferencePersistWithAccountOwnership() = runTest {
+        val dataStore = createDataStore()
+        val repository = DataStoreSettingsRepository(dataStore)
+        val defaults = repository.settings.first()
+        assertEquals("", defaults.homeHeroSourceId)
+        assertFalse(defaults.homeHeroIncludeWatched)
+        assertNull(defaults.homeHeroSourceIdFor("account-a"))
+
+        repository.update { it.copy(homeHeroSourceId = "library-7", homeHeroSourceAccountKey = "account-a", homeHeroIncludeWatched = true) }
+        repository.update { it.copy(audioPassthrough = false) }
+
+        val saved = DataStoreSettingsRepository(dataStore).settings.first()
+        assertEquals("library-7", saved.homeHeroSourceIdFor("account-a"))
+        assertEquals("account-a", saved.homeHeroSourceAccountKey)
+        assertTrue(saved.homeHeroIncludeWatched)
+        assertNull(saved.homeHeroSourceIdFor("account-b"))
+        assertNull(saved.homeHeroSourceIdFor(null))
+        assertNull(saved.copy(homeHeroSourceAccountKey = "").homeHeroSourceIdFor("account-a"))
+    }
+
+    @Test
     fun savedAssBurnInOptOutSurvivesReloadAndUnrelatedWrites() = runTest {
         val dataStore = createDataStore()
         val key = booleanPreferencesKey("ass_burn_in")

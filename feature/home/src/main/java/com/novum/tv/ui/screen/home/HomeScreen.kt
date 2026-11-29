@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,6 +61,8 @@ import com.novum.tv.ui.component.NovumTopBar
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
+import com.novum.tv.ui.common.userMessage
+import com.novum.tv.feature.home.R as HomeR
 import kotlinx.coroutines.launch
 
 /**
@@ -101,6 +104,9 @@ fun HomeScreen(
 ) {
     val feedState by viewModel.feed.collectAsStateWithLifecycle()
     val focusEpoch by viewModel.focusEpoch.collectAsStateWithLifecycle()
+    val heroRefreshing by viewModel.heroRefreshInProgress.collectAsStateWithLifecycle()
+    val heroRefreshEpoch by viewModel.heroRefreshEpoch.collectAsStateWithLifecycle()
+    val heroRefreshNotice by viewModel.heroRefreshNotice.collectAsStateWithLifecycle()
     val reauthenticating by viewModel.reauthenticating.collectAsStateWithLifecycle()
     val reauthenticationError by viewModel.reauthenticationError.collectAsStateWithLifecycle()
     // Back 二次退出要 finish Activity（组合期取一次，非读资源）
@@ -129,6 +135,16 @@ fun HomeScreen(
     }
 
     val toastSink = LocalNovumToast.current
+    val heroRefreshMessage = heroRefreshNotice?.let { notice ->
+        when {
+            notice.error != null -> stringResource(HomeR.string.hero_refresh_failed, notice.error.userMessage())
+            notice.empty -> stringResource(HomeR.string.hero_refresh_empty)
+            else -> stringResource(HomeR.string.hero_refresh_done)
+        }
+    }
+    LaunchedEffect(heroRefreshNotice?.id) {
+        heroRefreshMessage?.let(toastSink::show)
+    }
     val exitGate = remember { ExitConfirmGate() }
     // 文案在组合期解析，回调里不再读资源
     val exitHint = stringResource(R.string.home_exit_confirm)
@@ -137,14 +153,12 @@ fun HomeScreen(
     // 首焦落点由页面提升持有：Back 分层与骨架首焦共用同一条 requester 链
     val firstFocus = remember { FocusRequester() }
     var heroPlayHasFocus by remember { mutableStateOf(false) }
+    var heroPresentationAvailable by remember { mutableStateOf(false) }
 
     // 首页 Back 分层：内容区先「回顶 + 焦点回 Hero 播放 CTA」，焦点已在播放
     // CTA（或无 Hero）才走二次退出——误按一次返回不会直接丢会话。
     BackHandler {
-        val heroAvailable = when (val state = feedState) {
-            is UiState.Success -> state.data.hero.isNotEmpty()
-            else -> false
-        }
+        val heroAvailable = feedState is UiState.Success && heroPresentationAvailable
         if (heroPlayHasFocus || !heroAvailable) {
             if (exitGate.onBack(SystemClock.uptimeMillis())) {
                 context.findActivity()?.finish()
@@ -182,7 +196,14 @@ fun HomeScreen(
                 onNavigateTab = onNavigateTab,
                 firstFocus = firstFocus,
                 isPageVisible = isHomeResumed,
+                onRefreshHero = viewModel::refreshHero,
+                heroRefreshing = heroRefreshing,
+                heroRefreshEpoch = heroRefreshEpoch,
+                heroRefreshMessage = heroRefreshMessage.takeIf {
+                    heroRefreshNotice?.let { it.error != null || it.empty } == true
+                },
                 onHeroPlayFocusChanged = { heroPlayHasFocus = it },
+                onHeroAvailabilityChanged = { heroPresentationAvailable = it },
                 listState = listState,
             )
 
@@ -239,6 +260,11 @@ fun HomeContent(
     listState: LazyListState = rememberLazyListState(),
     heroRotateIdleMs: Long = HERO_ROTATE_IDLE_MS,
     isPageVisible: Boolean = true,
+    onRefreshHero: (() -> Unit)? = null,
+    heroRefreshing: Boolean = false,
+    heroRefreshEpoch: Int = 0,
+    heroRefreshMessage: String? = null,
+    onHeroAvailabilityChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
 
@@ -268,25 +294,36 @@ fun HomeContent(
     var displayEntry by remember { mutableStateOf(feed.hero.firstOrNull()) }
     var heroRotateIndex by remember { mutableIntStateOf(0) }
     var settledBackdropUrl by remember { mutableStateOf<String?>(null) }
+    var heroActionsHaveFocus by remember { mutableStateOf(false) }
+    var appliedHeroRefreshEpoch by remember { mutableIntStateOf(heroRefreshEpoch) }
     val currentBackdropUrl = displayEntry?.let { it.backdropUrl ?: it.imageUrl }
+    SideEffect { onHeroAvailabilityChanged?.invoke(displayEntry != null) }
 
-    LaunchedEffect(feed) {
+    LaunchedEffect(feed.hero, heroActionsHaveFocus, heroRefreshEpoch) {
         val heroes = feed.hero
+        val explicitRefresh = heroRefreshEpoch != appliedHeroRefreshEpoch
+        appliedHeroRefreshEpoch = heroRefreshEpoch
+        val current = displayEntry
+        val matchedIndex = current?.let { entry -> heroes.indexOfFirst { it.id == entry.id } } ?: -1
+        // 普通更新可补同一作品的元信息，但不能改掉用户正准备确认的作品。
+        // 即使候选变空，仍保留这组焦点节点，失焦后再移除。
+        if (!explicitRefresh && heroActionsHaveFocus && current != null) {
+            if (matchedIndex >= 0) {
+                heroRotateIndex = matchedIndex
+                displayEntry = heroes[matchedIndex]
+            }
+            return@LaunchedEffect
+        }
         if (heroes.isEmpty()) {
-            displayEntry = null
+            if (!heroActionsHaveFocus) displayEntry = null
             heroRotateIndex = 0
             return@LaunchedEffect
         }
-        // 优先按 id 找回当前作品；找不到（该作品下线）才回落到当前轮播下标。
-        // 找回后必须把**轮播下标**对齐到它的新位置：静默刷新可能插入/重排作品，
-        // 下标留在旧位置会让下一次自动轮播跳到无关作品、或原地重复同一部。
-        val matchedIndex = displayEntry
-            ?.let { current -> heroes.indexOfFirst { it.id == current.id } }
-            ?: -1
-        heroRotateIndex = if (matchedIndex >= 0) {
-            matchedIndex
+        heroRotateIndex = if (explicitRefresh) {
+            // 主动换批成功允许立即切换；保持按钮节点与焦点，优先呈现另一作品。
+            heroes.indexOfFirst { it.id != current?.id }.takeIf { it >= 0 } ?: 0
         } else {
-            heroRotateIndex.coerceIn(0, heroes.lastIndex)
+            matchedIndex.takeIf { it >= 0 } ?: heroRotateIndex.coerceIn(0, heroes.lastIndex)
         }
         displayEntry = heroes[heroRotateIndex]
     }
@@ -300,10 +337,11 @@ fun HomeContent(
         feed.hero,
         interactionTick,
         isPageVisible,
+        heroActionsHaveFocus,
         displayEntry?.id,
         currentBackdropUrl,
     ) {
-        if (!isPageVisible || feed.hero.size < 2) return@LaunchedEffect
+        if (!isPageVisible || heroActionsHaveFocus || feed.hero.size < 2) return@LaunchedEffect
         while (true) {
             awaitHeroRotationInterval(
                 settledBackdropUrl = snapshotFlow { settledBackdropUrl },
@@ -368,8 +406,8 @@ fun HomeContent(
 
     // 首焦落点：Hero 播放按钮 → 继续观看第一卡 → 第一个分类行首卡；
     // 静默刷新不递增 focusEpoch，避免网络返回时抢走用户焦点。
-    val fallbackToResume = feed.hero.isEmpty()
-    val fallbackToLatest = feed.hero.isEmpty() && feed.resume == null
+    val fallbackToResume = displayEntry == null
+    val fallbackToLatest = displayEntry == null && feed.resume == null
 
     Box(
         modifier = Modifier
@@ -428,12 +466,14 @@ fun HomeContent(
                     )
                 }
             }
-            if (feed.hero.isNotEmpty()) {
+            if (displayEntry != null) {
                 row(key = HERO_ROW_KEY) {
                     // Hero 是首屏内容；顶部留白由 [HERO_ZONE_TOP_OFFSET] 控制。
                     Box(
                         modifier = Modifier
-                            .padding(top = HERO_ZONE_TOP_OFFSET),
+                            .padding(top = HERO_ZONE_TOP_OFFSET)
+                            // 操作目标在用户确认前保持稳定，离开后重新开始完整轮播计时。
+                            .onFocusChanged { heroActionsHaveFocus = it.hasFocus },
                     ) {
                         HeroSection(
                             entry = displayEntry,
@@ -441,6 +481,9 @@ fun HomeContent(
                             onDetail = onOpenDetail,
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
+                            onRefreshHero = onRefreshHero,
+                            refreshing = heroRefreshing,
+                            refreshMessage = heroRefreshMessage,
                         )
                     }
                 }

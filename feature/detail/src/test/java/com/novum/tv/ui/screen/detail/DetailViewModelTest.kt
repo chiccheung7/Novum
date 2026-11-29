@@ -931,6 +931,33 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun manualMovieAndEpisodeWatchTogglesClearResumeOnTheServerAndScreen() = runTest {
+        for (played in listOf(false, true)) {
+            val movie = FakeDetailRepository(movieDetail().copy(played = played, resumePositionMs = 90_000L))
+            val (movieVm, _) = viewModel(movie, "m1")
+            advanceUntilIdle()
+            movieVm.togglePlayed()
+            advanceUntilIdle()
+            assertEquals(listOf("m1" to !played), movie.progressResetCalls)
+            assertEquals(!played, detailData(movieVm).played)
+            assertEquals(0L, detailData(movieVm).resumePositionMs)
+
+            val series = FakeDetailRepository(
+                detail = seriesDetail(),
+                seasons = listOf(season("s1", 1, 1)),
+                episodesFor = mapOf("s1" to listOf(episode("e1", played).copy(progressMs = 90_000L))),
+            )
+            val (seriesVm, _) = viewModel(series, "se1")
+            advanceUntilIdle()
+            seriesVm.togglePlayed("e1")
+            advanceUntilIdle()
+            assertEquals(listOf("e1" to !played), series.progressResetCalls)
+            assertEquals(!played, seriesVm.state.value.episodes.single().played)
+            assertEquals(0L, seriesVm.state.value.episodes.single().progressMs)
+        }
+    }
+
+    @Test
     fun aggregateFallsBackToSeriesUnplayedWhenSeasonsLackCounts() = runTest {
         // 季列表不下发未看计数（Emby 常见）：用剧集条目 UserData.UnplayedItemCount 兜底，
         // 并保证「已看 x/y 集」这一行能显示真实进度，而不是整行消失。
@@ -1259,6 +1286,7 @@ private open class FakeDetailRepository(
 
     /** 依序记录的 setPlayed 调用。 */
     val playedCalls = mutableListOf<Pair<String, Boolean>>()
+    val progressResetCalls = mutableListOf<Pair<String, Boolean>>()
 
     /** detail(...) 被调用次数；验证单集标记后是否重拉详情刷新剧集级状态。 */
     var detailCallCount = 0
@@ -1307,6 +1335,11 @@ private open class FakeDetailRepository(
     override suspend fun setPlayed(itemId: String, played: Boolean): NovumResult<Boolean> {
         playedCalls += itemId to played
         return playedResult(itemId, played)
+    }
+
+    override suspend fun setPlayedAndResetProgress(itemId: String, played: Boolean): NovumResult<Boolean> {
+        progressResetCalls += itemId to played
+        return setPlayed(itemId, played)
     }
 
     override suspend fun feed(): NovumResult<HomeFeed> = NovumResult.Failure(NovumError.NotFound())

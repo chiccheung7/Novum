@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -66,12 +65,12 @@ fun PersonScreen(
             ) {
                 Text(
                     text = personName,
+                    modifier = Modifier.weight(1f).padding(end = NovumDimens.Gutter),
                     style = NovumType.Title,
                     color = NovumPalette.Paper,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 )
-                Spacer(modifier = Modifier.weight(1f))
                 val count = (state.detail as? UiState.Success)?.data?.size ?: 0
                 if (count > 0) {
                     Text(

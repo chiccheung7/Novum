@@ -197,6 +197,7 @@ class GridViewModel @Inject constructor(
         if (reset && !silent) {
             startIndex = 0
             total = 0
+            _totalCount.value = 0
             _state.value = UiState.Loading
         }
         loadJob = viewModelScope.launch {

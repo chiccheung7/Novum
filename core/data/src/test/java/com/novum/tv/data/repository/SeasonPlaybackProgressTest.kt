@@ -63,7 +63,7 @@ class SeasonPlaybackProgressTest {
             assertEquals(UserDataUpdateDto(
                 PlaybackPositionTicks = 0L,
                 Played = played,
-                PlayedPercentage = 0.0,
+                PlayedPercentage = if (played) 100.0 else 0.0,
                 IsFavorite = true,
                 PlayCount = 4,
                 Rating = 8.5,

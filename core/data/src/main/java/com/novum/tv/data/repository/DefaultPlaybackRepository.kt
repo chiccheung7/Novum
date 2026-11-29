@@ -62,6 +62,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private val logger: NovumLogger,
     private val lineProbe: LineProbe,
     private val strings: MediaStrings,
+    private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessionHolder),
 ) : PlaybackRepository {
 
     override suspend fun plan(
@@ -334,6 +335,10 @@ class DefaultPlaybackRepository @Inject constructor(
         report(sessionHolder.capture(), itemId, positionMs, method, playSessionId, ReportEvent.Stopped)
     }
 
+    override suspend fun reportState(itemId: String, positionMs: Long, method: PlayMethod, playSessionId: String?, isPaused: Boolean) {
+        report(sessionHolder.capture(), itemId, positionMs, method, playSessionId, ReportEvent.Progress, isPaused)
+    }
+
     override fun sessionReporter(): PlaybackReporter {
         val owner = sessionHolder.capture()
         return object : PlaybackReporter {
@@ -343,6 +348,10 @@ class DefaultPlaybackRepository @Inject constructor(
 
             override suspend fun reportProgress(itemId: String, positionMs: Long, method: PlayMethod, playSessionId: String?) {
                 report(owner, itemId, positionMs, method, playSessionId, ReportEvent.Progress)
+            }
+
+            override suspend fun reportState(itemId: String, positionMs: Long, method: PlayMethod, playSessionId: String?, isPaused: Boolean) {
+                report(owner, itemId, positionMs, method, playSessionId, ReportEvent.Progress, isPaused)
             }
 
             override suspend fun reportStopped(itemId: String, positionMs: Long, method: PlayMethod, playSessionId: String?) {
@@ -365,18 +374,25 @@ class DefaultPlaybackRepository @Inject constructor(
         method: PlayMethod,
         playSessionId: String?,
         event: ReportEvent,
+        isPaused: Boolean = false,
     ) {
-        withContext(dispatchers.io) {
-            if (!isCurrent(owner)) return@withContext
-            val api = runCatching { clients.api(owner.server, owner) }.getOrNull() ?: return@withContext
-            runCatchingSuspend {
-                val body = progressBody(itemId, positionMs, method, playSessionId)
-                when (event) {
-                    ReportEvent.Started -> api.reportPlaybackStarted(body)
-                    ReportEvent.Progress -> api.reportPlaybackProgress(body)
-                    ReportEvent.Stopped -> api.reportPlaybackStopped(body)
-                }
-            }.onFailure { logger.w(TAG, "播放进度上报失败", it) }
+        playbackSync.report(owner, itemId, playSessionId, when (event) {
+            ReportEvent.Started -> PlaybackProgressSync.Event.Started
+            ReportEvent.Progress -> PlaybackProgressSync.Event.Progress
+            ReportEvent.Stopped -> PlaybackProgressSync.Event.Stopped
+        }) {
+            withContext(dispatchers.io) {
+                if (!isCurrent(owner)) return@withContext
+                val api = runCatching { clients.api(owner.server, owner) }.getOrNull() ?: return@withContext
+                runCatchingSuspend {
+                    val body = progressBody(itemId, positionMs, method, playSessionId, isPaused)
+                    when (event) {
+                        ReportEvent.Started -> api.reportPlaybackStarted(body)
+                        ReportEvent.Progress -> api.reportPlaybackProgress(body)
+                        ReportEvent.Stopped -> api.reportPlaybackStopped(body)
+                    }
+                }.onFailure { logger.w(TAG, "播放进度上报失败", it) }
+            }
         }
     }
 
@@ -385,9 +401,11 @@ class DefaultPlaybackRepository @Inject constructor(
         positionMs: Long,
         method: PlayMethod,
         playSessionId: String?,
+        isPaused: Boolean,
     ) = PlaybackProgressDto(
         ItemId = itemId,
-        PositionTicks = positionMs * TICKS_PER_MS,
+        PositionTicks = positionMs.coerceIn(0L, Long.MAX_VALUE / TICKS_PER_MS) * TICKS_PER_MS,
+        IsPaused = isPaused,
         PlayMethod = when (method) {
             PlayMethod.DirectPlay -> "DirectPlay"
             PlayMethod.DirectStream -> "DirectStream"

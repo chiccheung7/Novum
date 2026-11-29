@@ -6,6 +6,10 @@ import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeRow
 import java.util.Locale
+import java.text.SimpleDateFormat
+import java.util.TimeZone
+import kotlin.math.ln
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -14,7 +18,7 @@ import kotlinx.coroutines.async
 /**
  * 首页 Hero 单库候选池组装与并发区块工具。
  *
- * 单库去重与每次刷新洗牌、条目信息完整度打分和并发拉取容错。
+ * 单库去重、加权随机排序与并发拉取容错；会话池稳定性由 HomeHeroPool 维护。
  */
 
 /**
@@ -29,7 +33,7 @@ internal const val HERO_LIMIT = 16
 internal const val HOME_ROW_RESUME_LIMIT = 16
 
 /**
- * Hero 轮换种子提供者：每次刷新生成新种子，避免全天反复展示同一顺序。公开仅为让 :app 单测
+ * Hero 换池种子提供者：显式换池或 TTL 到期后生成新种子。公开仅为让 :app 单测
  * 注入固定种子获得确定性输出（跨模块 internal 不可见），请勿在生产代码改写。
  *
  */
@@ -49,7 +53,7 @@ internal const val HOME_LATEST_ROW_LIMIT = 18
  *
  * 候选不足 [HERO_LIMIT] 条时返回全部可用条目。
  */
-internal fun heroRotationPool(items: List<ItemDto>): List<ItemDto> {
+internal fun heroCandidates(items: List<ItemDto>): List<ItemDto> {
     // 同一条目的稀疏副本不能绕过另一份 DTO 已明确给出的动画标签。
     val animationIds = items.filter { it.hasAnimationLabel() }.mapNotNull { it.Id }.toSet()
     // 源库也可能重复下发同一条目；保留信息完整度评分较高的 DTO。
@@ -57,6 +61,7 @@ internal fun heroRotationPool(items: List<ItemDto>): List<ItemDto> {
     items.forEach { dto ->
         val id = dto.Id?.takeIf { it.isNotBlank() } ?: return@forEach
         if (id in animationIds) return@forEach
+        if (dto.Type != "Movie" && dto.Type != "Series") return@forEach
         if (dto.BackdropImageTags.firstOrNull()?.isNotBlank() != true) return@forEach
         val existing = bestById[id]
         if (existing == null || scoreOf(dto) > scoreOf(existing)) {
@@ -64,8 +69,35 @@ internal fun heroRotationPool(items: List<ItemDto>): List<ItemDto> {
         }
     }
     return bestById.values.toList()
-        .seededShuffle(_heroSeedProvider())
-        .take(HERO_LIMIT)
+}
+
+internal fun heroRotationPool(items: List<ItemDto>): List<ItemDto> =
+    weightedHeroOrder(heroCandidates(items), System.currentTimeMillis(), emptyMap()).take(HERO_LIMIT)
+
+/** Episodes in either continue-watching endpoint reserve their entire series identity. */
+internal fun ItemDto.heroIdentity(): String? = when (Type) {
+    "Episode" -> SeriesId?.takeIf { it.isNotBlank() }
+    else -> Id?.takeIf { it.isNotBlank() }
+}
+
+/** Weighted sampling without replacement: old/low-rated items remain eligible. */
+internal fun weightedHeroOrder(items: List<ItemDto>, nowMs: Long, exposures: Map<String, Long>): List<ItemDto> {
+    val random = Random(_heroSeedProvider())
+    val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    return items.map { item ->
+        val date = sequenceOf(item.DateLastMediaAdded, item.DateCreated, item.PremiereDate)
+            .mapNotNull { value -> value?.let { runCatching { dateFormat.parse(it.take(10))?.time }.getOrNull() } }
+            .maxOrNull()
+        val ageDays = date?.let { ((nowMs - it).coerceAtLeast(0L) / 86_400_000.0) }
+        val freshness = ageDays?.let { 1.0 + 1.2 / (1.0 + it / 30.0) } ?: 1.0
+        val completeness = 1.0 + scoreOf(item) * 0.06
+        val rating = 1.0 + (item.CommunityRating?.takeIf { it.isFinite() }?.coerceIn(0f, 10f) ?: 5f) * 0.015
+        val lastShown = exposures[item.Id]
+        val exposure = if (lastShown != null && nowMs - lastShown < 86_400_000L) 0.35 else 1.0
+        val watched = if (item.UserData?.Played == true || (item.UserData?.PlayedPercentage ?: 0.0) >= 100.0) 0.25 else 1.0
+        val weight = freshness * completeness * rating * exposure * watched
+        item to (-ln(random.nextDouble().coerceAtLeast(0.000000001)) / weight)
+    }.sortedBy { it.second }.map { it.first }
 }
 
 /** 只依据明确的题材/内容标签，不从片名推断动画；该限制只用于 Hero。 */

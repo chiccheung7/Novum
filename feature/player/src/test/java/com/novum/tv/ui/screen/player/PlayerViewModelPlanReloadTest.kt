@@ -824,6 +824,25 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun latePlaybackCallbacksCannotOverwriteTheFinalStopDuringNavigation() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, FakeSettingsRepository())
+        advanceUntilIdle()
+
+        vm.onStarted(1_000)
+        vm.onStopped(3_000)
+        vm.onProgress(2_000, isPaused = true)
+        vm.onStarted(1_000)
+        vm.onStopped(2_000)
+        advanceUntilIdle()
+
+        assertEquals(listOf(
+            ReportCall("started", 1_000, PlayMethod.DirectPlay, null),
+            ReportCall("stopped", 3_000, PlayMethod.DirectPlay, null),
+        ), playback.reports)
+    }
+
+    @Test
     fun resumeAndReplayUseDifferentPositionsButNetworkRefreshKeepsTheActualDirectSource() = runTest {
         val old = plan().copy(startPositionMs = 120_000, mediaSourceId = "actual-source")
         val playback = RecordingPlaybackRepository(old)

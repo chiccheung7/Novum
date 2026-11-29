@@ -124,7 +124,7 @@ interface MediaRepository {
      */
     suspend fun setPlayed(itemId: String, played: Boolean): NovumResult<Boolean>
 
-    /** 整季标记时同时清除各集续播位置；默认实现供不维护播放进度的仓储使用。 */
+    /** 手动标记已看/未看时清除续播位置；默认实现供不维护播放进度的仓储使用。 */
     suspend fun setPlayedAndResetProgress(itemId: String, played: Boolean): NovumResult<Boolean> =
         setPlayed(itemId, played)
 
@@ -137,4 +137,7 @@ interface MediaRepository {
      * @return 成功时返回 [HomeFeed]；未登录返回 `Unauthorized`。
      */
     suspend fun feed(): NovumResult<HomeFeed>
+
+    /** Explicitly replace the homepage recommendation pool; progress still loads normally. */
+    suspend fun refreshHero(): NovumResult<HomeFeed> = feed()
 }

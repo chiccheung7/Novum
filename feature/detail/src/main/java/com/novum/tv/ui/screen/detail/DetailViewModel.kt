@@ -676,7 +676,7 @@ class DetailViewModel @Inject constructor(
         refreshJob?.cancel()
         viewModelScope.launch {
             _state.update { it.copy(playedBusy = true, playedFailed = false) }
-            when (val result = repository.setPlayed(targetId, target)) {
+            when (val result = repository.setPlayedAndResetProgress(targetId, target)) {
                 is NovumResult.Success -> {
                     _state.update { current ->
                         if (targetEpisode != null) {
@@ -689,8 +689,8 @@ class DetailViewModel @Inject constructor(
                                     if (ep.id == episodeId) {
                                         ep.copy(
                                             played = result.value,
-                                            // 标已看进度清零；标未看保留原进度（服务端 PlaybackPosition 不变）
-                                            progressMs = if (result.value) 0L else ep.progressMs,
+                                            // 手动已看/未看都清除续播点，与服务端和整季操作一致。
+                                            progressMs = 0L,
                                         )
                                     } else {
                                         ep
@@ -717,7 +717,7 @@ class DetailViewModel @Inject constructor(
                                         data.copy(
                                             played = result.value,
                                             // 已看 = 进度清零：播放按钮切「播放」，从头播放消失
-                                            resumePositionMs = if (result.value) 0L else data.resumePositionMs,
+                                            resumePositionMs = 0L,
                                         ),
                                     )
                                 },

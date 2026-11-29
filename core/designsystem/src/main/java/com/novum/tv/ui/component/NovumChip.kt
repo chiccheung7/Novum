@@ -18,6 +18,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
@@ -74,6 +76,7 @@ fun NovumChip(
                 shape = NovumShapes.Pill,
             )
             .clickable(onClick = onClick)
+            .semantics { this[SemanticsProperties.Selected] = selected }
             .padding(horizontal = CHIP_H_PADDING, vertical = CHIP_V_PADDING),
         contentAlignment = Alignment.Center,
     ) {

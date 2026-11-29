@@ -150,7 +150,7 @@ data class HomeLatestRow(
 /**
  * 首页聚合数据。
  *
- * @param hero Hero 候选：从「全库追新」最新条目中随机选择有背景图的作品，
+ * @param hero Hero 候选：从用户选择的媒体库（默认「全库追新」）中按权重选择有背景图的作品，
  *  排除继续观看条目；源库不存在或无适合条目时为空。
  * @param resume 继续观看；无未看完内容时为 null。
  * @param libraries 首页内容行所需的媒体库目录，包含影片/剧集类库与追新聚合库。

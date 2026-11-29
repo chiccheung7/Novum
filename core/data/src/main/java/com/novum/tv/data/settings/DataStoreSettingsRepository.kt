@@ -66,6 +66,9 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.DanmuSize] = next.danmuSize
             preferences[SettingsKeys.DanmuSpeed] = next.danmuSpeed
             preferences[SettingsKeys.UiScale] = next.uiScale
+            preferences[SettingsKeys.HomeHeroSourceId] = next.homeHeroSourceId
+            preferences[SettingsKeys.HomeHeroSourceAccountKey] = next.homeHeroSourceAccountKey
+            preferences[SettingsKeys.HomeHeroIncludeWatched] = next.homeHeroIncludeWatched
         }
     }
 }
@@ -99,6 +102,9 @@ private object SettingsKeys {
     val DanmuSize = intPreferencesKey("danmu_size")
     val DanmuSpeed = intPreferencesKey("danmu_speed")
     val UiScale = floatPreferencesKey("ui_scale")
+    val HomeHeroSourceId = stringPreferencesKey("home_hero_source_id")
+    val HomeHeroSourceAccountKey = stringPreferencesKey("home_hero_source_account_key")
+    val HomeHeroIncludeWatched = booleanPreferencesKey("home_hero_include_watched")
 }
 
 /** 把持久化层数据映射为不可变设置快照，缺失键回落到默认值。 */
@@ -134,6 +140,9 @@ private fun Preferences.toAppSettings(): AppSettings {
         danmuSize = this[SettingsKeys.DanmuSize] ?: defaults.danmuSize,
         danmuSpeed = this[SettingsKeys.DanmuSpeed] ?: defaults.danmuSpeed,
         uiScale = this[SettingsKeys.UiScale] ?: defaults.uiScale,
+        homeHeroSourceId = this[SettingsKeys.HomeHeroSourceId] ?: defaults.homeHeroSourceId,
+        homeHeroSourceAccountKey = this[SettingsKeys.HomeHeroSourceAccountKey] ?: defaults.homeHeroSourceAccountKey,
+        homeHeroIncludeWatched = this[SettingsKeys.HomeHeroIncludeWatched] ?: defaults.homeHeroIncludeWatched,
     ).sanitized()
 }
 

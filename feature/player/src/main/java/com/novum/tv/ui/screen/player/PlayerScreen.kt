@@ -283,8 +283,27 @@ fun PlayerScreen(
         if (plan == null) return@LaunchedEffect
         while (isActive) {
             delay(PROGRESS_REPORT_INTERVAL_MS)
-            if (player.isPlaying) viewModel.onProgress(player.mediaPositionMs())
+            if (player.isPlaying) viewModel.onProgress(player.mediaPositionMs(), activePlan = player.activePlaybackPlan())
         }
+    }
+    // Pausing (including Home/background) and seeking must save immediately;
+    // a paused player never reaches the periodic isPlaying branch above.
+    DisposableEffect(player, viewModel) {
+        fun reportPosition() {
+            val activePlan = player.activePlaybackPlan() ?: return
+            if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+            viewModel.onProgress(player.mediaPositionMs(), isPaused = !player.playWhenReady, activePlan = activePlan)
+        }
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = reportPosition()
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    reportPosition()
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
     }
 
     /**
