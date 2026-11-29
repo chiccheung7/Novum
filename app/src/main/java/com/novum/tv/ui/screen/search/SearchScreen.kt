@@ -67,6 +67,7 @@ fun SearchScreen(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var submitted by rememberSaveable { mutableStateOf(false) }
+    var searchedQuery by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(SearchCategory.All) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recentSearches by historyViewModel.recentSearches.collectAsStateWithLifecycle()
@@ -83,6 +84,7 @@ fun SearchScreen(
         val normalized = keyword.trim()
         if (normalized.isEmpty()) return
         submitted = true
+        searchedQuery = normalized
         if (recordHistory) historyViewModel.record(normalized)
         fun searchMedia(type: SearchType) {
             if (force) viewModel.search(normalized, type)
@@ -186,7 +188,11 @@ fun SearchScreen(
                         )
                         is UiState.Success -> PosterGrid(
                             items = current.data,
-                            onOpenDetail = onOpenDetail,
+                            onOpenDetail = { itemId ->
+                                // 自动输入不存半成品；选中结果时记录产生该列表的关键词。
+                                historyViewModel.record(searchedQuery)
+                                onOpenDetail(itemId)
+                            },
                             onLoadMore = viewModel::loadMore,
                             // 防抖结果不能打断正在输入或选择分类的遥控器焦点。
                             focusOnEnter = false,

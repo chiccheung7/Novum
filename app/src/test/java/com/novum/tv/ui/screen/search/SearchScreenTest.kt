@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -67,6 +68,37 @@ class SearchScreenTest {
         awaitDebouncedSearch()
         composeRule.onNodeWithText("电影").assertIsFocused()
         composeRule.runOnIdle { assertEquals(3, repository.itemCalls) }
+    }
+
+    @Test
+    fun selectingAnAutomaticSearchResultRecordsTheQueryAndShowsItAfterClearingInput() {
+        val grid = GridViewModel(SearchScreenRepository())
+        val history = historyViewModel()
+        val opened = mutableListOf<String>()
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen({ opened += it }, viewModel = grid, historyViewModel = history)
+            }
+        }
+        composeRule.onNodeWithText("最近搜索").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextInput("  测试  ")
+        awaitDebouncedSearch()
+        composeRule.runOnIdle {
+            assertTrue("仅输入并自动查询不能记录未确认的关键词", history.recentSearches.value.isEmpty())
+        }
+
+        composeRule.onNodeWithContentDescription("条目 0")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(listOf("item-0"), opened)
+            assertEquals(listOf("测试"), history.recentSearches.value)
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("最近搜索").assertIsDisplayed()
+        composeRule.onNodeWithText("测试").assertIsDisplayed()
     }
 
     @Test

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -85,7 +84,7 @@ fun NovumTopBar(
     }
 }
 
-/** 顶栏入口图标：海报上的轻量白色图标，点当前页 no-op。 */
+/** 顶栏入口复用全站图标按钮的玻璃底、描边与焦点配色，点当前页 no-op。 */
 @Composable
 private fun NovumTopIcon(
     icon: ImageVector,
@@ -98,8 +97,6 @@ private fun NovumTopIcon(
         icon = icon,
         contentDescription = label,
         size = TOP_ICON_SIZE,
-        // 首页顶栏叠在全屏海报上，常态只留白色图标；焦点时再出现清晰底片。
-        idleContainerColor = Color.Transparent,
         onClick = { if (current != target) onNavigateTab(target) },
     )
 }

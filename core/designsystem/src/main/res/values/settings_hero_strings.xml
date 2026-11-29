@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_group_home">首页推荐</string>
     <string name="settings_home_source">推荐来源</string>
     <string name="settings_home_source_default">全库追新</string>
     <string name="settings_home_include_watched">包含已看作品</string>
