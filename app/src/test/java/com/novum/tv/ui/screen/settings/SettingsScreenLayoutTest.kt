@@ -86,7 +86,7 @@ class SettingsScreenLayoutTest {
 
         composeRule.onNodeWithText("Novum").assertIsDisplayed()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
-        composeRule.onNodeWithText("${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})").assertIsDisplayed()
+        composeRule.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").assertIsDisplayed()
         savePreview("settings-about.png")
     }

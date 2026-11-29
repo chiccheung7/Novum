@@ -602,7 +602,7 @@ private fun SectionContent(
                     )
                     InfoRow(
                         label = stringResource(R.string.settings_version),
-                        value = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                        value = BuildConfig.VERSION_NAME,
                     )
                     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                     SettingsUpdate(
