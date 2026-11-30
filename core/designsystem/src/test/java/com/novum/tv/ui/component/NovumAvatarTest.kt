@@ -24,6 +24,19 @@ class NovumAvatarTest {
         assertEquals("C", avatarInitials("Cher"))
     }
 
+    @Test
+    fun supplementaryCjkNamesKeepCompleteCharacters() {
+        assertEquals("𠮷野", avatarInitials("𠮷野太郎"))
+        assertEquals("张𠮷", avatarInitials("张𠮷野"))
+        assertEquals("𠮷", avatarInitials("𠮷"))
+    }
+
+    @Test
+    fun supplementaryInitialsNeverProduceUnpairedSurrogates() {
+        assertEquals("😀S", avatarInitials("😀 Smile"))
+        assertEquals("𐐀S", avatarInitials("𐐨 Smith"))
+    }
+
     /** 空白姓名给一个可显示的兜底字符，不能是空字符串（那又变成空白头像了）。 */
     @Test
     fun blankNameFallsBackToQuestionMark() {

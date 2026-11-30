@@ -147,6 +147,7 @@ class DefaultMediaRepository @Inject constructor(
             safeCall {
                 val api = clients.api(server, owner)
                 val works = LinkedHashMap<String, MediaItem>()
+                val seenPages = HashSet<List<ItemDto>>()
                 var startIndex = 0
                 while (true) {
                     val page = api.items(
@@ -160,9 +161,10 @@ class DefaultMediaRepository @Inject constructor(
                         limit = PERSON_WORKS_PAGE_SIZE,
                     )
                     if (page.Items.isEmpty()) break
+                    // Detect a gateway ignoring StartIndex from the raw response. A page
+                    // whose entries lack IDs is not the end: later pages may be valid.
+                    if (!seenPages.add(page.Items)) break
                     val mapped = page.Items.mapNotNull { dto -> dto.toMediaItem(server, strings) }
-                    // Some gateways ignore StartIndex. A repeated page must not loop forever.
-                    if (mapped.none { it.id !in works }) break
                     mapped.forEach { item -> works.putIfAbsent(item.id, item) }
                     startIndex += page.Items.size
                     if (page.TotalRecordCount > 0 && startIndex >= page.TotalRecordCount) break

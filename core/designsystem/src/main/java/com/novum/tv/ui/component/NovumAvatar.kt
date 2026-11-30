@@ -85,13 +85,17 @@ fun NovumAvatar(
 internal fun avatarInitials(name: String): String {
     val trimmed = name.trim()
     if (trimmed.isEmpty()) return "?"
-    if (isCjk(trimmed[0])) return trimmed.take(2)
+    if (isCjk(trimmed.codePointAt(0))) {
+        val count = trimmed.codePointCount(0, trimmed.length).coerceAtMost(2)
+        return trimmed.substring(0, trimmed.offsetByCodePoints(0, count))
+    }
     return trimmed
         .split(' ', '\t', '　')
         .filter { it.isNotBlank() }
         .take(2)
-        .map { it.first().uppercaseChar() }
-        .joinToString("")
+        .joinToString("") { word ->
+            String(Character.toChars(Character.toUpperCase(word.codePointAt(0))))
+        }
         .ifEmpty { "?" }
 }
 
@@ -109,12 +113,10 @@ internal fun avatarPlaceholderColor(name: String): Color {
 }
 
 /** 判定是否为 CJK 字符（汉字/假名/谚文），用于决定取"字"还是取"首字母"。 */
-private fun isCjk(char: Char): Boolean {
-    val code = char.code
-    return code in 0x4E00..0x9FFF || // 汉字
-        code in 0x3040..0x30FF || // 平假名/片假名
-        code in 0xAC00..0xD7AF // 谚文
-}
+private fun isCjk(codePoint: Int): Boolean =
+    Character.isIdeographic(codePoint) || // 汉字，包括需要一对 UTF-16 代理项的增补平面汉字
+        codePoint in 0x3040..0x30FF || // 平假名/片假名
+        codePoint in 0xAC00..0xD7AF // 谚文
 
 /** 首字字号占头像直径的比例（80dp → 24sp）。 */
 private const val AVATAR_TEXT_RATIO = 0.30f

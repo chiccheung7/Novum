@@ -100,6 +100,8 @@ fun SettingsScreen(
     val state: UiState<AppSettings> by viewModel.uiState.collectAsStateWithLifecycle()
     val sessionLabel by viewModel.sessionLabel.collectAsStateWithLifecycle()
     val loggingOut by viewModel.loggingOut.collectAsStateWithLifecycle()
+    val toast = LocalNovumToast.current
+    val lineSaveError = stringResource(R.string.error_unknown)
 
     // 播放线路选择弹窗。
     var linePickerOpen by rememberSaveable { mutableStateOf(false) }
@@ -130,7 +132,7 @@ fun SettingsScreen(
                     if (option?.cleartextNeedsConfirmation == true) {
                         pendingCleartextLine = option
                     } else {
-                        linePickerViewModel.select(option)
+                        linePickerViewModel.select(option, onFailure = { toast.show(lineSaveError) })
                         linePickerOpen = false
                     }
                 },
@@ -147,7 +149,11 @@ fun SettingsScreen(
                 confirmText = stringResource(R.string.line_picker_cleartext_confirm),
                 cancelText = stringResource(R.string.line_picker_cleartext_cancel),
                 onConfirm = {
-                    linePickerViewModel.select(option, cleartextConfirmed = true)
+                    linePickerViewModel.select(
+                        option,
+                        cleartextConfirmed = true,
+                        onFailure = { toast.show(lineSaveError) },
+                    )
                     pendingCleartextLine = null
                     linePickerOpen = false
                 },

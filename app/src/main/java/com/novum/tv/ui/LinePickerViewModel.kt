@@ -7,6 +7,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.data.settings.pinnedCleartextLineFor
+import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.component.LineOption
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -125,7 +126,11 @@ class LinePickerViewModel @Inject constructor(
      *
      * 写设置 + 失效 LineProbe 缓存——下一次起播立即按新策略出流。
      */
-    fun select(option: LineOption?, cleartextConfirmed: Boolean = false) {
+    fun select(
+        option: LineOption?,
+        cleartextConfirmed: Boolean = false,
+        onFailure: () -> Unit = {},
+    ) {
         // 在入队前绑定用户操作所属账号；异步写入不能把 A 的线路保存成 B 的偏好。
         val owner = sessionHolder.capture()
         val accountKey = owner.playbackPrefsNamespace() ?: return
@@ -136,13 +141,18 @@ class LinePickerViewModel @Inject constructor(
             option?.baseUrl?.let(sessionHolder::isCleartextAllowed) == true)
         if (httpLine && !confirmed) return
         viewModelScope.launch {
-            settings.update {
-                it.copy(
-                    pinnedLineUrl = option?.baseUrl.orEmpty(),
-                    pinnedLineName = option?.displayName.orEmpty(),
-                    pinnedLineAccountKey = if (option == null) "" else accountKey,
-                    pinnedLineCleartextConfirmed = confirmed,
-                )
+            runCatchingSuspend {
+                settings.update {
+                    it.copy(
+                        pinnedLineUrl = option?.baseUrl.orEmpty(),
+                        pinnedLineName = option?.displayName.orEmpty(),
+                        pinnedLineAccountKey = if (option == null) "" else accountKey,
+                        pinnedLineCleartextConfirmed = confirmed,
+                    )
+                }
+            }.getOrElse {
+                onFailure()
+                return@launch
             }
             // A late write for A may retain A's preference, but must not replace or clear
             // the HTTP permission that B acquired while the DataStore write was pending.

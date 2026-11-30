@@ -105,6 +105,26 @@ class MediaRangeProbeTest {
     }
 
     @Test
+    fun authenticationFailuresAreReportedAsUnauthorizedWithoutThroughput() = runBlocking {
+        RangeServer().use { server ->
+            val holder = holder(server.url)
+            val probe = MediaRangeProbe(holder)
+            listOf(401, 403).forEach { status ->
+                server.status = status
+
+                val result = probe.probe(plan(holder, server.url), maxBytes = 64)
+
+                assertEquals(MediaRangeProbeOutcome.Unauthorized, result.outcome)
+                assertEquals(status, result.httpStatus)
+                assertEquals(0L, result.bytesRead)
+                assertFalse(result.sampleComplete)
+                assertNull(result.averageBitsPerSecond)
+                assertNull(result.sustainedBitsPerSecond)
+            }
+        }
+    }
+
+    @Test
     fun wallClockTimeoutAndCoroutineCancellationStopStalledReads() = runBlocking {
         RangeServer().use { server ->
             val holder = holder(server.url)

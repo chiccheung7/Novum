@@ -265,6 +265,39 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun invalidPlaybackSpeedUpdatesNeverReachThePlayerOrDisk() = runTest {
+        val dataStore = createDataStore()
+        val repository = DataStoreSettingsRepository(dataStore)
+        val key = floatPreferencesKey("playback_speed")
+        for (invalid in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            repository.update { it.copy(playbackSpeed = invalid) }
+
+            assertEquals(1f, repository.settings.first().playbackSpeed)
+            assertEquals(1f, dataStore.data.first()[key])
+        }
+        repository.update { it.copy(playbackSpeed = 99f) }
+        assertEquals(2f, repository.settings.first().playbackSpeed)
+        repository.update { it.copy(playbackSpeed = 0.1f) }
+        assertEquals(0.75f, repository.settings.first().playbackSpeed)
+    }
+
+    @Test
+    fun invalidStoredPlaybackSpeedsFallBackAndValidSpeedsSurviveUnrelatedWrites() = runTest {
+        val dataStore = createDataStore()
+        val repository = DataStoreSettingsRepository(dataStore)
+        val key = floatPreferencesKey("playback_speed")
+        for (invalid in listOf(0f, -1f, Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)) {
+            dataStore.edit { it[key] = invalid }
+            assertEquals(1f, repository.settings.first().playbackSpeed)
+        }
+        for (speed in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
+            dataStore.edit { it[key] = speed }
+            repository.update { it.copy(subtitleSize = 3) }
+            assertEquals(speed, DataStoreSettingsRepository(dataStore).settings.first().playbackSpeed)
+        }
+    }
+
+    @Test
     fun persistsPinnedLineOwnerWithoutChangingOtherSettings() = runTest {
         val repository = createRepository()
         repository.update {

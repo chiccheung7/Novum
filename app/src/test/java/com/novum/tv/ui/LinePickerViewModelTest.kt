@@ -6,12 +6,14 @@ import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.MainDispatcherRule
 import com.novum.tv.testing.NoopNovumLogger
 import com.novum.tv.ui.component.LineOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -28,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -227,6 +230,49 @@ class LinePickerViewModelTest {
     }
 
     @Test
+    fun failedSelectionReportsFailureAndPreservesThePreviousHttpPermission() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val oldLine = "http://old-line.example"
+        holder.setPinnedLineCleartextPermission(oldLine, holder.playbackPrefsNamespace(), confirmed = true)
+        val settings = object : SettingsRepository by FakeSettingsRepository() {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                throw IOException("Disk unavailable")
+            }
+        }
+        var failures = 0
+        val viewModel = viewModel(settings, holder)
+
+        viewModel.select(
+            option.copy(baseUrl = "http://new-line.example"),
+            cleartextConfirmed = true,
+            onFailure = { failures++ },
+        )
+        runCurrent()
+
+        assertEquals(1, failures)
+        assertEquals(true, holder.isCleartextAllowed(oldLine))
+        assertEquals(false, holder.isCleartextAllowed("http://new-line.example"))
+        assertEquals(AppSettings(), settings.settings.first())
+    }
+
+    @Test
+    fun cancelledSelectionDoesNotReportAStorageFailureOrChangePermission() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val settings = object : SettingsRepository by FakeSettingsRepository() {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                throw CancellationException("ViewModel cleared")
+            }
+        }
+        var failures = 0
+
+        viewModel(settings, holder).select(option, onFailure = { failures++ })
+        runCurrent()
+
+        assertEquals(0, failures)
+        assertEquals(AppSettings(), settings.settings.first())
+    }
+
+    @Test
     fun reverseProxyLinesOnTheSameHostKeepTheirOwnIdentity() {
         assertNotEquals(lineKey("https://proxy.example/emby-a"), lineKey("https://proxy.example/emby-b"))
         assertNotEquals(lineKey("https://proxy.example/Emby"), lineKey("https://proxy.example/emby"))
@@ -245,7 +291,7 @@ class LinePickerViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pinned.collect() }
     }
 
-    private fun viewModel(settings: FakeSettingsRepository, holder: SessionHolder) = LinePickerViewModel(
+    private fun viewModel(settings: SettingsRepository, holder: SessionHolder) = LinePickerViewModel(
         lineProbe = LineProbe(
             clients = object : EmbyApiProvider {
                 override fun api(baseUrl: String): EmbyApi = error("本用例不得访问服务器")

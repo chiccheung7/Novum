@@ -112,6 +112,50 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun subtitleSwitchReusingTheActiveSessionDoesNotStopIt() = runTest {
+        for (sessionId in listOf("shared-session", null)) {
+            val old = serverPlan(3).copy(playSessionId = sessionId)
+            val next = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = sessionId)
+            val playback = RecordingPlaybackRepository(old)
+            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+            val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+            advanceUntilIdle()
+            playback.nextPlan = next
+
+            vm.selectServerSubtitle(7, 42_000)
+            advanceUntilIdle()
+            vm.onSubtitleStreamReady(next)
+            advanceUntilIdle()
+
+            assertEquals(next, vm.state.value.data)
+            assertEquals(7, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
+            assertTrue("The selected stream still owns the shared session", playback.reports.isEmpty())
+        }
+    }
+
+    @Test
+    fun failedSubtitleSwitchReusingThePreviousSessionDoesNotStopTheRestoredStream() = runTest {
+        for (sessionId in listOf("shared-session", null)) {
+            val old = serverPlan(3).copy(playSessionId = sessionId)
+            val next = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = sessionId)
+            val playback = RecordingPlaybackRepository(old)
+            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+            val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+            advanceUntilIdle()
+            playback.nextPlan = next
+
+            vm.selectServerSubtitle(7, 42_000)
+            advanceUntilIdle()
+            assertTrue(vm.onSubtitleStreamFailed(next))
+            advanceUntilIdle()
+
+            assertEquals(old.copy(startPositionMs = 42_000), vm.state.value.data)
+            assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
+            assertTrue("The restored stream still owns the shared session", playback.reports.isEmpty())
+        }
+    }
+
+    @Test
     fun failedServerSubtitleRequestPreservesOldPlanAndMemoryAndCanRetry() = runTest {
         val old = serverPlan(3)
         val playback = RecordingPlaybackRepository(old)
@@ -591,6 +635,45 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(old, vm.state.value.data)
         assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
         assertTrue(playback.reports.isEmpty())
+    }
+
+    @Test
+    fun cancelledReloadLineAndTranscodeRequestsCannotOverwriteANewerPlan() = runTest {
+        for (path in listOf("load", "line", "transcode")) {
+            for (staleFailure in listOf(false, true)) {
+                val old = plan().copy(playSessionId = "old-session")
+                val playback = RecordingPlaybackRepository(old)
+                val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+                val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+                advanceUntilIdle()
+                val gate = CompletableDeferred<Unit>()
+                playback.nextPlan = old.copy(url = "http://line-a/stale.ts", playSessionId = "stale-session")
+                playback.planFailure = NovumError.Network().takeIf { staleFailure }
+                playback.planGate = gate
+                playback.ignorePlanCancellation = true
+                when (path) {
+                    "load" -> vm.load(42_000)
+                    "line" -> vm.retryNextLine(42_000, old)
+                    else -> vm.retryWithTranscode(42_000)
+                }
+                runCurrent()
+
+                val latest = old.copy(url = "http://line-a/latest.ts", playSessionId = "latest-session")
+                playback.planGate = null
+                playback.planFailure = null
+                playback.ignorePlanCancellation = false
+                playback.nextPlan = latest
+                vm.retryPlayback(43_000, old)
+                advanceUntilIdle()
+                gate.complete(Unit)
+                advanceUntilIdle()
+
+                assertEquals("Late $path result (failure=$staleFailure)", latest, vm.state.value.data)
+                vm.onProgress(44_000)
+                advanceUntilIdle()
+                assertEquals("latest-session", playback.reports.last().playSessionId)
+            }
+        }
     }
 
     @Test

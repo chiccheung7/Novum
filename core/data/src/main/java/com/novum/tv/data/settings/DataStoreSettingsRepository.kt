@@ -154,6 +154,9 @@ private fun AppSettings.sanitized(): AppSettings {
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),
         skipIntroSeconds = skipIntroSeconds.coerceIn(15, 600),
+        playbackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) {
+            playbackSpeed.coerceIn(0.75f, 2f)
+        } else defaults.playbackSpeed,
         danmuOpacity = if (danmuOpacity.isFinite()) danmuOpacity.coerceIn(0.1f, 1f) else defaults.danmuOpacity,
         danmuDensity = if (danmuDensity.isFinite()) danmuDensity.coerceIn(0.1f, 1f) else defaults.danmuDensity,
         danmuSize = danmuSize.coerceIn(1, 3),

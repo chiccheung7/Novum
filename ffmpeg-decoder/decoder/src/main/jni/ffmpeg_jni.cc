@@ -242,8 +242,10 @@ AVCodecContext* createContext(JNIEnv* env, const AVCodec* codec,
   if (extraData) {
     jsize size = env->GetArrayLength(extraData);
     context->extradata_size = size;
+    // FFmpeg bitstream readers may read past extradata_size into the padding.
+    // Those bytes must remain zero even when the allocator reuses dirty memory.
     context->extradata =
-        (uint8_t*)av_malloc(size + AV_INPUT_BUFFER_PADDING_SIZE);
+        (uint8_t*)av_mallocz(size + AV_INPUT_BUFFER_PADDING_SIZE);
     if (!context->extradata) {
       LOGE("Failed to allocate extradata.");
       releaseContext(context);

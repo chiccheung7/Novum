@@ -569,10 +569,12 @@ class PlayerViewModel @Inject constructor(
             _state.update { it.copy(plan = UiState.Loading) }
             // 先取详情：标题与续播位置都来自它；失败不阻塞播放
             val detail = (media.detail(itemId) as? NovumResult.Success)?.value
+            currentCoroutineContext().ensureActive()
             val resumeMs = detail?.resumePositionMs ?: 0L
             val series = detail?.takeIf { it.type == "Episode" }?.seriesId?.let { id ->
                 (media.detail(id) as? NovumResult.Success)?.value
             }
+            currentCoroutineContext().ensureActive()
             val title = series?.title ?: detail?.title.orEmpty()
             val snapshot = runCatchingSuspend { settings.settings.first() }.getOrNull()
             val subtitlesEnabled = snapshot?.subtitleEnabledByDefault ?: true
@@ -607,6 +609,7 @@ class PlayerViewModel @Inject constructor(
                 mediaSourceId = versionId,
                 subtitleStreamIndex = serverSubtitle,
             )
+            currentCoroutineContext().ensureActive()
             val restoreError = (planResult as? NovumResult.Failure)?.error
             val invalidStoredSelection = restoreError is NovumError.NotFound ||
                 restoreError is NovumError.Server && restoreError.code in setOf(400, 404) ||
@@ -672,6 +675,7 @@ class PlayerViewModel @Inject constructor(
                     planResult = automatic
                 }
             }
+            currentCoroutineContext().ensureActive()
             when (val result = planResult) {
                 is NovumResult.Success -> {
                     val actualSource = result.value.mediaSourceId
@@ -753,10 +757,12 @@ class PlayerViewModel @Inject constructor(
         val seasonIndex = detail?.seasonIndex
         if (detail?.type != "Episode" || seriesId == null || seasonIndex == null) return
         val seasons = (media.seasons(seriesId) as? NovumResult.Success)?.value ?: return
+        currentCoroutineContext().ensureActive()
         val season = seasons.firstOrNull { it.index == seasonIndex } ?: return
         val episodes = (
             media.episodes(seriesId = seriesId, seasonId = season.id) as? NovumResult.Success
             )?.value ?: return
+        currentCoroutineContext().ensureActive()
         val position = episodes.indexOfFirst { it.id == detail.id }
         if (position < 0) return
         _state.update {
@@ -845,8 +851,10 @@ class PlayerViewModel @Inject constructor(
         )
         _state.update { it.copy(subtitleSwitching = false, subtitleSwitchError = null, rememberedPrefs = nextPrefs) }
         val previous = change.previous
-        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            reporter.reportStopped(itemId, change.positionMs, previous.method, previous.playSessionId)
+        if (previous.playSessionId != plan.playSessionId) {
+            appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                reporter.reportStopped(itemId, change.positionMs, previous.method, previous.playSessionId)
+            }
         }
         viewModelScope.launch {
             runCatchingSuspend {
@@ -875,7 +883,9 @@ class PlayerViewModel @Inject constructor(
             subtitleSwitching = false, subtitleSwitchError = NovumError.Unknown(),
         ) }
         val failed = requireNotNull(change.next)
-        appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, change.positionMs, failed.method, failed.playSessionId) }
+        if (failed.playSessionId != previous.playSessionId) {
+            appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, change.positionMs, failed.method, failed.playSessionId) }
+        }
         return true
     }
 
@@ -924,16 +934,17 @@ class PlayerViewModel @Inject constructor(
             ?: requestedSubtitleStreamIndex.takeIf { sourceId == requestedMediaSourceId }
         replan {
             _state.update { it.copy(plan = UiState.Loading) }
-            when (val result = playback.plan(
-                    itemId,
-                    positionMs,
-                    forceTranscode = previous?.method == PlayMethod.Transcode,
-                    excludeLine = currentLine,
-                    // 换线只换域名，不换版本：否则重试时悄悄回到默认版本
-                    mediaSourceId = sourceId,
-                    subtitleStreamIndex = subtitleIndex,
-                )
-            ) {
+            val result = playback.plan(
+                itemId,
+                positionMs,
+                forceTranscode = previous?.method == PlayMethod.Transcode,
+                excludeLine = currentLine,
+                // 换线只换域名，不换版本：否则重试时悄悄回到默认版本
+                mediaSourceId = sourceId,
+                subtitleStreamIndex = subtitleIndex,
+            )
+            currentCoroutineContext().ensureActive()
+            when (result) {
                 is NovumResult.Success -> {
                     requestedMediaSourceId = result.value.mediaSourceId ?: sourceId
                     requestedSubtitleStreamIndex = subtitleIndex ?: result.value.serverSubtitleStreamIndex
@@ -1005,15 +1016,16 @@ class PlayerViewModel @Inject constructor(
     /** Decode/unsupported-format recovery still advances to server transcoding. */
     fun retryWithTranscode(positionMs: Long) {
         replan {
-            when (val result = playback.plan(
-                    itemId,
-                    positionMs,
-                    forceTranscode = true,
-                    // 用户选定的版本必须沿用：强转码是对**同一个版本**转码
-                    mediaSourceId = requestedMediaSourceId,
-                    subtitleStreamIndex = requestedSubtitleStreamIndex,
-                )
-            ) {
+            val result = playback.plan(
+                itemId,
+                positionMs,
+                forceTranscode = true,
+                // 用户选定的版本必须沿用：强转码是对**同一个版本**转码
+                mediaSourceId = requestedMediaSourceId,
+                subtitleStreamIndex = requestedSubtitleStreamIndex,
+            )
+            currentCoroutineContext().ensureActive()
+            when (result) {
                 is NovumResult.Success -> {
                     method = result.value.method
                     playSessionId = result.value.playSessionId

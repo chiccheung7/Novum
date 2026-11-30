@@ -97,6 +97,41 @@ class DefaultMediaRepositoryPersonTest {
         assertEquals(listOf(0, 60), api.workStartIndices)
     }
 
+    @Test
+    fun personWorksContinuesPastAFullPageWithoutUsableIds() = runTest(dispatcher) {
+        val invalid = List(60) { index -> ItemDto(Name = "Missing ID $index", Type = "Movie") }
+        val valid = ItemDto(Id = "later-work", Name = "Later work", Type = "Movie")
+        val api = PersonsApi(works = invalid + valid)
+
+        val result = repository(api).personWorks("person-1") as NovumResult.Success
+
+        assertEquals(listOf("later-work"), result.value.map { it.id })
+        assertEquals(listOf(0, 60), api.workStartIndices)
+    }
+
+    @Test
+    fun personWorksSkipsAnOverlappingPageWithoutMistakingItForTheEnd() = runTest(dispatcher) {
+        val first = List(60) { index -> ItemDto(Id = "work-$index", Name = "Work $index", Type = "Movie") }
+        val last = ItemDto(Id = "later-work", Name = "Later work", Type = "Movie")
+        // The middle page overlaps entirely, but is not a replay of the first page.
+        val api = PersonsApi(works = first + first.reversed() + last)
+
+        val result = repository(api).personWorks("person-1") as NovumResult.Success
+
+        assertEquals(first.map { it.Id } + "later-work", result.value.map { it.id })
+        assertEquals(listOf(0, 60, 120), api.workStartIndices)
+    }
+
+    @Test
+    fun personWorksStopsWhenGatewayRepeatsAnUnmappablePage() = runTest(dispatcher) {
+        val api = PersonsApi(works = List(125) { ItemDto(Name = "Missing ID", Type = "Movie") }, ignoreStartIndex = true)
+
+        val result = repository(api).personWorks("person-1") as NovumResult.Success
+
+        assertTrue(result.value.isEmpty())
+        assertEquals(listOf(0, 60), api.workStartIndices)
+    }
+
     private fun repository(api: EmbyApi): DefaultMediaRepository {
         val holder = SessionHolder().apply {
             update(

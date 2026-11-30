@@ -152,7 +152,11 @@ class MediaRangeProbe @Inject constructor(private val sessionHolder: SessionHold
                 if (usableSample) minimum else null, origin, response.code, successful)
         }
         if (sessionHolder.capture() !== owner) return result(MediaRangeProbeOutcome.SessionChanged)
-        if (response.code != 206) return result(if (response.isSuccessful) MediaRangeProbeOutcome.InvalidRange else MediaRangeProbeOutcome.HttpError)
+        if (response.code != 206) return result(when {
+            response.code == 401 || response.code == 403 -> MediaRangeProbeOutcome.Unauthorized
+            response.isSuccessful -> MediaRangeProbeOutcome.InvalidRange
+            else -> MediaRangeProbeOutcome.HttpError
+        })
         val range = response.header("Content-Range")?.let(::parseMediaContentRange)
             ?: return result(MediaRangeProbeOutcome.InvalidRange)
         val type = response.header("Content-Type").orEmpty().lowercase()
