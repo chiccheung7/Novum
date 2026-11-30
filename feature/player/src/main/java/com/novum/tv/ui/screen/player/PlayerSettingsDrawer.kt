@@ -56,7 +56,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -1244,22 +1243,21 @@ private fun DrawerScrollIndicator(
     }
 }
 
-/** 只读规格行：左标签右值，值缺失显示「未知」。 */
+/** 只读规格行：标签在上，完整规格在下，长轨道名与大字号不挤占彼此。 */
 @Composable
 private fun InfoLine(labelRes: Int, value: String?) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = stringResource(labelRes), style = NovumType.Caption, color = NovumPalette.PaperMuted)
         Text(
             text = value?.takeIf { it.isNotBlank() } ?: stringResource(R.string.player_info_unknown),
             style = NovumType.Caption,
             color = NovumPalette.Paper,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -1328,6 +1326,7 @@ private fun DrawerRow(
         text = label,
         value = value,
         selected = selected && !cycleOnly,
+        textMaxLines = Int.MAX_VALUE,
         played = played,
         onClick = onClick,
         focusRequester = focusRequester,

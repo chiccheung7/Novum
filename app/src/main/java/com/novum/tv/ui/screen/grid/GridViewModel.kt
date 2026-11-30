@@ -201,30 +201,43 @@ class GridViewModel @Inject constructor(
             _state.value = UiState.Loading
         }
         loadJob = viewModelScope.launch {
-            when (val result = fetch(current, start)) {
-                is NovumResult.Success -> {
-                    if (seq != requestSeq) return@launch
-                    val page = result.value
-                    total = page.total
-                    // 总数可能晚于媒体删除更新；空页已没有可继续请求的内容。
-                    startIndex = if (page.items.isEmpty()) total else start + page.items.size
-                    _totalCount.value = page.total
-                    // 列表在分页之间可能发生新增/重排，重叠条目不能产生重复 LazyGrid key。
-                    // 游标仍按服务器返回数推进，而不是去重后的可见卡片数。
-                    val merged = (if (reset) page.items else currentItems() + page.items).distinctBy { it.id }
-                    _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
-                }
+            var cursor = start
+            val existing = if (reset) emptyList() else currentItems()
+            try {
+                while (true) {
+                    when (val result = fetch(current, cursor)) {
+                        is NovumResult.Success -> {
+                            if (seq != requestSeq) return@launch
+                            val page = result.value
+                            // 缺少 ID 的条目也占用服务器偏移；只有原始空页才代表已到末尾。
+                            val next = if (page.receivedCount == 0) page.total else cursor + page.receivedCount
+                            val merged = (existing + page.items).distinctBy { it.id }
+                            // 全部被过滤或与已有卡片重复时，UI 没有新卡片触发下一次分页。
+                            // 在同一请求内越过这类页面，直到有可显示的内容或到达末尾。
+                            if (merged.size == existing.size && next < page.total) {
+                                cursor = next
+                                continue
+                            }
+                            total = page.total
+                            startIndex = next
+                            _totalCount.value = page.total
+                            _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
+                        }
 
-                is NovumResult.Failure -> {
-                    if (seq != requestSeq) return@launch
-                    when {
-                        reset && !silent -> _state.value = UiState.Error(result.error)
-                        !reset -> _state.value = UiState.Success(currentItems())
-                        else -> Unit
+                        is NovumResult.Failure -> {
+                            if (seq != requestSeq) return@launch
+                            when {
+                                reset && !silent -> _state.value = UiState.Error(result.error)
+                                !reset -> _state.value = UiState.Success(currentItems())
+                                else -> Unit
+                            }
+                        }
                     }
+                    break
                 }
+            } finally {
+                if (seq == requestSeq) loading = false
             }
-            if (seq == requestSeq) loading = false
         }
     }
 

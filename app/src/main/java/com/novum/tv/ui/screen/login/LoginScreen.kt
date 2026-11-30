@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -326,7 +327,7 @@ private fun ProtocolSelector(protocol: String, onClick: () -> Unit, modifier: Mo
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
-            .height(58.dp)
+            .heightIn(min = 58.dp)
             .clip(NovumShapes.Card)
             .background(NovumPalette.Surface)
             .border(
@@ -336,11 +337,11 @@ private fun ProtocolSelector(protocol: String, onClick: () -> Unit, modifier: Mo
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(protocol.uppercase(), style = NovumType.Body, color = NovumPalette.Paper)
+        Text(protocol.uppercase(), modifier = Modifier.weight(1f), style = NovumType.Body, color = NovumPalette.Paper)
         Icon(
             NovumIcons.ChevronDown,
             contentDescription = null,

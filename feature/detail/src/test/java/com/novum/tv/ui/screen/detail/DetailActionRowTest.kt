@@ -3,8 +3,12 @@ package com.novum.tv.ui.screen.detail
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -164,6 +168,33 @@ class DetailActionRowTest {
             assertTrue(layouts.isNotEmpty())
             assertFalse(layouts.any { it.hasVisualOverflow })
         }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun narrowLargeTextPlaybackButtonKeepsTheEntireEpisodeNumber() {
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                NovumTheme {
+                    Box(Modifier.width(320.dp)) {
+                        ActionRow(
+                            data = detail("Series"),
+                            episode = Episode("episode", "长分集名", Int.MAX_VALUE, Int.MAX_VALUE, false, 0L, 45, null, overview = null),
+                            playFocus = remember { FocusRequester() },
+                            onPlay = {}, onPlayLongClick = null, onReplayLongClick = null,
+                            onToggleFavorite = {}, onTogglePlayed = {}, onMarkSeasonMenuOpen = {},
+                        )
+                    }
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("播放 S2147483647E2147483647", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.isNotEmpty())
+        assertFalse("缩字必须使用父级真实宽度，不能仍按全屏档位预算截断集号", layouts.any { it.hasVisualOverflow })
     }
 
     @Test

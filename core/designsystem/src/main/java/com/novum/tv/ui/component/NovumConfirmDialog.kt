@@ -116,6 +116,7 @@ fun NovumConfirmDialog(
                     // so long notes and large text never push the actions off screen.
                     modifier = Modifier
                         .weight(1f, fill = false)
+                        .fillMaxWidth()
                         .drawWithContent {
                             drawContent()
                             if (messageScroll.maxValue > 0) {

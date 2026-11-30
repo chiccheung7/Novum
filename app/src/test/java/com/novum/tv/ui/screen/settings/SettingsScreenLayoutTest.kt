@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -66,6 +67,68 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SettingsScreenLayoutTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun longActionValuesLeaveTheirLabelReadableAndWrapWithoutOverlap() {
+        val label = "检查应用程序更新"
+        val value = "已发现新版本，下载安装后生效"
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                NovumTheme {
+                    Box(Modifier.width(600.dp)) { SettingRow(label, value, {}) }
+                }
+            }
+        }
+        val labelLayouts = mutableListOf<TextLayoutResult>()
+        val valueLayouts = mutableListOf<TextLayoutResult>()
+        val labelNode = composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        val valueNode = composeRule.onNodeWithText(value, useUnmergedTree = true).assertIsDisplayed()
+        labelNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
+        valueNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(valueLayouts) }
+        composeRule.runOnIdle {
+            assertTrue(!labelLayouts.single().hasVisualOverflow)
+            assertTrue(!valueLayouts.single().hasVisualOverflow)
+        }
+        assertTrue(labelNode.fetchSemanticsNode().boundsInRoot.right <= valueNode.fetchSemanticsNode().boundsInRoot.left)
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-mdpi")
+    fun largestUiScaleKeepsSettingLabelsAndBottomActionsReachable() {
+        showSettings(width = 800, height = 450)
+        selectSection("关于")
+        val update = composeRule.onNode(hasText("检查更新") and hasClickAction())
+        update.performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        update.assertIsFocused()
+        selectSection("字幕与音轨")
+        composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
+            .performScrollTo().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+    }
+
+    @Test
+    fun longPinnedLineDoesNotConsumeTheSettingLabelAtLargestUiScale() {
+        val value = "香港专线备用线路-".repeat(6)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
+                NovumTheme {
+                    Box(Modifier.width(432.dp)) { SettingRow("播放线路", value, {}) }
+                }
+            }
+        }
+        val labelLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("播放线路", useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
+        composeRule.runOnIdle {
+            assertEquals("The action label keeps its readable width", 1, labelLayouts.single().lineCount)
+        }
+        val valueLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(value, useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(valueLayouts) }
+        composeRule.runOnIdle { assertTrue(!valueLayouts.single().hasVisualOverflow) }
+    }
 
     @Test
     fun accountInfoAndActionShareLabelAndValueEdges() {
@@ -210,7 +273,12 @@ class SettingsScreenLayoutTest {
         listOf("画质", "当前画质", "播放线路", "当前线路").forEach(::assertBright)
     }
 
-    private fun showSettings(snapshot: AppSettings = AppSettings(), onBack: () -> Unit = {}) {
+    private fun showSettings(
+        snapshot: AppSettings = AppSettings(),
+        onBack: () -> Unit = {},
+        width: Int = 1280,
+        height: Int = 720,
+    ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = FakeSettingsRepository(snapshot)
         val session = SessionHolder()
@@ -244,7 +312,7 @@ class SettingsScreenLayoutTest {
                 LocalNovumToast provides NovumToastController(),
             ) {
                 NovumTheme {
-                    Box(Modifier.requiredSize(1280.dp, 720.dp)) {
+                    Box(Modifier.requiredSize(width.dp, height.dp)) {
                         SettingsScreen(onBack, {}, viewModel = viewModel, linePickerViewModel = lines)
                     }
                 }

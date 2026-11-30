@@ -7,6 +7,9 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
+import com.novum.tv.data.repository.DanmuRepository
+import com.novum.tv.model.DanmuComment
+import com.novum.tv.model.DanmuEpisode
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackReporter
 import com.novum.tv.data.repository.PlaybackRepository
@@ -982,6 +985,57 @@ class PlayerViewModelPlanReloadTest {
         assertTrue(retry.forceTranscode)
     }
 
+    @Test
+    fun changingDanmuEpisodeClearsThePreviousSourceWhileLoadingAndAfterFailure() = runTest {
+        val oldComments = listOf(DanmuComment("old episode", 1_000L, 1))
+        val pending = CompletableDeferred<NovumResult<List<DanmuComment>>>()
+        val repository = object : DanmuRepository by NoopDanmuRepository {
+            override suspend fun comments(episodeId: String): NovumResult<List<DanmuComment>> =
+                if (episodeId == "first") NovumResult.Success(oldComments) else pending.await()
+        }
+        val vm = viewModel(
+            RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(danmuEnabled = true)),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            danmuRepository = repository,
+        )
+        advanceUntilIdle()
+        vm.selectDanmuEpisode(DanmuEpisode("first", "First"))
+        advanceUntilIdle()
+        assertEquals(oldComments, vm.state.value.danmu.comments)
+
+        vm.selectDanmuEpisode(DanmuEpisode("second", "Second"))
+        runCurrent()
+        assertEquals(DanmuLoad.Loading, vm.state.value.danmu.load)
+        assertTrue(vm.state.value.danmu.comments.isEmpty())
+        pending.complete(NovumResult.Failure(NovumError.Network()))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.danmu.load is DanmuLoad.Failed)
+        assertTrue(vm.state.value.danmu.comments.isEmpty())
+    }
+
+    @Test
+    fun returningToAutomaticDanmuMatchingClearsTheOldManualSourceWhenUnmatched() = runTest {
+        val repository = object : DanmuRepository by NoopDanmuRepository {
+            override suspend fun comments(episodeId: String) =
+                NovumResult.Success(listOf(DanmuComment("manual episode", 1_000L, 1)))
+        }
+        val vm = viewModel(
+            RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(danmuEnabled = true)),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            danmuRepository = repository,
+        )
+        advanceUntilIdle()
+        vm.selectDanmuEpisode(DanmuEpisode("manual", "Manual"))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.danmu.comments.isNotEmpty())
+
+        vm.useDanmuAutoMatch()
+        advanceUntilIdle()
+
+        assertEquals(DanmuLoad.Unmatched, vm.state.value.danmu.load)
+        assertTrue(vm.state.value.danmu.comments.isEmpty())
+    }
+
     private fun resumedMedia(positionMs: Long): MediaRepository = object : MediaRepository by EmptyMediaRepository {
         override suspend fun detail(itemId: String): NovumResult<MediaDetail> = NovumResult.Success(MediaDetail(
             id = itemId, title = "Resume episode", type = "Movie", year = null, rating = null,
@@ -1000,11 +1054,12 @@ class PlayerViewModelPlanReloadTest {
         appScope: CoroutineScope = CoroutineScope(Dispatchers.Unconfined),
         media: MediaRepository = EmptyMediaRepository,
         startPositionMs: Long? = null,
+        danmuRepository: DanmuRepository = NoopDanmuRepository,
     ) = PlayerViewModel(
         playback = playback,
         media = media,
         settings = settings,
-        danmuRepository = NoopDanmuRepository,
+        danmuRepository = danmuRepository,
         capability = FakeCapabilityProvider(),
         playbackPrefs = playbackPrefs ?: ItemPlaybackPrefsStore(
             File(ApplicationProvider.getApplicationContext<Context>().filesDir, "test_player_prefs.json"),

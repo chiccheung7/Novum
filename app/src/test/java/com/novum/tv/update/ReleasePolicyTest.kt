@@ -1,6 +1,8 @@
 package com.novum.tv.update
 
 import kotlinx.serialization.json.Json
+import com.novum.tv.ui.screen.settings.formatUpdateReleaseNotes
+import com.novum.tv.ui.screen.settings.MAX_UPDATE_RELEASE_NOTES_LENGTH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -121,7 +123,7 @@ class ReleasePolicyTest {
     }
 
     @Test
-    fun decodesGithubMetadataAndBoundsReleaseNotes() {
+    fun decodesGithubMetadataWithoutSilentlyTruncatingReleaseNotes() {
         val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<GithubRelease>(
             """{"tag_name":"v0.2.9","body":null,"published_at":"2026-11-29","assets":[{"name":"Novum-release.apk","browser_download_url":"$DOWNLOAD_PREFIX/Novum-release.apk","size":1024,"digest":null}]}""",
         )
@@ -129,7 +131,14 @@ class ReleasePolicyTest {
         assertNotNull(selected)
         assertEquals("0.2.9", selected?.version)
         assertEquals("", selected?.notes)
-        assertEquals(4000, decoded.copy(body = "a".repeat(5000)).toAppRelease(listOf("arm64-v8a"))?.notes?.length)
+        val notes = "- 常规更新。\n".repeat(700) + "\n## 升级注意\n请先备份设置。"
+        val available = requireNotNull(decoded.copy(body = notes).toAppRelease(listOf("arm64-v8a")))
+        assertEquals(notes, available.notes)
+        assertTrue(formatUpdateReleaseNotes(available.notes).endsWith("升级注意\n\n请先备份设置。"))
+        val excessive = decoded.copy(body = "更新说明".repeat(6000)).toAppRelease(listOf("arm64-v8a"))!!
+        val formatted = formatUpdateReleaseNotes(excessive.notes)
+        assertTrue(formatted.length <= MAX_UPDATE_RELEASE_NOTES_LENGTH)
+        assertTrue(formatted.endsWith("\n\n…"))
     }
 
     private fun release(vararg assets: ReleaseAsset) = GithubRelease(

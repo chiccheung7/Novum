@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -94,7 +95,8 @@ internal fun ActionRow(
     }
     // 只为实际图标和文字预留空间，电影不再沿用分集按钮的 280dp 固定宽度。
     val density = LocalDensity.current
-    val textWidth = rememberTextMeasurer().measure(
+    val textMeasurer = rememberTextMeasurer()
+    val textWidth = textMeasurer.measure(
         text = playLabel,
         style = NovumType.ButtonLg,
         maxLines = 1,
@@ -102,13 +104,6 @@ internal fun ActionRow(
     ).size.width.coerceAtLeast(1)
     val measuredTextWidth = with(density) { textWidth.toDp() }
     val maxTextWidth = DETAIL_PLAY_MAX_TEXT_WIDTH * density.fontScale.coerceAtLeast(1f)
-    val availableTextWidth = measuredTextWidth.coerceAtMost(maxTextWidth)
-    val playButtonWidth = availableTextWidth + ACTION_ICON_SIZE + ACTION_ICON_GAP + ACTION_HORIZONTAL_PADDING
-    val textScale = (with(density) { availableTextWidth.toPx() } / textWidth).coerceAtMost(1f)
-    val playTextStyle = NovumType.ButtonLg.copy(
-        fontSize = NovumType.ButtonLg.fontSize * textScale,
-        letterSpacing = NovumType.ButtonLg.letterSpacing * textScale,
-    )
 
     // 操作按钮成组：播放为文字主按钮
     // 从头播放使用紧邻主播放按钮的文字按钮，遥控器扫视时能直接读出语义；
@@ -121,6 +116,33 @@ internal fun ActionRow(
     // 间距 20dp：原 Gutter 12dp 在播放钮聚焦放大（1.10）
     // 时贴到旁边图标——对齐首页 Hero 双 CTA 的 20dp 口径。
     BoxWithConstraints {
+        // 用户放大界面后，父级可能比档位上限还窄；缩字预算必须使用实际可用宽度。
+        val fixedWidth = ACTION_ICON_SIZE + ACTION_ICON_GAP + ACTION_HORIZONTAL_PADDING
+        val availableTextWidth = measuredTextWidth.coerceAtMost(maxTextWidth)
+            .coerceAtMost((maxWidth - fixedWidth).coerceAtLeast(1.dp))
+        val playButtonWidth = availableTextWidth + fixedWidth
+        val textBudgetPx = with(density) { availableTextWidth.roundToPx() }
+        val playTextStyle = remember(playLabel, textBudgetPx, textMeasurer, density) {
+            fun scaledStyle(scale: Float) = NovumType.ButtonLg.copy(
+                fontSize = NovumType.ButtonLg.fontSize * scale,
+                letterSpacing = NovumType.ButtonLg.letterSpacing * scale,
+                lineHeight = NovumType.ButtonLg.lineHeight * scale,
+            )
+            if (textWidth <= textBudgetPx) NovumType.ButtonLg else {
+                // Android 大字体采用非线性缩放，不能从原始字宽按比例猜测字号。
+                // 在实际字体渲染器中寻找可完整容纳文案的最大字号，并缓存测量结果。
+                var fits = 0f
+                var tooWide = 1f
+                repeat(10) {
+                    val candidate = (fits + tooWide) / 2f
+                    val measured = textMeasurer.measure(
+                        text = playLabel, style = scaledStyle(candidate), maxLines = 1, softWrap = false,
+                    )
+                    if (measured.size.width <= textBudgetPx) fits = candidate else tooWide = candidate
+                }
+                scaledStyle(fits)
+            }
+        }
         val compact = maxWidth < COMPACT_ACTION_ROW_BREAKPOINT
         val actionGap = if (compact) COMPACT_ACTION_ROW_GAP else ACTION_ROW_GAP
         FlowRow(

@@ -152,6 +152,65 @@ class LinePickerViewModelTest {
     }
 
     @Test
+    fun theAlreadyAuthorizedHttpServerCanBePinnedWithoutAnotherConfirmation() = runTest {
+        val server = "http://server-a.example:8096"
+        val holder = SessionHolder().apply { update(session(server = server)) }
+        val settings = FakeSettingsRepository()
+        val viewModel = viewModel(settings, holder)
+        val httpLine = option.copy(baseUrl = server, cleartextNeedsConfirmation = false)
+
+        viewModel.select(httpLine)
+        runCurrent()
+
+        val stored = settings.settings.first()
+        assertEquals(server, stored.pinnedLineUrlFor(holder.playbackPrefsNamespace()))
+        assertEquals(true, stored.pinnedLineCleartextConfirmed)
+        assertEquals(true, holder.isCleartextAllowed("$server/Videos/one"))
+    }
+
+    @Test
+    fun aPreviouslyApprovedHttpPinRetainsItsConfirmationWhenSelectedAgain() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val accountKey = requireNotNull(holder.playbackPrefsNamespace())
+        val httpLine = option.copy(baseUrl = "http://line-a.example", cleartextNeedsConfirmation = false)
+        holder.setPinnedLineCleartextPermission(httpLine.baseUrl, accountKey, confirmed = true)
+        val settings = FakeSettingsRepository(AppSettings(
+            pinnedLineUrl = httpLine.baseUrl,
+            pinnedLineName = httpLine.displayName,
+            pinnedLineAccountKey = accountKey,
+            pinnedLineCleartextConfirmed = true,
+        ))
+        val viewModel = viewModel(settings, holder)
+
+        viewModel.select(httpLine)
+        runCurrent()
+
+        assertEquals(httpLine.baseUrl, settings.settings.first().pinnedLineUrlFor(accountKey))
+        assertEquals(true, settings.settings.first().pinnedLineCleartextConfirmed)
+        assertEquals(true, holder.isCleartextAllowed("${httpLine.baseUrl}/Videos/one"))
+    }
+
+    @Test
+    fun aQueuedHttpSelectionCannotClearTheNextAccountsPermission() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val accountA = requireNotNull(holder.playbackPrefsNamespace())
+        val lineA = option.copy(baseUrl = "http://line-a.example")
+        holder.setPinnedLineCleartextPermission(lineA.baseUrl, accountA, confirmed = true)
+        val settings = FakeSettingsRepository()
+        val viewModel = viewModel(settings, holder)
+
+        viewModel.select(lineA)
+        holder.update(session(server = "https://server-b.example", userId = "user-b"))
+        val lineB = "http://line-b.example"
+        holder.setPinnedLineCleartextPermission(lineB, holder.playbackPrefsNamespace(), confirmed = true)
+        runCurrent()
+
+        assertEquals(accountA, settings.settings.first().pinnedLineAccountKey)
+        assertEquals(true, holder.isCleartextAllowed("$lineB/Videos/one"))
+        assertEquals(false, holder.isCleartextAllowed("${lineA.baseUrl}/Videos/one"))
+    }
+
+    @Test
     fun confirmedHttpLineSelectionPersistsAndGrantsOnlyThatOrigin() = runTest {
         val holder = SessionHolder().apply { update(session()) }
         val settings = FakeSettingsRepository()

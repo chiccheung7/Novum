@@ -9,6 +9,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.BuildConfig
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -282,6 +283,200 @@ class AppUpdaterTest {
             }
         }
     }
+
+    @Test
+    fun unavailableGithubMetadataUsesOnlyTheApiCapableMirror() = runBlocking<Unit> {
+        for (failure in listOf("timeout", "403", "429", "503")) {
+            fixture { request ->
+                if (request.url.host == "api.github.com") {
+                    if (failure == "timeout") throw SocketTimeoutException("blocked GitHub")
+                    response(request, failure.toInt())
+                } else response(request, 200, metadata())
+            }.use { fixture ->
+                fixture.updater.check()
+                fixture.updater.awaitPhase(UpdatePhase.Available)
+                assertEquals(listOf(LATEST_RELEASE_URL, "https://gh-proxy.org/$LATEST_RELEASE_URL"), fixture.requests.map { it.url.toString() })
+                assertEquals("application/vnd.github+json", fixture.requests.last().header("Accept"))
+            }
+        }
+    }
+
+    @Test
+    fun metadataRateLimitSurvivesAnUnavailableMirrorAndMalformedMetadataDoesNotRetry() = runBlocking<Unit> {
+        fixture { request ->
+            if (request.url.host == "api.github.com") response(request, 403)
+            else throw IOException("mirror offline")
+        }.use { fixture ->
+            fixture.updater.check()
+            assertEquals(UpdateError.RateLimited, fixture.updater.awaitPhase(UpdatePhase.Failed).error)
+            assertEquals(2, fixture.requests.size)
+        }
+        fixture { request -> response(request, 200, "not a release json") }.use { fixture ->
+            fixture.updater.check()
+            assertEquals(UpdateError.Network, fixture.updater.awaitPhase(UpdatePhase.Failed).error)
+            assertEquals(1, fixture.requests.size)
+        }
+    }
+
+    @Test
+    fun failedDirectDownloadFallsBackAndRetainsChecksumAndPackageValidation() = runBlocking<Unit> {
+        val bytes = "verified mirror APK"
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata(bytes.length, digest = "sha256:" + sha256(bytes)))
+                "github.com" -> throw SocketTimeoutException("GitHub blocked")
+                else -> response(request, 200, bytes)
+            }
+        }.use { fixture ->
+            registerArchive(fixture, compatiblePackage())
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            val ready = fixture.updater.awaitPhase(UpdatePhase.Ready)
+            assertEquals(bytes, ready.apk?.readText())
+            assertEquals(DOWNLOAD_URL, ready.release?.downloadUrl)
+            assertEquals(listOf(DOWNLOAD_URL, "https://gh-proxy.org/$DOWNLOAD_URL"), fixture.requests.drop(1).map { it.url.toString() })
+            assertNull(fixture.requests.last().header("Authorization"))
+            assertNull(fixture.requests.last().header("X-Emby-Token"))
+        }
+    }
+
+    @Test
+    fun retryableMirrorStatusUsesTheLastCandidateAndStopsAfterThreeAttempts() = runBlocking<Unit> {
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata())
+                "ghproxy.net" -> response(request, 200, "data")
+                else -> response(request, 503)
+            }
+        }.use { fixture ->
+            registerArchive(fixture, compatiblePackage())
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            fixture.updater.awaitPhase(UpdatePhase.Ready)
+            assertEquals(listOf("github.com", "gh-proxy.org", "ghproxy.net"), fixture.requests.drop(1).map { it.url.host })
+        }
+        fixture { request ->
+            if (request.url.host == "api.github.com") response(request, 200, metadata())
+            else response(request, 503)
+        }.use { fixture ->
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            assertEquals(UpdateError.Network, fixture.updater.awaitPhase(UpdatePhase.Failed).error)
+            assertEquals(4, fixture.requests.size)
+            assertNoDownloadFiles(fixture)
+        }
+    }
+
+    @Test
+    fun aBrokenDirectStreamIsDiscardedBeforeTheMirrorWritesFromZero() = runBlocking<Unit> {
+        val bytes = "new complete mirror APK"
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata(bytes.length, digest = "sha256:" + sha256(bytes)))
+                "github.com" -> response(request, 200).newBuilder().body(failingBody()).build()
+                else -> response(request, 200, bytes)
+            }
+        }.use { fixture ->
+            registerArchive(fixture, compatiblePackage())
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            assertEquals(bytes, fixture.updater.awaitPhase(UpdatePhase.Ready).apk?.readText())
+            assertFalse(File(fixture.filesDir, "updates/update.part").exists())
+        }
+    }
+
+    @Test
+    fun corruptMirrorDataIsTerminalAndCannotBecomeReadyThroughAnotherMirror() = runBlocking<Unit> {
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata(4, digest = "sha256:" + sha256("good")))
+                "github.com" -> throw IOException("offline")
+                else -> response(request, 200, "evil")
+            }
+        }.use { fixture ->
+            registerArchive(fixture, compatiblePackage())
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            assertEquals(UpdateError.InvalidApk, fixture.updater.awaitPhase(UpdatePhase.Failed).error)
+            assertEquals(listOf("api.github.com", "github.com", "gh-proxy.org"), fixture.requests.map { it.url.host })
+            assertNoDownloadFiles(fixture)
+        }
+    }
+
+    @Test
+    fun aMirrorCannotBypassPackageValidation() = runBlocking<Unit> {
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata())
+                "github.com" -> throw IOException("offline")
+                else -> response(request, 200, "data")
+            }
+        }.use { fixture ->
+            registerArchive(fixture, compatiblePackage().apply { packageName = "foreign.package" })
+            fixture.updater.check()
+            fixture.updater.awaitPhase(UpdatePhase.Available)
+            fixture.updater.download()
+            assertEquals(UpdateError.InvalidApk, fixture.updater.awaitPhase(UpdatePhase.Failed).error)
+            assertNoDownloadFiles(fixture)
+            assertEquals(3, fixture.requests.size)
+        }
+    }
+
+    @Test
+    fun cancellingTheMirrorDoesNotStartTheNextCandidate() = runBlocking<Unit> {
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        fixture { request ->
+            when (request.url.host) {
+                "api.github.com" -> response(request, 200, metadata())
+                "github.com" -> throw IOException("offline")
+                else -> {
+                    entered.countDown()
+                    check(unblock.await(5, TimeUnit.SECONDS))
+                    response(request, 200, "data")
+                }
+            }
+        }.use { fixture ->
+            try {
+                fixture.updater.check()
+                fixture.updater.awaitPhase(UpdatePhase.Available)
+                fixture.updater.download()
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                fixture.updater.cancelDownload()
+                fixture.updater.awaitPhase(UpdatePhase.Available)
+                assertNoDownloadFiles(fixture)
+                assertEquals(3, fixture.requests.size)
+            } finally {
+                unblock.countDown()
+            }
+        }
+    }
+
+    @Test
+    fun mirrorsCannotTurnAnUntrustedReleaseUrlIntoAnAuthorizedDownload() {
+        for (url in listOf(
+            "http://github.com/chiccheung7/Novum/releases/download/v1/a.apk",
+            "https://github.com.evil.example/chiccheung7/Novum/releases/download/v1/a.apk",
+            "https://gh-proxy.org/https://github.com/chiccheung7/Novum/releases/download/v1/a.apk",
+            "https://github.com/other/repo/releases/download/v1/a.apk",
+        )) {
+            assertTrue(runCatching { updateRequestCandidates(url, metadata = false) }.isFailure)
+        }
+        assertFalse(trustedAssetUrl("https://gh-proxy.org/$DOWNLOAD_URL"))
+        assertFalse(trustedUpdateTransportUrl("http://gh-proxy.org/$DOWNLOAD_URL"))
+        assertFalse(trustedUpdateTransportUrl("https://gh-proxy.org.evil.example/$DOWNLOAD_URL"))
+        assertFalse(trustedUpdateTransportUrl("https://ghproxy.net:9443/$DOWNLOAD_URL"))
+        assertFalse(trustedUpdateTransportUrl("https://user:pass@ghproxy.net/$DOWNLOAD_URL"))
+        assertTrue(trustedUpdateTransportUrl("https://release-assets.githubusercontent.com/github-production-release-asset/a"))
+    }
+
+    private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")
+        .digest(value.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private suspend fun AppUpdater.awaitPhase(phase: UpdatePhase): UpdateState = withTimeout(5_000) {
         state.first { it.phase == phase }

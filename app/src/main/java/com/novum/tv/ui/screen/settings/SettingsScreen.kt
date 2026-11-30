@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -34,7 +33,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -671,15 +670,14 @@ internal fun SettingRow(
         // 设置页文字恒定 100% 不透明，焦点靠描边表达
         Text(
             text = label,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(end = 16.dp),
             style = NovumType.Body,
             color = NovumPalette.Paper,
         )
         Text(
             text = value,
-            modifier = Modifier.widthIn(max = 360.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
             // 行尾值比标签小一档：设置页此前和标签同字号同色，读起来像两段并列正文
             style = NovumType.Caption,
             color = NovumPalette.Paper,
@@ -699,12 +697,14 @@ private fun InfoRow(label: String, value: String) {
         // 只读行同样恒 100% 不透明（与可聚焦行一致）
         Text(
             text = label,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(end = 16.dp),
             style = NovumType.Body,
             color = NovumPalette.Paper,
         )
         Text(
             text = value,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
             style = NovumType.Body,
             color = NovumPalette.Paper,
         )

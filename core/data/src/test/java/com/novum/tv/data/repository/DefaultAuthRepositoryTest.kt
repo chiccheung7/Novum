@@ -8,6 +8,7 @@ import com.novum.tv.data.remote.emby.AuthResultDto
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.remote.emby.EmbyApiProvider
+import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.PublicInfoDto
 import com.novum.tv.data.remote.emby.PersonDto
@@ -17,12 +18,16 @@ import com.novum.tv.data.remote.emby.UserDto
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.SessionStore
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -82,6 +87,47 @@ class DefaultAuthRepositoryTest {
         assertEquals("token-1", store.saved?.token)
         assertEquals("我的影院", store.saved?.serverName)
         assertEquals("pw", store.rememberedPassword)
+    }
+
+    @Test
+    fun authenticationAndSubsequentRequestsUseOneStableDeviceWithoutTheOldAccountsToken() = runTest(dispatcher) {
+        val requests = CopyOnWriteArrayList<Triple<String, String?, String?>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            requests += Triple(exchange.requestURI.path,
+                exchange.requestHeaders.getFirst("X-Emby-Authorization"),
+                exchange.requestHeaders.getFirst("X-Emby-Token"))
+            exchange.requestBody.use { it.readBytes() }
+            val body = if (exchange.requestURI.path.endsWith("AuthenticateByName")) {
+                """{"AccessToken":"new-token","User":{"Id":"uid-new","Name":"new-user"}}"""
+            } else """{"ServerName":"Fixture"}"""
+            val bytes = body.toByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val holder = SessionHolder().apply {
+                update(Session(baseUrl, "old-token", "uid-old", "old-user", "Fixture", "old-device"))
+            }
+            val clients = EmbyClientFactory(Json { ignoreUnknownKeys = true }, holder)
+            val store = FakeSessionStore()
+            val repository = DefaultAuthRepository(clients, store, holder, dispatchers)
+
+            assertTrue(repository.login(baseUrl, "new-user", "pw", remember = true) is NovumResult.Success)
+            clients.api(baseUrl).publicInfo()
+
+            assertEquals(listOf("/System/Info/Public", "/Users/AuthenticateByName", "/System/Info/Public"),
+                requests.map { it.first })
+            assertTrue("Login and authenticated calls must retain the persisted device ID",
+                requests.all { it.second.orEmpty().contains("DeviceId=\"device-1\"") })
+            assertEquals(listOf(null, null, "new-token"), requests.map { it.third })
+            assertEquals("device-1", holder.deviceId)
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

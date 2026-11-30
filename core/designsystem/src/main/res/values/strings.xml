@@ -44,6 +44,8 @@
 
     <!-- 线路选择 -->
     <string name="line_picker_title">选择线路</string>
+    <string name="line_picker_automatic">自动选择线路</string>
+    <string name="line_picker_details">查看完整线路</string>
     <string name="line_picker_unmeasured">未测速</string>
     <string name="line_picker_http_confirmation_needed">HTTP · 需确认</string>
     <string name="line_picker_cleartext_title">使用 HTTP 线路？</string>

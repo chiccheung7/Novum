@@ -43,6 +43,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -386,14 +387,44 @@ class LoginScreenLayoutTest {
         assertTrue("Address and port do not overlap on the narrow window", addressBounds.right < portBounds.left)
     }
 
-    private fun showLogin(viewModel: LoginViewModel, width: Int = 1280, height: Int = 720) {
+    @Test
+    fun doubleFontKeepsProtocolRememberLabelAndLoginActionReadable() {
+        showLogin(LoginViewModel(NoopAuthRepository), fontScale = 2f)
+        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true).performScrollTo()
+        val protocolLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(protocolLayouts) }
+        composeRule.runOnIdle { assertFalse("Protocol must grow beyond its old fixed height", protocolLayouts.single().hasVisualOverflow) }
+
+        rememberSwitch().performScrollTo()
+        val labelLayouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNode(hasText("记住凭证"), useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
+        composeRule.runOnIdle { assertFalse("The credential choice must remain readable", labelLayouts.single().hasVisualOverflow) }
+        loginButton().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
+        loginButton().assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-mdpi")
+    fun largestUiScaleKeepsTheProtocolAndLoginControlsWithinTheViewport() {
+        showLogin(LoginViewModel(NoopAuthRepository), width = 800, height = 450)
+        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true).assertIsDisplayed()
+        loginButton().performScrollTo().assertIsDisplayed()
+        rememberSwitch().assertIsDisplayed()
+        val bounds = loginButton().fetchSemanticsNode().boundsInRoot
+        assertTrue(bounds.left >= 0f && bounds.right <= 800f && bounds.top >= 0f && bounds.bottom <= 450f)
+        loginButton().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+    }
+
+    private fun showLogin(viewModel: LoginViewModel, width: Int = 1280, height: Int = 720, fontScale: Float = 1f) {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.enableEdgeToEdge()
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
                 .hide(WindowInsetsCompat.Type.systemBars())
         }
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1f)) {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = fontScale)) {
                 val inputMode = LocalInputModeManager.current
                 LaunchedEffect(Unit) { inputMode.requestInputMode(InputMode.Keyboard) }
                 val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)

@@ -134,7 +134,7 @@ class DefaultPlaybackRepository @Inject constructor(
                     if (explicitSubtitle || requiresPositionedTranscode) {
                         return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
                     }
-                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer))
+                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer), mediaSourceId)
                         .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
                             accountNamespace = owner.playbackPrefsNamespace()))
                 } else {
@@ -244,7 +244,7 @@ class DefaultPlaybackRepository @Inject constructor(
                     failureOf(error)
                 } else {
                     logger.w(TAG, "PlaybackInfo 失败，回落到静态流", throwable)
-                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer))
+                    successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer), mediaSourceId)
                         .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
                             accountNamespace = owner.playbackPrefsNamespace()))
                 }
@@ -441,12 +441,21 @@ class DefaultPlaybackRepository @Inject constructor(
     )
 
     /** 无播放信息时的兜底：Emby 标准静态流。 */
-    private fun fallbackPlan(server: String, itemId: String, startPositionMs: Long, token: String?): PlaybackPlan {
+    private fun fallbackPlan(
+        server: String,
+        itemId: String,
+        startPositionMs: Long,
+        token: String?,
+        mediaSourceId: String? = null,
+    ): PlaybackPlan {
         val url = buildString {
             append(server.trimEnd('/'))
             append("/Videos/").append(itemId).append("/stream?Static=true")
             if (!token.isNullOrBlank()) {
                 append("&api_key=").append(java.net.URLEncoder.encode(token, "UTF-8"))
+            }
+            if (!mediaSourceId.isNullOrBlank()) {
+                append("&MediaSourceId=").append(java.net.URLEncoder.encode(mediaSourceId, "UTF-8"))
             }
         }
         return PlaybackPlan(
@@ -457,6 +466,7 @@ class DefaultPlaybackRepository @Inject constructor(
             subtitles = emptyList(),
             durationMs = null,
             startPositionMs = startPositionMs,
+            mediaSourceId = mediaSourceId,
         )
     }
 
@@ -481,7 +491,7 @@ class DefaultPlaybackRepository @Inject constructor(
         if (forceTranscode) {
             val absolute = (transcodePath ?: directPath).toAbsoluteUrl(server)
             return ResolvedUrls(
-                primaryUrl = absolute ?: fallbackPlan(server, itemId, 0L, token).url,
+                primaryUrl = absolute ?: fallbackPlan(server, itemId, 0L, token, source.Id).url,
                 // 没有任何可用地址时实际播的是静态流（DirectPlay），不能上报 DirectStream
                 primaryMethod = when {
                     absolute == null -> PlayMethod.DirectPlay
@@ -496,7 +506,7 @@ class DefaultPlaybackRepository @Inject constructor(
         if (!preferDirect) {
             val absolute = (transcodePath ?: directPath).toAbsoluteUrl(server)
             return ResolvedUrls(
-                primaryUrl = absolute ?: fallbackPlan(server, itemId, 0L, token).url,
+                primaryUrl = absolute ?: fallbackPlan(server, itemId, 0L, token, source.Id).url,
                 primaryMethod = when {
                     absolute == null -> PlayMethod.DirectPlay
                     transcodePath != null -> PlayMethod.Transcode
@@ -518,7 +528,7 @@ class DefaultPlaybackRepository @Inject constructor(
         // 兜底只在「主地址不是转码」且转码地址确实存在时才有意义
         val fallback = transcodePath?.takeIf { primaryMethod != PlayMethod.Transcode && it != primary }
         return ResolvedUrls(
-            primaryUrl = primary.toAbsoluteUrl(server) ?: fallbackPlan(server, itemId, 0L, token).url,
+            primaryUrl = primary.toAbsoluteUrl(server) ?: fallbackPlan(server, itemId, 0L, token, source.Id).url,
             primaryMethod = primaryMethod,
             fallbackUrl = fallback.toAbsoluteUrl(server),
             fallbackMethod = fallback?.let { PlayMethod.Transcode },

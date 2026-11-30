@@ -42,6 +42,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 媒体库浏览仓储默认实现。
@@ -66,6 +68,9 @@ class DefaultMediaRepository @Inject constructor(
     },
 ) : MediaRepository {
     internal val heroPool = HomeHeroPool(sessionHolder)
+    private class MutationGate(val mutex: Mutex = Mutex(), var callers: Int = 0)
+    private val mutationGates = mutableMapOf<String, MutationGate>()
+    private var mutationOwner: SessionSnapshot? = null
 
     override suspend fun libraries(): NovumResult<List<MediaLibrary>> = withSession { owner ->
         val server = owner.server
@@ -112,6 +117,7 @@ class DefaultMediaRepository @Inject constructor(
             MediaPage(
                 items = response.Items.mapNotNull { dto -> dto.toMediaItem(server, strings) },
                 total = response.TotalRecordCount,
+                receivedCount = response.Items.size,
             )
         }
     }
@@ -310,11 +316,11 @@ class DefaultMediaRepository @Inject constructor(
         }
 
     override suspend fun setFavorite(itemId: String, favorite: Boolean): NovumResult<Boolean> =
-        withSession { owner ->
+        withItemMutation(itemId) { owner ->
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
-                return@withSession failureOf(NovumError.Unauthorized())
+                return@withItemMutation failureOf(NovumError.Unauthorized())
             }
             safeCall {
                 val api = clients.api(server, owner)
@@ -328,11 +334,11 @@ class DefaultMediaRepository @Inject constructor(
         }
 
     override suspend fun setPlayed(itemId: String, played: Boolean): NovumResult<Boolean> =
-        withSession { owner ->
+        withItemMutation(itemId) { owner ->
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
-                return@withSession failureOf(NovumError.Unauthorized())
+                return@withItemMutation failureOf(NovumError.Unauthorized())
             }
             safeCall {
                 val api = clients.api(server, owner)
@@ -346,9 +352,9 @@ class DefaultMediaRepository @Inject constructor(
         }
 
     override suspend fun setPlayedAndResetProgress(itemId: String, played: Boolean): NovumResult<Boolean> =
-        withSession { owner ->
+        withItemMutation(itemId) { owner ->
             if (owner.server.isBlank() || owner.userId.isBlank()) {
-                return@withSession failureOf(NovumError.Unauthorized())
+                return@withItemMutation failureOf(NovumError.Unauthorized())
             }
             safeCall {
                 val api = clients.api(owner.server, owner)
@@ -428,7 +434,11 @@ class DefaultMediaRepository @Inject constructor(
                 // could not be fetched, so cached content cannot impersonate a refresh.
                 if (forceHero) sourceLatestFailure?.let { throw it }
                 val latest = rawLatest.mapNotNull { (library, items) ->
-                    val entries = items.take(HOME_LATEST_ROW_LIMIT).mapNotNull { dto -> dto.toHomeEntry(server, strings) }
+                    // 网关可能在 Latest 中重复返回同一条目。先映射并去重再截取，
+                    // 防止 LazyRow 的稳定 id 冲突，也不能让重复项占满可见行名额。
+                    val entries = items.mapNotNull { dto -> dto.toHomeEntry(server, strings) }
+                        .distinctBy { it.id }
+                        .take(HOME_LATEST_ROW_LIMIT)
                     if (entries.isEmpty()) {
                         null
                     } else {
@@ -492,6 +502,40 @@ class DefaultMediaRepository @Inject constructor(
                     nextUp = null,
                     latest = latest,
                 )
+            }
+        }
+    }
+
+    /**
+     * 同一条目的收藏和观看写入按顺序完成。清零进度会回传完整 UserData 快照，
+     * 不能让旧快照覆盖期间完成的收藏操作；不同集仍可并行批量标记。
+     */
+    private suspend fun <T> withItemMutation(
+        itemId: String,
+        block: suspend (SessionSnapshot) -> NovumResult<T>,
+    ): NovumResult<T> = withSession { owner ->
+        val gate = synchronized(mutationGates) {
+            if (sessionHolder.capture() !== owner) {
+                null
+            } else {
+                if (mutationOwner !== owner) {
+                    mutationGates.clear()
+                    mutationOwner = owner
+                }
+                mutationGates.getOrPut(itemId) { MutationGate() }.also { it.callers++ }
+            }
+        } ?: return@withSession failureOf(NovumError.Unauthorized())
+        try {
+            gate.mutex.withLock {
+                if (sessionHolder.capture() !== owner) failureOf(NovumError.Unauthorized())
+                else block(owner)
+            }
+        } finally {
+            synchronized(mutationGates) {
+                gate.callers--
+                if (gate.callers == 0 && mutationOwner === owner && mutationGates[itemId] === gate) {
+                    mutationGates.remove(itemId)
+                }
             }
         }
     }

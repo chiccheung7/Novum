@@ -126,22 +126,31 @@ class LinePickerViewModel @Inject constructor(
      * 写设置 + 失效 LineProbe 缓存——下一次起播立即按新策略出流。
      */
     fun select(option: LineOption?, cleartextConfirmed: Boolean = false) {
-        if (option?.baseUrl?.startsWith("http://") == true && !cleartextConfirmed) return
         // 在入队前绑定用户操作所属账号；异步写入不能把 A 的线路保存成 B 的偏好。
-        val accountKey = sessionHolder.playbackPrefsNamespace() ?: return
+        val owner = sessionHolder.capture()
+        val accountKey = owner.playbackPrefsNamespace() ?: return
+        val httpLine = option?.baseUrl?.startsWith("http://") == true
+        // The HTTP server and a previously confirmed pinned line already have consent.
+        // Do not trust the UI flag: an unapproved origin must still require confirmation.
+        val confirmed = httpLine && (cleartextConfirmed ||
+            option?.baseUrl?.let(sessionHolder::isCleartextAllowed) == true)
+        if (httpLine && !confirmed) return
         viewModelScope.launch {
             settings.update {
                 it.copy(
                     pinnedLineUrl = option?.baseUrl.orEmpty(),
                     pinnedLineName = option?.displayName.orEmpty(),
                     pinnedLineAccountKey = if (option == null) "" else accountKey,
-                    pinnedLineCleartextConfirmed = option?.baseUrl?.startsWith("http://") == true && cleartextConfirmed,
+                    pinnedLineCleartextConfirmed = confirmed,
                 )
             }
+            // A late write for A may retain A's preference, but must not replace or clear
+            // the HTTP permission that B acquired while the DataStore write was pending.
+            if (sessionHolder.capture() !== owner) return@launch
             sessionHolder.setPinnedLineCleartextPermission(
                 option?.baseUrl,
                 accountKey,
-                confirmed = option?.baseUrl?.startsWith("http://") == true && cleartextConfirmed,
+                confirmed = confirmed,
             )
             lineProbe.invalidate()
         }

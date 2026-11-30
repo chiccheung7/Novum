@@ -193,6 +193,78 @@ class PlayerNetworkRecoveryTest {
         }
     }
 
+    @Test
+    fun replacingThePlayerPreservesPauseIntentAndTheCurrentPositionOfTheSamePlan() {
+        for (playing in listOf(false, true)) {
+            val continuity = PlaybackContinuity()
+            val original = FakePlayer(true)
+            val currentPlan = plan().copy(method = PlayMethod.Transcode, streamStartPositionMs = 120_000)
+            continuity.replace(original.player)
+            original.player.preparePlayback(currentPlan, true)
+            original.positionMs = 31_000L
+            original.playWhenReady = playing
+            continuity.onPlaybackIntent(original.player, playing)
+
+            val replacement = FakePlayer(true)
+            continuity.replace(replacement.player)
+            continuity.detach(original.player)
+            original.player.release()
+            val resumeAt = continuity.startPosition(currentPlan)
+            replacement.player.preparePlayback(currentPlan, true, resumeAt)
+
+            assertEquals(playing, replacement.playWhenReady)
+            assertEquals(151_000L, resumeAt)
+            assertEquals(31_000L, replacement.positionMs)
+            assertEquals(currentPlan, replacement.mediaItem?.localConfiguration?.tag)
+        }
+    }
+
+    @Test
+    fun bothPlayerDisposalOrdersPreservePositionWithoutAcceptingTheOldPlayersIntent() {
+        for (disposeFirst in listOf(false, true)) {
+            val continuity = PlaybackContinuity()
+            val original = FakePlayer(true)
+            val samePlan = plan()
+            continuity.replace(original.player)
+            original.player.preparePlayback(samePlan, true)
+            original.positionMs = 151_000L
+            continuity.onPlaybackIntent(original.player, false)
+            if (disposeFirst) {
+                continuity.detach(original.player)
+                original.player.release()
+            }
+            val replacement = FakePlayer(true)
+            continuity.replace(replacement.player)
+            if (!disposeFirst) {
+                continuity.detach(original.player)
+                original.player.release()
+            }
+            continuity.onPlaybackIntent(original.player, true)
+            assertFalse("Late callbacks from the released player must not change the retained intent", continuity.playWhenReady)
+            replacement.player.preparePlayback(samePlan, true, continuity.startPosition(samePlan))
+            assertFalse(replacement.playWhenReady)
+            assertEquals(151_000L, replacement.positionMs)
+        }
+    }
+
+    @Test
+    fun replacingThePlayerDoesNotOverrideANewPlansExplicitSeekTarget() {
+        val continuity = PlaybackContinuity()
+        val original = FakePlayer(true)
+        continuity.replace(original.player)
+        original.player.preparePlayback(plan(), true)
+        original.positionMs = 150_000L
+        continuity.onPlaybackIntent(original.player, false)
+        val replacement = FakePlayer(true)
+        continuity.replace(replacement.player)
+        val requested = plan().copy(startPositionMs = 60_000L)
+
+        replacement.player.preparePlayback(requested, true, continuity.startPosition(requested))
+
+        assertFalse(replacement.playWhenReady)
+        assertEquals(60_000L, replacement.positionMs)
+    }
+
     private fun gatewayFailure(status: Int) = PlaybackException("HTTP request failed",
         HttpDataSource.InvalidResponseCodeException(status, "gateway", null, emptyMap(),
             DataSpec.Builder().setUri("https://media.example/stream").build(), byteArrayOf()),

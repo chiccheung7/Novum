@@ -54,11 +54,48 @@ internal fun playbackNetworkError(error: PlaybackException): NovumError? {
 }
 
 /** Replacing an item must not turn a user-paused playback back on. */
-internal fun Player.preparePlayback(plan: PlaybackPlan, subtitlesEnabled: Boolean) {
+internal fun Player.preparePlayback(
+    plan: PlaybackPlan,
+    subtitlesEnabled: Boolean,
+    startPositionMs: Long = plan.startPositionMs,
+) {
     val intendedPlayback = playWhenReady
-    setMediaItem(buildMediaItem(plan, subtitlesEnabled), localPlaybackPosition(plan, plan.startPositionMs))
+    setMediaItem(buildMediaItem(plan, subtitlesEnabled), localPlaybackPosition(plan, startPositionMs))
     prepare()
     playWhenReady = intendedPlayback
+}
+
+/** Preserve user intent across AudioSink/player replacements, including background-only pauses. */
+internal class PlaybackContinuity {
+    var playWhenReady: Boolean = true
+        private set
+    private var currentPlayer: Player? = null
+    private var previousPosition: Pair<PlaybackPlan, Long>? = null
+
+    fun onPlaybackIntent(player: Player, value: Boolean) {
+        if (currentPlayer === player) playWhenReady = value
+    }
+
+    fun replace(player: Player) {
+        currentPlayer?.let { previous ->
+            previous.activePlaybackPlan()?.let { previousPosition = it to previous.mediaPositionMs() }
+        }
+        currentPlayer = player
+        player.playWhenReady = playWhenReady
+    }
+
+    fun detach(player: Player) {
+        if (currentPlayer !== player) return
+        player.activePlaybackPlan()?.let { previousPosition = it to player.mediaPositionMs() }
+        currentPlayer = null
+    }
+
+    fun startPosition(plan: PlaybackPlan): Long {
+        val previous = previousPosition
+        previousPosition = null
+        // A newly requested plan owns its seek target. Only rebuilding the same plan inherits time.
+        return previous?.takeIf { it.first === plan }?.second ?: plan.startPositionMs
+    }
 }
 
 /** An error screen must not leave an old buffered stream running behind it. */

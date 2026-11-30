@@ -123,8 +123,8 @@ fun NovumSwitchInline(
             text = text,
             style = NovumType.Body,
             color = NovumPalette.Paper,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            // A fixed login action width must not abbreviate "remember credentials"
+            // at larger font sizes. Let the non-focusable label grow vertically.
             modifier = Modifier.weight(1f, fill = false),
         )
         SwitchControl(text, checked, onCheckedChange, focusRequester, onFocused)

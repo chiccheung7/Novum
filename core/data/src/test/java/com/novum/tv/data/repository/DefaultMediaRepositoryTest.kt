@@ -51,6 +51,7 @@ class DefaultMediaRepositoryTest {
         val page = repository.items(parentId = "lib-1", startIndex = 0, limit = 60)
         val items = (page as NovumResult.Success).value.items
         assertEquals(1, items.size)
+        assertEquals("Missing IDs must not reduce the server paging offset", 2, page.value.receivedCount)
         assertEquals("顺流逆流", items.first().title)
         assertTrue(items.first().imageUrl!!.startsWith("https://smart.uhdnow.com/Items/movie-1/Images/Primary"))
         assertEquals("2000 · 电影", items.first().subtitle)
@@ -149,8 +150,9 @@ private class FakeMediaApi : EmbyApiStub() {
                 ProductionYear = 2000,
                 ImageTags = mapOf("Primary" to "tag-1"),
             ),
+            ItemDto(Name = "Missing ID"),
         ),
-        TotalRecordCount = 1,
+        TotalRecordCount = 2,
     )
 
     override suspend fun resume(uid: String, limit: Int, parentId: String?, mediaTypes: String, fields: String) =

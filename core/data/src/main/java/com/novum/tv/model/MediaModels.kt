@@ -49,10 +49,12 @@ data class MediaItem(
  *
  * @param items 当前页条目。
  * @param total 服务端总条数。
+ * @param receivedCount 服务端本页原始条数，包含无法映射为卡片的条目，用于推进分页。
  */
 data class MediaPage(
     val items: List<MediaItem>,
     val total: Int,
+    val receivedCount: Int = items.size,
 )
 
 /**

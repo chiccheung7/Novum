@@ -1,9 +1,7 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
@@ -23,8 +22,10 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -77,39 +78,30 @@ internal fun PlayerProgressBar(
         0f
     }
     val description = stringResource(R.string.player_progress)
+    val timeAlpha = animateFloatAsState(if (focused) 1f else 0f, tween(TIME_FADE_MS), label = "progressTimeAlpha")
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // 固定高度的时间行：聚焦时才显示内容，但不改变布局高度，避免控制条上下跳
-        Column(
+        // 文字始终参与自然测量：字体真实高度可能大于声明行高，尤其在大字号下。
+        // 聚焦只改变透明度与可读语义，预留空间不随焦点跳动。
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(TIME_ROW_HEIGHT),
-            verticalArrangement = Arrangement.Center,
+                .heightIn(min = TIME_ROW_HEIGHT)
+                .graphicsLayer { alpha = timeAlpha.value }
+                .then(if (focused) Modifier else Modifier.clearAndSetSemantics {}),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            AnimatedVisibility(
-                visible = focused,
-                enter = fadeIn(tween(TIME_FADE_MS)),
-                exit = fadeOut(tween(TIME_FADE_MS)),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = formatTime(current),
-                            style = NovumType.Body,
-                            color = NovumPalette.Paper,
-                        )
-                    }
-                    Text(
-                        text = formatRemaining(current, total),
-                        style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted,
-                    )
-                }
-            }
+            Text(
+                text = formatTime(current),
+                style = NovumType.Body,
+                color = NovumPalette.Paper,
+            )
+            Text(
+                text = formatRemaining(current, total),
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+            )
         }
 
         Canvas(

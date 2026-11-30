@@ -80,5 +80,7 @@ internal fun GithubRelease.toAppRelease(abis: List<String>): AppRelease? {
         if (!it.matches(Regex("sha256:[a-fA-F0-9]{64}"))) return null
         it.substringAfter(':').lowercase()
     }
-    return AppRelease(tag.removePrefix("v").removePrefix("V"), body.orEmpty().take(4000), asset.url, asset.size, digest)
+    // Metadata is bounded by AppUpdater; the notes formatter applies the single visible
+    // length limit and marks omissions. Truncating raw Markdown here silently loses its tail.
+    return AppRelease(tag.removePrefix("v").removePrefix("V"), body.orEmpty(), asset.url, asset.size, digest)
 }

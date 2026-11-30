@@ -712,8 +712,34 @@ class DefaultPlaybackRepositoryTest {
         val plan = (repository(api).plan("movie-1") as NovumResult.Success).value
 
         assertEquals(PlayMethod.DirectPlay, plan.method)
-        assertTrue("应回落静态流地址", plan.url.endsWith("/Videos/movie-1/stream?Static=true&api_key=token"))
+        assertTrue("应回落静态流地址", plan.url.endsWith("/Videos/movie-1/stream?Static=true&api_key=token&MediaSourceId=src-bare"))
         assertNull(plan.fallbackUrl)
+    }
+
+    @Test
+    fun synthesizedStaticStreamsKeepTheSelectedVersionAcrossResolutionBranches() = runTest(dispatcher) {
+        val default = MediaSourceDto(Id = "default", SupportsDirectPlay = true, DirectStreamUrl = "/default")
+        val selected = MediaSourceDto(Id = "selected +&version", SupportsDirectPlay = true)
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(default, selected)))
+        for ((preferDirect, forceTranscode) in listOf(true to false, false to false, true to true)) {
+            val plan = (repository(api, FakeSettingsRepository(AppSettings(preferDirect = preferDirect))).plan(
+                "movie-1", mediaSourceId = selected.Id, forceTranscode = forceTranscode,
+            ) as NovumResult.Success).value
+            assertEquals(selected.Id, plan.mediaSourceId)
+            assertEquals(
+                "https://smart.uhdnow.com/Videos/movie-1/stream?Static=true&api_key=token&MediaSourceId=selected+%2B%26version",
+                plan.url,
+            )
+        }
+    }
+
+    @Test
+    fun playbackInfoFailureOrMissingSourcesKeepsTheExplicitStaticVersion() = runTest(dispatcher) {
+        for (api in listOf(StubPlaybackApi(), StubPlaybackApi(error = IOException("offline")))) {
+            val plan = (repository(api).plan("movie-1", mediaSourceId = "chosen-source") as NovumResult.Success).value
+            assertEquals("chosen-source", plan.mediaSourceId)
+            assertTrue(plan.url.endsWith("&MediaSourceId=chosen-source"))
+        }
     }
 
     @Test

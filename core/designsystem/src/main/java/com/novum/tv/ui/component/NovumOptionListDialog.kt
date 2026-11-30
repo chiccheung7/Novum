@@ -136,6 +136,9 @@ fun NovumOptionListDialog(
                 val scrollState = rememberScrollState()
                 Column(
                     modifier = Modifier
+                        // Reserve the title and details action before sizing the scrolling list.
+                        // At the largest UI scale the window is only 450dp tall.
+                        .weight(1f, fill = false)
                         .heightIn(max = OPTION_LIST_MAX_HEIGHT)
                         .drawWithContent {
                             drawContent()

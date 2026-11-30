@@ -315,13 +315,29 @@ class DefaultMediaRepositoryFeedTest {
             ),
         )
 
-        val hero = feed(api).hero.single()
+        val result = feed(api)
+        val hero = result.hero.single()
 
         assertEquals("same-item", hero.id)
         assertEquals("Complete title", hero.title)
         assertEquals(8.5f, hero.rating!!, 0.001f)
         assertEquals("Complete overview", hero.overview)
         assertEquals("same-item", api.itemsCalls.single().ids)
+        assertEquals("同一响应也用于最新行，不能把重复 id 交给 LazyRow", listOf("same-item"), result.latest.first().items.map { it.id })
+    }
+
+    @Test
+    fun repeatedLatestItemsDoNotConsumeTheVisibleRowLimit() = runTest(dispatcher) {
+        val api = FeedApi(
+            sourceItems = List(HOME_LATEST_ROW_LIMIT) { candidate("same-item") } +
+                (1..HOME_LATEST_ROW_LIMIT).map { candidate("unique-$it") },
+        )
+
+        val latest = feed(api).latest.first().items
+
+        assertEquals(HOME_LATEST_ROW_LIMIT, latest.size)
+        assertEquals(listOf("same-item") + (1 until HOME_LATEST_ROW_LIMIT).map { "unique-$it" }, latest.map { it.id })
+        assertEquals(latest.size, latest.distinctBy { it.id }.size)
     }
 
     @Test

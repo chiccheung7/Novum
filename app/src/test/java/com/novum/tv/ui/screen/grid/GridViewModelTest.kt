@@ -289,6 +289,62 @@ class GridViewModelTest {
     }
 
     @Test
+    fun filteredEntriesStillAdvanceTheServerCursor() = runTest {
+        val repository = FakeGridRepository(total = 180)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Library("lib-1"))
+        advanceUntilIdle()
+        val initial = successItems(viewModel)
+        repository.response = {
+            NovumResult.Success(MediaPage(initial.take(59).map { it.copy(id = "page-2-${it.id}") }, 180, receivedCount = 60))
+        }
+        viewModel.loadMore()
+        advanceUntilIdle()
+        repository.response = null
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        assertEquals("The missing-ID entry still occupied one server offset", 120, repository.calls.last().startIndex)
+        assertEquals(179, successItems(viewModel).size)
+    }
+
+    @Test
+    fun aPageWithOnlyFilteredEntriesDoesNotHideLaterResults() = runTest {
+        val repository = FakeGridRepository(total = 120).apply {
+            response = {
+                if (calls.last().startIndex == 0) NovumResult.Success(MediaPage(emptyList(), 120, receivedCount = 60))
+                else NovumResult.Success(MediaPage(listOf(MediaItem("valid", "Valid", null, null, null, null, null)), 120))
+            }
+        }
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Library("lib-1"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(0, 60), repository.calls.map { it.startIndex })
+        assertEquals("valid", successItems(viewModel).single().id)
+    }
+
+    @Test
+    fun aPageContainingOnlyExistingCardsDoesNotHideLaterResults() = runTest {
+        val repository = FakeGridRepository(total = 180)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Library("lib-1"))
+        advanceUntilIdle()
+        val initial = successItems(viewModel)
+        repository.response = {
+            if (calls.last().startIndex == 60) NovumResult.Success(MediaPage(initial, 180))
+            else NovumResult.Success(MediaPage(listOf(initial.first().copy(id = "later-result")), 180))
+        }
+
+        viewModel.loadMore()
+        advanceUntilIdle()
+
+        assertEquals(listOf(0, 60, 120), repository.calls.map { it.startIndex })
+        assertEquals("later-result", successItems(viewModel).last().id)
+        assertEquals(61, successItems(viewModel).size)
+    }
+
+    @Test
     fun changingSourcesClearsThePreviousCountEvenWhenTheNewRequestFails() = runTest {
         val repository = FakeGridRepository(total = 90)
         val viewModel = GridViewModel(repository)

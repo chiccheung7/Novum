@@ -12,6 +12,7 @@ import com.novum.tv.data.remote.emby.AuthRequestDto
 import com.novum.tv.data.remote.emby.UserDto
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.SessionStore
 import java.util.concurrent.atomic.AtomicReference
@@ -79,7 +80,10 @@ class DefaultAuthRepository @Inject constructor(
             for (baseUrl in candidates) {
                 sessionHolder.allowLoginCleartextOrigin(baseUrl)
                 try {
-                    val api = clients.api(baseUrl)
+                    // Authentication creates the server's device session. Bind the stable ID
+                    // before that call, without borrowing any previously logged-in token.
+                    val deviceId = sessionStore.deviceId()
+                    val api = clients.api(baseUrl, SessionSnapshot(deviceId = deviceId, server = baseUrl))
                     val info = api.publicInfo()
                     val auth = api.authenticate(AuthRequestDto(Username = username, Pw = password))
                     val token = auth.AccessToken
@@ -91,7 +95,6 @@ class DefaultAuthRepository @Inject constructor(
                         continue
                     }
 
-                    val deviceId = sessionStore.deviceId()
                     val serverName = info.ServerName.orEmpty()
                     val userName = user.Name ?: username
                     val session = Session(

@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -21,10 +23,18 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Bitmap
+import com.novum.tv.testing.RepoPaths
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.model.Episode
@@ -40,9 +50,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerSettingsDrawerFocusTest {
     @get:Rule
     val composeRule = createComposeRule()
@@ -223,6 +235,126 @@ class PlayerSettingsDrawerFocusTest {
         press("信息", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.runOnIdle { assertTrue("只读信息页滚动时焦点应保留在固定页签", tabsFocused) }
         composeRule.onNodeWithText("信息").assertIsFocused()
+    }
+
+    @Test
+    fun informationAndTrackNamesWrapCompletelyAtLargeFontScale() {
+        val audioName = "Commentary · Dolby TrueHD Atmos 7.1 · Director and cinematographer discussion · Extended collector edition"
+        val subtitleName = "Chinese-English bilingual · Full dialogue, song lyrics and signs · Extended collector edition subtitle"
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerSettingsDrawer(
+                            visible = true, initialTab = DrawerTab.Quality, onTabsFocusChanged = {},
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                            audioTracks = listOf(TrackOption("0:0", audioName, true)),
+                            textTracks = emptyList(), passthrough = false,
+                            plan = PlaybackPlan(
+                                url = "https://example.test/video", method = PlayMethod.DirectPlay,
+                                audioTracks = emptyList(), subtitleTracks = emptyList(), subtitles = emptyList(),
+                                durationMs = null, startPositionMs = 0,
+                            ),
+                            subtitle = "Direct Play", audioLabel = audioName, subtitleLabel = subtitleName,
+                            onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertFullText(audioName)
+        assertFullText(subtitleName)
+        composeRule.onNode(hasText("音轨") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertFullText(audioName)
+        composeRule.onNodeWithText(audioName).performScrollTo()
+        composeRule.waitForIdle()
+        saveStressPreview("player-audio-large-font.png")
+    }
+
+    @Test
+    fun longServerSubtitleNameWrapsWithoutRemovingItsDistinguishingSuffix() {
+        val subtitleName = "Chinese-English bilingual · Full dialogue, song lyrics and signs · Extended collector edition subtitle"
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        PlayerSettingsDrawer(
+                            visible = true, initialTab = DrawerTab.Subtitle, onTabsFocusChanged = {},
+                            modifier = Modifier.align(Alignment.CenterEnd), audioTracks = emptyList(), textTracks = emptyList(),
+                            passthrough = false,
+                            plan = PlaybackPlan(
+                                url = "https://example.test/video", method = PlayMethod.Transcode,
+                                audioTracks = emptyList(),
+                                subtitleTracks = listOf(com.novum.tv.model.TrackOption(7, subtitleName, "zh")),
+                                subtitles = emptyList(), durationMs = null, startPositionMs = 0,
+                                mediaSourceId = "version", serverSubtitleSelection = true, serverSubtitleStreamIndex = -1,
+                            ),
+                            subtitle = "", audioLabel = "", subtitleLabel = "",
+                            onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertFullText(subtitleName)
+        saveStressPreview("player-subtitle-large-font.png")
+    }
+
+    @Test
+    fun timelineTimeRowFitsScaledTextWithoutCuttingTheGlyphs() {
+        val focused = mutableStateOf(true)
+        val position = mutableLongStateOf(3_723_000L)
+        val duration = mutableLongStateOf(7_384_000L)
+        val buffered = mutableLongStateOf(4_000_000L)
+        val requester = FocusRequester()
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                NovumTheme {
+                    PlayerProgressBar(
+                        position = position, duration = duration, buffered = buffered, scrubTarget = null,
+                        interactive = true, focused = focused.value, requester = requester, onFocusChanged = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertFullText("1:02:03")
+        assertFullText("-1:01:01")
+        val shownTrackBounds = composeRule.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
+        composeRule.runOnIdle { focused.value = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1:02:03").assertDoesNotExist()
+        composeRule.onNodeWithText("-1:01:01").assertDoesNotExist()
+        assertEquals(shownTrackBounds, composeRule.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot)
+        composeRule.runOnIdle { focused.value = true }
+        composeRule.waitForIdle()
+        assertFullText("1:02:03")
+        assertFullText("-1:01:01")
+        saveStressPreview("player-timeline-large-font.png")
+    }
+
+    private fun saveStressPreview(filename: String) {
+        val output = RepoPaths.root.resolve(".workbuddy/player-layout/$filename")
+        assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
+        val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        output.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    private fun assertFullText(text: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        composeRule.runOnIdle {
+            assertEquals(1, layouts.size)
+            assertFalse("Player text must remain fully readable: $text", layouts.single().hasVisualOverflow)
+            assertFalse(layouts.single().isLineEllipsized(layouts.single().lineCount - 1))
+        }
     }
 
     private fun press(text: String, keyCode: Int) {

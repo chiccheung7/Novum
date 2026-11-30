@@ -31,8 +31,10 @@ internal fun SettingsUpdate(
     onDownload: () -> Unit,
     onCancelDownload: () -> Unit,
 ) {
-    var confirmDownload by remember { mutableStateOf(false) }
-    var confirmCancel by remember { mutableStateOf(false) }
+    // A confirmation belongs to the phase/release that opened it. A background
+    // completion or retry must not resurrect a previous dialog on a later download.
+    var confirmDownload by remember(state.phase, state.release?.version) { mutableStateOf(false) }
+    var confirmCancel by remember(state.phase) { mutableStateOf(false) }
     val context = LocalContext.current
     val toast = LocalNovumToast.current
     val permissionMessage = stringResource(R.string.update_install_permission)

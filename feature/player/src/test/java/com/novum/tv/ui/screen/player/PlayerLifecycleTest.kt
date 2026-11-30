@@ -90,6 +90,36 @@ class PlayerLifecycleTest {
         assertEquals(0, player.playCalls)
     }
 
+    @Test
+    fun backgroundPauseKeepsTheIntentUsedByAReplacementPlayer() {
+        val owner = TestOwner(Lifecycle.State.STARTED)
+        val original = FakePlayer(playWhenReady = true)
+        val continuity = PlaybackContinuity()
+        continuity.replace(original.instance)
+        val remove = observePlayerLifecycle(original.instance, owner.lifecycle) {
+            continuity.onPlaybackIntent(original.instance, it)
+        }
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        assertFalse(original.playWhenReady)
+        assertTrue(continuity.playWhenReady)
+        remove()
+
+        val replacement = FakePlayer(playWhenReady = continuity.playWhenReady)
+        continuity.replace(replacement.instance)
+        val removeReplacement = observePlayerLifecycle(replacement.instance, owner.lifecycle) {
+            continuity.onPlaybackIntent(replacement.instance, it)
+        }
+        assertFalse(replacement.playWhenReady)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertTrue(replacement.playWhenReady)
+        replacement.instance.pause()
+        assertFalse(continuity.playWhenReady)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertFalse(replacement.playWhenReady)
+        removeReplacement()
+    }
+
     private class TestOwner(initialState: Lifecycle.State) : LifecycleOwner {
         val registry = LifecycleRegistry(this).apply { currentState = initialState }
         override val lifecycle: Lifecycle get() = registry
@@ -106,6 +136,8 @@ class PlayerLifecycleTest {
         ) { _, method, arguments ->
             when (method.name) {
                 "getPlayWhenReady" -> playWhenReady
+                "setPlayWhenReady" -> { playWhenReady = arguments!![0] as Boolean; notifyPlayWhenReady(); null }
+                "getCurrentMediaItem" -> null
                 "pause" -> {
                     pauseCalls++
                     playWhenReady = false

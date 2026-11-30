@@ -46,19 +46,26 @@ enum class UpdateError { Network, RateLimited, NoCompatibleApk, InvalidApk, Stor
 @Singleton
 class AppUpdater internal constructor(
     private val context: Context,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
     private val scope: CoroutineScope,
     private val installedVersion: String,
     private val supportedAbis: List<String>,
 ) {
     @Inject constructor(@ApplicationContext context: Context) : this(
         context,
-        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
+        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
             .followSslRedirects(false).build(),
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
         BuildConfig.VERSION_NAME,
         Build.SUPPORTED_ABIS.toList(),
     )
+    private val client = client.newBuilder().followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            if (!trustedUpdateTransportUrl(chain.request().url.toString())) {
+                throw UpdateFailure(UpdateError.Network)
+            }
+            chain.proceed(chain.request())
+        }.build()
     private val json = Json { ignoreUnknownKeys = true }
     private val mutableState = MutableStateFlow(UpdateState())
     val state = mutableState.asStateFlow()
@@ -72,34 +79,34 @@ class AppUpdater internal constructor(
         mutableState.value = UpdateState(phase = UpdatePhase.Checking)
         job = scope.launch {
             try {
-                request("https://api.github.com/repos/chiccheung7/Novum/releases/latest").use { response ->
-                    if (response.code == 404) {
-                        mutableState.value = UpdateState(UpdatePhase.Current)
-                        return@launch
+                val release = withMirrorFallback(LATEST_RELEASE_URL, metadata = true) { response ->
+                    if (response.code == 404) null else {
+                        if (!response.isSuccessful) throw UpdateFailure(UpdateError.Network)
+                        val source = response.body.source()
+                        // Parse and integrity errors are terminal; mirrors only recover transport failures.
+                        source.request(1024L * 1024 + 1)
+                        if (source.buffer.size > 1024L * 1024) throw UpdateFailure(UpdateError.Network)
+                        json.decodeFromString<GithubRelease>(source.readUtf8())
                     }
-                    if (response.code in listOf(403, 429)) throw UpdateFailure(UpdateError.RateLimited)
-                    if (!response.isSuccessful) throw IOException("Release request failed")
-                    val body = response.body
-                    // Bound metadata too; accidental giant release notes must not exhaust TV memory.
-                    val source = body.source()
-                    source.request(1024L * 1024 + 1)
-                    if (source.buffer.size > 1024L * 1024) throw IOException("Release metadata too large")
-                    val release = json.decodeFromString<GithubRelease>(source.readUtf8())
-                    if (release.draft || release.prerelease || stableVersion(release.tag) == null) {
-                        throw UpdateFailure(UpdateError.NoCompatibleApk)
-                    }
-                    if (!isNewerVersion(release.tag, installedVersion)) {
-                        mutableState.value = UpdateState(UpdatePhase.Current)
-                    } else {
-                        val available = release.toAppRelease(supportedAbis)
-                            ?: throw UpdateFailure(UpdateError.NoCompatibleApk)
-                        mutableState.value = UpdateState(UpdatePhase.Available, release = available)
-                    }
+                }
+                if (release == null) {
+                    mutableState.value = UpdateState(UpdatePhase.Current)
+                    return@launch
+                }
+                if (release.draft || release.prerelease || stableVersion(release.tag) == null) {
+                    throw UpdateFailure(UpdateError.NoCompatibleApk)
+                }
+                if (!isNewerVersion(release.tag, installedVersion)) {
+                    mutableState.value = UpdateState(UpdatePhase.Current)
+                } else {
+                    val available = release.toAppRelease(supportedAbis)
+                        ?: throw UpdateFailure(UpdateError.NoCompatibleApk)
+                    mutableState.value = UpdateState(UpdatePhase.Available, release = available)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                mutableState.value = UpdateState(UpdatePhase.Failed, error = (failure as? UpdateFailure)?.reason ?: UpdateError.Network)
+                mutableState.value = UpdateState(UpdatePhase.Failed, error = (failure as? UpdateFailure)?.reason ?: (failure as? RetryableUpdateFailure)?.reason ?: UpdateError.Network)
             }
         }
     }
@@ -117,42 +124,50 @@ class AppUpdater internal constructor(
             try {
                 if (!directory.isDirectory && !directory.mkdirs()) throw UpdateFailure(UpdateError.Storage)
                 if (apk.exists() && !apk.delete()) throw UpdateFailure(UpdateError.Storage)
-                request(release.downloadUrl, download = true).use { response ->
-                    if (!response.isSuccessful) throw IOException("APK request failed")
+                withMirrorFallback(release.downloadUrl, metadata = false, beforeAttempt = {
+                    if (partial.exists() && !partial.delete()) throw UpdateFailure(UpdateError.Storage)
+                    mutableState.value = UpdateState(UpdatePhase.Downloading, release)
+                }) { response ->
+                    if (!response.isSuccessful) throw UpdateFailure(UpdateError.Network)
                     val body = response.body
                     val contentLength = body.contentLength()
                     if (contentLength > 0 && contentLength != release.size) throw UpdateFailure(UpdateError.InvalidApk)
                     if (!hasDownloadSpace(directory, release.size)) throw UpdateFailure(UpdateError.Storage)
                     val digest = MessageDigest.getInstance("SHA-256")
                     body.byteStream().use { input ->
-                            val stream = try { partial.outputStream().buffered() } catch (_: IOException) {
-                                throw UpdateFailure(UpdateError.Storage)
-                            }
-                            stream.use { output ->
-                                val buffer = ByteArray(64 * 1024)
-                                var received = 0L
-                                var lastPublished = 0L
-                                while (true) {
-                                    coroutineContext.ensureActive()
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    received += count
-                                    if (received > release.size || received > MAX_UPDATE_BYTES) throw UpdateFailure(UpdateError.InvalidApk)
-                                    try { output.write(buffer, 0, count) } catch (_: IOException) {
-                                        throw UpdateFailure(UpdateError.Storage)
-                                    }
-                                    digest.update(buffer, 0, count)
-                                    if (received - lastPublished >= 256 * 1024 || received == release.size) {
-                                        mutableState.value = UpdateState(UpdatePhase.Downloading, release, received)
-                                        lastPublished = received
-                                    }
-                                }
-                                if (received != release.size) throw UpdateFailure(UpdateError.InvalidApk)
-                                try { output.flush() } catch (_: IOException) {
+                        val output = try { partial.outputStream().buffered() } catch (_: IOException) {
+                            throw UpdateFailure(UpdateError.Storage)
+                        }
+                        try {
+                            val buffer = ByteArray(64 * 1024)
+                            var received = 0L
+                            var lastPublished = 0L
+                            while (true) {
+                                coroutineContext.ensureActive()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                received += count
+                                if (received > release.size || received > MAX_UPDATE_BYTES) throw UpdateFailure(UpdateError.InvalidApk)
+                                try { output.write(buffer, 0, count) } catch (_: IOException) {
                                     throw UpdateFailure(UpdateError.Storage)
                                 }
+                                digest.update(buffer, 0, count)
+                                if (received - lastPublished >= 256 * 1024 || received == release.size) {
+                                    mutableState.value = UpdateState(UpdatePhase.Downloading, release, received)
+                                    lastPublished = received
+                                }
+                            }
+                            if (received != release.size) throw UpdateFailure(UpdateError.InvalidApk)
+                            try { output.flush() } catch (_: IOException) {
+                                throw UpdateFailure(UpdateError.Storage)
+                            }
+                        } finally {
+                            // A failed disk close is terminal too; it must not be mistaken for a bad mirror.
+                            try { output.close() } catch (_: IOException) {
+                                throw UpdateFailure(UpdateError.Storage)
                             }
                         }
+                    }
                     if (release.sha256 != null && digest.digest().joinToString("") { "%02x".format(it) } != release.sha256) {
                         throw UpdateFailure(UpdateError.InvalidApk)
                     }
@@ -166,7 +181,7 @@ class AppUpdater internal constructor(
             } catch (failure: Exception) {
                 // Closing a cancelled response can surface as IOException rather than CancellationException.
                 coroutineContext.ensureActive()
-                completedState = UpdateState(UpdatePhase.Failed, release, error = (failure as? UpdateFailure)?.reason ?: UpdateError.Network)
+                completedState = UpdateState(UpdatePhase.Failed, release, error = (failure as? UpdateFailure)?.reason ?: (failure as? RetryableUpdateFailure)?.reason ?: UpdateError.Network)
             } finally {
                 activeDownloadCall = null
                 partial.delete()
@@ -207,11 +222,48 @@ class AppUpdater internal constructor(
     private fun hasDownloadSpace(directory: File, bytes: Long): Boolean =
         directory.usableSpace >= bytes + 16L * 1024 * 1024
 
-    private suspend fun request(url: String, download: Boolean = false): Response = suspendCancellableCoroutine { continuation ->
+    private suspend fun <T> withMirrorFallback(
+        originalUrl: String,
+        metadata: Boolean,
+        beforeAttempt: () -> Unit = {},
+        consume: suspend (Response) -> T,
+    ): T {
+        val candidates = updateRequestCandidates(originalUrl, metadata)
+        var rateLimitFailure: RetryableUpdateFailure? = null
+        for ((index, candidate) in candidates.withIndex()) {
+            coroutineContext.ensureActive()
+            try {
+                beforeAttempt()
+                return request(candidate, download = !metadata, metadata = metadata).use { response ->
+                    if (retryableUpdateStatus(response.code)) {
+                        throw RetryableUpdateFailure(
+                            if (metadata && response.code in setOf(403, 429)) UpdateError.RateLimited else UpdateError.Network,
+                        )
+                    }
+                    consume(response)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: IOException) {
+                coroutineContext.ensureActive()
+                if (failure is UpdateFailure) throw failure
+                if (failure is RetryableUpdateFailure && failure.reason == UpdateError.RateLimited) {
+                    rateLimitFailure = failure
+                }
+                if (index == candidates.lastIndex) throw rateLimitFailure ?: failure
+            } finally {
+                if (!metadata) activeDownloadCall = null
+            }
+        }
+        error("No update transport candidates")
+    }
+
+    private suspend fun request(url: String, download: Boolean = false, metadata: Boolean = false): Response = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(Request.Builder().url(url)
             .header("User-Agent", "Novum/${BuildConfig.VERSION_NAME}")
-            .header("Accept", if (url.startsWith("https://api.github.com/")) "application/vnd.github+json" else "application/octet-stream")
+            .header("Accept", if (metadata) "application/vnd.github+json" else "application/octet-stream")
             .build())
+        call.timeout().timeout(if (download) 180L else 15L, TimeUnit.SECONDS)
         if (download) activeDownloadCall = call
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -226,3 +278,5 @@ class AppUpdater internal constructor(
 }
 
 private class UpdateFailure(val reason: UpdateError) : IOException()
+
+private class RetryableUpdateFailure(val reason: UpdateError) : IOException()

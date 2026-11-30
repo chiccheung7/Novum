@@ -335,6 +335,7 @@ class PlayerViewModel @Inject constructor(
     private fun startDanmu(fileName: String?, manualEpisodeId: String?) {
         danmuJob?.cancel()
         if (!_state.value.danmu.config.enabled) return
+        _state.update { it.copy(danmu = it.danmu.copy(comments = emptyList())) }
         when {
             manualEpisodeId != null -> danmuJob = viewModelScope.launch {
                 loadDanmuComments(manualEpisodeId, manual = true)
@@ -367,7 +368,7 @@ class PlayerViewModel @Inject constructor(
 
     /** 拉取指定分集的弹幕并进入 Loaded 态。 */
     private suspend fun loadDanmuComments(episodeId: String, manual: Boolean, title: String? = null) {
-        _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Loading)) }
+        _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Loading, comments = emptyList())) }
         val result = danmuRepository.comments(episodeId)
         currentCoroutineContext().ensureActive()
         when (result) {

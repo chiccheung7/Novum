@@ -122,4 +122,26 @@ class NovumOptionListDialogTest {
         composeRule.onNodeWithText("1080p · SDR").assertIsFocused().performClick()
         composeRule.runOnIdle { assertEquals(1, selections) }
     }
+
+    @Test
+    @Config(qualifiers = "w800dp-h450dp-land-mdpi")
+    fun largestUiScaleKeepsTheDetailsActionAndSelectedRowVisible() {
+        composeRule.setContent {
+            NovumTheme {
+                NovumOptionListDialog(
+                    title = "选择需要播放的媒体版本与视频规格，当前版本信息如下",
+                    options = List(20) { "版本 $it" },
+                    selectedIndex = 19,
+                    onSelect = {},
+                    onDismiss = {},
+                    optionDetails = List(20) { "版本 $it 的完整参数" },
+                )
+            }
+        }
+        composeRule.onNodeWithText("版本 19").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithText("版本详情").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("版本 19 的完整参数").assertIsDisplayed()
+    }
 }

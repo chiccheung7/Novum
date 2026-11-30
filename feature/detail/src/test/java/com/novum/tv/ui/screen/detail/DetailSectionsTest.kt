@@ -2,7 +2,13 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -14,23 +20,95 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.novum.tv.model.Episode
 import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
 class DetailSectionsTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largeTextKeepsTheEpisodeHeadingAndLongSeasonSelectorReadable() {
+        var opened = false
+        val labels = listOf("选集", "第 2147483647 季", "2147483647 集未看")
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                NovumTheme {
+                    Box(Modifier.width(640.dp).testTag("episode-header-host")) {
+                        EpisodeStrip(
+                            episodes = emptyList(), episodesEmpty = false, episodesFailed = false,
+                            firstUnplayedId = null, anchorEpisodeId = null, selectedEpisodeId = null,
+                            selectedSeason = Season("season", "长季号", Int.MAX_VALUE, Int.MAX_VALUE, Int.MAX_VALUE),
+                            onOpenSeasonMenu = { opened = true }, logoUrl = null,
+                            episodeFocus = remember { FocusRequester() }, contextFocus = remember { FocusRequester() },
+                            onCardClick = {}, onRetry = {},
+                        )
+                    }
+                }
+            }
+        }
+        val host = composeRule.onNodeWithTag("episode-header-host").fetchSemanticsNode().boundsInRoot
+        labels.forEach { label ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            val node = composeRule.onNodeWithText(label, useUnmergedTree = true)
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val bounds = node.fetchSemanticsNode().boundsInRoot
+            node.assertIsDisplayed()
+            assertTrue("$label 必须留在可用宽度内", bounds.left >= host.left && bounds.right <= host.right)
+            assertTrue(layouts.isNotEmpty())
+            assertFalse("$label 不能被前面的季名挤掉或截断", layouts.any { it.hasVisualOverflow })
+        }
+        composeRule.onNode(hasText(labels[1]) and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertTrue("换行后的选季入口仍可操作", opened) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun narrowLargeTextEpisodeErrorKeepsTheRetryLabelComplete() {
+        var retries = 0
+        composeRule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
+                NovumTheme {
+                    Box(Modifier.width(400.dp)) {
+                        EpisodeStrip(
+                            episodes = emptyList(), episodesEmpty = false, episodesFailed = true,
+                            firstUnplayedId = null, anchorEpisodeId = null, selectedEpisodeId = null,
+                            logoUrl = null, episodeFocus = remember { FocusRequester() },
+                            contextFocus = remember { FocusRequester() }, onCardClick = {}, onRetry = { retries++ },
+                        )
+                    }
+                }
+            }
+        }
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithText("重试", useUnmergedTree = true).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.isNotEmpty())
+        assertFalse("错误提示不能把重试按钮文字挤到零宽度", layouts.any { it.hasVisualOverflow })
+        composeRule.onNode(hasText("重试") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertTrue(retries == 1) }
+    }
 
     @Test
     fun seasonSwitchScrollsAndFocusesAnUnplayedEpisodeOutsideTheInitialViewport() {

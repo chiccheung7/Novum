@@ -76,6 +76,7 @@ fun PlayerScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
+    val continuity = remember(viewModel) { PlaybackContinuity() }
 
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
@@ -134,11 +135,13 @@ fun PlayerScreen(
                 )
                 // 解码帧先等比适配 Surface；最终缩放模式由 PlayerStage 控制。
                 videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                playWhenReady = true
+                continuity.replace(this)
             }
     }
     DisposableEffect(player, lifecycleOwner) {
-        val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle)
+        val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
+            continuity.onPlaybackIntent(player, intent)
+        }
         onDispose {
             mediaRoute.clear()
             removeObserver()
@@ -149,6 +152,7 @@ fun PlayerScreen(
         checkpoints.attach(player)
         onDispose {
             checkpoints.detach(player)
+            continuity.detach(player)
             player.release()
         }
     }
@@ -289,8 +293,9 @@ fun PlayerScreen(
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
             }
-            player.preparePlayback(plan, subtitlesEnabled)
-            viewModel.onStarted(plan.startPositionMs)
+            val startPosition = continuity.startPosition(plan)
+            player.preparePlayback(plan, subtitlesEnabled, startPosition)
+            viewModel.onStarted(startPosition)
         }
     }
     // 播放中定时回写进度：5 秒一次，异常退出时最多丢 5 秒

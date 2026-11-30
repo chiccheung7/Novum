@@ -3,7 +3,10 @@ package com.novum.tv.ui.screen.detail
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +31,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -82,6 +86,7 @@ import com.novum.tv.ui.theme.NovumType
  * @param onRetry 失败重试。
  */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun EpisodeStrip(
     episodes: List<Episode>,
     episodesEmpty: Boolean,
@@ -104,47 +109,64 @@ internal fun EpisodeStrip(
 ) {
     val cardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
     Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = NovumDimens.SafeHorizontal,
-                    end = NovumDimens.SafeHorizontal,
-                    bottom = NovumDimens.TitleToRow,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().padding(
+                start = NovumDimens.SafeHorizontal, end = NovumDimens.SafeHorizontal,
+                bottom = NovumDimens.TitleToRow,
+            ),
         ) {
-            Text(
-                text = stringResource(R.string.detail_episodes),
-                style = NovumType.Section,
-                color = NovumPalette.Paper,
-                modifier = Modifier.weight(1f),
-            )
-            if (selectedSeason != null) {
-                NovumButton(onClick = onOpenSeasonMenu) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = seasonDisplayName(selectedSeason),
-                            style = NovumType.ButtonLg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        selectedSeason.unplayedCount?.takeIf { it > 0 }?.let { count ->
-                            Text(
-                                text = stringResource(R.string.detail_season_unplayed, count),
-                                style = NovumType.Caption,
-                                maxLines = 1,
-                            )
+            val seasonLabel = selectedSeason?.let { seasonDisplayName(it) }
+            val unplayedLabel = selectedSeason?.unplayedCount?.takeIf { it > 0 }
+                ?.let { stringResource(R.string.detail_season_unplayed, it) }
+            val density = LocalDensity.current
+            val measurer = rememberTextMeasurer()
+            val seasonTextWidth = seasonLabel?.let {
+                measurer.measure(it, style = NovumType.ButtonLg, softWrap = false).size.width
+            } ?: 0
+            val countTextWidth = unplayedLabel?.let {
+                measurer.measure(it, style = NovumType.Caption, softWrap = false).size.width
+            } ?: 0
+            val stackSeason = seasonTextWidth + countTextWidth + with(density) { 80.dp.roundToPx() } >
+                with(density) { maxWidth.roundToPx() }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+            ) {
+                Text(
+                    text = stringResource(R.string.detail_episodes),
+                    style = NovumType.Section,
+                    color = NovumPalette.Paper,
+                    modifier = Modifier.padding(end = NovumDimens.Gutter),
+                )
+                if (selectedSeason != null) {
+                    NovumButton(onClick = onOpenSeasonMenu) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (stackSeason) {
+                                Text(text = seasonLabel.orEmpty(), style = NovumType.ButtonLg)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (!stackSeason) {
+                                    Text(text = seasonLabel.orEmpty(), style = NovumType.ButtonLg)
+                                }
+                                unplayedLabel?.let { label ->
+                                    Text(
+                                        text = label,
+                                        style = NovumType.Caption,
+                                        modifier = if (stackSeason) Modifier.weight(1f, fill = false) else Modifier,
+                                    )
+                                }
+                                Icon(
+                                    imageVector = NovumIcons.ChevronDown,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
-                        Icon(
-                            imageVector = NovumIcons.ChevronDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
                     }
                 }
             }
@@ -164,10 +186,11 @@ internal fun EpisodeStrip(
                 modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, top = 8.dp),
             )
         } else if (episodesFailed) {
-            Row(
-                modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = NovumDimens.SafeHorizontal).padding(top = 8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+                verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
             ) {
                 Text(
                     text = stringResource(R.string.detail_episodes_failed),
