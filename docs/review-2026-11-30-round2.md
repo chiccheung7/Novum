@@ -64,7 +64,7 @@
 
 | 产物 | 字节数 | SHA-256 |
 | --- | ---: | --- |
-| `app/build/outputs/apk/debug/app-debug.apk` | 28,319,469 | `878c49feb24975990c6a381f91a1d6d0157a9be8309a16c2696c7840ffe7009e` |
+| `app/build/outputs/apk/debug/app-debug.apk` | 27,397,088 | `878c49feb24975990c6a381f91a1d6d0157a9be8309a16c2696c7840ffe7009e` |
 | `app/build/outputs/apk/release/app-release.apk` | 8,223,338 | `93b56a02b4eb9a480e7ac6c0b601d5f6852fe5472a356130567a8358933dc133` |
 
 本机未连接 Android 设备；Robolectric/Native Compose 测试可以验证布局和状态逻辑，无法替代电视上的视频解码、显示输出与遥控器实机验证。
