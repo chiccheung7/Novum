@@ -138,7 +138,6 @@
     <string name="player_track_audio">音轨</string>
     <string name="player_track_subtitle">字幕</string>
     <string name="player_track_channels">%1$d 声道</string>
-    <string name="player_info_chapter_default">章节 %1$d</string>
 
     <!-- 播放信息面板 -->
     <string name="player_info_video">视频</string>
@@ -152,7 +151,6 @@
     <string name="player_audio_out_pcm_fallback">PCM 解码 · 设备不支持直通</string>
     <string name="player_info_subtitle">字幕</string>
     <string name="player_info_speed">倍速</string>
-    <string name="player_info_chapters">章节</string>
     <string name="player_info_unknown">未知</string>
 
     <!-- 播放信息 -->
@@ -173,8 +171,6 @@
     <string name="player_control_settings">播放设置</string>
     <string name="player_control_next">下一集</string>
     <string name="home_remaining_minutes">剩余 %1$d 分钟</string>
-    <string name="player_skip_intro">跳过片头</string>
-    <string name="player_skip_credits">跳过片尾</string>
     <!-- 自动连播 -->
     <string name="settings_autoplay_next">自动连播</string>
     <string name="player_autonext_countdown">下一集 %1$d 秒后播放</string>
@@ -195,7 +191,6 @@
     <string name="player_drawer_audio">音轨</string>
     <string name="player_drawer_subtitle">字幕</string>
     <string name="player_drawer_no_episodes">暂无分集</string>
-    <string name="player_drawer_no_chapters">暂无章节</string>
     <string name="player_drawer_subtitle_off">关闭字幕</string>
     <string name="player_subtitle_burned_in">服务器烧录字幕</string>
     <string name="player_subtitle_switching">正在切换字幕…</string>
@@ -336,7 +331,6 @@
     <string name="media_version_n">版本 %1$d</string>
     <string name="media_audio_track_n">音轨 %1$d</string>
     <string name="media_subtitle_track_n">字幕 %1$d</string>
-    <string name="media_chapter_n">章节 %1$d</string>
     <string name="media_role_actor">演员</string>
     <string name="media_role_director">导演</string>
     <string name="media_role_writer">编剧</string>

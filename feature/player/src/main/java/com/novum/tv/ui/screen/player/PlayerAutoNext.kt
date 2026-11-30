@@ -1,0 +1,18 @@
+package com.novum.tv.ui.screen.player
+
+/**
+ * 自动连播切换点：结尾前 5 秒，倒计时从结尾前 15 秒开始。
+ *
+ * 时长未知或短于预留片尾时长时，不启用自动连播窗口。
+ */
+internal fun computeAutoNextSwitchAt(durationMs: Long): Long? =
+    (durationMs - AUTO_NEXT_FALLBACK_TAIL_MS).takeIf { durationMs > 0L && it > 0L }
+
+/** 自动连播倒计时长度（10 秒）。 */
+internal const val AUTO_NEXT_COUNTDOWN_MS = 10_000L
+
+/** 自动连播倒计时秒数上限（展示取整用）。 */
+internal const val AUTO_NEXT_COUNTDOWN_S = 10
+
+/** 自动连播切换点距结尾的留量。 */
+internal const val AUTO_NEXT_FALLBACK_TAIL_MS = 5_000L

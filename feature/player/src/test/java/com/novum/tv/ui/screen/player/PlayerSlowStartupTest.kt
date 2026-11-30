@@ -56,7 +56,6 @@ class PlayerSlowStartupTest {
                         subtitle = "",
                         subtitleSize = 2,
                         subtitlesEnabled = true,
-                        chapters = emptyList(),
                         nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> },
                         onExit = {},

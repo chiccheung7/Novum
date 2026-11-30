@@ -21,6 +21,7 @@ import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,7 +35,7 @@ class PlayerBackNavigationTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test fun visibleControlsCloseBeforeTheSecondBackShowsExitConfirmationAndHeldBackDoesNotSkipLayers() = withStage {
-        composeRule.onNodeWithContentDescription("暂停").assertIsFocused()
+        composeRule.onNodeWithContentDescription("播放").assertIsFocused()
         key(NativeKeyEvent.KEYCODE_BACK)
         // A held remote button must not count as another deliberate Back press.
         key(NativeKeyEvent.KEYCODE_BACK, repeatCount = 1)
@@ -46,6 +47,19 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithText("取消").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(0, exits)
+    }
+
+    @Test fun playbackIntentCanBePausedBeforePlaybackBecomesReady() = withStage {
+        composeRule.runOnIdle {
+            player.play()
+            assertFalse("The idle player has not started rendering", player.isPlaying)
+        }
+        settle()
+        composeRule.onNodeWithContentDescription("暂停").assertIsFocused()
+        press(NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        key(NativeKeyEvent.KEYCODE_DPAD_CENTER, action = NativeKeyEvent.ACTION_UP)
+        composeRule.runOnIdle { assertFalse(player.playWhenReady) }
+        composeRule.onNodeWithContentDescription("播放").assertIsFocused()
     }
 
     @Test fun playbackPeekFromHiddenControlsAlsoClosesBeforeExitWithoutChangingPlaybackIntent() = withStage {
@@ -107,7 +121,7 @@ class PlayerBackNavigationTest {
                         ),
                         videoAspectRatio = null, title = "Back navigation", logoUrl = null,
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
-                        chapters = emptyList(), nextEpisodeId = null,
+                        nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> }, onExit = { exits++ },
                         onMethodChanged = {}, onRequestTranscode = {},
                         audioPassthrough = false, onSetPassthrough = {}, onRetryNextLine = {},

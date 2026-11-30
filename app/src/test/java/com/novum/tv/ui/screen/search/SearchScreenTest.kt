@@ -62,9 +62,14 @@ class SearchScreenTest {
         composeRule.waitForIdle()
         composeRule.runOnIdle { assertEquals("IME 可强制重复相同关键词", 2, repository.itemCalls) }
 
+        composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithText("电影")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("明确选择分类无需等输入防抖", 3, repository.itemCalls)
+        }
+        composeRule.mainClock.autoAdvance = true
         awaitDebouncedSearch()
         composeRule.onNodeWithText("电影").assertIsFocused()
         composeRule.runOnIdle { assertEquals(3, repository.itemCalls) }

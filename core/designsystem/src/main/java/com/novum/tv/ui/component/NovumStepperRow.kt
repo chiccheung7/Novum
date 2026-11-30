@@ -70,6 +70,9 @@ fun NovumStepperRow(
     // 本地乐观档位：设置写回是异步的，连按左右键若每次都读旧状态会丢步
     var pending by remember { mutableStateOf<Int?>(null) }
     val shown = (pending ?: current).coerceIn(0, safeCount - 1)
+    // Key events can arrive before recomposition. Read the pending State at dispatch time;
+    // capturing `shown` would emit the same old level for every event in that batch.
+    fun latestLevel() = (pending ?: current).coerceIn(0, safeCount - 1)
     LaunchedEffect(current, safeCount) {
         if (pending != null && current == pending) pending = null
     }
@@ -106,17 +109,18 @@ fun NovumStepperRow(
                 )
                 .onPreviewKeyEvent { event ->
                     if (!usesControlBar || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val latest = latestLevel()
                     when (event.key) {
                         // 到端点不消费：让焦点能左移到分区栏 / 右移到下一个控件
-                        Key.DirectionLeft -> if (shown > 0) {
-                            emit(shown - 1)
+                        Key.DirectionLeft -> if (latest > 0) {
+                            emit(latest - 1)
                             true
                         } else {
                             false
                         }
 
-                        Key.DirectionRight -> if (shown < safeCount - 1) {
-                            emit(shown + 1)
+                        Key.DirectionRight -> if (latest < safeCount - 1) {
+                            emit(latest + 1)
                             true
                         } else {
                             false
@@ -126,7 +130,7 @@ fun NovumStepperRow(
                     }
                 }
                 // OK：按 +1 循环（到顶回到第一档）
-                .clickable { emit(if (shown >= safeCount - 1) 0 else shown + 1) }
+                .clickable { emit((latestLevel() + 1) % safeCount) }
                 .semantics { contentDescription = label; stateDescription = value }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         ) {

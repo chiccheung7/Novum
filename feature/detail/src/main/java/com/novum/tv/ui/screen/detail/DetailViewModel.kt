@@ -51,6 +51,7 @@ import kotlinx.coroutines.sync.withPermit
  * @param playedBusy 标为已看请求进行中。
  * @param playedFailed 标为已看失败需要页内提示一次。
  * @param episodesFailed 季/分集加载失败：剧集区给出内联重试入口，否则播放按钮会永久禁用且无处恢复。
+ * @param episodesLoading 季/分集请求尚未完成，不能提前显示空季提示。
  */
 data class DetailUiState(
     val detail: UiState<MediaDetail> = UiState.Loading,
@@ -62,6 +63,7 @@ data class DetailUiState(
     val playedBusy: Boolean = false,
     val playedFailed: Boolean = false,
     val episodesFailed: Boolean = false,
+    val episodesLoading: Boolean = false,
 
     /**
      * 当前播放目标（剧集为当前集、电影为条目本身）记忆的版本 sourceId；
@@ -322,6 +324,7 @@ class DetailViewModel @Inject constructor(
                     seasonCast = null,
                     rememberedMediaSourceId = null,
                     episodesFailed = false,
+                    episodesLoading = false,
                     // 整页重载回剧级态：集级语境指向的分集随重载失效
                     episodeContextId = null,
                     episodeContextFromEntry = false,
@@ -397,6 +400,7 @@ class DetailViewModel @Inject constructor(
                         seasons = freshSeasons?.valueOrNull() ?: current.seasons,
                         episodes = refreshedEpisodes ?: current.episodes,
                         episodesFailed = if (refreshedEpisodes != null) false else current.episodesFailed,
+                        episodesLoading = if (refreshedEpisodes != null) false else current.episodesLoading,
                     )
                 }
             }
@@ -406,6 +410,7 @@ class DetailViewModel @Inject constructor(
 
     private fun launchSeasons() {
         seasonsJob?.cancel()
+        _state.update { it.copy(episodesLoading = true) }
         seasonsJob = viewModelScope.launch { loadSeasons() }
     }
 
@@ -413,6 +418,7 @@ class DetailViewModel @Inject constructor(
     private fun launchEpisodes(seasonId: String, nextUpHint: Episode? = null) {
         episodesEpoch++
         episodesJob?.cancel()
+        _state.update { it.copy(episodesLoading = true) }
         episodesJob = viewModelScope.launch { loadEpisodes(seasonId, nextUpHint) }
     }
 
@@ -816,7 +822,9 @@ class DetailViewModel @Inject constructor(
                         ?: seasons.firstOrNull { (it.unplayedCount ?: 0) > 0 }
                         ?: seasons.firstOrNull { it.index > 0 }
                         ?: seasons.firstOrNull()
-                    _state.update { it.copy(seasons = seasons, selectedSeasonId = default?.id) }
+                    _state.update {
+                        it.copy(seasons = seasons, selectedSeasonId = default?.id, episodesLoading = default != null)
+                    }
                     if (default != null) {
                         launchEpisodes(default.id, nextUpHint = hint)
                         launchSeasonCast(default.id)
@@ -827,7 +835,7 @@ class DetailViewModel @Inject constructor(
                     hintDeferred.cancel()
                     // 季列表失败不覆盖详情，但必须标记失败：episodes 为空会让播放按钮禁用，
                     // 界面靠 episodesFailed 提供内联重试，否则用户只能退出重进
-                    _state.update { it.copy(seasons = emptyList(), episodesFailed = true) }
+                    _state.update { it.copy(seasons = emptyList(), episodesFailed = true, episodesLoading = false) }
                 }
             }
         }
@@ -854,6 +862,7 @@ class DetailViewModel @Inject constructor(
                     it.copy(
                         episodes = result.value,
                         episodesFailed = false,
+                        episodesLoading = false,
                         currentEpisodeId = if (keepCurrent) it.currentEpisodeId else anchor,
                         episodeContextId = entryContext ?: it.episodeContextId,
                         episodeContextFromEntry = entryContext != null,
@@ -864,7 +873,7 @@ class DetailViewModel @Inject constructor(
             }
 
             is NovumResult.Failure -> _state.update {
-                it.copy(episodes = emptyList(), episodesFailed = true)
+                it.copy(episodes = emptyList(), episodesFailed = true, episodesLoading = false)
             }
         }
     }

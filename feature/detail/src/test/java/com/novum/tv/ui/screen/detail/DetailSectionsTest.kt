@@ -20,6 +20,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,6 +31,60 @@ import org.robolectric.annotation.Config
 class DetailSectionsTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun seasonSwitchScrollsAndFocusesAnUnplayedEpisodeOutsideTheInitialViewport() {
+        var handled = false
+        composeRule.setContent {
+            NovumTheme {
+                EpisodeStrip(
+                    episodes = (1..30).map { index ->
+                        Episode("ep-$index", "测试分集$index", 2, index, index < 25, 0L, 45, null, overview = null)
+                    },
+                    episodesEmpty = false,
+                    episodesFailed = false,
+                    firstUnplayedId = "ep-25",
+                    anchorEpisodeId = null,
+                    selectedEpisodeId = null,
+                    logoUrl = null,
+                    episodeFocus = remember { FocusRequester() },
+                    contextFocus = remember { FocusRequester() },
+                    requestFirstUnplayedFocus = true,
+                    onFirstUnplayedFocused = { handled = true },
+                    onCardClick = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("S02E25 · 测试分集25").assertIsDisplayed().assertIsFocused()
+        composeRule.runOnIdle { assertTrue("焦点挂载成功后才能消费切季请求", handled) }
+    }
+
+    @Test
+    fun loadingEpisodesDoesNotShowTheEmptySeasonMessage() {
+        composeRule.setContent {
+            NovumTheme {
+                EpisodeStrip(
+                    episodes = emptyList(),
+                    episodesEmpty = true,
+                    episodesFailed = false,
+                    episodesLoading = true,
+                    firstUnplayedId = null,
+                    anchorEpisodeId = null,
+                    selectedEpisodeId = null,
+                    logoUrl = null,
+                    episodeFocus = remember { FocusRequester() },
+                    contextFocus = remember { FocusRequester() },
+                    onCardClick = {},
+                    onRetry = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("暂无分集").assertDoesNotExist()
+        composeRule.onNodeWithText("加载失败", substring = true).assertDoesNotExist()
+    }
 
     @Test
     fun refreshingEpisodeProgressDoesNotScrollBackToTheEntryAnchor() {

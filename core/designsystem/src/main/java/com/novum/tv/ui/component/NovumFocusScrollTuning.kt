@@ -126,8 +126,8 @@ fun focusScrollDistance(
     val overflow = size * overflowRatio
     if (maxOffset <= 0f) {
         return when {
-            offset < 0f -> offset
-            offset > maxOffset -> offset - maxOffset
+            offset > 0f -> offset
+            offset < maxOffset -> offset - maxOffset
             else -> 0f
         }
     }

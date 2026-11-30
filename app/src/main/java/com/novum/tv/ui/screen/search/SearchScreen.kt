@@ -154,7 +154,12 @@ fun SearchScreen(
                         label = stringResource(candidate.labelRes),
                         selected = candidate == category,
                         onClick = {
-                            category = candidate
+                            if (category != candidate) {
+                                category = candidate
+                                // An explicit filter choice should update results immediately.
+                                // Only text input needs the debounce window.
+                                searchNow(query, candidate, force = false, recordHistory = false)
+                            }
                         },
                     )
                 }

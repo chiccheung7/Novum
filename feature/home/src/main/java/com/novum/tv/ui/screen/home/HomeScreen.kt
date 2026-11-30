@@ -61,6 +61,7 @@ import com.novum.tv.ui.component.NovumTopBar
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 /**
@@ -302,23 +303,26 @@ fun HomeContent(
     // 按键或进出操作区会重新计时；静默数据更新只在此期间保留确认目标。
     LaunchedEffect(
         feed.hero,
-        interactionTick,
         isPageVisible,
         heroActionsHaveFocus,
         displayEntry?.id,
         currentBackdropUrl,
+        heroRotateIdleMs,
     ) {
         if (!isPageVisible || feed.hero.isEmpty() ||
             feed.hero.size == 1 && feed.hero.single().id == displayEntry?.id
         ) return@LaunchedEffect
-        awaitHeroRotationInterval(
-            settledBackdropUrl = snapshotFlow { settledBackdropUrl },
-            currentBackdropUrl = currentBackdropUrl,
-            intervalMs = heroRotationInterval(heroRotateIdleMs, heroActionsHaveFocus),
-        )
-        val currentIndex = feed.hero.indexOfFirst { it.id == displayEntry?.id }
-        heroRotateIndex = if (currentIndex >= 0) (currentIndex + 1) % feed.hero.size else 0
-        displayEntry = feed.hero[heroRotateIndex]
+        // 在协程内观察按键计数：长按方向键只取消计时，不让整个首页随 repeat 重组。
+        snapshotFlow { interactionTick }.collectLatest {
+            awaitHeroRotationInterval(
+                settledBackdropUrl = snapshotFlow { settledBackdropUrl },
+                currentBackdropUrl = currentBackdropUrl,
+                intervalMs = heroRotationInterval(heroRotateIdleMs, heroActionsHaveFocus),
+            )
+            val currentIndex = feed.hero.indexOfFirst { it.id == displayEntry?.id }
+            heroRotateIndex = if (currentIndex >= 0) (currentIndex + 1) % feed.hero.size else 0
+            displayEntry = feed.hero[heroRotateIndex]
+        }
     }
 
     // 背景视差、变暗和溶解由 Hero 行位移驱动。

@@ -62,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
-import com.novum.tv.model.Chapter
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuSize
@@ -101,7 +100,6 @@ internal enum class DrawerTab(
 
     Audio(R.string.player_drawer_audio),
     Quality(R.string.player_drawer_quality),
-    Chapter(R.string.player_info_chapters),
 }
 
 /**
@@ -167,7 +165,6 @@ internal class PlayerLiveStats {
  * - **字幕**：字幕延迟、字号和字幕轨道列表。
  * - **音轨**：音频直通、延迟和音轨列表。
  * - **画质**：只读播放规格与实时状态。
- * - **章节**：章节列表，OK 跳转并关闭抽屉。
  *
  * 结构：**固定头（标题 + tab） + 独立滚动内容区**。之前标题、tab 与内容共用一个
  * 滚动容器，往下翻几行就切不了 tab；内容区还有一层自己的滚动与滚动条/边渐隐，
@@ -189,17 +186,14 @@ internal class PlayerLiveStats {
  * @param subtitle 播放方式描述（画质 tab 的规格行）。
  * @param audioLabel 当前音轨。
  * @param subtitleLabel 当前字幕。
- * @param chapters 章节列表。
  * @param episodes 当前季分集列表（选集 tab）。
  * @param currentEpisodeId 当前播放的分集 id（选集 tab 高亮）。
  * @param onSelectEpisode 选集 tab 选中某集（外部换集：替换当前播放页）。
  * @param onSelectAudio 选择音轨。
  * @param onSelectText 选择字幕。
  * @param onTogglePassthrough 切换直通。
- * @param onSelectChapter 跳转章节。
  * @param modifier 外部修饰符。
  * @param liveStats 播放实时状态；null 时不渲染实时状态行。
- * @param currentPosition 当前播放位置（章节 tab 高亮「当前章」用）。
  * @param overview 影片/剧集简介（简介 tab 在分集无简介时兜底；电影用）。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -220,11 +214,9 @@ internal fun PlayerSettingsDrawer(
     subtitle: String,
     audioLabel: String,
     subtitleLabel: String,
-    chapters: List<Chapter>,
     onSelectAudio: (TrackOption) -> Unit,
     onSelectText: (TrackOption) -> Unit,
     onTogglePassthrough: () -> Unit,
-    onSelectChapter: (Chapter) -> Unit,
     /** 播放实时状态（画质 tab「实时播放状态」分区）；null = 未提供，不渲染该分区。 */
     liveStats: PlayerLiveStats? = null,
     /** 当前季分集（选集 tab）；电影为空。 */
@@ -259,7 +251,6 @@ internal fun PlayerSettingsDrawer(
     danmuActions: DanmuActions? = null,
     /** 弹幕手动搜索的预填关键词（当前标题）。 */
     danmuSearchPrefill: String = "",
-    currentPosition: Long = 0L,
     /** 服务端字幕流索引；-1 明确关闭，切换后由新播放计划确认选中态。 */
     onSelectServerSubtitle: (Int) -> Unit = {},
     subtitleSwitching: Boolean = false,
@@ -359,7 +350,7 @@ internal fun PlayerSettingsDrawer(
                     color = NovumPalette.Paper,
                 )
 
-                // 抽屉内侧宽度不足以容纳七个 tab。两侧预留固定的方向提示位，
+                // 抽屉内侧宽度不足以容纳全部 tab。两侧预留固定的方向提示位，
                 // 不压住标签和焦点框；左右键移焦时 horizontalScroll 会跟随焦点滚动。
                 Row(
                     modifier = Modifier
@@ -472,12 +463,6 @@ internal fun PlayerSettingsDrawer(
                             audioLabel = audioLabel,
                             subtitleLabel = subtitleLabel,
                             liveStats = liveStats,
-                        )
-
-                        DrawerTab.Chapter -> ChapterTab(
-                            chapters = chapters,
-                            currentPosition = currentPosition,
-                            onSelectChapter = onSelectChapter,
                         )
                     }
                 }
@@ -1219,30 +1204,6 @@ private fun QualityTab(
     }
 }
 
-/** 章节 tab：OK 跳转该章并关闭抽屉。 */
-@Composable
-private fun ChapterTab(
-    chapters: List<Chapter>,
-    currentPosition: Long,
-    onSelectChapter: (Chapter) -> Unit,
-) {
-    if (chapters.isEmpty()) {
-        HintRow(stringResource(R.string.player_drawer_no_chapters))
-        return
-    }
-    val chapterTemplate = stringResource(R.string.player_info_chapter_default)
-    // 当前章 = 起点不晚于播放位置的最后一章（拖动预览跟随 scrubTarget 由调用方传入）
-    val current = chapters.lastOrNull { it.startMs <= currentPosition }
-    chapters.forEachIndexed { index, chapter ->
-        DrawerRow(
-            label = chapter.name ?: String.format(chapterTemplate, index + 1),
-            value = formatTime(chapter.startMs),
-            selected = chapter === current,
-            onClick = { onSelectChapter(chapter) },
-        )
-    }
-}
-
 /**
  * 右侧滚动指示条：只读页（画质/简介）没有焦点行，用户需要一个"还有多长"的参照。
  *
@@ -1307,7 +1268,7 @@ private fun InfoLine(labelRes: Int, value: String?) {
 private const val SPEC_SDR = "SDR"
 
 /** 抽屉内的设置行复用 [NovumOptionRow]。获焦时显式滚入可视区：`clickable` 不会像 `focusable` 那样自动
- * bring-into-view，长列表（章节/多字幕）下翻时焦点会落在看不见的行上
+ * bring-into-view，长列表（多字幕）下翻时焦点会落在看不见的行上
  * 因此使用 [BringIntoViewRequester]。
  */
 @Composable

@@ -58,6 +58,42 @@ class HomeScreenTest {
         latest = emptyList(),
     )
 
+    @Test
+    fun repeatedKeysResetRotationWithoutRecomposingTheHomeRoot() {
+        var compositions = 0
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(
+                    feed = emptyFeed.copy(
+                        hero = listOf(
+                            HomeEntry(id = "m1", title = "作品一", type = "Movie"),
+                            HomeEntry(id = "m2", title = "作品二", type = "Movie"),
+                        ),
+                    ),
+                    heroRotateIdleMs = 60_000L,
+                    onOpenDetail = {},
+                    onPlay = {},
+                    onOpenLibrary = { _, _ -> },
+                    onHeroAvailabilityChanged = { compositions++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        var before = 0
+        composeRule.runOnIdle { before = compositions }
+
+        repeat(5) { count ->
+            composeRule.onNodeWithText("立即播放").performKeyPress(
+                ComposeKeyEvent(
+                    NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_VOLUME_UP, count),
+                ),
+            )
+            composeRule.waitForIdle()
+        }
+
+        composeRule.runOnIdle { assertEquals("无导航副作用的按键 repeat 不应使整页重组", before, compositions) }
+    }
+
     /** 顶栏 + 内容的标准测试挂载（首页真实结构：顶栏是列表 item 0）。 */
     private fun mountWithTopBar(feed: HomeFeed, onNavigateTab: (NovumNavTab) -> Unit = {}) {
         composeRule.setContent {

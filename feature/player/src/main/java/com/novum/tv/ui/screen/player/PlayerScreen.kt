@@ -399,7 +399,6 @@ fun PlayerScreen(
                     subtitleOffsetLevel = state.subtitleOffsetLevel,
                     onSubtitleOffsetLevelChanged = viewModel::setSubtitleOffsetLevel,
                     subtitlesEnabled = subtitlesEnabled,
-                    chapters = state.chapters,
                     nextEpisodeId = state.nextEpisodeId,
                     onOpenEpisode = { nextId, sourceId, finished ->
                         // 换集 = 本集结束：必须先上报停止再替换播放页，否则服务端

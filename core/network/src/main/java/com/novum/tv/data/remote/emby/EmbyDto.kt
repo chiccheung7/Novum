@@ -116,8 +116,6 @@ data class ItemDto(
     /** 剧集最后添加新集的时间（ISO-8601），「精选推荐」判断近期更新的主口径。 */
     val DateLastMediaAdded: String? = null,
 
-    /** 章节列表，需要请求 `Fields=Chapters` 才会返回。 */
-    val Chapters: List<ChapterDto> = emptyList(),
     /** 媒体流摘要，需要请求 `Fields=MediaStreams` 才会返回（Hero 格式标签用）。 */
     val MediaStreams: List<MediaStreamDto> = emptyList(),
     /** 媒体源（多版本条目有多个，详情端点默认返回；版本选择用）。 */
@@ -151,18 +149,6 @@ data class PersonDto(
      * 否则人物搜索结果全是无图占位，看起来像一串关键词而不是人。
      */
     val ImageTags: Map<String, String> = emptyMap(),
-)
-
-/**
- * 章节。
- *
- * @param Name 章节名，服务端可能只给「Chapter 1」。
- * @param StartPositionTicks 起始位置（ticks，1 tick = 100ns）。
- */
-@Serializable
-data class ChapterDto(
-    val Name: String? = null,
-    val StartPositionTicks: Long? = null,
 )
 
 /**

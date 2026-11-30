@@ -24,7 +24,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -34,7 +33,6 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
-import com.novum.tv.model.Chapter
 
 /**
  * 可聚焦的播放进度条。
@@ -69,7 +67,6 @@ internal fun PlayerProgressBar(
     requester: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    chapters: List<Chapter> = emptyList(),
 ) {
     val total = duration.value
     val current = (scrubTarget ?: position.value).coerceAtLeast(0L)
@@ -105,16 +102,6 @@ internal fun PlayerProgressBar(
                             style = NovumType.Body,
                             color = NovumPalette.Paper,
                         )
-                        // 章节预览：拖动时显示目标位置所在章名
-                        chapters.lastOrNull { it.startMs <= current }?.name?.let { name ->
-                            Text(
-                                text = "  ·  $name",
-                                style = NovumType.Caption,
-                                color = NovumPalette.PaperMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                     Text(
                         text = formatRemaining(current, total),

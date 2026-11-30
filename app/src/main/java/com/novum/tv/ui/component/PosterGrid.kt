@@ -79,6 +79,7 @@ fun PosterGrid(
     val itemFocus = remember { mutableMapOf<String, FocusRequester>() }
     val navigationScope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
+    var pendingNavigationIndex by remember { mutableStateOf<Int?>(null) }
 
     // 首焦落首卡：NovumInitialFocus 等帧重试——网格 item 在 measure 期才组合，
     // 数据刚到位的那一帧 requestFocus 会因节点未挂载而静默失败
@@ -199,8 +200,22 @@ fun PosterGrid(
                                 // outside the viewport (and, after a reversal, no focused node
                                 // at all). Advance one logical grid cell and restore focus
                                 // after composing the target.
-                                val currentLayoutIndex = focusedIndex
+                                // Native repeats can arrive before the next layout/frame.
+                                // Advance from the queued destination so none of those steps
+                                // are lost while focus is still on the previous card.
+                                val currentLayoutIndex = if (navigationJob?.isActive == true) {
+                                    pendingNavigationIndex ?: focusedIndex
+                                } else focusedIndex
                                 val currentContentIndex = currentLayoutIndex - headerOffset
+                                if (currentContentIndex < 0 ||
+                                    event.key == Key.DirectionUp && header != null && currentContentIndex < columns
+                                ) {
+                                    // Header controls own their repeats, and the first row
+                                    // must be able to move up into those controls.
+                                    navigationJob?.cancel()
+                                    pendingNavigationIndex = null
+                                    return@onPreviewKeyEvent false
+                                }
                                 val targetContentIndex = when (event.key) {
                                     Key.DirectionUp -> currentContentIndex - columns
                                     Key.DirectionDown -> currentContentIndex + columns
@@ -228,11 +243,20 @@ fun PosterGrid(
                                         itemFocus.getOrPut(items[targetContentIndex].id) { FocusRequester() }
                                     }
                                     navigationJob?.cancel()
+                                    pendingNavigationIndex = targetLayoutIndex
                                     navigationJob = navigationScope.launch {
-                                        // Instant positioning avoids stacking one animated
-                                        // scroll per repeat. The target is then guaranteed to
-                                        // be in the composition before requestFocus retries.
-                                        gridState.scrollToItem(targetLayoutIndex)
+                                        // Keep a fully visible row in place. Unconditionally
+                                        // scrolling to it snaps the header away on a horizontal
+                                        // repeat, even though no viewport movement was needed.
+                                        val layout = gridState.layoutInfo
+                                        val target = layout.visibleItemsInfo.firstOrNull {
+                                            it.index == targetLayoutIndex
+                                        }
+                                        if (target == null || target.offset.y < layout.viewportStartOffset ||
+                                            target.offset.y + target.size.height > layout.viewportEndOffset
+                                        ) {
+                                            gridState.scrollToItem(targetLayoutIndex)
+                                        }
                                         repeat(5) {
                                             withFrameNanos { }
                                             if (runCatching { targetRequester.requestFocus() }
@@ -246,6 +270,8 @@ fun PosterGrid(
                                 // stale viewport.
                                 return@onPreviewKeyEvent true
                             } else {
+                                navigationJob?.cancel()
+                                pendingNavigationIndex = null
                                 NovumFastNav.onNavKeyDown()
                             }
                         }
@@ -285,7 +311,11 @@ fun PosterGrid(
                         imageUrl = item.imageUrl,
                         onClick = { onOpenDetail(item.id) },
                         modifier = Modifier
-                            .onFocusChanged { if (it.hasFocus) focusedIndex = index + headerOffset }
+                            .onFocusChanged {
+                                val layoutIndex = index + headerOffset
+                                if (it.hasFocus) focusedIndex = layoutIndex
+                                else if (focusedIndex == layoutIndex) focusedIndex = -1
+                            }
                             .focusRequester(itemRequester),
                     )
                 }

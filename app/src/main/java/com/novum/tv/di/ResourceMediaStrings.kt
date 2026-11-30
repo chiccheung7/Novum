@@ -35,9 +35,6 @@ class ResourceMediaStrings @Inject constructor(
     override fun subtitleTrackLabel(number: Int): String =
         context.getString(R.string.media_subtitle_track_n, number)
 
-    override fun chapterLabel(number: Int): String =
-        context.getString(R.string.media_chapter_n, number)
-
     override fun roleActor(): String = context.getString(R.string.media_role_actor)
 
     override fun roleDirector(): String = context.getString(R.string.media_role_director)

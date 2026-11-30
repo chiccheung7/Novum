@@ -322,7 +322,7 @@ interface EmbyApi {
 
         /** 详情页字段在通用字段上追加演职员、出品公司、分级与宣传语。 */
         const val DETAIL_FIELDS =
-            "$DEFAULT_FIELDS,People,Studios,OfficialRating,Taglines,Status,Chapters,MediaSources"
+            "$DEFAULT_FIELDS,People,Studios,OfficialRating,Taglines,Status,MediaSources"
 
         /** 季列表字段。 */
         const val SEASON_FIELDS = "ChildCount,RecursiveItemCount,UserData,ImageTags,PremiereDate"

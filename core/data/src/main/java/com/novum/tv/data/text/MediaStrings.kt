@@ -9,7 +9,7 @@ package com.novum.tv.data.text
  * 可测（测试注入 Fake 返回固定文案）。
  *
  * 收纳范围 = 数据层产出的**用户可见**文案（类型名「Movie→电影」、人物职位、
- * 「版本 N / 音轨 N / 章节 N / 第 N 季 / 第 N 集」兜底名）。两类刻意不进接口：
+ * 「版本 N / 音轨 N / 第 N 季 / 第 N 集」兜底名）。两类刻意不进接口：
  * 日志诊断文案（不面向用户）与服务端数据判别词表（逻辑而非文案）。
  */
 interface MediaStrings {
@@ -37,9 +37,6 @@ interface MediaStrings {
 
     /** 字幕轨名兜底：「字幕 N」。 */
     fun subtitleTrackLabel(number: Int): String
-
-    /** 章节名兜底：「章节 N」。 */
-    fun chapterLabel(number: Int): String
 
     /** 人物职位（服务端 Role 为空时的兜底展示）。 */
     fun roleActor(): String

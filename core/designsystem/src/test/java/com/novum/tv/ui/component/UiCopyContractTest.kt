@@ -24,7 +24,7 @@ class UiCopyContractTest {
     }.filter { it.exists() }
 
     /** 判别词表白名单（文件名）：匹配服务端数据的逻辑词表，非展示文案。 */
-    private val keywordListFiles = setOf("PlayerTracks.kt", "PlayerSkip.kt")
+    private val keywordListFiles = setOf("PlayerTracks.kt")
 
     @Test
     fun uiFilesMustNotHardcodeChineseCopy() {

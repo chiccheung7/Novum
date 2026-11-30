@@ -92,11 +92,9 @@ class PlayerSettingsDrawerFocusTest {
                         subtitle = "",
                         audioLabel = "",
                         subtitleLabel = "",
-                        chapters = emptyList(),
                         onSelectAudio = {},
                         onSelectText = {},
                         onTogglePassthrough = {},
-                        onSelectChapter = {},
                         episodes = listOf(
                             Episode(
                                 id = "episode-100",
@@ -116,6 +114,7 @@ class PlayerSettingsDrawerFocusTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("选集").assertIsFocused()
+        composeRule.onNodeWithText("章节").assertDoesNotExist()
 
         press("选集", NativeKeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.onNodeWithText("选集").assertIsFocused()
@@ -155,8 +154,8 @@ class PlayerSettingsDrawerFocusTest {
                             audioTracks = emptyList(), subtitleTracks = emptyList(), subtitles = emptyList(),
                             durationMs = null, startPositionMs = 0,
                         ),
-                        subtitle = "", audioLabel = "", subtitleLabel = "", chapters = emptyList(),
-                        onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {}, onSelectChapter = {},
+                        subtitle = "", audioLabel = "", subtitleLabel = "",
+                        onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},
                         subtitleDelayMs = delay.value, onSubtitleDelayChanged = { delay.value = it },
                     )
                 }
@@ -204,8 +203,8 @@ class PlayerSettingsDrawerFocusTest {
                                 videoSpec = VideoSpec(3840, 2160, "HEVC", 30_000_000, 23.976f, "HDR10", "MKV", "EAC3", 6),
                                 lineLabel = "不应展示的媒体线路",
                             ),
-                            subtitle = "Direct Play", audioLabel = "Chinese", subtitleLabel = "ASS", chapters = emptyList(),
-                            onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {}, onSelectChapter = {},
+                            subtitle = "Direct Play", audioLabel = "Chinese", subtitleLabel = "ASS",
+                            onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},
                             liveStats = stats,
                         )
                     }

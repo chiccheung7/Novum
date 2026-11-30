@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -114,12 +115,16 @@ fun <T> NovumRow(
 
     // 方向性预取：监听最后可见下标，向滚动方向预取 [PREFETCH_AHEAD] 张。
     // URL 随数据集记账以避免重复入队；请求尺寸与显示尺寸一致，确保命中内存缓存。
-    val prefetched = remember(elements) { mutableSetOf<String>() }
+    val currentPrefetchUrl by rememberUpdatedState(prefetchUrl)
     if (prefetchUrl != null) {
         val context = LocalContext.current
         val enqueueSize = prefetchSize
-        LaunchedEffect(elements, prefetchUrl, enqueueSize) {
+        LaunchedEffect(elements, enqueueSize) {
             val loader = SingletonImageLoader.get(context)
+            // Lambdas supplied by a screen are often rebuilt on focus/label changes. Keep
+            // those recompositions from cancelling requests already warming the cache.
+            // A real data/size change starts a fresh request ledger along with the effect.
+            val prefetched = mutableSetOf<String>()
             // 行离开组合或页面切换时取消未完成的预取请求。
             val inflight = mutableListOf<Disposable>()
             try {
@@ -129,7 +134,7 @@ fun <T> NovumRow(
                         if (last < 0) return@collect
                         ((last + 1)..(last + PREFETCH_AHEAD)).forEach { index ->
                             elements.getOrNull(index)?.let { element ->
-                                prefetchUrl(element)?.takeIf { it.isNotBlank() && prefetched.add(it) }
+                                currentPrefetchUrl?.invoke(element)?.takeIf { it.isNotBlank() && prefetched.add(it) }
                                     ?.let { url ->
                                         runCatching {
                                             loader.enqueue(

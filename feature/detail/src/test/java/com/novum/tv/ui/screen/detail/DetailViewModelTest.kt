@@ -641,6 +641,62 @@ class DetailViewModelTest {
         assertEquals(listOf("e2"), viewModel.state.value.episodes.map { it.id })
     }
 
+    @Test
+    fun pendingEpisodesRemainLoadingUntilAnEmptyOrFailedResponseArrives() = runTest {
+        val first = CompletableDeferred<NovumResult<List<Episode>>>()
+        val second = CompletableDeferred<NovumResult<List<Episode>>>()
+        val repository = object : FakeDetailRepository(
+            detail = seriesDetail(),
+            seasons = listOf(season("s1", 1, null), season("s2", 2, null)),
+        ) {
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> =
+                if (seasonId == "s1") first.await() else second.await()
+        }
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.episodesLoading)
+        assertFalse(vm.state.value.episodesFailed)
+
+        first.complete(NovumResult.Success(emptyList()))
+        advanceUntilIdle()
+        assertFalse("成功的空列表才是空季", vm.state.value.episodesLoading)
+        assertTrue(vm.state.value.episodes.isEmpty())
+
+        vm.selectSeason("s2")
+        advanceUntilIdle()
+        assertTrue("切季等待期间保持加载态", vm.state.value.episodesLoading)
+        second.complete(NovumResult.Failure(NovumError.NotFound()))
+        advanceUntilIdle()
+        assertFalse(vm.state.value.episodesLoading)
+        assertTrue(vm.state.value.episodesFailed)
+    }
+
+    @Test
+    fun successfulWatchRefreshResolvesAPendingEpisodeLoadingState() = runTest {
+        val initial = CompletableDeferred<NovumResult<List<Episode>>>()
+        var calls = 0
+        val repository = object : FakeDetailRepository(
+            detail = seriesDetail(),
+            seasons = listOf(season("s1", 1, 8)),
+        ) {
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> =
+                if (++calls == 1) initial.await() else NovumResult.Success(emptyList())
+        }
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.episodesLoading)
+
+        vm.refreshWatchState()
+        advanceUntilIdle()
+        assertFalse("静默刷新已确认空季，不应继续显示加载占位", vm.state.value.episodesLoading)
+        assertFalse(vm.state.value.episodesFailed)
+        assertTrue(vm.state.value.episodes.isEmpty())
+
+        initial.complete(NovumResult.Success(emptyList()))
+        advanceUntilIdle()
+        assertFalse(vm.state.value.episodesLoading)
+    }
+
     // 集级语境入口。
 
     @Test

@@ -1,9 +1,26 @@
 package com.novum.tv.ui.component
 
+import android.content.Context
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.tv.material3.Text
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
 import com.novum.tv.ui.theme.NovumTheme
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.awaitCancellation
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,5 +57,63 @@ class NovumRowTest {
         composeRule.onNodeWithText("继续观看").assertIsDisplayed()
         composeRule.onNodeWithText("共 3 部").assertIsDisplayed()
         composeRule.onNodeWithText("第一张").assertIsDisplayed()
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun ordinaryRecompositionDoesNotCancelImagePrefetch() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalLoader = SingletonImageLoader.get(context)
+        val started = AtomicInteger()
+        val cancelled = AtomicInteger()
+        val imageLoader = ImageLoader.Builder(context)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        started.incrementAndGet()
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.incrementAndGet()
+                        }
+                    }
+                })
+            }
+            .build()
+        SingletonImageLoader.setUnsafe(imageLoader)
+        val generation = mutableIntStateOf(0)
+        val elements = (0 until 40).toList()
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    // Reading the generation in the lambda makes it a new function on recomposition.
+                    val currentGeneration = generation.intValue
+                    NovumRow(
+                        elements = elements,
+                        key = { it },
+                        title = "generation:$currentGeneration",
+                        prefetchUrl = {
+                            check(currentGeneration >= 0)
+                            "test://poster/$it"
+                        },
+                        prefetchSize = IntSize(100, 100),
+                    ) { _, item ->
+                        Text("item:$item", Modifier.size(220.dp, 160.dp))
+                    }
+                }
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 6 }
+            val initial = started.get()
+            composeRule.runOnIdle { generation.intValue++ }
+            composeRule.onNodeWithText("generation:1").assertIsDisplayed()
+            composeRule.runOnIdle {
+                assertTrue(initial >= 6)
+                assertEquals("A label/focus recomposition must keep in-flight prefetch requests alive", 0, cancelled.get())
+                assertEquals(initial, started.get())
+            }
+        } finally {
+            SingletonImageLoader.setUnsafe(originalLoader)
+            imageLoader.shutdown()
+        }
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +41,7 @@ import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumAvatar
+import com.novum.tv.ui.component.NovumSkeletonCard
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.component.tvFocusScale
 import com.novum.tv.ui.icon.NovumIcons
@@ -64,6 +66,9 @@ import com.novum.tv.ui.theme.NovumType
  * @param episodes 当前季的分集。
  * @param episodesEmpty 是否无分集（且未失败）。
  * @param episodesFailed 加载失败（内联重试）。
+ * @param episodesLoading 季/分集加载期间展示卡片占位。
+ * @param requestFirstUnplayedFocus 用户切季后滚动并聚焦第一未看集。
+ * @param onFirstUnplayedFocused 首焦成功后消费本次切季请求。
  * @param firstUnplayedId 「下一集」/切季首焦目标 id。
  * @param anchorEpisodeId 进场定位用的当前集 id；分集到达后滚动到该卡。null 或不在列表时不滚。
  * @param selectedEpisodeId 当前预览集 id；用于当前集的焦点索取。
@@ -93,6 +98,9 @@ internal fun EpisodeStrip(
     onFocusSelect: (String) -> Unit = {},
     onRetry: () -> Unit,
     upFocus: FocusRequester? = null,
+    episodesLoading: Boolean = false,
+    requestFirstUnplayedFocus: Boolean = false,
+    onFirstUnplayedFocused: () -> Unit = {},
 ) {
     val cardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
     Column {
@@ -141,7 +149,14 @@ internal fun EpisodeStrip(
                 }
             }
         }
-        if (episodesEmpty) {
+        if (episodesLoading && episodes.isEmpty()) {
+            Row(
+                modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.FocusBleed),
+                horizontalArrangement = Arrangement.spacedBy(NovumDimens.CardGap),
+            ) {
+                repeat(3) { NovumSkeletonCard(width = cardWidth, aspectRatio = LANDSCAPE_ASPECT) }
+            }
+        } else if (episodesEmpty) {
             Text(
                 text = stringResource(R.string.detail_no_episodes),
                 style = NovumType.Caption,
@@ -184,6 +199,21 @@ internal fun EpisodeStrip(
                 runCatching {
                     stripListState.scrollToItem(anchorIndex)
                     stripListState.scrollBy(-alignPx.toFloat())
+                }
+            }
+        }
+        // 第一未看集可能在几十集之后，必须先滚到它，等 LazyRow 挂载焦点节点再索焦。
+        // 父页面在收到网络结果时立即 requestFocus，会因目标尚未组合而丢失这次切季焦点。
+        LaunchedEffect(requestFirstUnplayedFocus, firstUnplayedId) {
+            val index = episodes.indexOfFirst { it.id == firstUnplayedId }
+            if (requestFirstUnplayedFocus && index >= 0) {
+                stripListState.scrollToItem(index)
+                repeat(3) {
+                    withFrameNanos { }
+                    if (runCatching { episodeFocus.requestFocus() }.getOrDefault(false)) {
+                        onFirstUnplayedFocused()
+                        return@LaunchedEffect
+                    }
                 }
             }
         }

@@ -15,7 +15,6 @@ object FakeMediaStrings : MediaStrings {
     override fun versionLabel(number: Int): String = "版本 $number"
     override fun audioTrackLabel(number: Int): String = "音轨 $number"
     override fun subtitleTrackLabel(number: Int): String = "字幕 $number"
-    override fun chapterLabel(number: Int): String = "章节 $number"
     override fun roleActor(): String = "演员"
     override fun roleDirector(): String = "导演"
     override fun roleWriter(): String = "编剧"

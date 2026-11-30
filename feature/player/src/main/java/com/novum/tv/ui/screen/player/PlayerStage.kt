@@ -62,7 +62,6 @@ import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.audioOutputLabel
 import com.novum.tv.core.player.buildMediaItem
 import com.novum.tv.feature.player.BuildConfig
-import com.novum.tv.model.Chapter
 import com.novum.tv.model.Episode
 import com.novum.tv.model.displayLine
 import com.novum.tv.model.PlayMethod
@@ -110,7 +109,6 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param subtitleSize 字幕字号档位。
  * @param subtitleOffsetLevel 字幕抬升档位（0=默认居中 1/2 往高 3/4 往低（五档双向））。
  * @param subtitlesEnabled 是否默认开启字幕。
- * @param chapters 章节列表。
  * @param nextEpisodeId 下一集 id（播放结束浮钮；null 不显示）。
  * @param onOpenEpisode 换集（下一集浮钮/抽屉选集/自动连播）：第二参数 = 本次播放版本
  *   null = 按画质策略/服务端默认；第三参数 `finished` = 本集是否已播完（自动连播、
@@ -147,7 +145,6 @@ internal fun PlayerStage(
     onSubtitleOffsetLevelChanged: (Int) -> Unit = {},
     subtitleOffsetLevel: Int = 0,
     subtitlesEnabled: Boolean,
-    chapters: List<Chapter>,
     nextEpisodeId: String?,
     /**
      * 换集：第二参数 = 本次播放版本（MediaSource id），null = 按画质策略/服务端默认；
@@ -192,7 +189,7 @@ internal fun PlayerStage(
     playbackAttempt: Int = 0,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
 ) {
-    var isPlaying by remember { mutableStateOf(true) }
+    var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var buffering by remember { mutableStateOf(false) }
     var subtitleCues by remember { mutableStateOf<List<Cue>>(emptyList()) }
     val cueHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
@@ -268,7 +265,7 @@ internal fun PlayerStage(
     var failedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
     var displayedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
 
-    // 播放时钟：只在这里写入，读取点下沉到进度条 / 章节名，避免整页每 500ms 重组
+    // 播放时钟：只在这里写入，读取点下沉到进度条，避免整页每 500ms 重组
     val position = remember { mutableLongStateOf(plan.startPositionMs) }
     val duration = remember { mutableLongStateOf(0L) }
     val buffered = remember { mutableLongStateOf(0L) }
@@ -297,7 +294,6 @@ internal fun PlayerStage(
     // 采集闭包经 rememberUpdatedState 取最新参数（LaunchedEffect(plan.url) 不随参数重启）
     val autoNextEnabledLive by rememberUpdatedState(autoPlayNext)
     val nextEpisodeIdLive by rememberUpdatedState(nextEpisodeId)
-    val chaptersLive by rememberUpdatedState(chapters)
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
     // 字幕延迟在抽屉里实时变化，listener 只随 player 注册，必须读最新值
@@ -312,19 +308,6 @@ internal fun PlayerStage(
                 // 自动连播倒计时在场时让位（同槽位；取消后倒计时退场即恢复）
                 autoNextSecondsLeft.intValue == 0
         }
-    }
-
-    // 「跳过片头/片尾」浮钮：由章节名识别（片头/intro/opening
-    // 片尾/credits/ending）。片头：位于第 1 章且时长 > 阈值时，进入后浮出
-    // 片尾：进入末章时浮出。与「下一集」互斥（片尾优先让位下一集）。
-    val skipTarget = remember(chapters, duration) {
-        derivedStateOf { computeSkipTarget(chapters, position.longValue, duration.longValue) }
-    }
-    var skipDismissed by remember(chapters) { mutableStateOf(false) }
-    var skipFocused by remember { mutableStateOf(false) }
-    val skipRequester = remember { FocusRequester() }
-    val showSkip by remember(chapters) {
-        derivedStateOf { skipTarget.value != null && !skipDismissed }
     }
 
     val rootRequester = remember { FocusRequester() }
@@ -416,20 +399,20 @@ internal fun PlayerStage(
     // onExit 若随重组变化会调到旧实现
     val exitCallback by rememberUpdatedState(onExit)
     DisposableEffect(player) {
-        val listener = object : Player.Listener {
+        val listener = object : PlaybackUiListener(
+            onPlaying = { playing ->
+                cueScheduler.setRunning(playing)
+            },
+            onBuffering = { buffering = it },
+            onPlayIntent = { playWhenReady = it },
+        ) {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 cueScheduler.cancel()
                 subtitleCues = emptyList()
                 subtitleLabel = currentSubtitleLabel(player)
             }
 
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-            }
-
             override fun onPlaybackStateChanged(playbackState: Int) {
-                // 暂停时不显示缓冲动画：暂停状态下的 BUFFERING 是正常现象，转圈会让人以为卡住
-                buffering = playbackState == Player.STATE_BUFFERING && player.playWhenReady
                 if (playbackState == Player.STATE_ENDED) {
                     val nextId = nextEpisodeIdLive
                     // 片尾切换点贴近结尾时，位置轮询可能还没采到切换点就 ENDED；
@@ -448,8 +431,17 @@ internal fun PlayerStage(
                 }
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                cueScheduler.cancel()
+                subtitleCues = emptyList()
+            }
+
             override fun onCues(cueGroup: CueGroup) {
-                // 字幕延迟微调：撤销上一条未执行任务，避免旧 cue 覆盖新 cue
+                // 同一延迟下逐条排队，保留短字幕及其清除事件。
                 cueScheduler.submit(cueGroup.cues, subtitleDelayLive)
                 // 字幕是外挂文件，出问题时（轨已选中但屏幕没字）没有别的观测点，
                 // 这条日志是排查「字幕轨通、渲染不通」的唯一线索；Release 自动静默。
@@ -508,6 +500,7 @@ internal fun PlayerStage(
                 cueHandler.post { liveStats.droppedFrames += droppedFrames }
             }
         }
+        listener.synchronize(player)
         player.addListener(listener)
         player.addAnalyticsListener(analytics)
         onDispose {
@@ -568,7 +561,7 @@ internal fun PlayerStage(
                     return@collect
                 }
                 val nextId = nextEpisodeIdLive
-                val switchAt = computeAutoNextSwitchAt(chaptersLive, dur)
+                val switchAt = computeAutoNextSwitchAt(dur)
                 if (nextId == null || switchAt == null) {
                     autoNextSecondsLeft.intValue = 0
                     return@collect
@@ -655,14 +648,6 @@ internal fun PlayerStage(
         if (controlsVisible || peeked || drawerVisible || confirmExit) return@LaunchedEffect
         withFrameNanos { }
         runCatching { nextEpisodeRequester.requestFocus() }
-    }
-
-    // 「跳过片头/片尾」浮钮落焦：优先级高于下一集（片尾时跳过更有意义）
-    LaunchedEffect(showSkip, controlsVisible, peeked, drawerVisible, confirmExit) {
-        if (!showSkip) return@LaunchedEffect
-        if (controlsVisible || peeked || drawerVisible || confirmExit) return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { skipRequester.requestFocus() }
     }
 
     /**
@@ -756,7 +741,7 @@ internal fun PlayerStage(
     fun activate(item: ControlItem) {
         when (item) {
             ControlItem.PlayPause -> {
-                if (player.isPlaying) player.pause() else player.play()
+                if (player.playWhenReady) player.pause() else player.play()
             }
 
             ControlItem.SeekBack -> seekBy(-SEEK_BUTTON_MS)
@@ -795,11 +780,6 @@ internal fun PlayerStage(
                 controlsVisible = true
                 focusedItem = ControlItem.Settings
                 backFocusTick++
-            }
-
-            skipFocused -> {
-                skipDismissed = true
-                runCatching { rootRequester.requestFocus() }
             }
 
             // 浮钮聚焦时 Back = 收起浮钮（本集不再弹出；片尾仍有自动退出兜底），
@@ -890,7 +870,7 @@ internal fun PlayerStage(
                     controlsVisible = controlsVisible,
                     progressFocused = focusedItem == ControlItem.Progress,
                     confirmVisible = confirmExit,
-                    overlayActionFocused = skipFocused || playbackFailed,
+                    overlayActionFocused = playbackFailed,
                 )
 
                 // 可见态下任何按键都重置自动隐藏计时（包括交给焦点系统处理的那些）
@@ -901,7 +881,7 @@ internal fun PlayerStage(
 
                 when (command) {
                     PlayerCommand.TogglePlay -> {
-                        if (player.isPlaying) player.pause() else player.play()
+                        if (player.playWhenReady) player.pause() else player.play()
                         peekControls()
                     }
 
@@ -1014,8 +994,7 @@ internal fun PlayerStage(
             episodeTitle = episodeTitle,
             networkSpeed = bandwidthBps,
             liveStats = liveStats,
-            chapters = chapters,
-            isPlaying = isPlaying,
+            isPlaying = playWhenReady,
             interactive = controlsVisible && !confirmExit,
             focusedItem = focusedItem,
             speedText = speedLabel(speed),
@@ -1051,43 +1030,6 @@ internal fun PlayerStage(
             ) {
                 Text(
                     text = stringResource(R.string.player_control_next),
-                    style = NovumType.ButtonLg,
-                )
-                Icon(
-                    imageVector = NovumIcons.SkipNext,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        // 「跳过片头/片尾」浮钮与下一集按钮纵向错开。
-        AnimatedVisibility(
-            visible = showSkip,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd),
-        ) {
-            val target = skipTarget.value
-            NovumButton(
-                onClick = {
-                    target?.let { player.seekToMediaPosition(it.seekToMs, onRebuildServerStream) }
-                    skipDismissed = true
-                    runCatching { rootRequester.requestFocus() }
-                },
-                modifier = Modifier
-                    .padding(
-                        end = NovumDimens.SafeHorizontal,
-                        bottom = SKIP_BUTTON_BOTTOM_PAD,
-                    )
-                    .focusRequester(skipRequester)
-                    .onFocusChanged { skipFocused = it.isFocused },
-            ) {
-                Text(
-                    text = stringResource(
-                        if (target?.isIntro == true) R.string.player_skip_intro
-                        else R.string.player_skip_credits,
-                    ),
                     style = NovumType.ButtonLg,
                 )
                 Icon(
@@ -1159,7 +1101,6 @@ internal fun PlayerStage(
                 audioLabel = audioLabel,
                 subtitleLabel = subtitleLabel,
                 liveStats = liveStats,
-                chapters = chapters,
                 audioDelayMs = audioDelayMs,
                 onAudioDelayChanged = onAudioDelayChanged,
                 subtitleDelayMs = subtitleDelayMs,
@@ -1188,13 +1129,6 @@ internal fun PlayerStage(
                     drawerVisible = false
                     onSetPassthrough(!audioPassthrough)
                     notice = reloadingNotice
-                },
-                currentPosition = scrubTarget ?: position.longValue,
-                onSelectChapter = { chapter ->
-                    player.seekToMediaPosition(chapter.startMs, onRebuildServerStream)
-                    position.longValue = chapter.startMs
-                    drawerVisible = false
-                    controlsVisible = true
                 },
                 episodes = episodes,
                 currentEpisodeId = currentEpisodeId,
@@ -1311,34 +1245,85 @@ internal fun PlayerStage(
     }
 }
 
+/** Playback intent can change while the player stays in BUFFERING; synchronize after each event batch. */
+internal open class PlaybackUiListener(
+    private val onPlaying: (Boolean) -> Unit,
+    private val onBuffering: (Boolean) -> Unit,
+    private val onPlayIntent: (Boolean) -> Unit = {},
+) : Player.Listener {
+    fun synchronize(player: Player) {
+        onPlaying(player.isPlaying)
+        onPlayIntent(player.playWhenReady)
+        updateBuffering(player)
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) = onPlaying(isPlaying)
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = onPlayIntent(playWhenReady)
+
+    override fun onEvents(player: Player, events: Player.Events) = updateBuffering(player)
+
+    private fun updateBuffering(player: Player) {
+        onBuffering(player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)
+    }
+}
+
 /**
- * 字幕延迟调度：新 cue 到达时先撤销上一条未执行的延迟任务，
- * 延迟归零时立即显示且不再排任务，避免旧字幕覆盖新字幕。
+ * 同一延迟下保留全部 cue，短于延迟的字幕也按原顺序显示和清除。
+ * 暂停或缓冲时冻结剩余延迟；切换延迟或跳转进度时撤销旧任务。
  */
 internal class CueDelayScheduler(
     private val handler: android.os.Handler,
     private val onCues: (List<Cue>) -> Unit,
 ) {
-    private var pending: Runnable? = null
+    private class PendingCue(val cues: List<Cue>, var remainingMs: Long) {
+        var dueAtMs: Long = 0L
+        lateinit var task: Runnable
+    }
 
-    fun submit(cues: List<Cue>, delayMs: Long) {
-        pending?.let(handler::removeCallbacks)
-        pending = null
-        if (delayMs > 0) {
-            val runnable = Runnable {
-                pending = null
-                onCues(cues)
-            }
-            pending = runnable
-            handler.postDelayed(runnable, delayMs)
+    private val pending = mutableSetOf<PendingCue>()
+    private var activeDelayMs: Long? = null
+    private var running = true
+
+    fun setRunning(value: Boolean) {
+        if (running == value) return
+        running = value
+        if (value) {
+            pending.forEach(::schedule)
         } else {
-            onCues(cues)
+            val now = android.os.SystemClock.uptimeMillis()
+            pending.forEach { event ->
+                handler.removeCallbacks(event.task)
+                event.remainingMs = (event.dueAtMs - now).coerceAtLeast(0L)
+            }
         }
     }
 
+    fun submit(cues: List<Cue>, delayMs: Long) {
+        val delay = delayMs.coerceAtLeast(0L)
+        if (activeDelayMs != delay) cancel()
+        activeDelayMs = delay
+        if (delay == 0L) {
+            onCues(cues)
+            return
+        }
+        val event = PendingCue(cues, delay)
+        event.task = Runnable {
+            if (pending.remove(event)) onCues(event.cues)
+        }
+        pending += event
+        if (running) schedule(event)
+    }
+
+    private fun schedule(event: PendingCue) {
+        event.dueAtMs = android.os.SystemClock.uptimeMillis() + event.remainingMs
+        handler.postDelayed(event.task, event.remainingMs)
+    }
+
     fun cancel() {
-        pending?.let(handler::removeCallbacks)
-        pending = null
+        pending.forEach { handler.removeCallbacks(it.task) }
+        pending.clear()
+        activeDelayMs = null
     }
 }
 

@@ -25,7 +25,6 @@ package com.novum.tv.model
  * @param status 连载状态：`Continuing` / `Ended`。
  * @param cast 演职员。
  * @param studios 出品公司。
- * @param chapters 章节（片头、正片、彩蛋等），服务端未提供时为空。
  * @param seriesId 所属剧集 id（仅分集有，播放器上一集/下一集定位用）。
  * @param seasonIndex 季序号（仅分集有）。
  * @param index 集序号（仅分集有）。
@@ -64,7 +63,6 @@ data class MediaDetail(
     val status: String?,
     val cast: List<CastMember>,
     val studios: List<String>,
-    val chapters: List<Chapter> = emptyList(),
     val seriesId: String? = null,
     val seasonIndex: Int? = null,
     val index: Int? = null,
@@ -94,17 +92,6 @@ data class MediaTrackOption(
     val language: String?,
     /** 服务端默认轨（IsDefault）；偏好未设置时偏好浮层高亮它。 */
     val default: Boolean = false,
-)
-
-/**
- * 章节。
- *
- * @param name 章节名，服务端可能只给「Chapter 1」。
- * @param startMs 起始位置（毫秒）。
- */
-data class Chapter(
-    val name: String?,
-    val startMs: Long,
 )
 
 /**

@@ -1,11 +1,14 @@
 package com.novum.tv.ui.component
 
+import android.view.KeyEvent
+import android.view.View
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -59,6 +62,33 @@ class NovumStepperRowTest {
         val label = composeRule.onNodeWithText("setting").fetchSemanticsNode().config
         assertFalse("调节标签不接收焦点", label.contains(SemanticsActions.RequestFocus))
         assertFalse("调节标签不接收点击", label.contains(SemanticsActions.OnClick))
+    }
+
+    @Test
+    fun rapidNativeRepeatsAccumulateBeforeSettingsAreWrittenBack() {
+        val focus = FocusRequester()
+        val changes = mutableListOf<Int>()
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                NovumInitialFocus(focus)
+                NovumStepperRow(
+                    label = "setting", value = "0", level = 0,
+                    levelCount = 6, onLevelChange = { changes += it }, focusRequester = focus,
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("setting").assertIsFocused()
+
+        // TV repeats can arrive in a batch before Compose or DataStore publishes a new value.
+        composeRule.runOnUiThread {
+            repeat(3) { repeat ->
+                view.dispatchKeyEvent(KeyEvent(0L, repeat * 16L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, repeat))
+            }
+            view.dispatchKeyEvent(KeyEvent(0L, 48L, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        }
+        composeRule.runOnIdle { assertEquals(listOf(1, 2, 3), changes) }
     }
 
     private fun showRow(level: androidx.compose.runtime.MutableState<Int>, count: Int) {

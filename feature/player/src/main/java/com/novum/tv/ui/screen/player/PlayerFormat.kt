@@ -1,7 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import com.novum.tv.model.Chapter
-
 /**
  * 播放页的纯格式化工具。
  *
@@ -51,7 +49,3 @@ internal fun formatByteSpeed(bps: Long): String {
         "%.0f KB/s".format(bytesPerSec / 1000f)
     }
 }
-
-/** 章节列表里当前位置对应的章节名。 */
-internal fun List<Chapter>.currentChapterName(positionMs: Long): String? =
-    lastOrNull { it.startMs <= positionMs }?.name

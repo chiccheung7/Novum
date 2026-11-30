@@ -20,7 +20,6 @@ import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.homeHeroSourceIdFor
 import com.novum.tv.model.CastMember
-import com.novum.tv.model.Chapter
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry

@@ -279,14 +279,6 @@ private fun DetailBody(
     // 已被 LazyColumn 释放，此时 moveFocus 与系统兜底是同一套几何搜索、双双失败
     // = 按键无反应。改为落入翻页滚动，把目标行重新组合出来，下一按探测即可命中。
 
-    // 选季完成（新分集到达）后把焦点交给第一未看集
-    LaunchedEffect(focusEpisodeAfterSeasonSwitch, state.episodes) {
-        if (focusEpisodeAfterSeasonSwitch && state.episodes.isNotEmpty()) {
-            focusEpisodeAfterSeasonSwitch = false
-            runCatching { episodeFocus.requestFocus() }
-        }
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -459,8 +451,9 @@ private fun DetailBody(
                 row(key = "episodes") {
                     EpisodeStrip(
                         episodes = state.episodes,
-                        episodesEmpty = state.episodes.isEmpty() && !state.episodesFailed,
+                        episodesEmpty = state.episodes.isEmpty() && !state.episodesFailed && !state.episodesLoading,
                         episodesFailed = state.episodesFailed,
+                        episodesLoading = state.episodesLoading,
                         firstUnplayedId = firstUnplayedId,
                         // 锚点：NextUp 当前集优先（服务端确定的「正在看」）；
                         // 无 NextUp 提示时才回落到首个有进度的集。
@@ -473,6 +466,8 @@ private fun DetailBody(
                         logoUrl = data.logoUrl,
                         episodeFocus = episodeFocus,
                         contextFocus = contextEpisodeFocus,
+                        requestFirstUnplayedFocus = focusEpisodeAfterSeasonSwitch,
+                        onFirstUnplayedFocused = { focusEpisodeAfterSeasonSwitch = false },
                         // 焦点落到卡上即刷新该集信息；OK 一次直接起播卡片对应集。
                         onFocusSelect = onSelectEpisode,
                         selectedSeason = selectedSeason.takeIf { state.seasons.size > 1 },

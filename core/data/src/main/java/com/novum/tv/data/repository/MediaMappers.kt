@@ -7,7 +7,6 @@ import com.novum.tv.data.remote.emby.MediaStreamDto
 import com.novum.tv.data.remote.emby.PersonDto
 import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.model.CastMember
-import com.novum.tv.model.Chapter
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.MediaTrackOption
@@ -382,13 +381,6 @@ private fun formatBitrate(bps: Long): String = when {
                 )
             }
             .take(16),
-        chapters = Chapters.mapIndexedNotNull { index, chapter ->
-            val start = chapter.StartPositionTicks ?: return@mapIndexedNotNull null
-            Chapter(
-                name = chapter.Name?.takeIf { it.isNotBlank() } ?: strings.chapterLabel(index + 1),
-                startMs = start / TICKS_PER_MS,
-            )
-        }.filter { it.startMs >= 0 },
         // 分集定位三件套：播放器的上一集/下一集按它们找同季邻居
         seriesId = SeriesId,
         seasonIndex = ParentIndexNumber,

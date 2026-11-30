@@ -20,7 +20,6 @@ import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.danmuConfig
-import com.novum.tv.model.Chapter
 import com.novum.tv.model.DanmuAnime
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuEpisode
@@ -55,7 +54,6 @@ import kotlinx.coroutines.ensureActive
  * @param subtitlesEnabled 设置里的「默认开启字幕」，决定外挂字幕是否默认选中。
  * @param subtitleSize 字幕字号档位（1 小 – 4 超大），驱动字幕层字号。
  * @param subtitleWeight 字幕粗细（0 细、1 标准、2 粗）。
- * @param chapters 章节列表，服务端未提供时为空。
  */
 data class PlayerUiState(
     val plan: UiState<PlaybackPlan> = UiState.Loading,
@@ -70,7 +68,6 @@ data class PlayerUiState(
     val subtitleWeight: Int = 1,
     /** 字幕抬升档位（0=默认居中 1/2 往高 3/4 往低（五档双向，二次））。 */
     val subtitleOffsetLevel: Int = 0,
-    val chapters: List<Chapter> = emptyList(),
     /** 音频直通开关当前值（抽屉里展示与切换）。 */
     val audioPassthrough: Boolean = true,
     /** 下一集 id；电影 / 定位失败时为 null（播放结束浮钮）。 */
@@ -714,7 +711,6 @@ class PlayerViewModel @Inject constructor(
                             subtitleSize = subtitleSize,
                             subtitleWeight = subtitleWeight,
                             subtitleOffsetLevel = subtitleOffsetLevel,
-                            chapters = detail?.chapters.orEmpty(),
                             audioPassthrough = snapshot?.audioPassthrough ?: true,
                             playbackSpeed = speed,
                             offloadCapable = audioPassthroughAvailable,

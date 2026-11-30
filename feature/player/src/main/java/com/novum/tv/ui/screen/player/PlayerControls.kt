@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
-import com.novum.tv.model.Chapter
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
@@ -57,11 +56,10 @@ import com.novum.tv.ui.theme.NovumType
  *
  * 背景渐变遮罩单独一层（见 [PlayerStage]），这里只管内容。
  *
- * 标题位优先显示 ClearLogo，没有时回落到文本标题；下方显示当前章节。
+ * 标题位优先显示 ClearLogo，没有时回落到文本标题。
  *
  * @param title 作品标题（无 ClearLogo 时的文本回落）。
  * @param logoUrl 左上角 ClearLogo；null 时渲染 [title] 文本。
- * @param chapters 章节列表（标题下角标「· 第 x 章」）。
  * @param isPlaying 是否正在播放。
  * @param interactive 是否可聚焦（控制条隐藏或弹层打开时为 false）。
  * @param focusedItem 当前焦点项。
@@ -84,7 +82,6 @@ internal fun PlayerControlOverlay(
     logoUrl: String?,
     episodeTitle: String? = null,
     networkSpeed: State<Long>,
-    chapters: List<Chapter>,
     isPlaying: Boolean,
     interactive: Boolean,
     focusedItem: ControlItem,
@@ -139,10 +136,6 @@ internal fun PlayerControlOverlay(
                 Text(text = it, style = NovumType.Body, color = NovumPalette.Paper,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.62f))
             }
-            // 标题下显示当前章节指示。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ChapterIndicator(chapters = chapters, position = position)
-            }
         }
 
         NetworkSpeedLabel(networkSpeed, liveStats, Modifier.align(Alignment.TopEnd)
@@ -166,7 +159,6 @@ internal fun PlayerControlOverlay(
                 interactive = interactive,
                 focused = focusedItem == ControlItem.Progress,
                 requester = progressRequester,
-                chapters = chapters,
                 onFocusChanged = { focused ->
                     if (focused) onFocusedItemChange(ControlItem.Progress)
                 },
@@ -203,20 +195,6 @@ internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modi
         else -> return
     }
     Text(text = text, style = NovumType.Caption, color = NovumPalette.Paper, modifier = modifier)
-}
-
-/** 顶部章节提示：「· 第 3 章 夜航」。 */
-@Composable
-private fun ChapterIndicator(chapters: List<Chapter>, position: State<Long>) {
-    if (chapters.isEmpty()) return
-    val name = chapters.currentChapterName(position.value) ?: return
-    Text(
-        text = "  ·  $name",
-        style = NovumType.Caption,
-        color = NovumPalette.PaperMuted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
 }
 
 /**

@@ -13,14 +13,19 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import com.novum.tv.model.MediaItem
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -29,6 +34,78 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
 class PosterGridRepeatNavigationTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun headerControlsKeepTheirOwnRepeatsAndCanBeReachedWithRepeatedUp() {
+        composeRule.setContent {
+            NovumTheme {
+                PosterGrid(
+                    items = mediaItems(60),
+                    onOpenDetail = {},
+                    onLoadMore = {},
+                    header = {
+                        androidx.compose.foundation.layout.Row {
+                            listOf("片名", "年份", "评分").forEach { label ->
+                                NovumChip(label, selected = false, onClick = {})
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.onNodeWithText("年份").performSemanticsAction(SemanticsActions.RequestFocus)
+        press(NativeKeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        composeRule.onNodeWithText("评分").assertIsFocused()
+        composeRule.onNodeWithContentDescription("条目 0").performSemanticsAction(SemanticsActions.RequestFocus)
+        press(NativeKeyEvent.KEYCODE_DPAD_UP, repeatCount = 1)
+        composeRule.onNode(isFocused() and (hasText("片名") or hasText("年份") or hasText("评分")))
+            .assertIsFocused()
+    }
+
+    @Test
+    fun horizontalRepeatDoesNotScrollAnAlreadyVisibleRow() {
+        composeRule.setContent {
+            NovumTheme {
+                PosterGrid(
+                    items = mediaItems(60),
+                    onOpenDetail = {},
+                    onLoadMore = {},
+                    header = { androidx.tv.material3.Text("网格标题") },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        val headerTop = composeRule.onNodeWithText("网格标题").fetchSemanticsNode().boundsInRoot.top
+        press(NativeKeyEvent.KEYCODE_DPAD_RIGHT, repeatCount = 1)
+        composeRule.onNodeWithContentDescription("条目 1").assertIsFocused().assertIsDisplayed()
+        assertEquals(
+            headerTop,
+            composeRule.onNodeWithText("网格标题").fetchSemanticsNode().boundsInRoot.top,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun repeatsReceivedBeforeTheNextFrameAdvanceEveryLogicalStep() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                PosterGrid(items = mediaItems(60), onOpenDetail = {}, onLoadMore = {})
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnUiThread {
+            repeat(3) { repeat ->
+                view.dispatchKeyEvent(NativeKeyEvent(0L, 100L + repeat, NativeKeyEvent.ACTION_DOWN,
+                    NativeKeyEvent.KEYCODE_DPAD_DOWN, repeat + 1))
+            }
+            view.dispatchKeyEvent(NativeKeyEvent(0L, 104L, NativeKeyEvent.ACTION_UP,
+                NativeKeyEvent.KEYCODE_DPAD_DOWN, 0))
+        }
+        composeRule.onNodeWithContentDescription("条目 18").assertIsFocused().assertIsDisplayed()
+    }
 
     @Test
     fun nativeVerticalRepeatsMoveFocusByRowsAndKeepTheTargetVisible() {

@@ -71,6 +71,17 @@ class FocusScrollDistanceTest {
     }
 
     @Test
+    fun oversizedItemCoveringViewportDoesNotOscillateBetweenEdges() {
+        // A wide card already covers both edges. Neither edge can fit simultaneously.
+        listOf(-200f, -100f, 0f).forEach { offset ->
+            assertEquals(0f, focusScrollDistance(offset, 1200f, 1000f, 16f), eps)
+        }
+        // An oversized item wholly shifted beyond an edge still comes back into view.
+        assertEquals(40f, focusScrollDistance(40f, 1200f, 1000f, 16f), eps)
+        assertEquals(-40f, focusScrollDistance(-240f, 1200f, 1000f, 16f), eps)
+    }
+
+    @Test
     fun scaleOverflowIsCompensated() {
         // 聚焦后 1.10 缩放使视觉边界多探出 size × 0.05。
         // 320dp 卡 = 240px@0.75x… 这里直接用 300px 尺寸：溢出 15px。
