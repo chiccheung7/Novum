@@ -110,6 +110,83 @@ class SubtitleCueTest {
         assertTrue("The two language rows must not overlap", redRows.max() < greenRows.min())
     }
 
+    @Test fun positionedBilingualCuesAreMergedWhenAssPlacesBothRowsTogether() {
+        fun styled(text: String, color: Int) = SpannableString(text).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val cues = listOf(
+            Cue.Builder().setText(styled("中文", Color.RED))
+                .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setLine(0.86f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END)
+                .build(),
+            Cue.Builder().setText(styled("English", Color.GREEN))
+                .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setLine(0.86f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END)
+                .build(),
+        )
+
+        val normalized = normalizeSubtitleCues(cues)
+
+        assertEquals(1, normalized.size)
+        assertEquals("中文\nEnglish", normalized.single().text.toString())
+        assertEquals(0.86f, normalized.single().line, 0.001f)
+
+        val view = SubtitleView(ApplicationProvider.getApplicationContext<Context>())
+        configureSubtitleView(view, normalized, CaptionStyleCompat.DEFAULT, 32f, 0f)
+        view.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 1280, 720)
+        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(frame))
+        val redRows = mutableSetOf<Int>()
+        val greenRows = mutableSetOf<Int>()
+        for (y in 0 until frame.height) for (x in 0 until frame.width) {
+            val pixel = frame.getPixel(x, y)
+            if (Color.red(pixel) > 160 && Color.green(pixel) < 100 && Color.blue(pixel) < 100) redRows += y
+            if (Color.green(pixel) > 160 && Color.red(pixel) < 100 && Color.blue(pixel) < 100) greenRows += y
+        }
+        assertTrue("ASS-like first row must be rendered", redRows.isNotEmpty())
+        assertTrue("ASS-like second row must be rendered", greenRows.isNotEmpty())
+        assertTrue("ASS-like bilingual rows must not overlap", redRows.max() < greenRows.min())
+    }
+
+    @Test fun positionedCuesAtDifferentLocationsRemainIndependent() {
+        val cues = listOf(
+            Cue.Builder().setText("top sign")
+                .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setLine(0.15f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_START)
+                .build(),
+            Cue.Builder().setText("bottom dialogue")
+                .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                .setLine(0.86f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END)
+                .build(),
+        )
+
+        val normalized = normalizeSubtitleCues(cues)
+
+        assertEquals(cues, normalized)
+    }
+
+    @Test fun samePositionCuesAreMergedEvenWhenAnotherPositionIsInterleaved() {
+        val top = Cue.Builder().setText("top sign")
+            .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+            .setLine(0.15f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_START)
+            .build()
+        val first = Cue.Builder().setText("中文")
+            .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+            .setLine(0.86f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END)
+            .build()
+        val second = Cue.Builder().setText("English")
+            .setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+            .setLine(0.86f, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_END)
+            .build()
+
+        val normalized = normalizeSubtitleCues(listOf(first, top, second))
+
+        assertEquals(2, normalized.size)
+        assertEquals("中文\nEnglish", normalized.first().text.toString())
+        assertEquals(top, normalized[1])
+    }
+
     @Test fun switchingSubtitleTracksCancelsDelayedCuesFromTheOldTrack() {
         val delivered = mutableListOf<List<Cue>>()
         val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }

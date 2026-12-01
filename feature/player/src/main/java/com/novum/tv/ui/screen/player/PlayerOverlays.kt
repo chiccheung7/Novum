@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import kotlin.math.abs
 
 /** 字幕层、缓冲指示、兜底提示条及其专属常量。 */
 
@@ -117,12 +118,16 @@ internal fun SubtitleLayer(
             android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
             android.graphics.Color.BLACK, typeface)
     }
+    // Normalize every text cue before splitting the rendering paths. ASS/WebVTT cues often carry
+    // an explicit position even when they are two language rows, so normalizing only default
+    // positioned cues still lets those rows share one baseline and draw over each other.
+    // Bitmap cues and text cues at different positions remain independent (signs and PGS/DVB art
+    // must keep their authored geometry).
+    val normalizedCues = remember(cues) { normalizeSubtitleCues(cues) }
     // Normal dialogue can use the adaptive lower bar. Positioned text and bitmap cues remain
     // in video coordinates so PGS/DVB graphics and ASS positioning keep their original geometry.
-    val defaultCues = remember(cues) {
-        normalizeDefaultSubtitleCues(cues.filter(::usesDefaultSubtitlePosition))
-    }
-    val positionedCues = remember(cues) { cues.filterNot(::usesDefaultSubtitlePosition) }
+    val defaultCues = remember(normalizedCues) { normalizedCues.filter(::usesDefaultSubtitlePosition) }
+    val positionedCues = remember(normalizedCues) { normalizedCues.filterNot(::usesDefaultSubtitlePosition) }
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         if (defaultCues.isNotEmpty()) {
             NativeSubtitleView(defaultCues, captionStyle, fontPx,
@@ -140,22 +145,70 @@ internal fun usesDefaultSubtitlePosition(cue: Cue): Boolean = cue.bitmap == null
     cue.line == Cue.DIMEN_UNSET && cue.position == Cue.DIMEN_UNSET
 
 /**
- * Media3 keeps independently emitted default-position cues at the same baseline.
- * Bilingual files commonly emit one cue for each language, so two SubtitleViews
- * (or two painters in one view) can draw both lines on top of each other. Merge
- * simultaneous plain text cues into one cue with explicit line breaks while
- * retaining spans from each source cue.
+ * Media3 keeps independently emitted cues at the same baseline when their authored placement is
+ * equal. Bilingual files commonly emit one cue for each language, including ASS/SRT/WebVTT
+ * external tracks with explicit placement, so two cues can draw both lines on top of each other.
+ * Merge only text cues that share the same placement; differently positioned dialogue, signs,
+ * bitmap subtitles, and other authored geometry are kept intact.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun normalizeDefaultSubtitleCues(cues: List<Cue>): List<Cue> {
-    val textCues = cues.filter { !it.text.isNullOrBlank() }
-    if (textCues.size <= 1 || textCues.size != cues.size) return cues
+    return normalizeSubtitleCues(cues)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun normalizeSubtitleCues(cues: List<Cue>): List<Cue> {
+    if (cues.size <= 1) return cues
+    val normalized = ArrayList<Cue>(cues.size)
+    val consumed = BooleanArray(cues.size)
+    for (index in cues.indices) {
+        if (consumed[index]) continue
+        val cue = cues[index]
+        if (!isMergeableTextCue(cue)) {
+            normalized += cue
+            consumed[index] = true
+            continue
+        }
+        val group = cues.indices
+            .filter { candidate ->
+                !consumed[candidate] && isMergeableTextCue(cues[candidate]) &&
+                    sameSubtitlePlacement(cue, cues[candidate])
+            }
+            .map { candidate ->
+                consumed[candidate] = true
+                cues[candidate]
+            }
+        if (group.size == 1) {
+            normalized += group.single()
+        } else {
+            normalized += mergeSubtitleCueGroup(group)
+        }
+    }
+    return normalized
+}
+
+private fun isMergeableTextCue(cue: Cue): Boolean = cue.bitmap == null && !cue.text.isNullOrBlank()
+
+private fun sameSubtitlePlacement(first: Cue, second: Cue): Boolean =
+    first.lineType == second.lineType &&
+        first.lineAnchor == second.lineAnchor &&
+        first.positionAnchor == second.positionAnchor &&
+        first.verticalType == second.verticalType &&
+        sameCueDimension(first.line, second.line) &&
+        sameCueDimension(first.position, second.position)
+
+private fun sameCueDimension(first: Float, second: Float): Boolean =
+    (first == Cue.DIMEN_UNSET && second == Cue.DIMEN_UNSET) ||
+        (first != Cue.DIMEN_UNSET && second != Cue.DIMEN_UNSET && abs(first - second) <= 0.01f)
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun mergeSubtitleCueGroup(textCues: List<Cue>): Cue {
     val merged = SpannableStringBuilder()
     textCues.forEachIndexed { index, cue ->
         if (index > 0) merged.append('\n')
         merged.append(cue.text)
     }
-    return listOf(textCues.first().buildUpon().setText(merged).build())
+    return textCues.first().buildUpon().setText(merged).build()
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
