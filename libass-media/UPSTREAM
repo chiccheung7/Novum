@@ -1,0 +1,15 @@
+Upstream: https://github.com/peerless2012/libass-android
+Tag: 0.5.1
+Commit: 504f64a325059ab5188c4c9d0eddc99c9356a23a
+Source module: lib_ass_media
+License: MIT (see LICENSE)
+
+Modified for Novum:
+- Build the Media3 adapter against the same catalog version as the application.
+- Retain only the independent transparent OpenGL subtitle overlay. No video effects.
+- Use renderer stream offsets, bounded font attachments, explicit native lifecycle,
+  synchronized track access, paused refresh, safe parser inputs and private-field keep rules.
+- Remove MediaItem/Format logging, CUES/canvas/effects modes and unused executors.
+
+The ass-kt 0.5.1 Maven AAR supplies the Kotlin/JNI layer and bundled native libraries.
+No separate ass AAR is added. The original notices and native dependency licenses apply.

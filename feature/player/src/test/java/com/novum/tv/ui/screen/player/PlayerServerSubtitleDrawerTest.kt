@@ -32,6 +32,7 @@ class PlayerServerSubtitleDrawerTest {
     private val currentPlan = mutableStateOf(burnedPlan())
     private val switching = mutableStateOf(false)
     private val error = mutableStateOf<String?>(null)
+    private val libassActive = mutableStateOf(false)
     private val serverSelections = mutableListOf<Int>()
     private val localSelections = mutableListOf<TrackOption>()
     private val localTracks = mutableStateOf(
@@ -83,6 +84,71 @@ class PlayerServerSubtitleDrawerTest {
         composeRule.onNodeWithText(hint).assertDoesNotExist()
         listOf("字幕延迟", "字幕字号", "字幕粗细", "字幕高度").forEach {
             composeRule.onNodeWithText(it).assertExists()
+        }
+    }
+
+    @Test
+    fun nativeAssKeepsDelayAndSizeButRestoresWeightAndHeightWhenSwitchingToPlainText() {
+        currentPlan.value = burnedPlan().copy(
+            method = PlayMethod.DirectPlay,
+            burnedInSubtitleLabel = null,
+            burnedInSubtitleIndex = null,
+            serverSubtitleSelection = false,
+            serverSubtitleStreamIndex = null,
+        )
+        localTracks.value = listOf(
+            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
+            TrackOption("1:0", "ASS native", true, sampleMimeType = MimeTypes.TEXT_SSA),
+            TrackOption("1:1", "Plain text", false, sampleMimeType = MimeTypes.APPLICATION_SUBRIP),
+        )
+        libassActive.value = true
+        showDrawer()
+
+        val hint = "当前 ASS/SSA 使用本机 libass 保留作者样式、双语行序及相对字号；字号调节为整体缩放，粗细和高度按字幕原样呈现。"
+        composeRule.onNodeWithText(hint).assertExists()
+        listOf("字幕延迟", "字幕字号").forEach { composeRule.onNodeWithText(it).assertExists() }
+        listOf("字幕粗细", "字幕高度").forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
+
+        click("Plain text")
+        composeRule.runOnIdle {
+            assertEquals(listOf("1:1"), localSelections.map { it.id })
+            localTracks.value = localTracks.value.map { it.copy(selected = it.id == "1:1") }
+            libassActive.value = false
+        }
+        composeRule.onNodeWithText(hint).assertDoesNotExist()
+        listOf("字幕延迟", "字幕字号", "字幕粗细", "字幕高度").forEach {
+            composeRule.onNodeWithText(it).assertExists()
+        }
+    }
+
+    @Test
+    fun assWithoutANativeSessionKeepsExistingTextControls() {
+        currentPlan.value = burnedPlan().copy(
+            method = PlayMethod.DirectPlay,
+            burnedInSubtitleLabel = null,
+            burnedInSubtitleIndex = null,
+            serverSubtitleSelection = false,
+            serverSubtitleStreamIndex = null,
+        )
+        localTracks.value = listOf(
+            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
+            TrackOption("1:0", "ASS fallback", true, sampleMimeType = MimeTypes.TEXT_SSA),
+        )
+        showDrawer()
+        listOf("字幕延迟", "字幕字号", "字幕粗细", "字幕高度").forEach {
+            composeRule.onNodeWithText(it).assertExists()
+        }
+    }
+
+    @Test
+    fun nativeRenderFailureExplainsTheRecoveryWithoutChangingPreferences() {
+        composeRule.setContent {
+            NovumTheme { LibassRenderFailureHint() }
+        }
+        composeRule.onNodeWithText("ASS 渲染失败；可切换其他字幕，或在设置开启 ASS 服务端烧录后重新播放。").assertExists()
+        composeRule.runOnIdle {
+            assertEquals(emptyList<Int>(), serverSelections)
+            assertEquals(emptyList<TrackOption>(), localSelections)
         }
     }
 
@@ -221,6 +287,7 @@ class PlayerServerSubtitleDrawerTest {
                         onSelectServerSubtitle = { serverSelections += it },
                         subtitleSwitching = switching.value,
                         subtitleSwitchError = error.value,
+                        libassActive = libassActive.value,
                     )
                 }
             }

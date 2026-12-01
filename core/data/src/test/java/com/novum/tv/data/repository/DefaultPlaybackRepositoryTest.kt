@@ -121,7 +121,8 @@ class DefaultPlaybackRepositoryTest {
     fun assPreferenceUsesTheMatchingEncodedStreamEvenWhenDirectPlaybackIsAvailable() = runTest(dispatcher) {
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
         val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-        val plan = (repository(api, playbackPrefs = store).plan("movie", startPositionMs = 56_000L)
+        val plan = (repository(api, FakeSettingsRepository(AppSettings(assBurnIn = true)), playbackPrefs = store)
+            .plan("movie", startPositionMs = 56_000L)
             as NovumResult.Success).value
 
         assertEquals(PlayMethod.Transcode, plan.method)
@@ -137,7 +138,7 @@ class DefaultPlaybackRepositoryTest {
 
     @Test
     fun disablingAssBurnInOrDefaultSubtitlesKeepsTheLocalDirectStream() = runTest(dispatcher) {
-        for (settings in listOf(AppSettings(assBurnIn = false), AppSettings(subtitleEnabledByDefault = false))) {
+        for (settings in listOf(AppSettings(assBurnIn = false), AppSettings(assBurnIn = true, subtitleEnabledByDefault = false))) {
             val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
             val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
             val plan = (repository(api, FakeSettingsRepository(settings), playbackPrefs = store)

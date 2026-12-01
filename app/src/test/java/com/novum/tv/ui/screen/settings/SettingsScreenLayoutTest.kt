@@ -223,19 +223,19 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun assBurnInStartsEnabledAndKeepsAnExplicitOptOutAcrossSections() {
+    fun assBurnInStartsDisabledForLocalRenderingAndKeepsAnExplicitOptInAcrossSections() {
         showSettings()
         selectSection("字幕与音轨")
         val row = composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
         row.performScrollTo().assertIsDisplayed()
-        assertEquals("开", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
 
         row.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         selectSection("账号")
         selectSection("字幕与音轨")
 
-        assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("开", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
     }
 
     @Test
@@ -255,7 +255,7 @@ class SettingsScreenLayoutTest {
         showSettings(width = 800, height = 450)
         selectSection("字幕与音轨")
         val hint = composeRule.onNodeWithText(
-            "开启后向服务器请求 ASS/SSA 烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。",
+            "关闭时优先使用本机 libass 保留 ASS/SSA 作者样式，字幕粗细与高度设置仅作用于普通文本字幕。开启后向服务器请求烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。",
         )
         hint.performScrollTo().assertIsDisplayed()
         val node = hint.fetchSemanticsNode()

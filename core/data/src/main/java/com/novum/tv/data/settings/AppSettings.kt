@@ -54,8 +54,8 @@ data class AppSettings(
     val versionStrategy: String = "",
     val skipIntro: Boolean = false,
     val skipIntroSeconds: Int = 90,
-    /** ASS/SSA 字幕烧录保留样式；开启时协商声明 Encode 并使用转码。 */
-    val assBurnIn: Boolean = true,
+    /** 默认本机 libass 保样式；用户显式开启时仍尊重服务端烧录偏好。 */
+    val assBurnIn: Boolean = false,
     /** 播放失败回写的视频编码列表（逗号分隔），DeviceProfile 协商时排除。 */
     val failedVideoCodecs: String = "",
     val pinnedLineUrl: String = "",

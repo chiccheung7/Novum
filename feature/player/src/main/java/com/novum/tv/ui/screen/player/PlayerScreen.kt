@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.novum.tv.core.player.OffloadRenderersFactory
+import com.novum.tv.core.player.LibassSession
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
@@ -87,7 +88,7 @@ fun PlayerScreen(
     val networkSpeed = remember { NetworkSpeedMeter() }
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
-    val player = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute) {
+    val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -108,35 +109,34 @@ fun PlayerScreen(
             .build()
         val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttp))
             .setTransferListener(networkSpeed)
-        ExoPlayer.Builder(context)
+        val builder = ExoPlayer.Builder(context)
             .setBandwidthMeter(bandwidthMeter)
-            // 音频 offload 适配（试验性）：直通能力非空时
-            // 自定义 sink 开 DSP offload；初始化失败由框架自动回落 PCM
-            .setRenderersFactory(
-                OffloadRenderersFactory(
-                    context = context,
-                    offloadCapable = state.offloadCapable,
-                    passthrough = state.audioPassthrough,
-                    audioDelayMs = { audioDelayMs },
-                ),
+        // 保留现有音频 offload/直通和默认 MediaCodec 视频解码器。
+        val renderers = OffloadRenderersFactory(
+            context = context,
+            offloadCapable = state.offloadCapable,
+            passthrough = state.audioPassthrough,
+            audioDelayMs = { audioDelayMs },
+        )
+        val subtitles = LibassSession.createIfAvailable()
+        val player = (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
+            ?: builder.setRenderersFactory(renderers)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory)).build()).apply {
+            // 直通出声双保险之二：必须声明媒体/电影用途，否则多声道仍可能被系统解成 PCM。
+            setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                /* handleAudioFocus = */ true,
             )
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
-            .apply {
-                // 直通出声双保险之二：必须声明媒体/电影用途，否则多声道仍可能被系统解成 PCM
-                // （服务端 DeviceProfile 声明是第一重，见 CapabilityProvider）
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                        .build(),
-                    /* handleAudioFocus = */ true,
-                )
-                // 解码帧先等比适配 Surface；最终缩放模式由 PlayerStage 控制。
-                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-                continuity.replace(this)
-            }
+            // 解码帧先等比适配 Surface；最终缩放模式由 PlayerStage 控制。
+            videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+            continuity.replace(this)
+        }
+        player to subtitles
     }
+    val player = playback.first
     DisposableEffect(player, lifecycleOwner) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
             continuity.onPlaybackIntent(player, intent)
@@ -152,7 +152,11 @@ fun PlayerScreen(
         onDispose {
             checkpoints.detach(player)
             continuity.detach(player)
-            player.release()
+            try {
+                player.release()
+            } finally {
+                playback.second?.release(player)
+            }
         }
     }
     // Error/Loading remove Stage. Disposal is the final guard for navigation paths

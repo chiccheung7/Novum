@@ -61,6 +61,7 @@ import com.novum.tv.core.player.seekStepMs
 import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.audioOutputLabel
 import com.novum.tv.core.player.buildMediaItem
+import com.novum.tv.core.player.LibassSession
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
@@ -199,15 +200,19 @@ internal fun PlayerStage(
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var buffering by remember { mutableStateOf(false) }
-    var subtitleCues by remember { mutableStateOf<List<Cue>>(emptyList()) }
-    val cueHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    var subtitleCues by remember(player) { mutableStateOf<List<Cue>>(emptyList()) }
+    val libassSession = remember(player) { LibassSession.forPlayer(player) }
+    var assSelected by remember(player) { mutableStateOf(LibassSession.isAssSelected(player.currentTracks)) }
+    // The scheduler callback captures this player's cue state. Recreate both together so a
+    // new player cannot deliver into the detached player's remembered state or pending queue.
+    val cueHandler = remember(player) { android.os.Handler(android.os.Looper.getMainLooper()) }
     val cueScheduler = remember(cueHandler) { CueDelayScheduler(cueHandler) { subtitleCues = it } }
     var audioLabel by remember { mutableStateOf("") }
     // 音频输出路径文案（信息面板实时展示）；取好在协程里捕获，避免 Composable 上下文外调用
     val audioPcmText = stringResource(R.string.player_audio_out_pcm)
     val audioBitstreamText = stringResource(R.string.player_audio_out_bitstream)
     val audioPcmFallbackText = stringResource(R.string.player_audio_out_pcm_fallback)
-    var subtitleLabel by remember { mutableStateOf("") }
+    var subtitleLabel by remember(player) { mutableStateOf("") }
     // 倍速：初始值来自设置记忆（跨片沿用），切档经回调持久化。
     // 仅把值写进 State 不够——播放器实例不会自己套用记忆档，必须显式 setPlaybackSpeed。
     var speed by remember(plan.url) { mutableFloatStateOf(initialSpeed) }
@@ -255,9 +260,11 @@ internal fun PlayerStage(
     // 抽屉调节行（延迟/字号/高度）是否获焦：获焦时根节点放行左右键给无级调节
     var drawerAdjusting by remember { mutableStateOf(false) }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
-    var textTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
-    var activeBurnedInLabel by remember(plan.url) { mutableStateOf(plan.burnedInSubtitleLabel) }
-    var activePlan by remember(plan) { mutableStateOf(plan) }
+    var textTracks by remember(player) { mutableStateOf<List<TrackOption>>(emptyList()) }
+    var activeBurnedInLabel by remember(player, plan) { mutableStateOf(plan.burnedInSubtitleLabel) }
+    var activePlan by remember(player, plan) { mutableStateOf(plan) }
+    val libassActive = usesLibassSubtitles(libassSession != null, assSelected, activePlan)
+    val subtitlePlanLive by rememberUpdatedState(activePlan)
 
     // 兜底状态：一旦切过转码就不再切回，避免在两个地址之间反复横跳
     var fallbackUsed by remember(plan.url) { mutableStateOf(false) }
@@ -417,6 +424,7 @@ internal fun PlayerStage(
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 cueScheduler.cancel()
                 subtitleCues = emptyList()
+                assSelected = false
                 subtitleLabel = currentSubtitleLabel(player)
             }
 
@@ -449,6 +457,17 @@ internal fun PlayerStage(
             }
 
             override fun onCues(cueGroup: CueGroup) {
+                // Read the current track synchronously: a cue may arrive before Compose observes
+                // the track-change state. ASS is clocked/rendered only by the native session.
+                val currentPlan = player.activePlaybackPlan() ?: subtitlePlanLive
+                if (currentPlan.serverSubtitleSelection || currentPlan.burnedInSubtitleLabel != null ||
+                    usesLibassSubtitles(libassSession != null,
+                        LibassSession.isAssSelected(player.currentTracks), currentPlan)
+                ) {
+                    cueScheduler.cancel()
+                    subtitleCues = emptyList()
+                    return
+                }
                 // 同一延迟下逐条排队，保留短字幕及其清除事件。
                 cueScheduler.submit(cueGroup.cues, subtitleDelayLive)
                 // 字幕是外挂文件，出问题时（轨已选中但屏幕没字）没有别的观测点，
@@ -460,6 +479,12 @@ internal fun PlayerStage(
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 cueScheduler.onTracksChanged(tracks)
+                assSelected = LibassSession.isAssSelected(tracks)
+                if (usesLibassSubtitles(libassSession != null, assSelected,
+                        player.activePlaybackPlan() ?: subtitlePlanLive)) {
+                    cueScheduler.cancel()
+                    subtitleCues = emptyList()
+                }
                 audioLabel = player.audioLabel()
                 subtitleLabel = currentSubtitleLabel(player)
             }
@@ -511,6 +536,7 @@ internal fun PlayerStage(
         }
         listener.synchronize(player)
         cueScheduler.onTracksChanged(player.currentTracks)
+        assSelected = LibassSession.isAssSelected(player.currentTracks)
         player.addListener(listener)
         player.addAnalyticsListener(analytics)
         onDispose {
@@ -966,22 +992,32 @@ internal fun PlayerStage(
             modifier = Modifier.fillMaxSize(),
         )
 
-        // 字幕落位：宽银幕影片时放进**下黑边区域**
-        // 且与画面下缘保持距离（不紧贴黑边上部）——按视频比例反算黑边高度
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val bottomBarHeight = bottomLetterboxHeight(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode).dp
-            SubtitleLayer(
-                cues = subtitleCues,
+        if (libassActive && libassSession != null) {
+            LibassSubtitleLayer(
+                session = libassSession,
                 sizeLevel = subtitleSize,
-                weightLevel = subtitleWeight,
-                primaryLanguage = preferredSubtitleLanguage,
-                offsetLevel = subtitleOffsetLevel,
-                controlsShown = controlsVisible || peeked,
-                bottomBarHeight = bottomBarHeight,
+                subtitleDelayMs = subtitleDelayMs,
                 videoAspectRatio = videoAspectRatio,
                 scaleMode = scaleMode,
                 modifier = Modifier.fillMaxSize(),
             )
+        } else if (!activePlan.serverSubtitleSelection && activePlan.burnedInSubtitleLabel == null) {
+            // 普通文字字幕保留黑边落位/用户样式；ASS 的作者坐标不进入这条路径。
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val bottomBarHeight = bottomLetterboxHeight(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode).dp
+                SubtitleLayer(
+                    cues = subtitleCues,
+                    sizeLevel = subtitleSize,
+                    weightLevel = subtitleWeight,
+                    primaryLanguage = preferredSubtitleLanguage,
+                    offsetLevel = subtitleOffsetLevel,
+                    controlsShown = controlsVisible || peeked,
+                    bottomBarHeight = bottomBarHeight,
+                    videoAspectRatio = videoAspectRatio,
+                    scaleMode = scaleMode,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
 
         BufferingIndicator(
@@ -1115,6 +1151,7 @@ internal fun PlayerStage(
                 audioDelayMs = audioDelayMs,
                 onAudioDelayChanged = onAudioDelayChanged,
                 subtitleDelayMs = subtitleDelayMs,
+                libassActive = libassActive,
                 onSubtitleDelayChanged = onSubtitleDelayChanged,
                 subtitleSize = subtitleSize,
                 onSubtitleSizeChanged = onSubtitleSizeChanged,

@@ -12,3 +12,18 @@ Third-party components retain their own licenses. The public source
 snapshot excludes the precompiled FFmpeg decoder AAR from the private
 baseline. It does not grant rights to that omitted binary.
 See docs/third-party-notices.md.
+
+This project incorporates the MIT-licensed Media3 subtitle adapter from
+peerless2012/libass-android v0.5.1, adapted locally for the project's Media3
+version. Native ASS/SSA rendering uses ass-kt 0.5.1 and libass 0.17.4 (ISC).
+No Nextlib GPL-3.0 implementation is incorporated.
+
+The native shared library also incorporates FriBidi (LGPL 2.1 or later),
+FreeType (FTL), HarfBuzz, Fontconfig, Expat, libunibreak and dlg. The Android
+C++ runtime retains its LLVM and historical licenses. All original license
+texts are retained under docs/licenses and packaged with the application.
+The MIT wrapper does not remove the native LGPL obligations. See
+docs/libass.md for pinned source material and shared-library rebuilding.
+
+Portions of this software are copyright 1996-2024 The FreeType Project
+(www.freetype.org). All rights reserved.

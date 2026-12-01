@@ -21,27 +21,27 @@ class AssBurnInPolicyTest {
                 {"Type":"Subtitle","Index":4,"Codec":"srt","IsDefault":true}
             ]
         }""")
-        assertEquals(3, source.automaticAssBurnInIndex(AppSettings(subtitleLanguage = ""), null))
+        assertEquals(3, source.automaticAssBurnInIndex(AppSettings(assBurnIn = true, subtitleLanguage = ""), null))
         assertNull(source.copy(DefaultSubtitleStreamIndex = -1)
-            .automaticAssBurnInIndex(AppSettings(subtitleLanguage = ""), null))
+            .automaticAssBurnInIndex(AppSettings(assBurnIn = true, subtitleLanguage = ""), null))
     }
 
     @Test
     fun explicitLanguageOverridesAServersDifferentDefaultAndAmbiguityNeverGuesses() {
         val source = MediaSourceDto(MediaStreams = listOf(ass, english), DefaultSubtitleStreamIndex = 4)
-        assertEquals(3, source.automaticAssBurnInIndex(AppSettings(), null))
-        assertNull(source.automaticAssBurnInIndex(AppSettings(subtitleLanguage = "en"), null))
+        assertEquals(3, source.automaticAssBurnInIndex(AppSettings(assBurnIn = true), null))
+        assertNull(source.automaticAssBurnInIndex(AppSettings(assBurnIn = true, subtitleLanguage = "en"), null))
         assertNull(source.copy(MediaStreams = listOf(ass, ass.copy(Index = 7)))
-            .automaticAssBurnInIndex(AppSettings(), null))
+            .automaticAssBurnInIndex(AppSettings(assBurnIn = true), null))
     }
 
     @Test
     fun withoutALanguageMatchOnlyAnUnambiguousDefaultCanChooseTheAssTrack() {
         val source = MediaSourceDto(MediaStreams = listOf(ass, english))
-        assertNull(source.automaticAssBurnInIndex(AppSettings(subtitleLanguage = ""), null))
+        assertNull(source.automaticAssBurnInIndex(AppSettings(assBurnIn = true, subtitleLanguage = ""), null))
         assertEquals(3, source.copy(MediaStreams = listOf(ass.copy(IsDefault = true), english))
-            .automaticAssBurnInIndex(AppSettings(subtitleLanguage = ""), null))
+            .automaticAssBurnInIndex(AppSettings(assBurnIn = true, subtitleLanguage = ""), null))
         assertNull(source.copy(MediaStreams = listOf(ass.copy(Index = null)))
-            .automaticAssBurnInIndex(AppSettings(), null))
+            .automaticAssBurnInIndex(AppSettings(assBurnIn = true), null))
     }
 }

@@ -20,6 +20,14 @@ Java/JNI 包装层来自 AndroidX Media3，适用 Apache-2.0；按当前脚本�
 
 引入或升级此类扩展时，应同步包装层与 App 的 Media3 版本，核对 FFmpeg 版本、补丁、NDK/编译配置和许可材料，并实测音频回退能力。
 
+## libass 原生字幕与 Media3 适配器
+
+`libass-media/` 导入并适配 `peerless2012/libass-android` 的 MIT Media3 层，固定基线为 `v0.5.1` / `504f64a325059ab5188c4c9d0eddc99c9356a23a`。适配器在本项目重新编译以严格对齐 Media3 1.11.1，不引入依赖 Media3 1.8.0 的 `ass-media:0.5.1` 二进制；原生/Kotlin 层使用 `io.github.peerless2012:ass-kt:0.5.1`。未引入 Nextlib 的 GPL-3.0 代码或二进制。
+
+原生 AAR 并非整体 MIT：libass 0.17.4 是 ISC，FreeType 选择 FTL，Fontconfig、HarfBuzz、Expat、libunibreak、dlg 及 LLVM runtime 各有原许可；**FriBidi 是 LGPL 2.1+，静态合入共享的 libass.so，相关源码提供及重建/替换义务仍然适用**。许可全文见 [licenses](licenses/README.md)，完整原生源包生成、固定哈希与替换流程见 [libass 说明](libass.md)。不能只提供 GitHub 网址或 MIT 包装层许可证来替代对应原生源码和重建材料。
+
+Portions of this software are copyright © 1996–2024 The FreeType Project (www.freetype.org). All rights reserved.
+
 ## Maven 依赖
 
 AndroidX、Kotlin、Media3、Hilt、Retrofit、OkHttp、Coil 和其他通过 Gradle 获取的依赖均保持原有许可。精确版本见 [版本目录](../gradle/libs.versions.toml)，在仓库根目录用以下命令生成完整依赖树：

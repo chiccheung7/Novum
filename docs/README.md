@@ -10,9 +10,10 @@
 | [工作区维护](workspace-maintenance.md) | 源码、工具链、构建结果与过时文件的整理规则 |
 | [FFmpeg 音频扩展](ffmpeg.md) | 可选 AAR 的构建、版本对齐和许可边界 |
 | [FFmpeg 上游来源](ffmpeg-upstream.md) | 导入的 Media3 包装层与原生构建参考 |
+| [libass 字幕渲染](libass.md) | 原生 ASS/SSA 管道、Media3 对齐、硬件解码隔离、完整源码与许可 |
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
-| [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg 和 Maven 依赖许可说明 |
+| [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
 | [0.2.19 发布说明](releases/v0.2.19.md) | 字幕控制、双语排版、ASS 烧录与 Docker 文档更新 |
 | [0.2.18 发布说明](releases/v0.2.18.md) | 上一发布版本的修复与验证记录 |
 

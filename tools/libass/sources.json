@@ -1,0 +1,90 @@
+{
+  "version": "0.5.1",
+  "aar": {
+    "coordinate": "io.github.peerless2012:ass-kt:0.5.1",
+    "url": "https://repo.maven.apache.org/maven2/io/github/peerless2012/ass-kt/0.5.1/ass-kt-0.5.1.aar",
+    "sha256": "1051212faf98ef956e06992b002d43cfdc81b6c60dcd32662e8d3ff52d584d65"
+  },
+  "sources": [
+    {
+      "name": "libass-android",
+      "repository": "peerless2012/libass-android",
+      "commit": "504f64a325059ab5188c4c9d0eddc99c9356a23a",
+      "archive": "libass-android-v0.5.1.tar.gz",
+      "sha256": "2c5c1de8eb8a5709abdf17d47722be8ca0da523e95bdd44957f4edf0767722d1",
+      "destination": "upstream"
+    },
+    {
+      "name": "libass-cmake",
+      "repository": "peerless2012/libass-cmake",
+      "commit": "d3f00a43ca66e42a2c34de964b1a7dbbfa9dbc8b",
+      "archive": "libass-cmake-v0.5.1.tar.gz",
+      "sha256": "bae61884bb31261889caee30ea0dd713f74ce29f83a6125bd3f79c1d636e7011",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake"
+    },
+    {
+      "name": "libass",
+      "repository": "libass/libass",
+      "commit": "bbb3c7f1570a4a021e52683f3fbdf74fe492ae84",
+      "archive": "libass.tar.gz",
+      "sha256": "93796cd47cc878220f3466352315888daba8a48d673cdd8c44350b26f516e064",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/ass"
+    },
+    {
+      "name": "expat",
+      "repository": "libexpat/libexpat",
+      "commit": "f9a3eeb3e09fbea04b1c451ffc422ab2f1e45744",
+      "archive": "expat.tar.gz",
+      "sha256": "86f0e8afaf4cd72d806e32afb68e1e84bb2c6e5b0b40de2a34c0970bf8d08c40",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/expat"
+    },
+    {
+      "name": "fontconfig",
+      "repository": "fontconfig/fontconfig",
+      "commit": "daa175d234b8a362eedd4c18c33537cc2d19cd98",
+      "archive": "fontconfig.tar.gz",
+      "sha256": "da4ff33a05119475fc979dc04963d8ee1f84d7ebdc1a9adb622a69d17c901d9a",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/fontconfig"
+    },
+    {
+      "name": "freetype",
+      "repository": "freetype/freetype",
+      "commit": "42608f77f20749dd6ddc9e0536788eaad70ea4b5",
+      "archive": "freetype.tar.gz",
+      "sha256": "68ce87bb59ea209eb7350f41a94a27519ce16b37011b475a1e62d4abee154b66",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/freetype"
+    },
+    {
+      "name": "dlg",
+      "repository": "nyorain/dlg",
+      "commit": "72dfcc858c040c54a6a0b88fcb7e70ee186d3167",
+      "archive": "dlg.tar.gz",
+      "sha256": "f46472bea5854cf3c738f0e7aea90d7b0645629ec78fdf7a67bf7696955e7446",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/freetype/subprojects/dlg"
+    },
+    {
+      "name": "fribidi",
+      "repository": "fribidi/fribidi",
+      "commit": "68162babff4f39c4e2dc164a5e825af93bda9983",
+      "archive": "fribidi.tar.gz",
+      "sha256": "fa34a057a414c85f7e1f3c0fd717bc93d74d370ed474ef2feca90868b4938f72",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/fribidi"
+    },
+    {
+      "name": "harfbuzz",
+      "repository": "harfbuzz/harfbuzz",
+      "commit": "c3fcbffa651cea70400552f2a8bd695ad11023c1",
+      "archive": "harfbuzz.tar.gz",
+      "sha256": "9774b18a569c515e281bc203c36afd1bcd1a29da5d66d7eec1bc6890ec93a1f0",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/harfbuzz"
+    },
+    {
+      "name": "libunibreak",
+      "repository": "adah1972/libunibreak",
+      "commit": "304585d8e2d63187507368d612c3d5fff1486368",
+      "archive": "unibreak.tar.gz",
+      "sha256": "bb39d83139073d4f927e9e41633556df87db0b937179ee6687ed52320387a02d",
+      "destination": "upstream/lib_ass/src/main/cpp/libass-cmake/src/unibreak"
+    }
+  ]
+}

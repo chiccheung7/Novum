@@ -140,6 +140,12 @@ docker compose run --rm dev
 
 Linux / macOS 使用 `./gradlew` 执行相同任务。Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`；本机 SDK、APK、私有配置及签名材料保持不入库。完整环境说明见 [开发与 Docker 编译环境](docs/development.md)。
 
+## ASS/SSA 字幕渲染
+
+ASS/SSA 由 libass 本地渲染，保留原作字体、定位、双语相对字号与动画；字号档位作用于整幅原生字幕缩放，不再叠加旧文字 Cue 的强制粗体、高度或双语 82% 重排。普通 SRT / WebVTT 保留原有样式控制。原生字幕使用独立 OpenGL 叠层，视频仍走现有硬件解码路径，不调用视频帧 Effect 链处理字幕。
+
+新用户的“ASS 字幕烧录保样式”默认关闭；已有保存值不覆盖，显式开启仍要求服务器提供真实字幕烧录转码流。烧进视频后不能在本机单独调整字幕。接入采用 MIT 的 libass-android 适配器，未引入 GPL-3.0 Nextlib；但原生 FriBidi 的 LGPL 义务仍需遵守。普通 Docker 构建直接获取固定的原生 AAR，无需新增 NDK；源码与版本对齐、许可及原生重建流程见 [libass 说明](docs/libass.md)。
+
 ## 功能与验证范围
 
 - 媒体库、搜索、收藏、人物作品、电影与季集详情，继续观看及观看状态同步。
@@ -158,9 +164,10 @@ Linux / macOS 使用 `./gradlew` 执行相同任务。Debug APK 位于 `app/buil
 | `feature/home/`、`feature/detail/`、`feature/player/` | 首页、详情与播放界面 |
 | `benchmark/` | 设备端启动和性能基准 |
 | `ffmpeg-decoder/` | 可选音频扩展源码构建工程 |
+| `libass-media/` | 与项目 Media3 版本对齐的本地 ASS/SSA 适配器 |
 | `tools/` | Docker 入口、品牌资源与 T-Cast 工具 |
 | `docs/` | 维护文档；`docs/local/` 是 Git 忽略的本机记录 |
 
 从 [文档索引](docs/README.md) 查看贡献、安全、品牌资源与工作区维护说明。反馈问题时附应用版本、设备和复现步骤，移除账号、令牌、服务器及私人媒体地址。
 
-Novum 自有代码使用 [Apache License 2.0](LICENSE)；第三方代码、字体和可选 FFmpeg 沿用各自许可，参见 [`NOTICE`](NOTICE)、[第三方声明](docs/third-party-notices.md) 与 [Inter OFL 原件](core/designsystem/INTER-OFL.txt)。
+Novum 自有代码使用 [Apache License 2.0](LICENSE)；第三方代码、字体、libass 原生依赖和可选 FFmpeg 沿用各自许可，参见 [`NOTICE`](NOTICE)、[第三方声明](docs/third-party-notices.md)、[libass 许可原件](docs/licenses/README.md) 与 [Inter OFL 原件](core/designsystem/INTER-OFL.txt)。

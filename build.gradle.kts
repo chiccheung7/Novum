@@ -19,3 +19,29 @@ plugins {
     // 未接入——见 app/build.gradle.kts plugins 注记）
     alias(libs.plugins.android.test) apply false
 }
+
+// Media3 的 UnstableApi 不保证跨版本二进制兼容，尤其是字幕/音频原生扩展。
+// 拒绝不匹配的请求与候选，而不是 force/useVersion 后掩盖扩展的实际编译版本。
+val media3Version = libs.versions.media3.get()
+subprojects {
+    val requiredMedia3Version = media3Version
+    configurations.configureEach {
+        val expectedVersion = requiredMedia3Version
+        resolutionStrategy.eachDependency {
+            if (requested.group == "androidx.media3" && requested.version != expectedVersion) {
+                throw GradleException(
+                    "Media3 version mismatch: $requested; Novum requires every androidx.media3 " +
+                        "module and renderer extension to use $expectedVersion. " +
+                        "Rebuild the extension against this version instead of forcing a dependency upgrade/downgrade.",
+                )
+            }
+        }
+        resolutionStrategy.componentSelection {
+            all {
+                if (candidate.group == "androidx.media3" && candidate.version != expectedVersion) {
+                    reject("Novum requires Media3 $expectedVersion for every module and renderer extension.")
+                }
+            }
+        }
+    }
+}

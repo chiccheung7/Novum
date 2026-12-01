@@ -200,6 +200,8 @@
     <string name="player_subtitle_burned_in">服务器烧录字幕</string>
     <string name="player_subtitle_burned_in_hint">字幕已合入视频，字号、粗细、高度和延迟无法在本机调整。</string>
     <string name="player_subtitle_bitmap_hint">当前为图像字幕，不能在本机调整字号、粗细或高度；仍可调节延迟或切换字幕轨。</string>
+    <string name="player_subtitle_libass_hint">当前 ASS/SSA 使用本机 libass 保留作者样式、双语行序及相对字号；字号调节为整体缩放，粗细和高度按字幕原样呈现。</string>
+    <string name="player_subtitle_libass_failed">ASS 渲染失败；可切换其他字幕，或在设置开启 ASS 服务端烧录后重新播放。</string>
     <string name="player_subtitle_switching">正在切换字幕…</string>
     <string name="player_drawer_subtitle_switch">字幕开关</string>
     <string name="player_drawer_no_subtitle">此片源不支持字幕操作</string>
@@ -268,7 +270,7 @@
     <string name="settings_group_subtitle">字幕与音轨</string>
     <string name="settings_subtitle_default">默认开启字幕</string>
     <string name="settings_subtitle_ass_burn_in">ASS 字幕烧录保样式</string>
-    <string name="settings_subtitle_ass_burn_in_hint">开启后向服务器请求 ASS/SSA 烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。</string>
+    <string name="settings_subtitle_ass_burn_in_hint">关闭时优先使用本机 libass 保留 ASS/SSA 作者样式，字幕粗细与高度设置仅作用于普通文本字幕。开启后向服务器请求烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。</string>
     <string name="settings_subtitle_size">字幕字号</string>
     <string name="settings_subtitle_weight">字幕粗细</string>
     <string name="subtitle_weight_thin">细</string>

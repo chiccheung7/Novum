@@ -234,6 +234,8 @@ internal fun PlayerSettingsDrawer(
     onSelectServerSubtitle: (Int) -> Unit = {},
     subtitleSwitching: Boolean = false,
     subtitleSwitchError: String? = null,
+    /** True only when the selected ASS track has a live native rendering session. */
+    libassActive: Boolean = false,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -418,6 +420,7 @@ internal fun PlayerSettingsDrawer(
 
                         DrawerTab.Subtitle -> SubtitleTab(
                             plan = plan,
+                            libassActive = libassActive,
                             textTracks = textTracks,
                             subtitleDelayMs = subtitleDelayMs,
                             onSubtitleDelayChanged = onSubtitleDelayChanged,
@@ -647,6 +650,7 @@ internal fun drawerEpisodeLabel(seasonIndex: Int, episodeIndex: Int, title: Stri
 @Composable
 private fun SubtitleTab(
     plan: PlaybackPlan,
+    libassActive: Boolean,
     textTracks: List<TrackOption>,
     subtitleDelayMs: Long,
     onSubtitleDelayChanged: (Long) -> Unit,
@@ -694,13 +698,14 @@ private fun SubtitleTab(
         consumeAtBoundary = true,
     )
     if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
+    if (libassActive) HintRow(stringResource(R.string.player_subtitle_libass_hint))
     // 延迟/字号/高度：左右键无级调节（OK 保留原循环作为兼容）
     DrawerRow(
         label = stringResource(R.string.player_drawer_subtitle_delay),
         value = formatDelay(subtitleDelayMs),
         selected = subtitleDelayMs != 0L,
-        // 字幕延迟只能「推后」：ExoPlayer 按时间送达 cue，提前显示拿不到未来的 cue，
-        // 负值在 CueDelayScheduler 里等价于 0——档位下限钳在 0，不给用户一个无效旋钮
+        // 两条渲染路径统一提供 0..2000ms：普通 cue 使用队列，ASS 使用媒体时钟，
+        // 不把 ASS 再交给墙钟队列，避免重复延迟和动画漂移。
         onClick = { onSubtitleDelayChanged(if (subtitleDelayMs >= 2_000L) 0L else subtitleDelayMs + 100L) },
         onStep = { dir -> onSubtitleDelayChanged((subtitleDelayMs + dir * 100L).coerceIn(0L, 2_000L)) },
         onAdjustFocus = onAdjustFocus,
@@ -724,6 +729,8 @@ private fun SubtitleTab(
             segmentCount = 4,
             segmentLevel = subtitleSize - 1,
         )
+    }
+    if (!bitmapSubtitle && !libassActive) {
         DrawerRow(
             label = stringResource(R.string.settings_subtitle_weight),
             value = stringResource(
