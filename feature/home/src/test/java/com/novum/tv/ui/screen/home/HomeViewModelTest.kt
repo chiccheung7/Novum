@@ -12,7 +12,6 @@ import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaLibrary
-import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import com.novum.tv.testing.MainDispatcherRule

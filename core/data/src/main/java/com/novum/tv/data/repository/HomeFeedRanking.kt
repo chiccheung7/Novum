@@ -114,20 +114,6 @@ private fun scoreOf(dto: ItemDto): Int =
         (if (dto.Overview != null) 1 else 0)
 
 /**
- * 确定性 Fisher–Yates 洗牌：同 (输入, seed) 恒同输出。
- * 显式种子让测试可重复，生产每次请求使用新种子。
- */
-internal fun <T> List<T>.seededShuffle(seed: Long): List<T> {
-    val list = toMutableList()
-    val rng = kotlin.random.Random(seed)
-    for (i in list.size - 1 downTo 1) {
-        val j = rng.nextInt(i + 1)
-        list[i] = list[j].also { list[j] = list[i] }
-    }
-    return list
-}
-
-/**
  * 并发拉取的容错封装：区块接口失败时返回 null，不让单点异常扩散到整页。
  *
  * @param block 区块请求。

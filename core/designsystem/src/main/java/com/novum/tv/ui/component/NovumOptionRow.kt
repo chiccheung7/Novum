@@ -60,7 +60,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param text 选项文案。
  * @param selected 是否为当前生效项。
  * @param onClick 点击回调。
- * @param modifier 外部修饰符。
  * @param value 行尾次要值；null 不渲染。
  * @param focusRequester 焦点索取器。
  * @param onFocused 焦点变化回调。

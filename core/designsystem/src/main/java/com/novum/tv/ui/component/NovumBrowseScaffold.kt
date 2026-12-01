@@ -38,7 +38,6 @@ import com.novum.tv.ui.theme.NovumPalette
  * 职责：首焦重试与重锚、行下标自动分配、内容出血以及纵向焦点滚动边距。
  * 页面特有的 Back 分层与退出确认由宿主页处理。
  *
- * @param modifier 外部修饰符。
  * @param listState 可注入列表状态；有行级滚动语义时由宿主持有。
  * @param topInset 列表顶部留白。
  * @param firstFocus 首焦目标；null 表示页面自管。

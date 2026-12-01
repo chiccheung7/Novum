@@ -24,26 +24,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
-/**
- * 弹幕渲染引擎：布局纯函数 + Canvas 绘制。
- *
- * 布局采用**逐帧无状态重放**：每帧从「当前时间 - 最大存活时长」的窗口起点
- * 二分定位，重放窗口内的弹幕做车道分配。好处：
- * - 暂停天然冻结（位置不前进，画面不动）；
- * - seek 前后无需任何状态修复（重放自愈）；
- * - 无增量状态机，碰撞规则单一出处。
- * 成本：窗口内条目（滚动 8s + 定型 4s，典型 ≤ 100 条）× 车道数（≤ 20）的
- * 简单比较，远低于逐条 Compose 节点的重组开销。
- */
-
-/** 一帧里的一条待绘制弹幕。 */
-internal data class DanmuItem(
-    val text: String,
-    val x: Float,
-    val y: Float,
-    val color: Long,
-)
-
 /** 布局参数（渲染尺寸换算后；与 [DanmuConfig] 的档位解耦，便于单测注入像素值）。 */
 internal data class DanmuLayoutSpec(
     val laneCount: Int,
@@ -88,100 +68,6 @@ internal fun danmuKeptByDensity(comment: DanmuComment, density: Float): Boolean 
     if (density >= 1f) return true
     val bucket = ((comment.timeMs / 100L).toInt() * 31 + comment.text.hashCode()) and 0x7FFFFFFF
     return bucket % 1000 < (density * 1000f).toInt()
-}
-
-/**
- * 计算一帧的弹幕布局。
- *
- * @param comments 按时间升序的弹幕表。
- * @param positionMs 渲染时间（播放位置已扣除偏移）。
- * @param spec 布局参数。
- * @param widthPx 画面宽度（像素）。
- * @param measure 文本宽度测量（与绘制同一 Paint，保证一致）。
- */
-internal fun danmuLayout(
-    comments: List<DanmuComment>,
-    positionMs: Long,
-    spec: DanmuLayoutSpec,
-    widthPx: Float,
-    measure: (String) -> Float,
-): List<DanmuItem> {
-    if (spec.laneCount == 0) return emptyList()
-    val maxDuration = maxOf(spec.scrollDurationMs, spec.fixedDurationMs)
-    // 重放窗口比「可见范围」再往前整整一个生命周期：车道状态要靠这段历史预热。
-    // 只从「可见起点」开始重放的话，窗口每滑动一帧就少掉一批历史，同一条弹幕
-    // 会被重新分到别的车道——画面上就是弹幕一行一行地上下跳。
-    val replayFrom = positionMs - maxDuration * 2
-    var low = 0
-    var high = comments.size
-    while (low < high) {
-        val mid = (low + high) ushr 1
-        if (comments[mid].timeMs < replayFrom) low = mid + 1 else high = mid
-    }
-    // 车道状态：重放窗口重建
-    val scrollLaneFreeAt = LongArray(spec.laneCount) // 每车道上一条滚动弹幕尾部让出进入间隙的时间
-    val scrollLaneExitAt = LongArray(spec.laneCount)
-    val topLaneBusyUntil = LongArray(spec.laneCount)
-    val bottomLaneBusyUntil = LongArray(spec.laneCount)
-    val items = ArrayList<DanmuItem>(32)
-    var index = low
-    while (index < comments.size && items.size < DANMU_MAX_VISIBLE) {
-        val comment = comments[index]
-        if (comment.timeMs > positionMs) break
-        index++
-        if (!danmuKeptByDensity(comment, spec.density)) continue
-        val elapsed = positionMs - comment.timeMs
-        // 车道判定一律用**弹幕自己的时间**，不能用当前帧时间：后者会让同一条弹幕
-        // 随着播放位置推进而"变得可用"，分到的车道逐帧变化（垂直跳动）。
-        // 已过期的弹幕仍参与车道记账（只是不绘制、不测量），
-        // 这样窗口起点附近的车道占用与上一帧完全一致。
-        // 过期弹幕也要量宽度：它占用车道多久由文本宽度决定，估错会让后续弹幕
-        // 分到不同车道（宽度缓存命中后成本很低）
-        val expired = elapsed > maxDuration
-        val textWidth = measure(comment.text)
-        when (comment.mode) {
-            1 -> {
-                val lane = pickScrollLane(
-                    scrollLaneFreeAt,
-                    scrollLaneExitAt,
-                    comment.timeMs,
-                    widthPx,
-                    textWidth,
-                    spec.scrollDurationMs,
-                )
-                if (lane >= 0) {
-                    // 尾部完全进入画面（右边缘退回 widthPx-gap）的时刻；
-                    // 过期弹幕的占用早已结束，直接记成它自己的时间即可
-                    val enterProgress = (textWidth + DANMU_LANE_GAP_PX) / (widthPx + textWidth)
-                    scrollLaneFreeAt[lane] =
-                        comment.timeMs + (spec.scrollDurationMs * enterProgress).toLong()
-                    scrollLaneExitAt[lane] = comment.timeMs + spec.scrollDurationMs
-                }
-                if (lane < 0 || elapsed > spec.scrollDurationMs) continue
-                val progress = elapsed.toFloat() / spec.scrollDurationMs
-                val x = widthPx - (widthPx + textWidth) * progress
-                items += DanmuItem(comment.text, x, spec.topInsetPx + lane * spec.laneHeightPx, comment.color)
-            }
-
-            5 -> { // 顶部：车道从区域顶部向下
-                val lane = firstFreeLane(topLaneBusyUntil, comment.timeMs, spec.laneCount)
-                if (lane >= 0) topLaneBusyUntil[lane] = comment.timeMs + spec.fixedDurationMs
-                if (lane < 0 || elapsed > spec.fixedDurationMs) continue
-                items += DanmuItem(comment.text, (widthPx - textWidth) / 2f, spec.topInsetPx + lane * spec.laneHeightPx, comment.color)
-            }
-
-            4 -> { // 底部：车道从区域底部向上
-                val lane = firstFreeLane(bottomLaneBusyUntil, comment.timeMs, spec.laneCount)
-                if (lane >= 0) bottomLaneBusyUntil[lane] = comment.timeMs + spec.fixedDurationMs
-                if (lane < 0 || elapsed > spec.fixedDurationMs) continue
-                val y = spec.topInsetPx + (spec.laneCount - lane - 1) * spec.laneHeightPx
-                items += DanmuItem(comment.text, (widthPx - textWidth) / 2f, y, comment.color)
-            }
-
-            else -> Unit // 协议外的模式直接忽略（解析层已过滤，防御）
-        }
-    }
-    return items
 }
 
 /**

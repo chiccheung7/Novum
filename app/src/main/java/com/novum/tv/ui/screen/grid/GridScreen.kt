@@ -45,7 +45,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param libraryId 媒体库 id。
  * @param title 媒体库名称。
  * @param onOpenDetail 打开条目详情。
- * @param modifier 外部修饰符。
  * @param viewModel 页面 ViewModel。
  */
 @Composable

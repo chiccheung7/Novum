@@ -7,29 +7,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * 弹幕布局引擎测试：密度采样确定性、车道分配、可见窗口、重放正确性。
- *
- * 布局是纯函数（无 Compose 依赖），单测直接驱动。
- */
 class DanmuLayoutTest {
 
     @Test
-    fun compiledTimelineMatchesLayoutWithoutRepeatingTextMeasurementsPerFrame() {
+    fun compiledTimelineDoesNotRepeatTextMeasurementsAcrossFramesAndSeeks() {
         val comments = (0 until 60).map { comment(it * 200L, mode = listOf(1, 4, 5)[it % 3], text = "t$it") }
         val spec = spec()
         var measurements = 0
         val timeline = compileDanmuTimeline(comments, spec, 1280f) { measurements++; measure(it) }
         val compiledMeasurements = measurements
-        listOf(0L, 1000L, 5000L, 10_000L, 2000L).forEach { time ->
+        assertTrue(compiledMeasurements > 0)
+        listOf(0L, 1000L, 5000L, 10_000L, 2000L, 0L).forEach { time ->
             val frame = mutableListOf<DanmuItem>()
             timeline.forEachVisible(time) { text, x, y, color -> frame += DanmuItem(text, x, y, color) }
-            val expected = danmuLayout(comments, time, spec, 1280f, ::measure)
-            assertEquals(expected.size, frame.size)
-            expected.zip(frame).forEach { (before, after) ->
-                assertEquals(before.text, after.text)
-                assertEquals(before.y, after.y, 0.001f)
-                assertEquals(before.x, after.x, 0.001f)
+            assertTrue(frame.size <= DANMU_MAX_VISIBLE)
+            if (time == 0L) {
+                assertEquals(listOf(DanmuItem("t0", 1280f, 8f, 0xFFFFFFFF)), frame)
             }
         }
         assertEquals(compiledMeasurements, measurements)
@@ -52,6 +45,20 @@ class DanmuLayoutTest {
         DanmuComment(text = text, timeMs = timeMs, mode = mode, color = 0xFFFFFFFF)
 
     private fun measure(text: String) = text.length * 30f
+
+    private data class DanmuItem(val text: String, val x: Float, val y: Float, val color: Long)
+
+    private fun danmuLayout(
+        comments: List<DanmuComment>,
+        positionMs: Long,
+        spec: DanmuLayoutSpec,
+        widthPx: Float,
+        measure: (String) -> Float,
+    ): List<DanmuItem> = buildList {
+        compileDanmuTimeline(comments, spec, widthPx, measure).forEachVisible(positionMs) { text, x, y, color ->
+            add(DanmuItem(text, x, y, color))
+        }
+    }
 
     @Test
     fun topRegionKeepsEveryCommentModeInsideTheUpperQuarter() {

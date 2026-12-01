@@ -30,7 +30,6 @@ import com.novum.tv.ui.theme.NovumPalette
  *
  * @param current 当前所在页签。
  * @param onNavigateTab 页签导航回调。
- * @param modifier 外部修饰符。
  * @param leading 左上角槽位：首页传 Hero ClearLogo。
  */
 @Composable

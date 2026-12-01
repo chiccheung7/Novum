@@ -18,7 +18,6 @@ import com.novum.tv.ui.theme.NovumPalette
  * 电视的 overscan 会裁掉屏幕边缘 3%–5%，所有页面必须经由本容器铺内容，
  * 不要各自写 padding，避免不同页面安全边距不一致。
  *
- * @param modifier 外部修饰符。
  * @param horizontalPadding 水平安全边距，默认 [NovumDimens.SafeHorizontal]。
  * @param verticalPadding 垂直安全边距，默认 [NovumDimens.SafeVertical]。
  * @param backgroundColor 页面底色；已有全屏背景时可用透明色。

@@ -57,7 +57,6 @@ import kotlinx.coroutines.launch
  * @param cancelText 取消按钮文案。
  * @param onConfirm 确认回调。
  * @param onCancel 取消回调。
- * @param modifier 外部修饰符。
  */
 @Composable
 fun NovumConfirmDialog(

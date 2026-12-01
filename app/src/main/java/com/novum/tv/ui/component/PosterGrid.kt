@@ -58,7 +58,6 @@ import kotlinx.coroutines.launch
  * @param onOpenDetail 点击条目时打开详情。
  * @param onLoadMore 滚动接近末尾时触发。
  * @param focusOnEnter 数据就绪后是否将焦点交给首卡；有其他初始焦点的宿主应传 false。
- * @param modifier 外部修饰符。
  */
 @Composable
 fun PosterGrid(

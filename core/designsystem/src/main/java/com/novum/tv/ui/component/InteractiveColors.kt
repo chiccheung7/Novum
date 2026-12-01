@@ -13,14 +13,3 @@ internal fun interactiveTextColor(focused: Boolean, selected: Boolean): Color = 
     selected -> NovumPalette.Paper
     else -> NovumPalette.PaperMuted
 }
-
-/**
- * 交互组件的三态底色（同上）：聚焦白底 / 其余透明（芯片用玻璃黑，见其自身）。
- *
- * @param focused 是否聚焦。
- * @param focusBackground 聚焦时的底色，默认 [NovumPalette.Paper]。
- */
-internal fun interactiveContainerColor(
-    focused: Boolean,
-    focusBackground: Color = NovumPalette.Paper,
-): Color = if (focused) focusBackground else Color.Transparent

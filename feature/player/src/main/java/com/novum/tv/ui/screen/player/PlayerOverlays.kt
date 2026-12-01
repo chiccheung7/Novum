@@ -188,7 +188,6 @@ internal fun configureSubtitleView(view: SubtitleView, cues: List<Cue>, style: C
  *
  * @param visible 是否显示。
  * @param speedBps 网速状态（缓冲时在圆弧下方展示）；负值表示还没有样本。
- * @param modifier 外部修饰符。
  */
 @Composable
 internal fun BufferingIndicator(
@@ -249,7 +248,6 @@ private fun BufferingSpeedLabel(speedBps: State<Long>) {
  * 兜底提示条：直连失败切转码时给一句人话。
  *
  * @param notice 提示文本，null 时不显示。
- * @param modifier 外部修饰符。
  */
 @Composable
 internal fun NoticeBanner(notice: String?, modifier: Modifier = Modifier) {

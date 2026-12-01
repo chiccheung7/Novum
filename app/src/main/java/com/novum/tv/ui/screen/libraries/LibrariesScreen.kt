@@ -47,7 +47,6 @@ import com.novum.tv.ui.theme.NovumType
  * 首列静止位与 [NovumDimens.SafeHorizontal] 对齐。
  *
  * @param onOpenLibrary 打开媒体库网格，参数为库 id 与名称。
- * @param modifier 外部修饰符。
  * @param viewModel 页面 ViewModel。
  */
 @Composable

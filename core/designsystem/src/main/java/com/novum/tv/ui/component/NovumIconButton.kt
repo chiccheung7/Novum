@@ -35,7 +35,6 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param icon 图标；选中与未选中使用不同变体。
  * @param contentDescription 无障碍描述。
  * @param onClick 点击回调。
- * @param modifier 外部修饰符。
  * @param onLongClick 长按 OK 回调。
  * @param enabled 是否可用。
  * @param selected 无障碍选中态；图标变体表达状态，底色仍与同行按钮一致。

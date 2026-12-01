@@ -6,7 +6,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -79,7 +77,7 @@ internal fun FullScreenBackdrop(
                 },
         ) {
             // 占位：图未上屏时兜底（轮播切换时不重建，单份）
-            PosterArtwork(seed = entry?.title ?: "home-empty", modifier = Modifier.fillMaxSize())
+            PosterArtwork(modifier = Modifier.fillMaxSize())
             Crossfade(
                 targetState = entry?.let { it.backdropUrl ?: it.imageUrl },
                 animationSpec = tween(durationMillis = HERO_BACKDROP_FADE_MS),

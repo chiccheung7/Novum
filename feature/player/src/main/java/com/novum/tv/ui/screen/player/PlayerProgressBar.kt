@@ -55,7 +55,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param focused 是否处于聚焦态（由外层状态机持有，避免两套焦点状态打架）。
  * @param requester 焦点索取器。
  * @param onFocusChanged 焦点变化回调。
- * @param modifier 外部修饰符。
  */
 @Composable
 internal fun PlayerProgressBar(

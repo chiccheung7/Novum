@@ -42,7 +42,6 @@ import com.novum.tv.core.log.LogRedaction
  *
  * @param url 图片地址；为空时不渲染任何内容，由外层负责占位。
  * @param contentDescription 无障碍描述。
- * @param modifier 外部修饰符。
  * @param contentScale 缩放方式。
  * @param alignment 裁切对齐（Crop 时有效）。默认居中；构图主体在上部的
  *   海报源传 [Alignment.TopCenter]——显示图顶部才符合直观逻辑

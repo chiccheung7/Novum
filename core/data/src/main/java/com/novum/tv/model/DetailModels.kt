@@ -66,7 +66,6 @@ data class MediaDetail(
     val seriesId: String? = null,
     val seasonIndex: Int? = null,
     val index: Int? = null,
-    /** 多清晰度版本选项；单版本时为空。 */
     val versions: List<MediaVersionOption> = emptyList(),
     /** 音轨选项；label 为展示名，language 为轨道语言码。 */
     val audioTracks: List<MediaTrackOption> = emptyList(),
@@ -159,7 +158,6 @@ data class Episode(
     val audioProfile: String? = null,
     /** 该集的首播日期（ISO-8601 前 10 位）；无则 null。 */
     val premiereDate: String? = null,
-    /** 该集的多版本选项；单版本为空。 */
     val versions: List<MediaVersionOption> = emptyList(),
     /** 所属季 id（Emby `SeasonId`）；详情页默认季定位优先按 id 匹配。 */
     val seasonId: String? = null,

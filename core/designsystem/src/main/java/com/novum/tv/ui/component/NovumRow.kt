@@ -61,7 +61,6 @@ import kotlinx.coroutines.launch
  *
  * @param elements 数据源；为空时仅渲染标题（调用方应改为空态）。
  * @param key 稳定 key 生成函数，通常是条目 id。
- * @param modifier 外部修饰符。
  * @param title 区块标题；为 null 时不渲染标题。
  * @param trailing 标题右侧的次要信息（如总数）。
  * @param trailingContent 标题右侧可聚焦槽位（如「查看全部 ›」按钮），优先于 [trailing]。

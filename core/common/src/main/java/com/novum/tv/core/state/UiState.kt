@@ -48,10 +48,4 @@ sealed interface UiState<out T> {
 enum class EmptyReason {
     /** 通用「暂无内容」。 */
     NoContent,
-
-    /** 搜索无结果。 */
-    NoSearchResult,
-
-    /** 收藏为空。 */
-    NoFavorites,
 }

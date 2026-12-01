@@ -33,7 +33,6 @@ import com.novum.tv.ui.theme.NovumType
  *
  * @param state 页面状态。
  * @param onRetry 错误态的重试回调。
- * @param modifier 外部修饰符。
  * @param emptyMessage 空态文案，默认「这里还没有内容」。
  * @param loading 自定义加载态骨架；默认是通用列表骨架。
  */

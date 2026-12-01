@@ -97,7 +97,7 @@ class PlayerGroupedTracksTest {
         val text = group("text", subtitleFormats)
         val player = FakePlayer(Tracks(listOf(text)))
 
-        applyDualSubtitlePreference(player.instance)
+        applySubtitleLanguagePreference(player.instance, "zhdual")
 
         assertEquals(listOf(1), player.parameters.overrides[text.mediaTrackGroup]?.trackIndices)
     }

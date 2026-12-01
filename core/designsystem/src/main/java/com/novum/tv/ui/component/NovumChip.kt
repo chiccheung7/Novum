@@ -39,7 +39,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param label 芯片文案。
  * @param selected 是否选中。
  * @param onClick 点击回调。
- * @param modifier 外部修饰符。
  * @param focusRequester 焦点索取器。
  */
 @Composable

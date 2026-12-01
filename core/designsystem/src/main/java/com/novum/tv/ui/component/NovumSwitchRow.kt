@@ -62,7 +62,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param text 行文案。
  * @param checked 是否开启。
  * @param onCheckedChange 切换回调。
- * @param modifier 外部修饰符。
  * @param focusRequester 焦点索取器。
  * @param onFocused 焦点变化回调。
  * @param enabled 是否可操作；false = 灰字 + 开关淡出 + 不可聚焦
@@ -100,7 +99,6 @@ fun NovumSwitchRow(
  * @param text 文案。
  * @param checked 是否开启。
  * @param onCheckedChange 切换回调。
- * @param modifier 外部修饰符。
  * @param focusRequester 焦点索取器。
  * @param onFocused 焦点变化回调。
  */

@@ -21,7 +21,6 @@ import com.novum.tv.ui.theme.NovumShapes
  *
  * @param count 总档数（≥2）。
  * @param level 当前档位下标（0 起，越界自动钳制）。
- * @param modifier 外部修饰符。
  * @param segmentHeight 单段高度。
  */
 @Composable

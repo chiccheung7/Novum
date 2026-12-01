@@ -138,18 +138,6 @@ internal fun trackMatchesRef(
     return labelMatches && languageMatches && channelsMatch
 }
 
-/**
- * 中英双语（zhdual）字幕钉选：语言码层面无 ISO 对应，ExoPlayer 原生
- * setPreferredTextLanguage 匹配不上——轨道就绪时按轨标题关键词选组，
- * 无命中回落简体中文（chi），再无则不动（保持 ExoPlayer 默认行为）。
- *
- * 用 [TrackSelectionOverride] 钉住目标组（与手动切轨同机制）；目标组已
- * 选中时直接返回，防 onTracksChanged 回写参数造成的事件循环。
- */
-internal fun applyDualSubtitlePreference(player: Player) {
-    applySubtitleLanguagePreference(player, "zhdual")
-}
-
 /** Chinese scripts must be matched explicitly; ISO chi/zh alone cannot distinguish 简/繁. */
 internal fun applySubtitleLanguagePreference(player: Player, preferredLanguage: String) {
     if (preferredLanguage.isBlank()) return
@@ -284,8 +272,6 @@ internal fun buildTrackLabel(
     val base = format.label?.takeIf { it.isNotBlank() }
         ?: format.language
             ?.takeIf { it.isNotBlank() && it != "und" }
-            // 原 runCatching 包 Locale.forLanguageTag（纯内存、非法
-            // tag 返回 und，不抛）——无效防御，等价重写
             ?.let { Locale.forLanguageTag(it).displayLanguage }
         ?: if (type == C.TRACK_TYPE_AUDIO) audioFallback else textFallback
     return if (type == C.TRACK_TYPE_AUDIO && format.channelCount > 2) {

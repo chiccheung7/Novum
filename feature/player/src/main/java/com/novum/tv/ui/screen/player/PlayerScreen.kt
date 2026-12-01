@@ -58,7 +58,6 @@ import okhttp3.OkHttpClient
  * @param onOpenEpisode 换集（下一集浮钮/抽屉选集/自动连播）；第二参数为本次播放版本
  *   （null = 按画质策略/服务端默认），第三参数为本集是否已播完（收尾上报用）；
  *   替换当前播放页避免回退栈堆积。
- * @param modifier 外部修饰符。
  * @param viewModel 播放页 ViewModel。
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -169,7 +168,7 @@ fun PlayerScreen(
     // ExoPlayer 原生语言匹配（Emby Language 为 ISO 639-2，与偏好同口径）
     // 播放中手动切轨仍走 TrackSelectionOverride，二者不冲突。
     // zhdual（中英双语）无 ISO 码：语言匹配跳过，改由 onTracksChanged 按轨
-    // 标题钉选（见 applyDualSubtitlePreference）；偏好变更时清掉旧 override
+    // 双语字幕按标题匹配；偏好变更时清除旧轨道选择。
     // 防止上一档的钉选压住新语言匹配。
     val subtitleLanguagePref by rememberUpdatedState(state.preferredSubtitleLanguage)
     LaunchedEffect(player, state.preferredAudioLanguage, state.preferredSubtitleLanguage) {

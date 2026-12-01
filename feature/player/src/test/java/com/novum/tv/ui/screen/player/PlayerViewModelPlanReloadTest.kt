@@ -19,7 +19,6 @@ import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaLibrary
-import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan

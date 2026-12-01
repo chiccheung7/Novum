@@ -88,7 +88,6 @@ import kotlinx.coroutines.launch
  * @param onNavigateTab 顶栏页签导航回调。
  * @param onOpenLibrary 打开某个媒体库的网格页（「查看全部」），参数为库 id 与名称。
  * @param viewModel 页面 ViewModel。
- * @param modifier 外部修饰符。
  */
 @Composable
 fun HomeScreen(

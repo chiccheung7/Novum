@@ -36,14 +36,6 @@ interface CapabilityProvider {
     val capabilities: DeviceCapabilities
 
     /**
-     * 指定音频编码是否可直通。
-     *
-     * @param codec 小写编码名，如 `eac3`。
-     */
-    fun supportsPassthrough(codec: String): Boolean =
-        codec.lowercase() in capabilities.audioPassthrough
-
-    /**
      * 生成声明给服务端的音频编码列表。
      *
      * 关闭直通时只声明能软解的基础编码，服务端会把杜比 / DTS 转成 AAC；

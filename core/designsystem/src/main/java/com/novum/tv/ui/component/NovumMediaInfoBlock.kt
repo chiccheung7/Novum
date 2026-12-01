@@ -36,7 +36,6 @@ import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
-import kotlin.math.roundToInt
 
 /**
  * 媒体信息块：首页 Hero 与详情页共用，包含标题、元信息、题材标签、格式标志和简介。

@@ -65,11 +65,11 @@ class OffloadRenderersFactory(
         // 音画同步微调：PCM 路径的延迟处理器（直通 bitstream 不经处理器）
         builder.setAudioProcessors(arrayOf(DelayAudioProcessor(audioDelayMs)))
         val sink = builder.build()
-        if (sink != null && offloadCapable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (offloadCapable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // GAPLESS_NOT_REQUIRED：offload 在无 gapless 需求时最宽进入条件；
             // 单片播放、无拼接连播场景，禁用 gapless 约束换取更多格式走 DSP
             sink.setOffloadMode(AudioSink.OFFLOAD_MODE_ENABLED_GAPLESS_NOT_REQUIRED)
         }
-        return requireNotNull(sink)
+        return sink
     }
 }

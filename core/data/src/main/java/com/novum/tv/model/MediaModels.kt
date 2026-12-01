@@ -122,13 +122,10 @@ data class HomeEntry(
 /** 首页内容行标识：继续观看。 */
 const val HOME_ROW_RESUME = "resume"
 
-/** 首页内容行标识：下一集。 */
-const val HOME_ROW_NEXT_UP = "next_up"
-
 /**
  * 首页横向内容区块。
  *
- * @param id 区块标识（[HOME_ROW_RESUME] / [HOME_ROW_NEXT_UP]），界面据此取标题文案。
+ * @param id 区块标识（[HOME_ROW_RESUME]），界面据此取标题文案。
  * @param items 条目列表，为空的区块不应下发到界面。
  */
 data class HomeRow(

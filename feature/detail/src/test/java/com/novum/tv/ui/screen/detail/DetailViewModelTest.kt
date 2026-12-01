@@ -14,7 +14,6 @@ import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
-import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season

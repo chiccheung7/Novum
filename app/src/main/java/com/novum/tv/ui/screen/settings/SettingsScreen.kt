@@ -1,13 +1,10 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,7 +54,6 @@ import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumStepperRow
 import com.novum.tv.ui.component.NovumSwitchRow
-import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -85,7 +81,6 @@ enum class SettingsSection(val labelRes: Int) {
  *
  * @param onBack 返回上一页。
  * @param onLoggedOut 退出登录后的导航回调。
- * @param modifier 外部修饰符。
  * @param viewModel 设置页 ViewModel。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)

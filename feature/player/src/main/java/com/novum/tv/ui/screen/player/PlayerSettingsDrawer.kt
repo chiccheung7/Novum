@@ -163,44 +163,9 @@ internal class PlayerLiveStats {
 }
 
 /**
- * 播放设置抽屉，按 tab 显示不同设置。
+ * 播放设置抽屉，页签固定、内容独立滚动，焦点限制在抽屉内。
  *
- * 从右侧滑入，包含七个 tab（[DrawerTab]）：
- * - **选集**：当前季分集列表，OK 直接换集。
- * - **简介**：当前集（电影为整部）的完整简介，独立成页可滚动。
- * - **字幕**：字幕延迟、字号和字幕轨道列表。
- * - **音轨**：音频直通、延迟和音轨列表。
- * - **画质**：只读播放规格与实时状态。
- *
- * 结构：**固定头（标题 + tab） + 独立滚动内容区**。之前标题、tab 与内容共用一个
- * 滚动容器，往下翻几行就切不了 tab；内容区还有一层自己的滚动与滚动条/边渐隐，
- * 只读页（画质/简介）没有可聚焦行时按上下键整页翻。
- *
- * 焦点约定：
- * - 打开时焦点落在当前 tab 芯片上；左右键移动焦点，OK 切换 tab。
- * - 内容行焦点不逃逸到控制条；上下键在行间移动，无可移动目标时滚动内容。
- * - 内容行获焦后滚入可视区；Back 关闭并将焦点还给「播放设置」按钮。
- *
- * @param visible 是否可见。
- * @param initialTab 打开时定位的 tab（控制条字幕/音轨按钮直达对应分区）。
- * @param onTabsFocusChanged tab 行是否持有焦点的回调（父层据此放行/吞掉左右键）。
- * @param audioTracks 音轨列表。
- * @param textTracks 字幕列表（第一项为「关闭字幕」，selected 表示当前关闭状态）。
- * @param passthrough 音频直通当前值。
- * @param plan 播放计划（画质 tab 的规格来源）。
- * @param title 影片/剧集标题（简介 tab 页首；分集标题优先）。
- * @param subtitle 播放方式描述（画质 tab 的规格行）。
- * @param audioLabel 当前音轨。
- * @param subtitleLabel 当前字幕。
- * @param episodes 当前季分集列表（选集 tab）。
- * @param currentEpisodeId 当前播放的分集 id（选集 tab 高亮）。
- * @param onSelectEpisode 选集 tab 选中某集（外部换集：替换当前播放页）。
- * @param onSelectAudio 选择音轨。
- * @param onSelectText 选择字幕。
- * @param onTogglePassthrough 切换直通。
- * @param modifier 外部修饰符。
- * @param liveStats 播放实时状态；null 时不渲染实时状态行。
- * @param overview 影片/剧集简介（简介 tab 在分集无简介时兜底；电影用）。
+ * @param initialTab 打开时定位的页签，音轨与字幕按钮可直达对应页。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -616,8 +581,7 @@ private fun OverviewTab(
     episode: Episode?,
     overview: String?,
 ) {
-    // 集号单独进元信息行：原来标题里再拼一次 "SxxExx · 第N集 标题"，
-    // Emby 的 Name 本身常带「第N集」，看起来就是同一串编号写了两遍
+    // 集号单独展示，标题去除重复前缀。
     val episodeLabel = episode?.let { episodeCode(it.seasonIndex, it.index) }
     val heading = episode?.let { stripEpisodePrefix(it.title) }?.takeIf { it.isNotBlank() }
         ?: title
@@ -705,8 +669,6 @@ private fun SubtitleTab(
         )
         return
     }
-    // 页签就叫「字幕」，页内不再重复小标题。
-    // 「关闭字幕」原来是轨道列表首行、常亮一块选中底框，看着像个去不掉的框。
     // 布尔语义统一交给开关：开 = 选第一条字幕轨，关 = 选中「关闭字幕」。
     val offOption = textTracks.firstOrNull { it.id == TEXT_OFF_ID }
     val tracks = textTracks.filter { it.id != TEXT_OFF_ID }

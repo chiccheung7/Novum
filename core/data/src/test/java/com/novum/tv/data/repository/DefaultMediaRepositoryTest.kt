@@ -5,7 +5,6 @@ import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.emby.AuthRequestDto
 import com.novum.tv.data.remote.emby.AuthResultDto
 import com.novum.tv.data.remote.emby.EmbyApi
-import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.PublicInfoDto

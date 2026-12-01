@@ -1,12 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-/**
- * 播放页的纯格式化工具。
- *
- * 抽成单独文件是为了让控制条、进度条、信息面板共用同一套时间/倍速/码率口径，
- * 避免三个地方各写一份、改一处漏两处。
- */
-
 /** 毫秒格式化为 `mm:ss` 或 `h:mm:ss`。 */
 internal fun formatTime(ms: Long): String {
     if (ms <= 0) return "00:00"
@@ -34,14 +27,8 @@ internal fun speedLabel(speed: Float): String = "%.2f×".format(speed).replace("
 internal fun formatBitrate(bps: Long): String =
     if (bps >= 1_000_000) "%.1f Mbps".format(bps / 1_000_000f) else "${bps / 1000} kbps"
 
-/**
- * 播放网速沿用 MB/s、KB/s；诊断页补充等价 Mbps，片源码率仍以比特表示。
- *
- * @param bps 实际接收字节采样换算的比特/秒。
- */
-internal fun formatSpeed(bps: Long): String = formatByteSpeed(bps)
-
-internal fun formatByteSpeed(bps: Long): String {
+/** 将比特/秒换算为 MB/s 或 KB/s。 */
+internal fun formatSpeed(bps: Long): String {
     val bytesPerSec = bps.coerceAtLeast(0L) / 8f
     return if (bytesPerSec >= 1_000_000f) {
         "%.1f MB/s".format(bytesPerSec / 1_000_000f)

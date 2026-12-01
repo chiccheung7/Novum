@@ -295,7 +295,6 @@
     <string name="toast_favorite_removed">已取消收藏</string>
     <string name="toast_pref_on">%1$s：已开启</string>
     <string name="toast_pref_off">%1$s：已关闭</string>
-    <string name="toast_cycled">%1$s：%2$s</string>
     <string name="toast_cache_cleared">图片缓存已清除</string>
 
     <!-- 错误 -->

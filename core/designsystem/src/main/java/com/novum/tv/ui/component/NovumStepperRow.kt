@@ -50,7 +50,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param level 当前档位下标（0 起）。
  * @param levelCount 总档数（≥2）。
  * @param onLevelChange 档位变化回调（绝对下标，已钳在 0..levelCount-1）。
- * @param modifier 外部修饰符。
  * @param focusRequester 焦点索取器。
  */
 @Composable

@@ -90,7 +90,6 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  * 纯图形态（[showText] = false）：仅图区 `Card`，官方缩放承担聚焦反馈。
  *
  * @param title 主标题（影片名/剧集名；同时是卡容器的无障碍描述）。
- * @param modifier 外部修饰符。
  * @param subtitle 副标题（年份、集数、时长）。
  * @param width 卡片宽度；传 null 时铺满父容器。
  * @param aspectRatio 图区宽高比（16:9 用 [LANDSCAPE_ASPECT]，2:3 用 [POSTER_ASPECT]）。
@@ -197,7 +196,6 @@ fun NovumCard(
                 glow = cardGlow,
             ) {
                 CardImageLayer(
-                    title = title,
                     aspectRatio = aspectRatio,
                     badge = badge,
                     badgeIcon = badgeIcon,
@@ -255,7 +253,6 @@ fun NovumCard(
                     .aspectRatio(aspectRatio),
             ) {
                 CardImageLayer(
-                    title = title,
                     aspectRatio = aspectRatio,
                     badge = badge,
                     badgeIcon = badgeIcon,
@@ -283,7 +280,6 @@ fun NovumCard(
  * （NovumImage 的 alpha 停在 0）都透出灰渐变，卡片不再出现纯黑空卡；
  * 图到达后 500ms 淡入覆盖。裁切对齐图顶部（构图主体在源图上部）。
  *
- * @param title 占位渐变与进度条种子。
  * @param aspectRatio 图区宽高比。
  * @param badge 右上角角标文案。
  * @param badgeIcon 右上角角标图标（[badge] 为 null 时渲染）。
@@ -297,7 +293,6 @@ fun NovumCard(
  */
 @Composable
 private fun CardImageLayer(
-    title: String,
     aspectRatio: Float,
     badge: String?,
     badgeIcon: ImageVector?,
@@ -313,7 +308,7 @@ private fun CardImageLayer(
     badgeIconContentDescription: String? = null,
 ) {
     Box(modifier = modifier.aspectRatio(aspectRatio)) {
-        PosterArtwork(seed = title, modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)))
+        PosterArtwork(modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)))
         if (imageUrl != null) {
             NovumImage(
                 url = imageUrl,
@@ -467,11 +462,8 @@ private val CARD_LOGO_PADDING = 8.dp
  * 卡片占位画面：与页面骨架共用中性表面色，加载前后不出现随机色块。
  *
  * 这是纯绘制组件，不含任何图片请求，作为占位恒居图片层之下（加载中/失败透出）。
- *
- * @param seed 保留调用方的条目标识，所有条目采用同款占位。
- * @param modifier 外部修饰符。
  */
 @Composable
-fun PosterArtwork(seed: String, modifier: Modifier = Modifier) {
+fun PosterArtwork(modifier: Modifier = Modifier) {
     Box(modifier = modifier.background(NovumPalette.Surface))
 }

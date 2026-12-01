@@ -10,8 +10,6 @@ import com.novum.tv.core.result.successOf
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.ItemDto
-import com.novum.tv.data.remote.emby.MediaSourceDto
-import com.novum.tv.data.remote.emby.MediaStreamDto
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.remote.emby.UserDataUpdateDto
@@ -22,12 +20,8 @@ import com.novum.tv.data.settings.homeHeroSourceIdFor
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HOME_ROW_RESUME
-import com.novum.tv.model.HomeEntry
-import com.novum.tv.model.MediaTrackOption
-import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.HomeLatestRow
-import com.novum.tv.model.HomeRow
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
@@ -35,9 +29,6 @@ import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first

@@ -5,9 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -32,7 +30,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -63,30 +60,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 详情页。
+ * 电影和剧集详情；播放与版本选择以当前条目或分集为目标。
  *
- * 分区顺序：首屏信息区（标题→元信息→简介→类型→操作行）→ 选集 → 演职员。
- * 不展示相似推荐区；简介只在首屏显示。
- *
- * 结构：挂共享骨架 [NovumBrowseScaffold]（首焦重试、行下标自动分配）。
- * 操作行包含播放/从头播放、收藏与已看状态按钮；多季选择器位于选集标题旁。
- * 主 CTA 在焦点序列最前；背景全出血单层渲染 + 双向遮罩。
- *
- * 同包分区件：[ActionRow]（操作行/元信息）、[EpisodeStrip]（选集行/分集卡）、[CastRow]（演职员）。
- * [VersionDialog]/[SeasonMenuDialog]/[SeasonMarkDialog]（浮层，DetailDialogs.kt）。
- *
- * 剧集详情页信息块始终展示剧集内容（标题/元信息/简介）。
- * 有 ClearLogo 时用 logo 替代文字标题；分集卡保留简短简介，按一次 OK 起播；
- * 图标与背景随当前集更新，标题简介保持剧集内容。多版本可用每次询问或长按选择。
- * 已看/未看默认修改当前集；菜单键或长按呼出整季标记。
- *
- * @param onBack 返回主页。
- * @param onPlay 播放回调：参数为要播放的条目 id（剧集时为分集 id）、起播位置
- *   覆盖毫秒（null 走默认续播规则，0 表示从头播放）与本次播放的版本 id
- *  （null = 按优先视频质量策略/服务端默认）。
- * @param onOpenPerson 打开人物作品页（演职员头像跳转用）。
- * @param modifier 外部修饰符。
- * @param viewModel 详情页 ViewModel，路由参数由 SavedStateHandle 提供。
+ * @param onPlay 条目 id、起播位置（null 续播，0 从头）与版本 id（null 按默认策略）。
  */
 @Composable
 fun DetailScreen(

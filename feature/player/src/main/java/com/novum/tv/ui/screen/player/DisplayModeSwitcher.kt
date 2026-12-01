@@ -6,7 +6,6 @@ import android.os.Build
 import android.util.Log
 import android.view.Display
 import android.view.Window
-import android.view.WindowManager
 import com.novum.tv.feature.player.BuildConfig
 import kotlin.math.abs
 

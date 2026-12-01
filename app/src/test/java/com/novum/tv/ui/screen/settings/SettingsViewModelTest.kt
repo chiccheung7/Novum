@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 /**
  * 设置页 ViewModel 单元测试。
  *
- * 覆盖：默认值暴露、布尔开关写回、枚举与档位循环边界。
+ * 覆盖默认值、布尔开关与绝对档位写回。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -166,22 +166,20 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun cyclesSubtitleSizeAndWrapsAround() = runTest {
+    fun setsSubtitleSizeByLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(subtitleSize = 4))
-        val (viewModel, toast) = viewModel(repository)
+        val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.cycleSubtitleSize()
-            assertEquals(listOf("字幕字号：小"), toast.texts)
-            val wrapped = awaitSuccess()
-            assertEquals(1, wrapped.data.subtitleSize)
+            viewModel.setSubtitleSizeLevel(0)
+            assertEquals(1, awaitSuccess().data.subtitleSize)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
-    fun togglesSkipIntroAndCyclesSeconds() = runTest {
+    fun togglesSkipIntroAndSetsSecondsByLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(skipIntro = false, skipIntroSeconds = 90))
         val (viewModel, toast) = viewModel(repository)
 
@@ -191,57 +189,50 @@ class SettingsViewModelTest {
             assertEquals(listOf("自动跳过片头：已开启"), toast.texts)
             toast.reset()
             assertTrue(awaitSuccess().data.skipIntro)
-            // 90 → 120，再循环回到 30
-            viewModel.cycleSkipIntroSeconds()
+            viewModel.setSkipIntroSecondsLevel(3)
             assertEquals(120, awaitSuccess().data.skipIntroSeconds)
-            viewModel.cycleSkipIntroSeconds()
+            viewModel.setSkipIntroSecondsLevel(0)
             assertEquals(30, awaitSuccess().data.skipIntroSeconds)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
-    /**
-     * 回归：`0.7f + 0.1f = 0.7999999`，旧实现 `(x * 10).toInt()` 截断回 0.7，
-     * 设置页看起来「点了没反应」——档位必须落在十分位整数上。
-     */
     @Test
-    fun cyclesDanmuOpacityByExactSteps() = runTest {
+    fun setsDanmuOpacityByExactLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(danmuOpacity = 0.7f))
-        val (viewModel, toast) = viewModel(repository)
+        val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.cycleDanmuOpacity()
-            assertEquals(listOf("透明度：80%"), toast.texts)
+            viewModel.setDanmuOpacityLevel(7)
             assertEquals(0.8f, awaitSuccess().data.danmuOpacity, 0.0001f)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
-    /** 透明度到顶回绕到 10%（10 档循环不会卡在某一档）。 */
     @Test
-    fun danmuOpacityWrapsToLowestStep() = runTest {
+    fun setsDanmuOpacityToLowestLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(danmuOpacity = 1f))
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.cycleDanmuOpacity()
+            viewModel.setDanmuOpacityLevel(0)
             assertEquals(0.1f, awaitSuccess().data.danmuOpacity, 0.0001f)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
-    fun cyclesAllThreeDanmuRegionsAndWritesTopRegionByLevel() = runTest {
+    fun setsAllThreeDanmuRegionsByLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(danmuArea = DanmuArea.Full))
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.cycleDanmuArea()
+            viewModel.setDanmuAreaLevel(0)
             assertEquals(DanmuArea.Top, awaitSuccess().data.danmuArea)
-            viewModel.cycleDanmuArea()
+            viewModel.setDanmuAreaLevel(1)
             assertEquals(DanmuArea.Half, awaitSuccess().data.danmuArea)
             viewModel.setDanmuAreaLevel(2)
             assertEquals(DanmuArea.Full, awaitSuccess().data.danmuArea)
@@ -251,16 +242,14 @@ class SettingsViewModelTest {
         }
     }
 
-    /** 「界面大小」按档位表推进并回绕（85 → 100 → 115 → 130 → 150 → 85）。 */
     @Test
-    fun cyclesUiScaleThroughSteps() = runTest {
+    fun setsUiScaleByLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(uiScale = 1.5f))
-        val (viewModel, toast) = viewModel(repository)
+        val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.cycleUiScale()
-            assertEquals(listOf("界面大小：85%"), toast.texts)
+            viewModel.setUiScaleLevel(0)
             assertEquals(0.85f, awaitSuccess().data.uiScale, 0.0001f)
             cancelAndIgnoreRemainingEvents()
         }

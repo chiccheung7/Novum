@@ -17,7 +17,6 @@ import com.novum.tv.ui.theme.NovumType
  * 区块标题：左侧标题 + 右侧槽位（纯文本计数或可聚焦动作）。
  *
  * @param title 区块标题。
- * @param modifier 外部修饰符。
  * @param trailing 右侧次要信息；与 [trailingContent] 二选一。
  * @param trailingContent 右侧可组合槽位；优先于 [trailing]。
  * @param horizontalPadding 标题行水平边距；默认由 [NovumRow.edgePadding] 提供。

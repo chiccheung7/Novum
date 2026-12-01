@@ -121,7 +121,6 @@ val LocalNovumToast = staticCompositionLocalOf<NovumToastController> {
  * 全局 Toast 宿主：只负责渲染，不参与触摸与焦点。挂在 NavHost 外，高于页面内容、低于 Dialog 和系统弹窗。
  *
  * @param controller Toast 控制器。
- * @param modifier 外部修饰符。
  */
 @Composable
 fun NovumToastHost(

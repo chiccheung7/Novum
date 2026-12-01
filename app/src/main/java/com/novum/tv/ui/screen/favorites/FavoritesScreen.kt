@@ -41,7 +41,6 @@ import com.novum.tv.ui.theme.NovumType
  * 展示全库收藏，首焦落在网格首卡。
  *
  * @param onOpenDetail 打开条目详情。
- * @param modifier 外部修饰符。
  * @param viewModel 收藏数据源的网格 ViewModel。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)

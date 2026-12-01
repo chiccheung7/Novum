@@ -26,9 +26,6 @@ object NovumFocusTokens {
      */
     const val FocusZIndex = 1f
 
-    /** 聚焦动画时长。 */
-    const val AnimationMs = 150
-
     /**
      * 按卡片最大边自动计算出血。
      *

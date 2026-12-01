@@ -34,7 +34,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param url 头像地址；null/空串 = 只显示首字占位。
  * @param name 姓名（取首字与哈希底色都基于它）。
  * @param size 直径。
- * @param modifier 外部修饰符。
  */
 @Composable
 fun NovumAvatar(

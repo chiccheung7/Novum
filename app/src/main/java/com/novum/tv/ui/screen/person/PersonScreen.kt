@@ -32,7 +32,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param personName 人物名称，用作页标题。
  * @param onOpenDetail 打开条目详情。
  * @param onBack 返回详情页。
- * @param modifier 外部修饰符。
  * @param viewModel 页面 ViewModel。
  */
 @Composable

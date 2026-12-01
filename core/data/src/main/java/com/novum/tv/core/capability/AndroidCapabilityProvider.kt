@@ -2,7 +2,6 @@ package com.novum.tv.core.capability
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -169,8 +168,3 @@ private fun MediaCodecInfo.isHardwareDecoder(): Boolean =
         val lower = name.lowercase()
         !lower.contains("google") && !lower.contains("software") && !lower.contains("sw.")
     }
-
-/** 设备是否声明了电视界面（用于区分 TV 与手机，目前仅日志与调试用）。 */
-internal fun Context.hasTvUi(): Boolean =
-    packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
-        packageManager.hasSystemFeature("android.hardware.type.television")

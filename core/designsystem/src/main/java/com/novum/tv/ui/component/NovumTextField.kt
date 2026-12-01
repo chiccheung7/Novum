@@ -48,7 +48,6 @@ import com.novum.tv.ui.theme.NovumType
  * @param value 当前文本。
  * @param onValueChange 文本变化回调。
  * @param label 字段标签。
- * @param modifier 外部修饰符。
  * @param placeholder 占位提示，为空时不显示。
  * @param isPassword 是否密码框（以圆点掩码显示）。
  * @param imeAction 软键盘回车键行为。

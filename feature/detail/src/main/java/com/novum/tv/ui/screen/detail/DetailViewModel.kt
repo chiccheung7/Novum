@@ -189,7 +189,7 @@ data class DetailUiState(
             return data?.childCount?.takeIf { it > 0 }
         }
 
-    /** 当前集的多版本选项（电影/剧集条目则看条目级）；单版本为空。 */
+    /** 当前分集的版本选项；电影则使用条目级选项。 */
     val currentVersions: List<MediaVersionOption>
         get() {
             val item = data ?: return emptyList()

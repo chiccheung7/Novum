@@ -33,7 +33,6 @@ import com.novum.tv.ui.theme.NovumShapes
  * 定宽按钮必须传 [centerContent]=true；不定宽按钮不能启用，否则会撑满整行。
  *
  * @param onClick 点击回调。
- * @param modifier 外部修饰符。
  * @param onLongClick 长按 OK 回调。
  * @param enabled 是否可用。
  * @param centerContent 是否水平居中。
