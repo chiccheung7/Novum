@@ -146,6 +146,7 @@ internal fun usesDefaultSubtitlePosition(cue: Cue): Boolean = cue.bitmap == null
  * simultaneous plain text cues into one cue with explicit line breaks while
  * retaining spans from each source cue.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun normalizeDefaultSubtitleCues(cues: List<Cue>): List<Cue> {
     val textCues = cues.filter { !it.text.isNullOrBlank() }
     if (textCues.size <= 1 || textCues.size != cues.size) return cues
