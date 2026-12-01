@@ -2,10 +2,10 @@ package com.novum.tv.data.remote.danmu
 
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.novum.tv.core.network.ServerAddress
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
@@ -75,17 +75,11 @@ class DanmuClient @Inject constructor(
      * Build a prefix from one immutable session identity. Internal for regression coverage.
      */
     internal fun danmuBaseUrl(session: com.novum.tv.data.remote.emby.SessionSnapshot): String? {
-        val server = session.server.trimEnd('/')
         val token = session.token
-        if (server.isBlank() || token.isBlank()) return null
-        return runCatching {
-            (server + "/").toHttpUrl().newBuilder()
-                // token 用 addPathSegment 转义，作为不透明凭证不能拼裸串
-                .addPathSegments("api/v1/danmu")
-                .addPathSegment(token)
-                .addPathSegments("api/v2")
-                .build()
-        }.getOrNull()?.toString()?.trimEnd('/')
+        if (session.server.isBlank() || token.isBlank()) return null
+        // Every segment, including the opaque token, stays in the path before any routing query.
+        return ServerAddress.resourceUrlBuilder(session.server, "api", "v1", "danmu", token, "api", "v2")
+            ?.build()?.toString()
     }
 
     /**

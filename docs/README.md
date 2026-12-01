@@ -7,6 +7,7 @@
 | [项目 README](../README.md) | 当前功能、构建入口、源码结构与限制 |
 | [开发与 Docker 环境](development.md) | 本机安装、容器构建、缓存、产物和验证状态 |
 | [代码贡献](contributing.md) | 变更、测试、实机验证和提交要求 |
+| [代码质量与性能维护](code-quality.md) | 模块审查、性能修复、回归入口和设备验证边界 |
 | [工作区维护](workspace-maintenance.md) | 源码、工具链、构建结果与过时文件的整理规则 |
 | [FFmpeg 音频扩展](ffmpeg.md) | 可选 AAR 的构建、版本对齐和许可边界 |
 | [FFmpeg 上游来源](ffmpeg-upstream.md) | 导入的 Media3 包装层与原生构建参考 |

@@ -31,6 +31,7 @@ ksp = "2.3.13"
 datastore = "1.3.0"
 retrofit = "3.0.0"
 okhttp = "5.5.1"
+okio = "3.18.1"
 coil = "3.6.3"
 media3 = "1.11.1"
 profileInstaller = "1.4.1"
@@ -50,6 +51,7 @@ androidxTestRunner = "1.7.0"
 espresso = "3.7.0"
 
 [libraries]
+okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 # 基础
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileInstaller" }

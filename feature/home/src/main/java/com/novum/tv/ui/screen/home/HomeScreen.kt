@@ -248,17 +248,25 @@ fun HomeContent(
     // 预取尺寸取窗口实际像素：Configuration.screenWidthDp 在分屏/折叠态会失真（lint 亦禁）
     val windowSize = LocalWindowInfo.current.containerSize
     val heroPixelSize = heroBackdropPixelSize(windowSize, density)
-    LaunchedEffect(feed.hero.map { it.id }) {
+    val heroPrefetchUrls = feed.hero.drop(1).take(HERO_PRELOAD_COUNT)
+        .mapNotNull { it.backdropUrl ?: it.imageUrl }
+        .filter { it.isNotBlank() }
+        .distinct()
+    LaunchedEffect(context, heroPrefetchUrls, heroPixelSize, isPageVisible) {
+        if (!isPageVisible) return@LaunchedEffect
         val loader = SingletonImageLoader.get(context)
-        feed.hero.drop(1).take(HERO_PRELOAD_COUNT).forEach { entry ->
-            val url = entry.backdropUrl ?: return@forEach
-            runCatching {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .size(heroPixelSize.width, heroPixelSize.height)
-                        .build(),
-                )
+        heroPrefetchUrls.forEach { url ->
+            // execute belongs to this effect: leaving Home or changing its sources/size
+            // cancels unfinished work instead of leaving detached enqueue requests alive.
+            launch {
+                runCatchingSuspend {
+                    loader.execute(
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(heroPixelSize.width, heroPixelSize.height)
+                            .build(),
+                    )
+                }
             }
         }
     }

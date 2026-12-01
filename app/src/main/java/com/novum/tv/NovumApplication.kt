@@ -1,12 +1,9 @@
 package com.novum.tv
 
 import android.app.Application
-import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
-import coil3.intercept.Interceptor
-import coil3.request.ImageResult
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -15,10 +12,8 @@ import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
 import com.novum.tv.data.remote.emby.addEmbySessionAuthentication
-import com.novum.tv.ui.component.NovumFastNav
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import com.novum.tv.image.FastNavNetworkFetcherFactory
+import kotlinx.coroutines.Dispatchers
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import okhttp3.OkHttpClient
@@ -46,6 +41,7 @@ class NovumApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
+            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(DECODE_CONCURRENCY))
             // 显式配置缓存：TV 内存远小于手机，内存缓存压到 20%；
             // 磁盘缓存给到 256MB，海报密度高、翻页频繁，默认值偏小
             .memoryCache {
@@ -61,38 +57,12 @@ class NovumApplication : Application(), SingletonImageLoader.Factory {
             }
             .components {
                 add(
-                    OkHttpNetworkFetcherFactory(
-                        callFactory = { imageClient },
+                    FastNavNetworkFetcherFactory(
+                        OkHttpNetworkFetcherFactory(callFactory = { imageClient }),
                     ),
                 )
-                // 快滚降载：长按连移窗口内延后非内存缓存的图片请求——
-                // 解码/网络离开滚动关键路径，可见卡有占位灰渐变兜底
-                add(FastNavImageDelay)
             }
             .build()
-
-    /**
-     * 图片加载闸：快扫等待 + 全局解码并发限流。
-     *
-     * 快扫期间等待 [NovumFastNav] 窗口结束，松手后才放行。等待期间使用灰渐变占位；
-     * 内存缓存命中不进入拦截器，因此已预取图片不受影响。
-     * 等待实现精确睡到窗口到期后复查，避免高频轮询唤醒主线程。
-     * 解码/取数并发由 [DECODE_CONCURRENCY] 限制为 4，兼顾海报填充速度和资源占用。
-     */
-    private object FastNavImageDelay : Interceptor {
-        private val decodePermits = Semaphore(DECODE_CONCURRENCY)
-
-        override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
-            while (true) {
-                val until = NovumFastNav.activeUntilMs
-                val now = SystemClock.uptimeMillis()
-                if (now >= until) break
-                // 精确睡到当前窗口到期；途中再 poke 只会顺延，醒来复查即可
-                delay(until - now)
-            }
-            return decodePermits.withPermit { chain.proceed() }
-        }
-    }
 
     /**
      * 图片专用 OkHttp：补 UA，Token 只发给当前会话的服务器。
@@ -121,7 +91,7 @@ class NovumApplication : Application(), SingletonImageLoader.Factory {
         /** 图片磁盘缓存上限：256MB。 */
         const val DISK_CACHE_BYTES = 256L * 1024 * 1024
 
-        /** 全局图片解码与取数并发上限。 */
+        /** 图片解码调度并行度；取数另由 Fetcher 限流。 */
         const val DECODE_CONCURRENCY = 4
     }
 }

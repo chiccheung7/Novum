@@ -142,6 +142,52 @@ class DelayAudioProcessorTest {
     }
 
     @Test
+    fun variableChunksKeepSampleOrderAcrossRingWrapAndGrowth() {
+        val processor = DelayAudioProcessor { 10L }
+        processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
+        processor.flush()
+        val source = ByteArray(400) { it.toByte() }
+        val actual = mutableListOf<Byte>()
+        var offset = 0
+
+        // Small batches wrap the ring; the last batch grows it with unread samples split
+        // across both ends. Every emitted byte must remain in the original PCM order.
+        for (size in listOf(28, 24, 16, 20, 16, 296)) {
+            val input = ByteBuffer.wrap(source, offset, size).asReadOnlyBuffer()
+            processor.queueInput(input)
+            assertEquals(input.limit(), input.position())
+            val output = processor.output
+            assertEquals(0, output.position())
+            assertEquals(0, output.remaining() % FRAME_BYTES)
+            while (output.hasRemaining()) actual += output.get()
+            offset += size
+        }
+
+        assertArrayEquals(source.copyOfRange(0, source.size - 40), actual.toByteArray())
+    }
+
+    @Test
+    fun negativeDelayPassesOnlyTheInputRangeAndReusesOutputStorage() {
+        val processor = DelayAudioProcessor { -1L }
+        processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
+        processor.flush()
+        val input = ByteBuffer.wrap(ByteArray(24) { it.toByte() }).asReadOnlyBuffer()
+        input.position(4)
+        input.limit(20)
+
+        processor.queueInput(input)
+
+        assertEquals(20, input.position())
+        val first = processor.output
+        assertArrayEquals(ByteArray(12) { (it + 8).toByte() }, ByteArray(first.remaining()).also { first.get(it) })
+        val next = byteArrayOf(31, 32, 33, 34)
+        processor.queueInput(ByteBuffer.wrap(next))
+        val second = processor.output
+        org.junit.Assert.assertSame(first, second)
+        assertArrayEquals(next, ByteArray(second.remaining()).also { second.get(it) })
+    }
+
+    @Test
     fun increasingNegativeDelayDropsOnlyTheDelta() {
         var delayMs = -10L
         val processor = DelayAudioProcessor { delayMs }

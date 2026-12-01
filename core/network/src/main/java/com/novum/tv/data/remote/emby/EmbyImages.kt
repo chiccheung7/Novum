@@ -1,5 +1,8 @@
 package com.novum.tv.data.remote.emby
 
+import com.novum.tv.core.network.ServerAddress
+import okhttp3.HttpUrl
+
 /**
  * Emby 图片地址构造。
  *
@@ -74,16 +77,18 @@ object EmbyImages {
         tag: String?,
         maxHeight: Int = 240,
     ): String {
-        val base = server.trimEnd('/')
-        val builder = StringBuilder("$base/Items/$itemId/Images/Logo?maxHeight=$maxHeight")
-        if (!tag.isNullOrBlank()) builder.append("&tag=").append(tag)
-        return builder.toString()
+        return imageUrlBuilder(server, itemId, "Logo")
+            .setQueryParameter("maxHeight", maxHeight.toString())
+            .apply { if (!tag.isNullOrBlank()) setQueryParameter("tag", tag) }
+            .build().toString()
     }
 
-    private fun build(server: String, itemId: String, type: String, tag: String?, maxWidth: Int): String {
-        val base = server.trimEnd('/')
-        val builder = StringBuilder("$base/Items/$itemId/Images/$type?maxWidth=$maxWidth")
-        if (!tag.isNullOrBlank()) builder.append("&tag=").append(tag)
-        return builder.toString()
-    }
+    private fun build(server: String, itemId: String, type: String, tag: String?, maxWidth: Int): String =
+        imageUrlBuilder(server, itemId, type)
+            .setQueryParameter("maxWidth", maxWidth.toString())
+            .apply { if (!tag.isNullOrBlank()) setQueryParameter("tag", tag) }
+            .build().toString()
+
+    private fun imageUrlBuilder(server: String, itemId: String, type: String): HttpUrl.Builder =
+        requireNotNull(ServerAddress.resourceUrlBuilder(server, "Items", itemId, "Images", type))
 }

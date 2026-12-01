@@ -38,6 +38,19 @@ class DanmuClientTest {
     }
 
     @Test
+    fun prefixKeepsProxyAndRoutingQueriesSeparateFromTheTokenPath() {
+        val client = DanmuClient(Json, SessionHolder())
+        for (suffix in listOf("/proxy/emby", "/proxy/emby/")) {
+            assertEquals(
+                "https://media.example/proxy/emby/api/v1/danmu/fixture%2Ftoken%3F%23/api/v2?route=one%2Ftwo",
+                client.danmuBaseUrl(SessionSnapshot(
+                    server = "https://media.example$suffix?route=one%2Ftwo#section", token = "fixture/token?#",
+                )),
+            )
+        }
+    }
+
+    @Test
     fun concurrentSwitchingNeverCombinesAnOriginWithTheOtherToken() {
         val first = session("https://first.example", "first-token")
         val second = session("https://second.example", "second-token")

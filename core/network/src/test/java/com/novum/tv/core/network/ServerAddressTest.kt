@@ -114,6 +114,18 @@ class ServerAddressTest {
     }
 
     @Test
+    fun resourceBuilderPreservesProxyAndRoutingQueriesWithoutTreatingThemAsPathSegments() {
+        val url = requireNotNull(ServerAddress.resourceUrlBuilder(
+            "https://media.example/proxy/emby?route=one%2Ftwo#section", "Items", "item/id?#",
+        )).setQueryParameter("width", "540").build()
+
+        assertEquals("/proxy/emby/Items/item%2Fid%3F%23", url.encodedPath)
+        assertEquals("route=one%2Ftwo&width=540", url.encodedQuery)
+        assertEquals(null, url.fragment)
+        assertEquals(null, ServerAddress.resourceUrlBuilder("not a URL", "Items"))
+    }
+
+    @Test
     fun explicitSchemeDecidesCleartext() {
         assertTrue(ServerAddress.usesCleartext("http://demo.example.com"))
         assertFalse(ServerAddress.usesCleartext("https://demo.example.com"))

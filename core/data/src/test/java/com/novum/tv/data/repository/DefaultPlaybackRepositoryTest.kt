@@ -45,6 +45,7 @@ import org.junit.Test
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import retrofit2.HttpException
 import retrofit2.Response
 
@@ -903,7 +904,7 @@ class DefaultPlaybackRepositoryTest {
             ) as NovumResult.Success).value
             assertEquals(selected.Id, plan.mediaSourceId)
             assertEquals(
-                "https://smart.uhdnow.com/Videos/movie-1/stream?Static=true&api_key=token&MediaSourceId=selected+%2B%26version",
+                "https://smart.uhdnow.com/Videos/movie-1/stream?Static=true&api_key=token&MediaSourceId=selected%20%2B%26version",
                 plan.url,
             )
         }
@@ -915,6 +916,30 @@ class DefaultPlaybackRepositoryTest {
             val plan = (repository(api).plan("movie-1", mediaSourceId = "chosen-source") as NovumResult.Success).value
             assertEquals("chosen-source", plan.mediaSourceId)
             assertTrue(plan.url.endsWith("&MediaSourceId=chosen-source"))
+        }
+    }
+
+    @Test
+    fun constructedStaticStreamsKeepProxyPathAndRoutingQueryOutsideTheResourcePath() = runTest(dispatcher) {
+        val sourceId = "source +&version"
+        val token = "fixture+token&value"
+        for (api in listOf(
+            StubPlaybackApi(),
+            StubPlaybackApi(error = IOException("fixture")),
+            StubPlaybackApi(PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(Id = sourceId)))),
+        )) {
+            val plan = (repository(api,
+                server = "https://media.example/proxy/emby/?route=one%2Ftwo#section",
+                token = token,
+            ).plan("movie/id?#", mediaSourceId = sourceId) as NovumResult.Success).value
+            val url = plan.url.toHttpUrl()
+
+            assertEquals("/proxy/emby/Videos/movie%2Fid%3F%23/stream", url.encodedPath)
+            assertEquals("one/two", url.queryParameter("route"))
+            assertEquals("true", url.queryParameter("Static"))
+            assertEquals(token, url.queryParameter("api_key"))
+            assertEquals(sourceId, url.queryParameter("MediaSourceId"))
+            assertNull(url.fragment)
         }
     }
 
@@ -1079,6 +1104,29 @@ class DefaultPlaybackRepositoryTest {
             "https://smart.uhdnow.com/Videos/movie-1/source/Subtitles/7/Stream.srt?api_key=fixture%2Btoken%26value",
             plan.subtitles.single().url,
         )
+    }
+
+    @Test
+    fun constructedSubtitlesKeepProxyRoutingQueriesAndEscapeResourceIds() = runTest(dispatcher) {
+        val signed = "https://signed-cdn.example/video?signature=a%2Fb%2Bz#source-fragment"
+        val api = StubPlaybackApi(PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "source/id?#",
+            SupportsDirectPlay = true,
+            DirectStreamUrl = signed,
+            MediaStreams = listOf(MediaStreamDto(Type = "Subtitle", Index = 7, Codec = "srt", IsExternal = true)),
+        ))))
+        val token = "fixture+token&value"
+        val plan = (repository(api,
+            server = "https://media.example/proxy/emby?route=one%2Ftwo#section",
+            token = token,
+        ).plan("movie/id?#") as NovumResult.Success).value
+        val subtitle = plan.subtitles.single().url.toHttpUrl()
+
+        assertEquals("/proxy/emby/Videos/movie%2Fid%3F%23/source%2Fid%3F%23/Subtitles/7/Stream.srt", subtitle.encodedPath)
+        assertEquals("one/two", subtitle.queryParameter("route"))
+        assertEquals(token, subtitle.queryParameter("api_key"))
+        assertNull(subtitle.fragment)
+        assertEquals(signed, plan.url)
     }
 
     @Test

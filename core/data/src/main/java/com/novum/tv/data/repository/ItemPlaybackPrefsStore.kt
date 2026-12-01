@@ -1,6 +1,7 @@
 package com.novum.tv.data.repository
 
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -9,6 +10,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 
 /**
  * 条目级播放偏好：用户在播放器抽屉里**手动**改过的
@@ -27,6 +30,7 @@ class ItemPlaybackPrefsStore(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** 生产实例必须注入会话命名空间；null 仅保留独立存储的旧构造方式。 */
     private val namespaceProvider: (() -> String?)? = null,
+    private val fileSystem: FileSystem = FileSystem.SYSTEM,
 ) {
 
     @Serializable
@@ -66,8 +70,10 @@ class ItemPlaybackPrefsStore(
 
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
+    private val stagingFile = File(storeFile.path + ".new")
     private var cache: MutableMap<String, ItemPrefs>? = null
     private var cacheIsAuthoritative = false
+    private var cacheNeedsPersistence = false
 
     /** 读取某条目的记忆偏好；无记录（或读盘失败）返回 null。 */
     suspend fun get(itemId: String): ItemPrefs? {
@@ -116,7 +122,7 @@ class ItemPlaybackPrefsStore(
             // 用户下次播放会发现所有手动轨/版本记忆都没了。宁可这次不记。
             val map = loadLocked() ?: return@withLock
             val old = map[key] ?: ItemPrefs(itemId = itemId)
-            map[key] = old.copy(
+            val next = old.copy(
                 mediaSourceId = if (clearMediaSourceId) null else mediaSourceId ?: old.mediaSourceId,
                 subtitleTrack = if (clearSubtitleTrack) null else subtitleTrack ?: old.subtitleTrack,
                 audioTrack = if (clearAudioTrack) null else audioTrack ?: old.audioTrack,
@@ -126,6 +132,9 @@ class ItemPlaybackPrefsStore(
                 serverSubtitleStreamIndex = if (clearServerSubtitle) null else serverSubtitleStreamIndex ?: old.serverSubtitleStreamIndex,
                 serverSubtitleMediaSourceId = if (clearServerSubtitle) null else serverSubtitleMediaSourceId ?: old.serverSubtitleMediaSourceId,
             )
+            if (map[key] == next && cacheIsAuthoritative && !cacheNeedsPersistence) return@withLock
+            map[key] = next
+            cacheNeedsPersistence = true
             persistLocked(map)
         }
     }
@@ -152,8 +161,15 @@ class ItemPlaybackPrefsStore(
         var authoritative = true
         val loaded: Map<String, ItemPrefs> = withContext(ioDispatcher) {
             runCatching {
-                if (!storeFile.exists()) return@runCatching emptyMap<String, ItemPrefs>()
-                val text = storeFile.readText()
+                // Only the atomically committed base is authoritative after process death.
+                // A partial sibling must never replace it, including on the first write.
+                stagingFile.delete()
+                val text = try {
+                    storeFile.readText(Charsets.UTF_8)
+                } catch (missing: FileNotFoundException) {
+                    if (storeFile.exists()) throw missing
+                    return@runCatching emptyMap<String, ItemPrefs>()
+                }
                 if (text.isBlank()) {
                     authoritative = false
                     return@runCatching emptyMap<String, ItemPrefs>()
@@ -176,10 +192,25 @@ class ItemPlaybackPrefsStore(
         val persisted = withContext(ioDispatcher) {
             runCatching {
                 storeFile.parentFile?.mkdirs()
-                storeFile.writeText(json.encodeToString(map))
+                val bytes = json.encodeToString(map).toByteArray(Charsets.UTF_8)
+                try {
+                    stagingFile.outputStream().use { output ->
+                        output.write(bytes)
+                        output.flush()
+                        output.fd.sync()
+                    }
+                    // Same-directory atomic replacement; failures throw rather than merely log.
+                    // Okio uses NIO where present and POSIX rename on Android API 24/25.
+                    fileSystem.atomicMove(stagingFile.toOkioPath(), storeFile.toOkioPath())
+                } finally {
+                    stagingFile.delete()
+                }
             }.isSuccess
         }
-        if (persisted) cacheIsAuthoritative = true
+        if (persisted) {
+            cacheIsAuthoritative = true
+            cacheNeedsPersistence = false
+        }
     }
 }
 

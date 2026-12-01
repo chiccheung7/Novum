@@ -1,7 +1,9 @@
 package com.novum.tv.data.repository
 
+import com.novum.tv.core.dispatcher.DispatcherProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.log.NovumLogger
+import com.novum.tv.core.network.ServerAddress
 import com.novum.tv.core.network.toNovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.danmu.DanmuClient
@@ -12,6 +14,7 @@ import com.novum.tv.model.DanmuMatch
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -20,6 +23,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl
 
 /**
  * 弹幕仓储：UHDNOW 弹幕服务的匹配/搜索/取弹幕。
@@ -58,51 +62,47 @@ class DefaultDanmuRepository @Inject constructor(
     private val client: DanmuClient,
     private val mediaStrings: com.novum.tv.data.text.MediaStrings,
     private val logger: NovumLogger,
+    private val dispatchers: DispatcherProvider,
 ) : DanmuRepository {
 
     override suspend fun match(fileName: String): NovumResult<DanmuMatch?> =
         danmuResult(mediaStrings, logger, TAG) {
-            val prefix = requirePrefix()
             val response = client.api().match(
-                url = "$prefix/match",
+                url = requireUrl("match").build().toString(),
                 body = buildJsonObject { put("fileName", fileName) },
             )
-            parseMatch(response)
+            withContext(dispatchers.default) { parseMatch(response) }
         }
 
     override suspend fun searchAnime(keyword: String): NovumResult<List<DanmuAnime>> =
         danmuResult(mediaStrings, logger, TAG) {
-            val prefix = requirePrefix()
             val response = client.api().search(
-                url = "$prefix/search/anime?keyword=${encode(keyword)}",
+                url = requireUrl("search", "anime").setQueryParameter("keyword", keyword).build().toString(),
             )
-            parseAnimes(response)
+            withContext(dispatchers.default) { parseAnimes(response) }
         }
 
     override suspend fun episodes(bangumiId: String): NovumResult<List<DanmuEpisode>> =
         danmuResult(mediaStrings, logger, TAG) {
-            val prefix = requirePrefix()
             val response = client.api().episodes(
-                url = "$prefix/bangumi/${encode(bangumiId)}",
+                url = requireUrl("bangumi", bangumiId).build().toString(),
             )
-            parseEpisodes(response)
+            withContext(dispatchers.default) { parseEpisodes(response) }
         }
 
     override suspend fun comments(episodeId: String): NovumResult<List<DanmuComment>> =
         danmuResult(mediaStrings, logger, TAG) {
-            val prefix = requirePrefix()
             val response = client.api().comments(
-                url = "$prefix/comment/${encode(episodeId)}?format=json",
+                url = requireUrl("comment", episodeId).setQueryParameter("format", "json").build().toString(),
             )
-            parseComments(response)
+            // Retrofit resumes the caller's context; up to 200k rows must not be sorted on Main.
+            withContext(dispatchers.default) { parseComments(response) }
         }
 
-    /** 弹幕端点前缀；未登录时弹幕不可用。 */
-    private fun requirePrefix(): String =
-        client.baseUrl() ?: throw DanmuUnavailableException()
-
-    private fun encode(value: String): String =
-        java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+    /** Capture the prefix once; endpoint paths must precede the server's routing query. */
+    private fun requireUrl(vararg pathSegments: String): HttpUrl.Builder =
+        ServerAddress.resourceUrlBuilder(client.baseUrl() ?: throw DanmuUnavailableException(), *pathSegments)
+            ?: throw DanmuUnavailableException()
 }
 
 /** 日志标签（弹幕请求失败留痕）。 */

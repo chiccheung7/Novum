@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -36,9 +37,9 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
-import coil3.request.Disposable
 import coil3.request.ImageRequest
 import com.novum.tv.model.MediaItem
+import com.novum.tv.image.collectPrefetchWindow
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import kotlin.math.roundToInt
@@ -90,16 +91,17 @@ fun PosterGrid(
     // 平移（header 非空时 layout 下标 = 内容下标 + 1），快照流统一用内容下标
     val headerOffset = if (header != null) 1 else 0
 
-    LaunchedEffect(gridState, items.size) {
+    val loadMore by rememberUpdatedState(onLoadMore)
+    LaunchedEffect(gridState, items.size, headerOffset) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { lastVisible ->
-                if (lastVisible >= items.size + headerOffset - PRELOAD_DISTANCE) onLoadMore()
+                if (lastVisible >= items.size + headerOffset - PRELOAD_DISTANCE) loadMore()
             }
     }
 
     // 向可见区后方预取图片，将网络与解码移出滚动关键路径。
     // 预取使用与显示一致的 cardRequestSize，确保 Coil 内存缓存键匹配。
-    // 已预取 URL 随数据集记账，避免重复入队和重复解码。
+    // 仅保留当前预取窗口，避免已完成的 Deferred<ImageResult> 长期持有解码图片。
     val context = LocalContext.current
     val density = LocalDensity.current
     // 预取尺寸必须与显示解码键一致；列数和显示端一样按可用宽度计算。
@@ -114,33 +116,17 @@ fun PosterGrid(
             .roundToInt().coerceAtLeast(1)
         IntSize(cardPx, (cardPx / POSTER_ASPECT).roundToInt())
     }
-    val prefetched = remember(items, prefetchSize) { mutableSetOf<String>() }
-    LaunchedEffect(items, prefetchSize, headerOffset) {
+    val latestItems by rememberUpdatedState(items)
+    LaunchedEffect(prefetchSize, headerOffset, context) {
         val loader = SingletonImageLoader.get(context)
-        // 网格离开组合时立即 dispose 预取请求，避免孤儿请求阻塞后续页面的解码队列。
-        val inflight = mutableListOf<Disposable>()
-        try {
-            snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .distinctUntilChanged()
-                .collect { lastRaw ->
-                    val last = lastRaw - headerOffset
-                    if (last < 0) return@collect
-                    ((last + 1)..(last + PREFETCH_AHEAD)).forEach { index ->
-                        items.getOrNull(index)?.imageUrl?.takeIf { it.isNotBlank() && prefetched.add(it) }
-                            ?.let { url ->
-                                runCatching {
-                                    loader.enqueue(
-                                        ImageRequest.Builder(context)
-                                            .data(url)
-                                            .size(prefetchSize.width, prefetchSize.height)
-                                            .build(),
-                                    ).also(inflight::add)
-                                }
-                            }
-                    }
-                }
-        } finally {
-            inflight.forEach { runCatching { it.dispose() } }
+        snapshotFlow {
+            val last = (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) - headerOffset
+            if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
+                .mapNotNull { latestItems.getOrNull(it)?.imageUrl?.takeIf(String::isNotBlank) }
+                .distinct()
+        }.distinctUntilChanged().collectPrefetchWindow { url ->
+            loader.execute(ImageRequest.Builder(context)
+                .data(url).size(prefetchSize.width, prefetchSize.height).build())
         }
     }
 

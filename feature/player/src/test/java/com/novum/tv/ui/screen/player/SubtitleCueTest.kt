@@ -252,6 +252,59 @@ class SubtitleCueTest {
         assertSame(current, delivered.single())
     }
 
+    @Test fun subtitleDelayUsesMediaTimeAtDoubleSpeed() {
+        val delivered = mutableListOf<List<Cue>>()
+        val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }
+        val cues = listOf(Cue.Builder().setText("one media second later").build())
+        val looper = shadowOf(Looper.getMainLooper())
+        scheduler.setPlaybackSpeed(2f)
+        scheduler.submit(cues, 1_000L)
+        looper.idleFor(Duration.ofMillis(100))
+        scheduler.submit(emptyList(), 1_000L)
+        looper.idleFor(Duration.ofMillis(399))
+        assertTrue(delivered.isEmpty())
+        looper.idleFor(Duration.ofMillis(1))
+        assertSame(cues, delivered.single())
+        looper.idleFor(Duration.ofMillis(100))
+        assertTrue(delivered.last().isEmpty())
+        assertEquals(2, delivered.size)
+    }
+
+    @Test fun speedChangeReschedulesOnlyTheRemainingMediaDelay() {
+        val delivered = mutableListOf<List<Cue>>()
+        val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }
+        val cues = listOf(Cue.Builder().setText("keep the elapsed part").build())
+        val looper = shadowOf(Looper.getMainLooper())
+        scheduler.submit(cues, 1_000L)
+        looper.idleFor(Duration.ofMillis(250))
+        scheduler.setPlaybackSpeed(2f)
+        looper.idleFor(Duration.ofMillis(374))
+        assertTrue(delivered.isEmpty())
+        looper.idleFor(Duration.ofMillis(1))
+        assertSame(cues, delivered.single())
+        looper.idleFor(Duration.ofMillis(1_000))
+        assertEquals(1, delivered.size)
+    }
+
+    @Test fun speedChangeWhilePausedKeepsTheFrozenMediaDelay() {
+        val delivered = mutableListOf<List<Cue>>()
+        val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }
+        val cues = listOf(Cue.Builder().setText("resume in the new speed").build())
+        val looper = shadowOf(Looper.getMainLooper())
+        scheduler.setPlaybackSpeed(2f)
+        scheduler.submit(cues, 1_000L)
+        looper.idleFor(Duration.ofMillis(250))
+        scheduler.setRunning(false)
+        scheduler.setPlaybackSpeed(0.5f)
+        looper.idleFor(Duration.ofMillis(2_000))
+        assertTrue(delivered.isEmpty())
+        scheduler.setRunning(true)
+        looper.idleFor(Duration.ofMillis(999))
+        assertTrue(delivered.isEmpty())
+        looper.idleFor(Duration.ofMillis(1))
+        assertSame(cues, delivered.single())
+    }
+
     @Test fun cancellationClearsAllQueuedSubtitleEvents() {
         val delivered = mutableListOf<List<Cue>>()
         val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }

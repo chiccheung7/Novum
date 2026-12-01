@@ -3,6 +3,7 @@ package com.novum.tv.ui.component
 import android.content.Context
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -57,6 +58,54 @@ class NovumRowTest {
         composeRule.onNodeWithText("继续观看").assertIsDisplayed()
         composeRule.onNodeWithText("共 3 部").assertIsDisplayed()
         composeRule.onNodeWithText("第一张").assertIsDisplayed()
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun leavingTheRowCancelsUnfinishedPrefetchRequests() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalLoader = SingletonImageLoader.get(context)
+        val started = AtomicInteger()
+        val cancelled = AtomicInteger()
+        val imageLoader = ImageLoader.Builder(context)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        started.incrementAndGet()
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            cancelled.incrementAndGet()
+                        }
+                    }
+                })
+            }
+            .build()
+        SingletonImageLoader.setUnsafe(imageLoader)
+        val mounted = mutableStateOf(true)
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    if (mounted.value) {
+                        NovumRow(
+                            elements = (0 until 40).toList(),
+                            key = { it },
+                            prefetchUrl = { "test://poster/$it" },
+                        ) { _, item ->
+                            Text("item:$item", Modifier.size(220.dp, 160.dp))
+                        }
+                    }
+                }
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 6 }
+            composeRule.runOnIdle { mounted.value = false }
+            // waitUntil polls external work; first let Compose apply the removal.
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) { cancelled.get() == started.get() }
+        } finally {
+            SingletonImageLoader.setUnsafe(originalLoader)
+            imageLoader.shutdown()
+        }
     }
 
     @OptIn(DelicateCoilApi::class)

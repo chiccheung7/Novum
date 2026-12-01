@@ -3,6 +3,7 @@ package com.novum.tv.data.repository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.session.Session
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
 
 /**
  * 条目级播放偏好测试。
@@ -36,6 +40,96 @@ class ItemPlaybackPrefsStoreTest {
         storeFile = File(folder.root, "item_prefs.json"),
         ioDispatcher = Dispatchers.Unconfined,
     )
+
+    @Test
+    fun interruptedWriteRestoresTheLastCompleteSnapshotBeforeTheNextUpdate() = runTest {
+        val file = File(folder.root, "item_prefs.json")
+        newStore().update("original", mediaSourceId = "saved-source")
+        // Model process death after writing only part of the sibling, before atomic replacement.
+        val staged = File(file.path + ".new").apply { writeText("{\"partial\":") }
+
+        val restored = newStore()
+        assertEquals("saved-source", restored.get("original")?.mediaSourceId)
+        assertFalse(staged.exists())
+        restored.update("next", mediaSourceId = "next-source")
+
+        assertEquals("saved-source", newStore().get("original")?.mediaSourceId)
+        assertEquals("next-source", newStore().get("next")?.mediaSourceId)
+        assertFalse(File(file.path + ".corrupt").exists())
+    }
+
+    @Test
+    fun interruptedFirstWriteDiscardsTheUncommittedSibling() = runTest {
+        val file = File(folder.root, "item_prefs.json")
+        val staged = File(file.path + ".new").apply {
+            writeText("""{"item":{"itemId":"item","mediaSourceId":"uncommitted"}}""")
+        }
+
+        assertNull(newStore().get("item"))
+        assertFalse(staged.exists())
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun failedReplacementPreservesTheCommittedSnapshotAndRetriesAnUnchangedUpdate() = runTest {
+        val file = File(folder.root, "item_prefs.json")
+        newStore().update("item", mediaSourceId = "original-source")
+        val original = file.readText()
+        var failReplacement = true
+        var attempts = 0
+        val fileSystem = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun atomicMove(source: Path, target: Path) {
+                attempts++
+                if (failReplacement) throw IOException("Fixture commit failure")
+                super.atomicMove(source, target)
+            }
+        }
+        val store = ItemPlaybackPrefsStore(file, Dispatchers.Unconfined, fileSystem = fileSystem)
+
+        store.update("item", mediaSourceId = "updated-source")
+
+        assertEquals(original, file.readText())
+        assertEquals("original-source", newStore().get("item")?.mediaSourceId)
+        assertFalse(File(file.path + ".new").exists())
+        assertEquals(1, attempts)
+
+        failReplacement = false
+        store.update("item", mediaSourceId = "updated-source")
+
+        assertEquals(2, attempts)
+        assertEquals("updated-source", newStore().get("item")?.mediaSourceId)
+    }
+
+    @Test
+    fun unchangedPreferencesDoNotRewriteTheWholeFile() = runTest {
+        val store = newStore()
+        val file = File(folder.root, "item_prefs.json")
+        store.update("item", mediaSourceId = "saved-source")
+        assertTrue(file.setLastModified(1_000L))
+        val timestamp = file.lastModified()
+
+        store.update("item", mediaSourceId = "saved-source")
+
+        assertEquals(timestamp, file.lastModified())
+        assertEquals("saved-source", newStore().get("item")?.mediaSourceId)
+    }
+
+    @Test
+    fun unchangedUpdateRetriesAnEarlierFailedPersistence() = runTest {
+        val parent = File(folder.root, "blocked-parent")
+        val file = File(parent, "prefs.json")
+        val store = ItemPlaybackPrefsStore(file, Dispatchers.Unconfined)
+        assertNull(store.get("item"))
+        parent.writeText("blocks directory creation")
+        store.update("item", mediaSourceId = "saved-source")
+        assertFalse(file.exists())
+
+        assertTrue(parent.delete())
+        assertTrue(parent.mkdir())
+        store.update("item", mediaSourceId = "saved-source")
+
+        assertEquals("saved-source", ItemPlaybackPrefsStore(file, Dispatchers.Unconfined).get("item")?.mediaSourceId)
+    }
 
     @Test
     fun automaticSelectionDistinguishesAFreshStoreFromUnreadableOrRecoveredMemory() = runTest {

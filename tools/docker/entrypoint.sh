@@ -53,7 +53,7 @@ cd "$WORK_DIR"
 
 export_outputs() {
     local module kind relative
-    for module in app benchmark core/* feature/* ffmpeg-decoder/decoder; do
+    for module in app benchmark core/* feature/* libass-media ffmpeg-decoder/decoder; do
         [[ -d "$module" ]] || continue
         for kind in outputs reports test-results; do
             relative="$module/build/$kind"

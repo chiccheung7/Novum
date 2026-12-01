@@ -2,11 +2,13 @@ package com.novum.tv.core.player
 
 import android.content.Context
 import android.os.Build
-import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.audio.AudioCapabilities
+import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioSink
 
 /**
  * 音频 offload 适配的渲染器工厂。
@@ -34,7 +36,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 class OffloadRenderersFactory(
     context: Context,
     private val offloadCapable: Boolean,
-    /** 音频直通开关（false 时 AudioCapabilities 只声明 PCM，强制解码）。 */
+    /** 音频直通开关（false 时 sink 拒绝压缩格式与 offload，强制先解码为 PCM）。 */
     private val passthrough: Boolean = true,
     /** 音频延迟毫秒（音画同步微调，运行时变更经 configure 生效）。 */
     private val audioDelayMs: () -> Long = { 0L },
@@ -52,24 +54,31 @@ class OffloadRenderersFactory(
         enableAudioTrackPlaybackParams: Boolean,
     ): AudioSink {
         val builder = DefaultAudioSink.Builder(context)
-        // 直通能力声明：开 = 平台探测的直通编码集；关 = 仅 PCM 强制解码。
-        // DefaultAudioSink 没有显式 caps 时自行探测，这里用我们的探测结果覆盖，
-        // 保证 DeviceProfile 协商声明与实际输出链路一致
-        builder.setAudioCapabilities(
-            if (passthrough) {
-                AudioCapabilities.getCapabilities(context)
-            } else {
-                AudioCapabilities(intArrayOf(C.ENCODING_PCM_16BIT), 2)
-            },
-        )
         // 音画同步微调：PCM 路径的延迟处理器（直通 bitstream 不经处理器）
         builder.setAudioProcessors(arrayOf(DelayAudioProcessor(audioDelayMs)))
         val sink = builder.build()
-        if (offloadCapable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (passthrough && offloadCapable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             // GAPLESS_NOT_REQUIRED：offload 在无 gapless 需求时最宽进入条件；
             // 单片播放、无拼接连播场景，禁用 gapless 约束换取更多格式走 DSP
             sink.setOffloadMode(AudioSink.OFFLOAD_MODE_ENABLED_GAPLESS_NOT_REQUIRED)
         }
-        return sink
+        // Media3 1.11 ignores Builder(context).setAudioCapabilities(): context-backed
+        // outputs detect capabilities dynamically. Gate the renderer's bypass/offload probes
+        // instead, so disabling passthrough also keeps PCM processors in the audio path.
+        return if (passthrough) sink else PcmOnlyAudioSink(sink)
     }
+}
+
+/** Keep platform routing and PCM capabilities while preventing compressed decoder bypass. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class PcmOnlyAudioSink(sink: AudioSink) : ForwardingAudioSink(sink) {
+    override fun supportsFormat(format: Format): Boolean =
+        format.sampleMimeType == MimeTypes.AUDIO_RAW && super.supportsFormat(format)
+
+    override fun getFormatSupport(format: Format): Int =
+        if (format.sampleMimeType == MimeTypes.AUDIO_RAW) super.getFormatSupport(format)
+        else AudioSink.SINK_FORMAT_UNSUPPORTED
+
+    override fun getFormatOffloadSupport(format: Format): AudioOffloadSupport =
+        AudioOffloadSupport.DEFAULT_UNSUPPORTED
 }

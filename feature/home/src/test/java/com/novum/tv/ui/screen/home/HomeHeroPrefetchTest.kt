@@ -1,0 +1,145 @@
+package com.novum.tv.ui.screen.home
+
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
+import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.HomeFeed
+import com.novum.tv.ui.theme.NovumTheme
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.awaitCancellation
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
+class HomeHeroPrefetchTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun prefetchTracksUrlsAndCancelsWhenHomeIsHiddenOrRemoved() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalLoader = SingletonImageLoader.get(context)
+        val requests = CopyOnWriteArrayList<ObservedRequest>()
+        fun started(url: String) = requests.count { it.url == url }
+        fun cancelled(url: String) = requests.count { it.url == url && it.cancelled.get() }
+        fun active(url: String) = started(url) - cancelled(url)
+        val loader = ImageLoader.Builder(context)
+            .components {
+                add(object : Interceptor {
+                    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                        val observed = ObservedRequest(
+                            url = chain.request.data.toString(),
+                            size = chain.size.toString(),
+                            hasTarget = chain.request.target != null,
+                        )
+                        requests += observed
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            observed.cancelled.set(true)
+                        }
+                    }
+                })
+            }
+            .build()
+        SingletonImageLoader.setUnsafe(loader)
+        val feed = mutableStateOf(heroFeed(OLD_PREFETCH_URL))
+        val visible = mutableStateOf(true)
+        val mounted = mutableStateOf(true)
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    if (mounted.value) {
+                        HomeContent(
+                            feed = feed.value,
+                            onOpenDetail = {},
+                            onPlay = {},
+                            onOpenLibrary = { _, _ -> },
+                            isPageVisible = visible.value,
+                        )
+                    }
+                }
+            }
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                active(VISIBLE_URL) == 1 && active(OLD_PREFETCH_URL) == 1
+            }
+            composeRule.waitForIdle()
+            // LocalWindowInfo can publish its initial size after the first composition,
+            // legitimately restarting the size-keyed request. Compare against settled layout.
+            val baseline = composeRule.runOnIdle { started(OLD_PREFETCH_URL) to cancelled(OLD_PREFETCH_URL) }
+            assertEquals("布局稳定后只保留一个预取请求", 1, active(OLD_PREFETCH_URL))
+            assertEquals("当前显示图与预取目标使用独立URL", 1, active(VISIBLE_URL))
+            assertEquals(0, started(NEW_PREFETCH_URL))
+            composeRule.runOnIdle {
+                feed.value = feed.value.copy(hero = feed.value.hero.map { it.copy(title = "补全标题") })
+            }
+            composeRule.waitForIdle()
+            composeRule.runOnIdle {
+                assertEquals("元信息更新不应重启相同图片的预取", baseline.first, started(OLD_PREFETCH_URL))
+                assertEquals(baseline.second, cancelled(OLD_PREFETCH_URL))
+                // The server can replace an image URL without changing the media ID.
+                feed.value = heroFeed(NEW_PREFETCH_URL)
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                cancelled(OLD_PREFETCH_URL) == baseline.first && started(NEW_PREFETCH_URL) == 1
+            }
+            assertEquals(1, active(NEW_PREFETCH_URL))
+
+            composeRule.runOnIdle { visible.value = false }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) { cancelled(NEW_PREFETCH_URL) == 1 }
+            composeRule.runOnIdle {
+                assertEquals("隐藏页面不再启动预取", 1, started(NEW_PREFETCH_URL))
+                assertEquals("显示请求不应混入预取取消计数", 1, active(VISIBLE_URL))
+                visible.value = true
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) { started(NEW_PREFETCH_URL) == 2 }
+            assertEquals(1, active(NEW_PREFETCH_URL))
+            composeRule.runOnIdle { mounted.value = false }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(timeoutMillis = 5_000) { requests.all { it.cancelled.get() } }
+        } catch (failure: Throwable) {
+            throw AssertionError("合成图片请求记录：${requests.joinToString()}", failure)
+        } finally {
+            SingletonImageLoader.setUnsafe(originalLoader)
+            loader.shutdown()
+        }
+    }
+
+    private fun heroFeed(prefetchUrl: String) = HomeFeed(
+        hero = listOf(
+            // Keep the visible image pending: rotation waits for it to settle, so an
+            // auto-advancing animation clock cannot turn h2 into another visible request.
+            HomeEntry("h1", "当前推荐", type = "Movie", backdropUrl = VISIBLE_URL),
+            HomeEntry("h2", "待显示推荐", type = "Movie", backdropUrl = prefetchUrl),
+        ),
+        resume = null,
+        nextUp = null,
+        latest = emptyList(),
+    )
+}
+
+private const val VISIBLE_URL = "test://backdrop/visible"
+private const val OLD_PREFETCH_URL = "test://backdrop/old"
+private const val NEW_PREFETCH_URL = "test://backdrop/new"
+
+private class ObservedRequest(val url: String, val size: String, val hasTarget: Boolean) {
+    val cancelled = AtomicBoolean(false)
+
+    override fun toString(): String = "$url size=$size target=$hasTarget cancelled=${cancelled.get()}"
+}

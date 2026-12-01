@@ -1,5 +1,6 @@
 package com.novum.tv.core.network
 
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * 服务器地址解析与规范化。
@@ -111,6 +112,13 @@ object ServerAddress {
         val boundary = baseUrl.indexOfFirst { it == '?' || it == '#' }.takeIf { it >= 0 } ?: baseUrl.length
         val path = baseUrl.substring(0, boundary)
         return (if (path.endsWith('/')) path else "$path/") + baseUrl.substring(boundary)
+    }
+
+    /** Build an app-owned resource below the proxy path, retaining routing queries, never fragments. */
+    fun resourceUrlBuilder(server: String, vararg pathSegments: String): HttpUrl.Builder? {
+        val builder = toBaseUrl(server).toHttpUrlOrNull()?.newBuilder()?.fragment(null) ?: return null
+        pathSegments.forEach { builder.addPathSegment(it) }
+        return builder
     }
 
     /** Keep API-relative media paths below the configured proxy prefix without duplicating it. */

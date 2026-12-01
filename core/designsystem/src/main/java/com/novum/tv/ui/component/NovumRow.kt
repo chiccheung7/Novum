@@ -39,8 +39,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import coil3.SingletonImageLoader
-import coil3.request.Disposable
 import coil3.request.ImageRequest
+import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.theme.NovumDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
@@ -124,19 +124,19 @@ fun <T> NovumRow(
             // those recompositions from cancelling requests already warming the cache.
             // A real data/size change starts a fresh request ledger along with the effect.
             val prefetched = mutableSetOf<String>()
-            // 行离开组合或页面切换时取消未完成的预取请求。
-            val inflight = mutableListOf<Disposable>()
-            try {
-                snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                    .distinctUntilChanged()
-                    .collect { last ->
-                        if (last < 0) return@collect
-                        ((last + 1)..(last + PREFETCH_AHEAD)).forEach { index ->
-                            elements.getOrNull(index)?.let { element ->
-                                currentPrefetchUrl?.invoke(element)?.takeIf { it.isNotBlank() && prefetched.add(it) }
-                                    ?.let { url ->
-                                        runCatching {
-                                            loader.enqueue(
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                .distinctUntilChanged()
+                .collect { last ->
+                    if (last < 0) return@collect
+                    ((last + 1)..(last + PREFETCH_AHEAD)).forEach { index ->
+                        elements.getOrNull(index)?.let { element ->
+                            currentPrefetchUrl?.invoke(element)?.takeIf { it.isNotBlank() && prefetched.add(it) }
+                                ?.let { url ->
+                                    // Child requests cancel with the row and release completed results.
+                                    // Keeping completed Disposables would retain every decoded image.
+                                    launch {
+                                        runCatchingSuspend {
+                                            loader.execute(
                                                 ImageRequest.Builder(context)
                                                     .data(url)
                                                     .apply {
@@ -145,15 +145,13 @@ fun <T> NovumRow(
                                                         }
                                                     }
                                                     .build(),
-                                            ).also(inflight::add)
+                                            )
                                         }
                                     }
-                            }
+                                }
                         }
                     }
-            } finally {
-                inflight.forEach { runCatching { it.dispose() } }
-            }
+                }
         }
     }
 

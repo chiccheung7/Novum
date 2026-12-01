@@ -129,42 +129,34 @@ class DelayAudioProcessor(
                 dropBytes -= drop
                 negativeDropApplied += drop
             }
-            val advanced = ByteArray(inputBuffer.remaining())
-            inputBuffer.get(advanced)
-            emit(advanced)
+            passthrough(inputBuffer)
             return
         }
         // 正延迟：入环滞留，超出目标滞留量的帧输出。
         // 先扩容：一批输入可能大于当前环容量，直接写会把尚未读出的旧样本盖掉
         // （输出变成最新样本，听感是周期性跳帧/重复）。
-        val input = ByteArray(inputBuffer.remaining())
-        inputBuffer.get(input)
-        ensureCapacity(buffered + input.size)
-        var offset = 0
-        while (offset < input.size) {
-            val chunk = minOf(input.size - offset, pending.size - writePos)
-            if (chunk <= 0) break
-            System.arraycopy(input, offset, pending, writePos, chunk)
+        ensureCapacity(buffered + inputBuffer.remaining())
+        while (inputBuffer.hasRemaining()) {
+            val chunk = minOf(inputBuffer.remaining(), pending.size - writePos)
+            inputBuffer.get(pending, writePos, chunk)
             writePos = (writePos + chunk) % pending.size
             buffered += chunk
-            offset += chunk
         }
         val emitBytes = ((buffered - targetBytes) / frameBytes).coerceAtLeast(0) * frameBytes
         if (emitBytes <= 0) {
             outputBuffer = EMPTY
             return
         }
-        val out = ByteArray(emitBytes)
+        replaceOutputBuffer(emitBytes)
         var copied = 0
         while (copied < emitBytes) {
             val chunk = minOf(emitBytes - copied, pending.size - readPos, buffered)
-            if (chunk <= 0) break
-            System.arraycopy(pending, readPos, out, copied, chunk)
+            outputBuffer.put(pending, readPos, chunk)
             readPos = (readPos + chunk) % pending.size
             buffered -= chunk
             copied += chunk
         }
-        emit(out)
+        outputBuffer.flip()
     }
 
     /** 确保环形缓冲能容纳 [required] 字节；扩容时按逻辑顺序搬运未读样本。 */
@@ -173,23 +165,12 @@ class DelayAudioProcessor(
         var newSize = maxOf(pending.size, frameBytes)
         while (newSize < required) newSize *= 2
         val grown = ByteArray(newSize)
-        for (i in 0 until buffered) {
-            grown[i] = pending[(readPos + i) % pending.size]
-        }
+        val first = minOf(buffered, pending.size - readPos)
+        System.arraycopy(pending, readPos, grown, 0, first)
+        System.arraycopy(pending, 0, grown, first, buffered - first)
         pending = grown
         readPos = 0
         writePos = buffered % newSize
-    }
-
-    /** Media3 约定：输出 buffer 必须 position=0、limit=有效字节数。 */
-    private fun emit(bytes: ByteArray) {
-        if (bytes.isEmpty()) {
-            outputBuffer = EMPTY
-            return
-        }
-        replaceOutputBuffer(bytes.size)
-        outputBuffer.put(bytes)
-        outputBuffer.flip()
     }
 
     private fun passthrough(inputBuffer: ByteBuffer) {

@@ -462,16 +462,15 @@ class DefaultPlaybackRepository @Inject constructor(
         token: String?,
         mediaSourceId: String? = null,
     ): PlaybackPlan {
-        val url = buildString {
-            append(server.trimEnd('/'))
-            append("/Videos/").append(itemId).append("/stream?Static=true")
-            if (!token.isNullOrBlank()) {
-                append("&api_key=").append(java.net.URLEncoder.encode(token, "UTF-8"))
-            }
-            if (!mediaSourceId.isNullOrBlank()) {
-                append("&MediaSourceId=").append(java.net.URLEncoder.encode(mediaSourceId, "UTF-8"))
-            }
-        }
+        val url = requireNotNull(ServerAddress.resourceUrlBuilder(server, "Videos", itemId, "stream"))
+            .setQueryParameter("Static", "true").apply {
+                if (!token.isNullOrBlank()) {
+                    setQueryParameter("api_key", token)
+                }
+                if (!mediaSourceId.isNullOrBlank()) {
+                    setQueryParameter("MediaSourceId", mediaSourceId)
+                }
+            }.build().toString()
         return PlaybackPlan(
             url = url,
             method = PlayMethod.DirectPlay,
@@ -713,12 +712,12 @@ private fun MediaSourceDto.externalSubtitles(
             // 优先使用服务端地址；外部字幕缺少该地址时按 Emby 标准端点构造。
             val delivered = stream.DeliveryUrl.toAbsoluteUrl(server)
             val constructed = if (stream.IsExternal && !stream.Codec.isNullOrBlank()) {
-                buildString {
-                    append("${server.trimEnd('/')}/Videos/$itemId/${Id.orEmpty()}/Subtitles/$streamIndex/Stream.${stream.Codec?.lowercase()}")
-                    if (!token.isNullOrBlank()) {
-                        append("?api_key=").append(java.net.URLEncoder.encode(token, "UTF-8"))
+                ServerAddress.resourceUrlBuilder(server, "Videos", itemId, Id.orEmpty(), "Subtitles",
+                    streamIndex.toString(), "Stream.${stream.Codec?.lowercase()}")
+                    ?.apply {
+                        if (!token.isNullOrBlank()) setQueryParameter("api_key", token)
                     }
-                }
+                    ?.build()?.toString()
             } else {
                 null
             }

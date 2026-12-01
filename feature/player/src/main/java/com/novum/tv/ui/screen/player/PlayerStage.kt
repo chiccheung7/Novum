@@ -456,6 +456,10 @@ internal fun PlayerStage(
                 subtitleCues = emptyList()
             }
 
+            override fun onPlaybackParametersChanged(playbackParameters: androidx.media3.common.PlaybackParameters) {
+                cueScheduler.setPlaybackSpeed(playbackParameters.speed)
+            }
+
             override fun onCues(cueGroup: CueGroup) {
                 // Read the current track synchronously: a cue may arrive before Compose observes
                 // the track-change state. ASS is clocked/rendered only by the native session.
@@ -534,6 +538,7 @@ internal fun PlayerStage(
                 cueHandler.post { liveStats.droppedFrames += droppedFrames }
             }
         }
+        cueScheduler.setPlaybackSpeed(player.playbackParameters.speed)
         listener.synchronize(player)
         cueScheduler.onTracksChanged(player.currentTracks)
         assSelected = LibassSession.isAssSelected(player.currentTracks)
@@ -1326,20 +1331,21 @@ internal open class PlaybackUiListener(
 
 /**
  * 同一延迟下保留全部 cue，短于延迟的字幕也按原顺序显示和清除。
- * 暂停或缓冲时冻结剩余延迟；切换延迟或跳转进度时撤销旧任务。
+ * 延迟使用媒体时间，倍速变化时重排；暂停或缓冲时冻结，跳转时撤销旧任务。
  */
 internal class CueDelayScheduler(
     private val handler: android.os.Handler,
     private val onCues: (List<Cue>) -> Unit,
 ) {
-    private class PendingCue(val cues: List<Cue>, var remainingMs: Long) {
-        var dueAtMs: Long = 0L
+    private class PendingCue(val cues: List<Cue>, var remainingMediaMs: Double) {
+        var scheduledAtMs: Long = 0L
         lateinit var task: Runnable
     }
 
     private val pending = mutableSetOf<PendingCue>()
     private var activeDelayMs: Long? = null
     private var running = true
+    private var playbackSpeed = 1f
     private var textSelection = emptyList<Pair<androidx.media3.common.TrackGroup, Int>>()
 
     /** 换字幕轨立即撤销旧轨延迟队列；只换音轨时保留正在显示的字幕。 */
@@ -1360,11 +1366,24 @@ internal class CueDelayScheduler(
         if (value) {
             pending.forEach(::schedule)
         } else {
-            val now = android.os.SystemClock.uptimeMillis()
-            pending.forEach { event ->
-                handler.removeCallbacks(event.task)
-                event.remainingMs = (event.dueAtMs - now).coerceAtLeast(0L)
-            }
+            freezePending()
+        }
+    }
+
+    /** Match native ASS's media-time delay, including cues queued before a speed change. */
+    fun setPlaybackSpeed(value: Float) {
+        if (!value.isFinite() || value <= 0f || playbackSpeed == value) return
+        if (running) freezePending()
+        playbackSpeed = value
+        if (running) pending.forEach(::schedule)
+    }
+
+    private fun freezePending() {
+        val now = android.os.SystemClock.uptimeMillis()
+        pending.forEach { event ->
+            handler.removeCallbacks(event.task)
+            val elapsedMediaMs = (now - event.scheduledAtMs).coerceAtLeast(0L) * playbackSpeed.toDouble()
+            event.remainingMediaMs = (event.remainingMediaMs - elapsedMediaMs).coerceAtLeast(0.0)
         }
     }
 
@@ -1376,7 +1395,7 @@ internal class CueDelayScheduler(
             onCues(cues)
             return
         }
-        val event = PendingCue(cues, delay)
+        val event = PendingCue(cues, delay.toDouble())
         event.task = Runnable {
             if (pending.remove(event)) onCues(event.cues)
         }
@@ -1385,8 +1404,8 @@ internal class CueDelayScheduler(
     }
 
     private fun schedule(event: PendingCue) {
-        event.dueAtMs = android.os.SystemClock.uptimeMillis() + event.remainingMs
-        handler.postDelayed(event.task, event.remainingMs)
+        event.scheduledAtMs = android.os.SystemClock.uptimeMillis()
+        handler.postDelayed(event.task, kotlin.math.ceil(event.remainingMediaMs / playbackSpeed).toLong())
     }
 
     fun cancel() {
