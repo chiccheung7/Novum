@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.text.Cue
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
+import android.text.SpannableStringBuilder
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -118,7 +119,9 @@ internal fun SubtitleLayer(
     }
     // Normal dialogue can use the adaptive lower bar. Positioned text and bitmap cues remain
     // in video coordinates so PGS/DVB graphics and ASS positioning keep their original geometry.
-    val defaultCues = remember(cues) { cues.filter(::usesDefaultSubtitlePosition) }
+    val defaultCues = remember(cues) {
+        normalizeDefaultSubtitleCues(cues.filter(::usesDefaultSubtitlePosition))
+    }
     val positionedCues = remember(cues) { cues.filterNot(::usesDefaultSubtitlePosition) }
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         if (defaultCues.isNotEmpty()) {
@@ -135,6 +138,24 @@ internal fun SubtitleLayer(
 
 internal fun usesDefaultSubtitlePosition(cue: Cue): Boolean = cue.bitmap == null &&
     cue.line == Cue.DIMEN_UNSET && cue.position == Cue.DIMEN_UNSET
+
+/**
+ * Media3 keeps independently emitted default-position cues at the same baseline.
+ * Bilingual files commonly emit one cue for each language, so two SubtitleViews
+ * (or two painters in one view) can draw both lines on top of each other. Merge
+ * simultaneous plain text cues into one cue with explicit line breaks while
+ * retaining spans from each source cue.
+ */
+internal fun normalizeDefaultSubtitleCues(cues: List<Cue>): List<Cue> {
+    val textCues = cues.filter { !it.text.isNullOrBlank() }
+    if (textCues.size <= 1 || textCues.size != cues.size) return cues
+    val merged = SpannableStringBuilder()
+    textCues.forEachIndexed { index, cue ->
+        if (index > 0) merged.append('\n')
+        merged.append(cue.text)
+    }
+    return listOf(textCues.first().buildUpon().setText(merged).build())
+}
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable

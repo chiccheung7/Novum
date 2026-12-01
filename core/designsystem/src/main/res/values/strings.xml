@@ -93,7 +93,10 @@
     <string name="detail_status_ended">已完结</string>
     <string name="detail_cast">演职员</string>
     <string name="detail_pref_dialog_version">版本</string>
+    <string name="detail_select_version">选择版本</string>
     <string name="player_drawer_audio_delay">音频延迟</string>
+    <string name="player_drawer_versions">版本</string>
+    <string name="player_drawer_no_versions">当前条目没有可选版本</string>
     <string name="player_drawer_subtitle_delay">字幕延迟</string>
     <string name="player_drawer_subtitle_height">字幕高度</string>
     <!-- 字幕高度五档：默认居中，两档上移、两档下移。 -->

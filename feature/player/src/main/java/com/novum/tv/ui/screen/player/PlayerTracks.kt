@@ -43,6 +43,7 @@ internal fun canSelectTrack(player: Player, option: TrackOption, isText: Boolean
     val groupIndex = parts.getOrNull(0)?.toIntOrNull() ?: return false
     val trackIndex = parts.getOrNull(1)?.toIntOrNull() ?: return false
     val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return false
+    if (option.runtimeGroup != null && option.runtimeGroup != group.mediaTrackGroup) return false
     return group.type == (if (isText) C.TRACK_TYPE_TEXT else C.TRACK_TYPE_AUDIO) &&
         trackIndex in 0 until group.length && group.isTrackSupported(trackIndex)
 }
@@ -208,6 +209,7 @@ internal fun selectTrack(player: Player, option: TrackOption, isText: Boolean) {
     if (!canSelectTrack(player, option, isText)) return
     val params = player.trackSelectionParameters.buildUpon()
     if (option.id == TEXT_OFF_ID) {
+        params.clearOverridesOfType(C.TRACK_TYPE_TEXT)
         params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
         player.trackSelectionParameters = params.build()
         return
@@ -218,6 +220,8 @@ internal fun selectTrack(player: Player, option: TrackOption, isText: Boolean) {
     val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
     val expectedType = if (isText) C.TRACK_TYPE_TEXT else C.TRACK_TYPE_AUDIO
     if (group.type != expectedType || trackIndex !in 0 until group.length || !group.isTrackSupported(trackIndex)) return
+    // Keep exactly one manual override for this type; leave other track types intact.
+    params.clearOverridesOfType(expectedType)
     params.setOverrideForType(
         TrackSelectionOverride(group.mediaTrackGroup, trackIndex),
     )
@@ -256,6 +260,7 @@ internal fun buildTrackOptions(
                     language = format.language,
                     rawLabel = format.label.orEmpty(),
                     formatId = format.id,
+                    runtimeGroup = group.mediaTrackGroup,
                     supported = group.isTrackSupported(trackIndex),
                     channels = if (type == C.TRACK_TYPE_AUDIO) format.channelCount.takeIf { it > 0 } else null,
                     codec = if (type == C.TRACK_TYPE_AUDIO) audioCodecLabel(format) else null,

@@ -413,6 +413,16 @@ fun PlayerScreen(
                     },
                     episodes = state.episodes,
                     currentEpisodeId = state.currentEpisodeId,
+                    versions = state.versions,
+                    versionTitlePrefix = buildString {
+                        append(state.title)
+                        state.episodeTitle?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                    },
+                    selectedVersionId = plan.mediaSourceId,
+                    onSelectVersion = { sourceId ->
+                        viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
+                    },
+                    versionSwitching = state.versionSwitching,
                     versionStrategy = state.versionStrategy,
                     onExit = {
                         reportStopped(false)
@@ -443,7 +453,7 @@ fun PlayerScreen(
                     onSelectServerSubtitle = { index ->
                         viewModel.selectServerSubtitle(index, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
-                    subtitleSwitching = state.subtitleSwitching,
+                    subtitleSwitching = state.subtitleSwitching || state.versionSwitching,
                     subtitleSwitchError = state.subtitleSwitchError?.userMessage(),
                     onSubtitleSwitchFailed = viewModel::onSubtitleStreamFailed,
                     onRebuildServerStream = { position -> viewModel.seekServerStream(position, player.activePlaybackPlan()) },

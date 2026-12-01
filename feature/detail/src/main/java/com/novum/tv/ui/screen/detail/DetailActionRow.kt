@@ -58,6 +58,7 @@ import com.novum.tv.ui.theme.NovumType
  * @param onTogglePlayed 已看/未看切换（目标 = 当前集或整个条目）。
  * @param onMarkSeasonMenuOpen 呼出整季标记浮层（已看图标的菜单键/长按；电影无季不挂）
  *   参数 = 是否长按进入（长按的浮层要吞掉「松手」那一下 OK）。
+ * @param onChooseVersion 多版本时打开版本选择页；单版本传 null。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -72,6 +73,7 @@ internal fun ActionRow(
     onTogglePlayed: () -> Unit,
     onMarkSeasonMenuOpen: (byLongPress: Boolean) -> Unit,
     onReadOverview: (() -> Unit)? = null,
+    onChooseVersion: (() -> Unit)? = null,
 ) {
     // 剧集分集尚未加载/加载失败时无可播目标：主按钮禁用占位（防误播剧集 id），
     // 已看按钮同理禁用——否则会退化成「整条剧集标记已看」这种批量语义
@@ -233,6 +235,20 @@ internal fun ActionRow(
                     Spacer(Modifier.width(ACTION_ICON_GAP))
                     Text(
                         text = stringResource(R.string.detail_overview_read_full),
+                        style = NovumType.ButtonLg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        if (onChooseVersion != null) {
+            key("version") {
+                NovumButton(onClick = onChooseVersion) {
+                    Icon(NovumIcons.Settings, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
+                    Spacer(Modifier.width(ACTION_ICON_GAP))
+                    Text(
+                        text = stringResource(R.string.detail_select_version),
                         style = NovumType.ButtonLg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

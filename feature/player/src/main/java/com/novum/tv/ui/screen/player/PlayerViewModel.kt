@@ -27,6 +27,7 @@ import com.novum.tv.model.DanmuSize
 import com.novum.tv.model.DanmuSpeed
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.navigation.PlayerRoute
@@ -74,6 +75,8 @@ data class PlayerUiState(
     val nextEpisodeId: String? = null,
     /** 当前季分集列表（抽屉「选集」页数据）；电影/定位失败为空。 */
     val episodes: List<Episode> = emptyList(),
+    /** 当前播放条目的版本列表（电影或当前分集；抽屉「版本」页）。 */
+    val versions: List<MediaVersionOption> = emptyList(),
     /** 当前播放的分集 id（抽屉选集页高亮当前集用）；电影为 null。 */
     val currentEpisodeId: String? = null,
     /** 影片/剧集简介（抽屉「简介」页兜底：电影只有它，分集缺简介时也用它）。 */
@@ -96,6 +99,7 @@ data class PlayerUiState(
     val danmu: DanmuSession = DanmuSession(),
     val subtitleSwitching: Boolean = false,
     val subtitleSwitchError: NovumError? = null,
+    val versionSwitching: Boolean = false,
     /** A refreshed signed URL may be identical; still prepare a new media attempt. */
     val playbackAttempt: Int = 0,
 ) {
@@ -167,9 +171,10 @@ class PlayerViewModel @Inject constructor(
 
     private data class SubtitleSwitch(
         val previous: PlaybackPlan,
-        val streamIndex: Int,
+        val streamIndex: Int?,
         val positionMs: Long,
         val next: PlaybackPlan? = null,
+        val versionSourceId: String? = null,
     )
     private var pendingSubtitleSwitch: SubtitleSwitch? = null
 
@@ -204,10 +209,20 @@ class PlayerViewModel @Inject constructor(
     /** 首次读取后沿用当前粗细，重取计划不覆盖尚未落盘的调节值。 */
     private var subtitleWeightAdopted = false
 
-    private fun replan(subtitleSwitching: Boolean = false, block: suspend CoroutineScope.() -> Unit) {
+    private fun replan(
+        subtitleSwitching: Boolean = false,
+        versionSwitching: Boolean = false,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
         planJob?.cancel()
-        if (!subtitleSwitching) pendingSubtitleSwitch = null
-        _state.update { it.copy(subtitleSwitching = subtitleSwitching, subtitleSwitchError = null) }
+        if (!subtitleSwitching && !versionSwitching) pendingSubtitleSwitch = null
+        _state.update {
+            it.copy(
+                subtitleSwitching = subtitleSwitching,
+                versionSwitching = versionSwitching,
+                subtitleSwitchError = null,
+            )
+        }
         planJob = viewModelScope.launch(block = block)
     }
 
@@ -594,8 +609,8 @@ class PlayerViewModel @Inject constructor(
             // 倍速只在首次取计划时采纳设置快照；重取计划沿用内存当前档（见 speedAdopted）
             val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot?.playbackSpeed ?: 1f
 
-            // 路由显式版本 > 条目记忆的版本 > 画质策略（null = 交给服务端按策略挑）
-            val versionId = if (subtitleSelectionAdopted) requestedMediaSourceId else routeMediaSourceId ?: remembered?.mediaSourceId
+            // 本次播放已生效的版本优先；路由与条目记忆只决定首次起播版本。
+            val versionId = requestedMediaSourceId ?: routeMediaSourceId ?: remembered?.mediaSourceId
             val storedSubtitleSource = remembered?.serverSubtitleMediaSourceId
             var serverSubtitle = if (subtitleSelectionAdopted) requestedSubtitleStreamIndex else {
                 remembered?.serverSubtitleStreamIndex?.takeIf {
@@ -711,6 +726,7 @@ class PlayerViewModel @Inject constructor(
                                 drawerEpisodeLabel(it.seasonIndex ?: 1, it.index ?: 1, it.title)
                             },
                             overview = detail?.overview,
+                            versions = detail?.versions.orEmpty(),
                             subtitle = result.value.method.label(appContext),
                             subtitlesEnabled = subtitlesEnabled,
                             subtitleSize = subtitleSize,
@@ -792,11 +808,69 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    /**
+     * 播放中切换当前条目的媒体版本。
+     *
+     * 版本属于当前 item（剧集场景下是具体分集），因此沿用当前播放会话的
+     * 位置并重新取计划；切换版本时清掉只对旧 MediaSource 有效的服务器字幕索引，
+     * 避免服务端把旧轨道索引误套到新版本。
+     */
+    fun selectMediaVersion(sourceId: String, positionMs: Long, activePlan: PlaybackPlan? = null) {
+        val previous = activePlan ?: _state.value.data ?: return
+        if (sourceId.isBlank() || sourceId == previous.mediaSourceId ||
+            _state.value.subtitleSwitching || _state.value.versionSwitching
+        ) return
+        val position = positionMs.coerceAtLeast(0L)
+        val previousPrefs = _state.value.rememberedPrefs
+        val subtitlesOff = previousPrefs?.subtitleDisabled == true ||
+            previous.serverSubtitleStreamIndex == -1 ||
+            (!_state.value.subtitlesEnabled && previousPrefs?.subtitleTrack == null)
+        val change = SubtitleSwitch(previous, if (subtitlesOff) -1 else null, position, versionSourceId = sourceId)
+        pendingSubtitleSwitch = change
+        replan(versionSwitching = true) {
+            val result = playback.plan(
+                itemId = itemId,
+                startPositionMs = position,
+                mediaSourceId = sourceId,
+                subtitleStreamIndex = change.streamIndex,
+            )
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is NovumResult.Success -> {
+                    val next = result.value
+                    if (subtitlesOff && (next.serverSubtitleStreamIndex != -1 || next.burnedInSubtitleIndex != null)) {
+                        pendingSubtitleSwitch = null
+                        _state.update { it.copy(versionSwitching = false, subtitleSwitchError =
+                            NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable)) }
+                        return@replan
+                    }
+                    pendingSubtitleSwitch = change.copy(next = next)
+                    method = next.method
+                    playSessionId = next.playSessionId
+                    _state.update {
+                        it.copy(
+                            plan = UiState.Success(next),
+                            subtitle = next.method.label(appContext),
+                            subtitleSwitchError = null,
+                            playbackAttempt = it.playbackAttempt + 1,
+                        )
+                    }
+                    // 与服务器字幕共用 READY 提交/失败回退，旧会话在新流可播前保持有效。
+                }
+
+                is NovumResult.Failure -> {
+                    pendingSubtitleSwitch = null
+                    _state.update { it.copy(versionSwitching = false, subtitleSwitchError = result.error) }
+                }
+            }
+        }
+    }
+
     /** Keep the old stream alive until PlaybackInfo accepts a selection for this exact version. */
     fun selectServerSubtitle(streamIndex: Int, positionMs: Long, activePlan: PlaybackPlan? = null) {
         val state = _state.value
         val previous = activePlan ?: state.data ?: return
-        if (state.subtitleSwitching || streamIndex < -1 ||
+        if (state.subtitleSwitching || state.versionSwitching || streamIndex < -1 ||
             (streamIndex >= 0 && previous.subtitleTracks.none { it.index == streamIndex }) ||
             (state.subtitleSwitchError == null &&
                 (previous.serverSubtitleStreamIndex ?: previous.burnedInSubtitleIndex) == streamIndex)
@@ -831,15 +905,15 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** Called for the MediaItem that actually reached READY, never for an old buffered callback. */
+    /** Commit server-subtitle/version switches only for the MediaItem that actually reached READY. */
     fun onSubtitleStreamReady(plan: PlaybackPlan) {
         val change = pendingSubtitleSwitch?.takeIf { it.next === plan } ?: return
         pendingSubtitleSwitch = null
-        requestedMediaSourceId = plan.mediaSourceId ?: change.previous.mediaSourceId ?: requestedMediaSourceId
-        requestedSubtitleStreamIndex = change.streamIndex
-        subtitleSelectionAdopted = true
+        requestedMediaSourceId = plan.mediaSourceId ?: change.versionSourceId ?: change.previous.mediaSourceId ?: requestedMediaSourceId
+        requestedSubtitleStreamIndex = change.streamIndex ?: plan.serverSubtitleStreamIndex
+        subtitleSelectionAdopted = requestedSubtitleStreamIndex != null
         val previousPrefs = _state.value.rememberedPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId)
-        val track = plan.subtitleTracks.firstOrNull { it.index == change.streamIndex }?.let {
+        val track = if (change.versionSourceId != null) previousPrefs.subtitleTrack else plan.subtitleTracks.firstOrNull { it.index == change.streamIndex }?.let {
             ItemPlaybackPrefsStore.TrackRef(it.label, it.language, rawLabel = it.label)
         }
         val nextPrefs = previousPrefs.copy(
@@ -847,9 +921,13 @@ class PlayerViewModel @Inject constructor(
             subtitleTrack = track,
             subtitleDisabled = change.streamIndex == -1,
             serverSubtitleStreamIndex = change.streamIndex,
-            serverSubtitleMediaSourceId = requestedMediaSourceId,
+            serverSubtitleMediaSourceId = requestedMediaSourceId.takeIf { change.streamIndex != null },
         )
-        _state.update { it.copy(subtitleSwitching = false, subtitleSwitchError = null, rememberedPrefs = nextPrefs) }
+        _state.update { it.copy(subtitleSwitching = false, versionSwitching = false, subtitleSwitchError = null, rememberedPrefs = nextPrefs) }
+        if (change.versionSourceId != null) {
+            planFileName = plan.fileName
+            startDanmu(plan.fileName, nextPrefs.danmuEpisodeId)
+        }
         val previous = change.previous
         if (previous.playSessionId != plan.playSessionId) {
             appScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -866,8 +944,9 @@ class PlayerViewModel @Inject constructor(
                     subtitleDisabled = nextPrefs.subtitleDisabled,
                     serverSubtitleStreamIndex = nextPrefs.serverSubtitleStreamIndex,
                     serverSubtitleMediaSourceId = nextPrefs.serverSubtitleMediaSourceId,
+                    clearServerSubtitle = change.streamIndex == null,
                 )
-            }.onFailure { logger.w(TAG, "服务器字幕记忆写入失败", it) }
+            }.onFailure { logger.w(TAG, "播放版本/字幕记忆写入失败", it) }
         }
     }
 
@@ -880,7 +959,7 @@ class PlayerViewModel @Inject constructor(
         playSessionId = previous.playSessionId
         _state.update { it.copy(
             plan = UiState.Success(previous), subtitle = previous.method.label(appContext),
-            subtitleSwitching = false, subtitleSwitchError = NovumError.Unknown(),
+            subtitleSwitching = false, versionSwitching = false, subtitleSwitchError = NovumError.Unknown(),
         ) }
         val failed = requireNotNull(change.next)
         if (failed.playSessionId != previous.playSessionId) {
@@ -892,7 +971,7 @@ class PlayerViewModel @Inject constructor(
     /** Request a seekable server stream when the current stream cannot reach the target locally. */
     fun seekServerStream(positionMs: Long, activePlan: PlaybackPlan? = null) {
         val plan = activePlan ?: _state.value.data ?: return
-        if (_state.value.subtitleSwitching) return
+        if (_state.value.subtitleSwitching || _state.value.versionSwitching) return
         val targetPositionMs = positionMs.coerceAtLeast(0L)
         replan {
             val result = playback.plan(

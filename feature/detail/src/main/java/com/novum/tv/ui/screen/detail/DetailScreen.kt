@@ -416,6 +416,11 @@ private fun DetailBody(
                             onToggleFavorite = onToggleFavorite,
                             onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
                             onReadOverview = if (overviewOverflows) ({ overviewOpen = true }) else null,
+                            onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
+                                { openVersionPick(currentEpisode, false, null) }
+                            } else {
+                                null
+                            },
                             onMarkSeasonMenuOpen = { byLongPress ->
                                 seasonMarkByLongPress = byLongPress
                                 seasonMarkMenuOpen = true

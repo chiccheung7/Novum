@@ -7,11 +7,17 @@ import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
+import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.view.View
 import androidx.media3.common.Player
 import androidx.media3.common.text.Cue
 import androidx.media3.common.FlagSet
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.test.core.app.ApplicationProvider
@@ -50,6 +56,16 @@ class SubtitleCueTest {
         assertTrue(frame.getPixel(100, 100) != Color.MAGENTA)
     }
 
+    @Test fun simultaneousDefaultCuesAreStackedForBilingualSubtitles() {
+        val cues = listOf(
+            Cue.Builder().setText("中文").build(),
+            Cue.Builder().setText("English").build(),
+        )
+        val normalized = normalizeDefaultSubtitleCues(cues)
+        assertEquals(1, normalized.size)
+        assertEquals("中文\nEnglish", normalized.single().text.toString())
+    }
+
     @Test fun delayedCuesKeepBitmapPositionAndStyledTextWithoutFlattening() {
         val styled = SpannableString("styled text").apply { setSpan(ForegroundColorSpan(Color.RED), 0, 6, 0) }
         val cue = Cue.Builder().setText(styled).setPosition(0.25f).setLine(0.2f, Cue.LINE_TYPE_FRACTION).build()
@@ -67,6 +83,69 @@ class SubtitleCueTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
         assertSame(cues, delivered)
     }
+
+    @Test fun bilingualCuesRenderOnSeparateLinesAndKeepTheirStyles() {
+        fun styled(text: String, color: Int) = SpannableString(text).apply {
+            setSpan(ForegroundColorSpan(color), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val first = Cue.Builder().setText(styled("First language", Color.RED)).setSize(0.8f).build()
+        val second = Cue.Builder().setText(styled("Second language", Color.GREEN)).setSize(0.8f).build()
+        val normalized = normalizeDefaultSubtitleCues(listOf(first, second))
+        assertEquals(first.size, normalized.single().size)
+        val view = SubtitleView(ApplicationProvider.getApplicationContext<Context>())
+        configureSubtitleView(view, normalized, CaptionStyleCompat.DEFAULT, 32f, 0.08f)
+        view.measure(View.MeasureSpec.makeMeasureSpec(1280, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(720, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 1280, 720)
+        val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(frame))
+        val redRows = mutableSetOf<Int>()
+        val greenRows = mutableSetOf<Int>()
+        for (y in 0 until frame.height) for (x in 0 until frame.width) {
+            val pixel = frame.getPixel(x, y)
+            if (Color.red(pixel) > 160 && Color.green(pixel) < 100 && Color.blue(pixel) < 100) redRows += y
+            if (Color.green(pixel) > 160 && Color.red(pixel) < 100 && Color.blue(pixel) < 100) greenRows += y
+        }
+        assertTrue("First-language span must be rendered", redRows.isNotEmpty())
+        assertTrue("Second-language span must be rendered", greenRows.isNotEmpty())
+        assertTrue("The two language rows must not overlap", redRows.max() < greenRows.min())
+    }
+
+    @Test fun switchingSubtitleTracksCancelsDelayedCuesFromTheOldTrack() {
+        val delivered = mutableListOf<List<Cue>>()
+        val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }
+        val old = listOf(Cue.Builder().setText("old track").build())
+        val next = listOf(Cue.Builder().setText("new track").build())
+        scheduler.onTracksChanged(subtitleTracks(0))
+        delivered.clear()
+        scheduler.submit(old, 1_000L)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        scheduler.onTracksChanged(subtitleTracks(1))
+        assertTrue(delivered.single().isEmpty())
+        scheduler.submit(next, 1_000L)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_000))
+        assertEquals(listOf(emptyList<Cue>(), next), delivered)
+    }
+
+    @Test fun audioTrackChangesDoNotCancelTheCurrentSubtitleQueue() {
+        val delivered = mutableListOf<List<Cue>>()
+        val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }
+        scheduler.onTracksChanged(subtitleTracks(0))
+        delivered.clear()
+        val cues = listOf(Cue.Builder().setText("keep this subtitle").build())
+        scheduler.submit(cues, 1_000L)
+        val audio = Tracks.Group(TrackGroup("audio", Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC).build()),
+            false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true))
+        scheduler.onTracksChanged(Tracks(subtitleTracks(0).groups + audio))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_000))
+        assertEquals(listOf(cues), delivered)
+    }
+
+    private fun subtitleTracks(selected: Int): Tracks = Tracks(listOf(Tracks.Group(
+        TrackGroup("text", *listOf("first", "second").map {
+            Format.Builder().setId(it).setSampleMimeType(MimeTypes.APPLICATION_SUBRIP).build()
+        }.toTypedArray()),
+        false, intArrayOf(C.FORMAT_HANDLED, C.FORMAT_HANDLED), BooleanArray(2) { it == selected },
+    )))
 
     @Test fun shortCuesRemainVisibleWhenTheirDurationIsShorterThanTheDelay() {
         val delivered = mutableListOf<List<Cue>>()

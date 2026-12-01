@@ -1119,6 +1119,111 @@ class PlayerViewModelPlanReloadTest {
         assertTrue(vm.state.value.danmu.comments.isEmpty())
     }
 
+    @Test
+    fun versionSwitchCommitsOnlyAfterReadyAndReloadKeepsTheNewEpisodeVersion() = runTest {
+        val old = serverPlan(3)
+        val next = plan().copy(mediaSourceId = "source-2", playSessionId = "new-session", startPositionMs = 42_000)
+        val playback = RecordingPlaybackRepository(old)
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, mediaSourceId = "source-1", serverSubtitleStreamIndex = 3,
+            serverSubtitleMediaSourceId = "source-1")
+        val vm = viewModel(playback, FakeSettingsRepository(), mediaSourceId = "source-1", playbackPrefs = prefs)
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        playback.nextPlan = next
+
+        vm.selectMediaVersion("source-2", 42_000)
+        assertTrue(vm.state.value.versionSwitching)
+        assertEquals(old, vm.state.value.data)
+        vm.selectServerSubtitle(7, 43_000)
+        vm.selectMediaVersion("source-3", 43_000)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, playback.calls.size)
+        assertEquals(ITEM_ID, playback.calls.last().itemId)
+        assertEquals("source-2", playback.calls.last().mediaSourceId)
+        assertEquals(42_000L, playback.calls.last().startPositionMs)
+        assertEquals(null, playback.calls.last().subtitleStreamIndex)
+        assertFalse(playback.calls.last().forceTranscode)
+        assertTrue(playback.reports.isEmpty())
+        assertEquals("source-1", prefs.get(ITEM_ID)?.mediaSourceId)
+        vm.onSubtitleStreamReady(old)
+        assertTrue(vm.state.value.versionSwitching)
+        vm.onSubtitleStreamReady(next)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.versionSwitching)
+        assertEquals("source-2", prefs.get(ITEM_ID)?.mediaSourceId)
+        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
+        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
+        assertEquals("source-2", vm.state.value.rememberedPrefs?.mediaSourceId)
+        assertEquals(ReportCall("stopped", 42_000, PlayMethod.Transcode, "old-session"), playback.reports.single())
+
+        vm.load(45_000)
+        advanceUntilIdle()
+        assertEquals("source-2", playback.calls.last().mediaSourceId)
+        assertEquals(45_000L, playback.calls.last().startPositionMs)
+    }
+
+    @Test
+    fun versionThatFailsBeforeReadyRestoresThePreviousStreamAndPreferences() = runTest {
+        val old = serverPlan(3)
+        val next = plan().copy(mediaSourceId = "source-2", playSessionId = "failed-session")
+        val playback = RecordingPlaybackRepository(old)
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, mediaSourceId = "source-1")
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+        advanceUntilIdle()
+        playback.nextPlan = next
+        vm.selectMediaVersion("source-2", 42_000)
+        advanceUntilIdle()
+
+        assertTrue(vm.onSubtitleStreamFailed(next))
+        advanceUntilIdle()
+        assertEquals(old.copy(startPositionMs = 42_000), vm.state.value.data)
+        assertFalse(vm.state.value.versionSwitching)
+        assertEquals("source-1", prefs.get(ITEM_ID)?.mediaSourceId)
+        assertEquals(ReportCall("stopped", 42_000, PlayMethod.DirectPlay, "failed-session"), playback.reports.single())
+    }
+
+    @Test
+    fun failedVersionPlanLeavesTheActiveStreamAndSavedVersionUntouched() = runTest {
+        val old = serverPlan(3)
+        val playback = RecordingPlaybackRepository(old)
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+        advanceUntilIdle()
+        playback.planFailure = NovumError.Network()
+        vm.selectMediaVersion("source-2", 42_000)
+        advanceUntilIdle()
+        assertEquals(old, vm.state.value.data)
+        assertFalse(vm.state.value.versionSwitching)
+        assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
+        assertEquals(null, prefs.get(ITEM_ID))
+        assertTrue(playback.reports.isEmpty())
+    }
+
+    @Test
+    fun versionSwitchCarriesSubtitleOffToTheNewSourceWithoutReusingOldTrackIndices() = runTest {
+        val old = serverPlan(-1)
+        val next = serverPlan(-1).copy(mediaSourceId = "source-2", playSessionId = "new-session")
+        val playback = RecordingPlaybackRepository(old)
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, mediaSourceId = "source-1", subtitleDisabled = true,
+            serverSubtitleStreamIndex = -1, serverSubtitleMediaSourceId = "source-1")
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+        advanceUntilIdle()
+        playback.nextPlan = next
+        vm.selectMediaVersion("source-2", 42_000)
+        advanceUntilIdle()
+        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
+        vm.onSubtitleStreamReady(next)
+        advanceUntilIdle()
+        assertEquals(true, vm.state.value.rememberedPrefs?.subtitleDisabled)
+        assertEquals(-1, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
+        assertEquals("source-2", prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
+    }
+
     private fun resumedMedia(positionMs: Long): MediaRepository = object : MediaRepository by EmptyMediaRepository {
         override suspend fun detail(itemId: String): NovumResult<MediaDetail> = NovumResult.Success(MediaDetail(
             id = itemId, title = "Resume episode", type = "Movie", year = null, rating = null,

@@ -63,6 +63,7 @@ import com.novum.tv.core.player.audioOutputLabel
 import com.novum.tv.core.player.buildMediaItem
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.model.Episode
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.displayLine
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
@@ -155,6 +156,12 @@ internal fun PlayerStage(
     episodes: List<Episode> = emptyList(),
     /** 当前播放分集 id（抽屉选集页高亮）；电影为 null。 */
     currentEpisodeId: String? = null,
+    /** 当前播放条目的版本（剧集按当前分集）；抽屉「版本」页使用。 */
+    versions: List<MediaVersionOption> = emptyList(),
+    versionTitlePrefix: String = "",
+    selectedVersionId: String? = null,
+    onSelectVersion: (String) -> Unit = {},
+    versionSwitching: Boolean = false,
     /** 优先视频质量策略（「每次询问」时抽屉换集先弹版本层）。 */
     versionStrategy: String = "",
     onExit: () -> Unit,
@@ -451,6 +458,7 @@ internal fun PlayerStage(
             }
 
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                cueScheduler.onTracksChanged(tracks)
                 audioLabel = player.audioLabel()
                 subtitleLabel = currentSubtitleLabel(player)
             }
@@ -501,6 +509,7 @@ internal fun PlayerStage(
             }
         }
         listener.synchronize(player)
+        cueScheduler.onTracksChanged(player.currentTracks)
         player.addListener(listener)
         player.addAnalyticsListener(analytics)
         onDispose {
@@ -1132,6 +1141,14 @@ internal fun PlayerStage(
                 },
                 episodes = episodes,
                 currentEpisodeId = currentEpisodeId,
+                versions = versions,
+                versionTitlePrefix = versionTitlePrefix,
+                selectedVersionId = activePlan.mediaSourceId ?: selectedVersionId,
+                onSelectVersion = { sourceId ->
+                    drawerVisible = false
+                    onSelectVersion(sourceId)
+                },
+                versionSwitching = versionSwitching,
                 // 选集中的某一集：关抽屉后**直接换集播放**——
                 // 多版本 + 「优先视频质量 = 每次询问」时先弹版本层，选完按该版本起播
                 // 单版本/其他策略档直接换集（不绕回详情页）
@@ -1284,6 +1301,19 @@ internal class CueDelayScheduler(
     private val pending = mutableSetOf<PendingCue>()
     private var activeDelayMs: Long? = null
     private var running = true
+    private var textSelection = emptyList<Pair<androidx.media3.common.TrackGroup, Int>>()
+
+    /** 换字幕轨立即撤销旧轨延迟队列；只换音轨时保留正在显示的字幕。 */
+    fun onTracksChanged(tracks: Tracks) {
+        val selection = tracks.groups.filter { it.type == androidx.media3.common.C.TRACK_TYPE_TEXT }
+            .flatMap { group ->
+                (0 until group.length).filter(group::isTrackSelected).map { group.mediaTrackGroup to it }
+            }
+        if (selection == textSelection) return
+        textSelection = selection
+        cancel()
+        onCues(emptyList())
+    }
 
     fun setRunning(value: Boolean) {
         if (running == value) return

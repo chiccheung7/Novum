@@ -66,7 +66,9 @@ import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuSize
 import com.novum.tv.model.DanmuSpeed
 import com.novum.tv.model.Episode
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.model.displayLine
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumAdjustmentRow
@@ -88,6 +90,9 @@ internal enum class DrawerTab(
 ) {
     /** 选集（抽屉内直接换集，不必退回详情页）。 */
     Episodes(R.string.detail_episodes),
+
+    /** 当前播放条目的媒体版本；剧集按当前分集展示。 */
+    Versions(R.string.player_drawer_versions),
 
     /** 当前集简介（独立一页，不与选集挤在一起）。 */
     Overview(R.string.player_drawer_overview),
@@ -122,6 +127,8 @@ internal data class TrackOption(
     val rawLabel: String = "",
     /** 音轨声道数（>0 时用于记忆定位同语言的多条轨）；未知/字幕为 null。 */
     val channels: Int? = null,
+    /** 运行时轨道组快照，防止重取计划后沿用旧抽屉行的数字索引。 */
+    val runtimeGroup: androidx.media3.common.TrackGroup? = null,
 )
 
 /**
@@ -224,6 +231,12 @@ internal fun PlayerSettingsDrawer(
     currentEpisodeId: String? = null,
     /** 选集 tab 选中某集（由外部换集：替换当前播放页）。 */
     onSelectEpisode: (String) -> Unit = {},
+    /** 当前条目的版本列表；剧集由当前分集提供。 */
+    versions: List<MediaVersionOption> = emptyList(),
+    versionTitlePrefix: String = "",
+    selectedVersionId: String? = null,
+    onSelectVersion: (String) -> Unit = {},
+    versionSwitching: Boolean = false,
     /** 影片/剧集简介（简介 tab 兜底；电影只有它）。 */
     overview: String? = null,
     /** 音频延迟毫秒（音画同步微调；直通 bitstream 路径不生效）。 */
@@ -290,6 +303,11 @@ internal fun PlayerSettingsDrawer(
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
         LaunchedEffect(currentTab) {
             contentScroll.scrollTo(0)
+        }
+        LaunchedEffect(versions.size) {
+            if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
+                currentTab = DrawerTab.Episodes
+            }
         }
 
         /**
@@ -370,7 +388,9 @@ internal fun PlayerSettingsDrawer(
                             .weight(1f)
                             .horizontalScroll(tabRowScroll),
                     ) {
-                        DrawerTab.entries.forEach { tab ->
+                        DrawerTab.entries
+                            .filter { tab -> tab != DrawerTab.Versions || versions.size > 1 }
+                            .forEach { tab ->
                             NovumChip(
                                 label = stringResource(tab.labelRes),
                                 selected = tab == currentTab,
@@ -413,6 +433,14 @@ internal fun PlayerSettingsDrawer(
                             episodes = episodes,
                             currentEpisodeId = currentEpisodeId,
                             onSelectEpisode = onSelectEpisode,
+                        )
+
+                        DrawerTab.Versions -> VersionsTab(
+                            versions = versions,
+                            titlePrefix = versionTitlePrefix.ifBlank { title },
+                            selectedVersionId = selectedVersionId,
+                            onSelectVersion = onSelectVersion,
+                            switching = versionSwitching,
                         )
 
                         DrawerTab.Overview -> OverviewTab(
@@ -544,6 +572,30 @@ private fun EpisodesTab(
             selected = episode.id == currentEpisodeId,
             played = episode.played,
             onClick = { onSelectEpisode(episode.id) },
+        )
+    }
+}
+
+/** 当前播放条目的版本页；剧集数据按当前分集提供，版本切换会保留播放位置。 */
+@Composable
+private fun VersionsTab(
+    versions: List<MediaVersionOption>,
+    titlePrefix: String,
+    selectedVersionId: String?,
+    onSelectVersion: (String) -> Unit,
+    switching: Boolean,
+) {
+    if (versions.isEmpty()) {
+        HintRow(stringResource(R.string.player_drawer_no_versions))
+        return
+    }
+    versions.forEach { version ->
+        DrawerRow(
+            label = version.displayLine(titlePrefix = titlePrefix),
+            value = null,
+            selected = version.sourceId == selectedVersionId,
+            enabled = !switching && version.sourceId != selectedVersionId,
+            onClick = { onSelectVersion(version.sourceId) },
         )
     }
 }

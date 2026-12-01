@@ -229,6 +229,44 @@ class PlayerGroupedTracksTest {
         assertEquals("new-burned-track", currentSubtitleLabel(player.instance))
     }
 
+    @Test
+    fun staleRowCannotSelectAnotherTrackAtTheSameIndexAfterPlanReplacement() {
+        val original = Tracks(listOf(group("audio-old", audioFormats)))
+        val stale = options(original, C.TRACK_TYPE_AUDIO)[1]
+        val current = Tracks(listOf(group("audio-new", audioFormats.reversed())))
+        val player = FakePlayer(current)
+        var remembered = false
+
+        assertFalse(selectManualTrack(player.instance, stale, false) { remembered = true })
+        assertFalse(remembered)
+        assertEquals(0, player.parameterWrites)
+        assertTrue(selectManualTrack(player.instance, options(current, C.TRACK_TYPE_AUDIO)[1], false) { remembered = true })
+        assertTrue(remembered)
+    }
+
+    @Test
+    fun repeatedAudioAndSubtitleSwitchesKeepOnlyTheLatestChoiceOfEachType() {
+        val audio = group("audio", audioFormats)
+        val text = group("text", subtitleFormats)
+        val tracks = Tracks(listOf(audio, text))
+        val player = FakePlayer(tracks)
+        repeat(6) { attempt ->
+            val index = attempt % 2
+            selectTrack(player.instance, options(tracks, C.TRACK_TYPE_AUDIO)[index], false)
+            selectTrack(player.instance, options(tracks, C.TRACK_TYPE_TEXT)[index], true)
+            assertEquals(listOf(index), player.parameters.overrides[audio.mediaTrackGroup]?.trackIndices)
+            assertEquals(listOf(index), player.parameters.overrides[text.mediaTrackGroup]?.trackIndices)
+            assertEquals(2, player.parameters.overrides.size)
+        }
+        selectTrack(player.instance, TrackOption(TEXT_OFF_ID, "off", false), true)
+        assertEquals(null, player.parameters.overrides[text.mediaTrackGroup])
+        assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+        assertEquals(listOf(1), player.parameters.overrides[audio.mediaTrackGroup]?.trackIndices)
+        selectTrack(player.instance, options(tracks, C.TRACK_TYPE_TEXT)[0], true)
+        assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+        assertEquals(listOf(0), player.parameters.overrides[text.mediaTrackGroup]?.trackIndices)
+    }
+
     private fun options(tracks: Tracks, type: Int) = buildTrackOptions(tracks, type, "Audio", "Text", "%d channels")
 
     private fun TrackOption.trackRef() = ItemPlaybackPrefsStore.TrackRef(
