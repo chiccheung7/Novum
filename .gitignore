@@ -22,6 +22,7 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+keystore/
 
 # 系统
 .DS_Store
@@ -31,10 +32,10 @@ Thumbs.db
 *.apk
 *.aab
 *.hprof
+docker-output/
 
-# 签名密钥（不入库）
-*.jks
-keystore/
+# 本机盘点、清理清单与构建日志（集中放在 docs，但不随公开源码分发）
+docs/local/
 
 # Local credentials and private exports
 .env

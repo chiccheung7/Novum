@@ -1,0 +1,46 @@
+name: novum-dev
+
+x-build-environment: &build-environment
+  platform: linux/amd64
+  working_dir: /workspace
+  environment:
+    NOVUM_UID: ${NOVUM_UID:-1000}
+    NOVUM_GID: ${NOVUM_GID:-1000}
+  volumes:
+    - type: bind
+      source: .
+      target: /source
+      read_only: true
+    - type: volume
+      source: workspace
+      target: /workspace
+    - type: volume
+      source: gradle-cache
+      target: /gradle-cache
+    - type: volume
+      source: android-home
+      target: /home/novum
+    - type: bind
+      source: ./docker-output
+      target: /output
+
+services:
+  dev:
+    <<: *build-environment
+    image: novum-dev:local
+    build:
+      context: .
+      target: dev
+
+  ffmpeg:
+    <<: *build-environment
+    profiles: [native]
+    image: novum-ffmpeg:local
+    build:
+      context: .
+      target: ffmpeg
+
+volumes:
+  workspace:
+  gradle-cache:
+  android-home:

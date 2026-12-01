@@ -1,0 +1,20 @@
+# 项目文档
+
+项目说明统一维护在 `docs/`；根目录仅保留项目 README，许可原件仍与源码资产放在原位。过期审查报告已经删除，不再建立历史文档副本。
+
+| 文档 | 内容 |
+| --- | --- |
+| [项目 README](../README.md) | 当前功能、构建入口、源码结构与限制 |
+| [开发与 Docker 环境](development.md) | 本机安装、容器构建、缓存、产物和验证状态 |
+| [代码贡献](contributing.md) | 变更、测试、实机验证和提交要求 |
+| [工作区维护](workspace-maintenance.md) | 源码、工具链、构建结果与过时文件的整理规则 |
+| [FFmpeg 音频扩展](ffmpeg.md) | 可选 AAR 的构建、版本对齐和许可边界 |
+| [FFmpeg 上游来源](ffmpeg-upstream.md) | 导入的 Media3 包装层与原生构建参考 |
+| [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
+| [安全问题](security.md) | 敏感数据处理和漏洞报告 |
+| [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg 和 Maven 依赖许可说明 |
+| [0.2.18 发布说明](releases/v0.2.18.md) | 本次保留发布版本的说明 |
+
+构建版本以代码为准：应用版本见 [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)，Gradle 版本及校验值见 [`gradle-wrapper.properties`](../gradle/wrapper/gradle-wrapper.properties)，SDK 和安装版本编号见 [`app/build.gradle.kts`](../app/build.gradle.kts)。
+
+本机 D 盘盘点、删除清单与维护结果放在 `docs/local/`，由 Git 忽略，不属于新机器开发前置条件。现有测试生成的截图、SDK、密钥与发布 APK 也不属于维护文档，不迁入公共文档目录。

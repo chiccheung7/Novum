@@ -1,17 +1,17 @@
 # FFmpeg 音频解码扩展（可选构建组件）
 
-本目录保存 Media3 FFmpeg 解码扩展的**完整可复现构建工程**，用于生成
-`app/libs/media3-ffmpeg-decoder.aar`。App 主工程平时不依赖本目录；只有需要
+[`ffmpeg-decoder/`](../ffmpeg-decoder/) 保存 Media3 FFmpeg 解码扩展的**源码构建工程**，用于生成
+`app/libs/media3-ffmpeg-decoder.aar`。App 主工程平时不依赖该构建工程；只有需要
 重建 AAR 时才用到。
 
 ## 它解决什么
 
-电视平台的硬解通常不支持 AC3 / E-AC3 / DTS / DTS-HD / TrueHD。本扩展为
+当设备平台解码器无法处理 AC3 / E-AC3 / DTS / DTS-HD / TrueHD 时，本扩展为
 Media3 提供 `FfmpegAudioRenderer` 软解兜底（平台解码器优先，解不了才用它）。
 App 侧的 `OffloadRenderersFactory` 已通过 `EXTENSION_RENDERER_MODE_ON` 启用，
 AAR 放进 `app/libs/` 即自动生效，无需改一行 App 代码。
 
-## 组成
+## 组成（路径相对于 `ffmpeg-decoder/`）
 
 | 路径 | 来源 | 说明 |
 | --- | --- | --- |
@@ -53,16 +53,19 @@ Windows 可在 MSYS2 Bash 下执行，需要安装 `make`、`perl`、`diffutils`
 ## 许可边界（重要）
 
 - Java / JNI 包装层来自 AndroidX Media3，Apache-2.0。
-- FFmpeg 及其静态库按 **LGPL 2.1 或更高**授权（本次构建未启用 `--enable-gpl`
-  或 `--enable-nonfree`），完整条款见 `LICENSE_FFMPEG_LGPLv2.1.txt`。
-- 本目录的构建脚本不改变 FFmpeg 的许可；分发含本 AAR 的 APK 时须遵守 LGPL
-  的再分发要求（提供对应源码/许可声明）。这与 `THIRD_PARTY_NOTICES.md` 的
+- FFmpeg 及其静态库按 **LGPL 2.1 或更高**授权（当前脚本未启用 `--enable-gpl`
+  或 `--enable-nonfree`），完整条款见 [LGPL 原件](../ffmpeg-decoder/LICENSE_FFMPEG_LGPLv2.1.txt)。
+- `ffmpeg-decoder/` 的构建脚本不改变 FFmpeg 的许可；分发含本 AAR 的 APK 时须遵守 LGPL
+  的再分发要求（提供对应源码/许可声明）。这与 [第三方声明](third-party-notices.md) 的
   口径一致。
-- AAR 二进制本身不入库（`.gitignore` 已排除 `*.aar` 与 FFmpeg 源码），只入库
-  源码与脚本，任何人可据此复现。
+- AAR 二进制和下载的 FFmpeg 源码不入库，只入库包装层源码与构建脚本。
+  当前脚本下载可变的 `release/6.0` 分支，不能保证不同时间构建的产物完全相同；
+  严格复现某次发布需保存对应的 FFmpeg 源码或 commit、工具链版本和构建参数。
 
 ## 与 App 版本对齐
 
-`build.gradle.kts` 中的 `media3Version` 必须与 `gradle/libs.versions.toml`
+`ffmpeg-decoder/build.gradle.kts` 中的 `media3Version` 必须与 `gradle/libs.versions.toml`
 的 `media3` 版本一致（当前 `1.11.1`）；`compileSdk`/`minSdk` 与根工程一致
-（37 / 24）。升级 Media3 时请同步这两处。
+（37.1 / 24）。升级 Media3 时请同步这两处。
+
+导入的包装层与原生构建参考见 [上游来源](ffmpeg-upstream.md)。

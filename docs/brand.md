@@ -1,12 +1,12 @@
-# Novum 品牌资源
+# 品牌资源生成
 
-`novum_brand_banner.svg` 是唯一编辑母版：深色背景、`novum-mark` 放映机标识和
+[`tools/brand/novum_brand_banner.svg`](../tools/brand/novum_brand_banner.svg) 是唯一编辑母版：深色背景、`novum-mark` 放映机标识和
 路径化的 `NOVUM` 字标。它不引用字体、外部图片或网络资源。更新标识时修改
 `novum-mark`，所有应用图标和 TV banner 都从它输出，避免各密度版本走样。
 
-`generate.cjs` 是可选的美术资源生成工具，不参与 APK 日常构建。需要 Node.js 和
+[`tools/brand/generate.cjs`](../tools/brand/generate.cjs) 是可选的美术资源生成工具，不参与 APK 日常构建。需要 Node.js 和
 `sharp` 0.35.5；可以在仓库外安装 Sharp，再通过 `NODE_PATH` 指定它的
-`node_modules` 目录。例如 PowerShell：
+`node_modules` 目录。在仓库根目录运行，例如 PowerShell：
 
 ```powershell
 npm install --prefix "$env:TEMP/novum-brand-tools" --no-save --package-lock=false sharp@0.35.5

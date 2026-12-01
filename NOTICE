@@ -11,4 +11,4 @@ See core/designsystem/INTER-OFL.txt and the embedded font metadata.
 Third-party components retain their own licenses. The public source
 snapshot excludes the precompiled FFmpeg decoder AAR from the private
 baseline. It does not grant rights to that omitted binary.
-See THIRD_PARTY_NOTICES.md.
+See docs/third-party-notices.md.

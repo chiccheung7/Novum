@@ -1,0 +1,6 @@
+# The image contains only the toolchain and launcher. Source is mounted at runtime.
+**
+!Dockerfile
+!tools/
+!tools/docker/
+!tools/docker/**

@@ -4,7 +4,7 @@
 #
 # 这是本项目 Apache-2.0 自有代码之外的可选第三方组件：FFmpeg 及其静态库
 # 遵循 FFmpeg 自身许可（见 LICENSE_FFMPEG），本脚本只负责可复现构建，不改变
-# 其授权。启用解码器见下方 ENABLED_DECODERS，与 THIRD_PARTY_NOTICES.md 对齐。
+# 其授权。启用解码器见下方 ENABLED_DECODERS，与 docs/third-party-notices.md 对齐。
 #
 # 前置条件：
 #   - JDK 17（与 novum 根工程一致）

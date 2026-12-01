@@ -6,7 +6,7 @@ let sharp;
 try {
   sharp = require('sharp');
 } catch {
-  console.error('This optional tool needs sharp 0.35.5. See tools/brand/README.md.');
+  console.error('This optional tool needs sharp 0.35.5. See docs/brand.md.');
   process.exit(1);
 }
 
