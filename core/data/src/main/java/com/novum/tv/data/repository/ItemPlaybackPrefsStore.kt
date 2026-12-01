@@ -1,6 +1,7 @@
 package com.novum.tv.data.repository
 
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -66,11 +67,23 @@ class ItemPlaybackPrefsStore(
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
     private var cache: MutableMap<String, ItemPrefs>? = null
+    private var cacheIsAuthoritative = false
 
     /** 读取某条目的记忆偏好；无记录（或读盘失败）返回 null。 */
     suspend fun get(itemId: String): ItemPrefs? {
         val key = storageKey(itemId) ?: return null
         return mutex.withLock { loadLocked()?.get(key) }
+    }
+
+    /** 自动更改字幕前须确认记忆可读；损坏恢复出的空表不等于用户从未选过字幕。 */
+    suspend fun getForAutomaticSelection(itemId: String): Result<ItemPrefs?> {
+        val key = storageKey(itemId) ?: return Result.failure(IOException("Playback preferences unavailable"))
+        return mutex.withLock {
+            val values = loadLocked()
+            if (values == null || !cacheIsAuthoritative) {
+                Result.failure(IOException("Playback preferences unavailable"))
+            } else Result.success(values[key])
+        }
     }
 
     /**
@@ -136,13 +149,18 @@ class ItemPlaybackPrefsStore(
      */
     private suspend fun loadLocked(): MutableMap<String, ItemPrefs>? {
         cache?.let { return it }
+        var authoritative = true
         val loaded: Map<String, ItemPrefs> = withContext(ioDispatcher) {
             runCatching {
                 if (!storeFile.exists()) return@runCatching emptyMap<String, ItemPrefs>()
                 val text = storeFile.readText()
-                if (text.isBlank()) return@runCatching emptyMap<String, ItemPrefs>()
+                if (text.isBlank()) {
+                    authoritative = false
+                    return@runCatching emptyMap<String, ItemPrefs>()
+                }
                 runCatching { json.decodeFromString<Map<String, ItemPrefs>>(text) }
                     .getOrElse {
+                        authoritative = false
                         runCatching {
                             storeFile.copyTo(File(storeFile.path + CORRUPT_SUFFIX), overwrite = true)
                         }
@@ -150,16 +168,18 @@ class ItemPlaybackPrefsStore(
                     }
             }.getOrNull()
         } ?: return null
+        cacheIsAuthoritative = authoritative
         return loaded.toMutableMap().also { cache = it }
     }
 
     private suspend fun persistLocked(map: Map<String, ItemPrefs>) {
-        withContext(ioDispatcher) {
+        val persisted = withContext(ioDispatcher) {
             runCatching {
                 storeFile.parentFile?.mkdirs()
                 storeFile.writeText(json.encodeToString(map))
-            }
+            }.isSuccess
         }
+        if (persisted) cacheIsAuthoritative = true
     }
 }
 

@@ -192,6 +192,8 @@ data class MediaSourceDto(
     val Size: Long? = null,
     /** 文件路径；服务端可能不下发。 */
     val Path: String? = null,
+    /** 服务端明确选择的字幕轨；-1 表示默认关闭，缺失时不推定索引。 */
+    val DefaultSubtitleStreamIndex: Int? = null,
 )
 
 /**

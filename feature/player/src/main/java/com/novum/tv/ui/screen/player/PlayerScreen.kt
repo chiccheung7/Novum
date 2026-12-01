@@ -399,6 +399,7 @@ fun PlayerScreen(
                     subtitleSize = state.subtitleSize,
                     onSubtitleSizeChanged = viewModel::setSubtitleSize,
                     subtitleWeight = state.subtitleWeight,
+                    preferredSubtitleLanguage = state.preferredSubtitleLanguage,
                     onSubtitleWeightChanged = viewModel::setSubtitleWeight,
                     subtitleOffsetLevel = state.subtitleOffsetLevel,
                     onSubtitleOffsetLevelChanged = viewModel::setSubtitleOffsetLevel,

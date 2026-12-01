@@ -129,6 +129,8 @@ internal data class TrackOption(
     val channels: Int? = null,
     /** 运行时轨道组快照，防止重取计划后沿用旧抽屉行的数字索引。 */
     val runtimeGroup: androidx.media3.common.TrackGroup? = null,
+    /** 实际解码格式，用于区分可调样式的文本字幕和保留图像几何的位图字幕。 */
+    val sampleMimeType: String? = null,
 )
 
 /**
@@ -676,6 +678,13 @@ private fun SubtitleTab(
         HintRow(stringResource(R.string.player_drawer_no_subtitle))
         return
     }
+    val bitmapSubtitle = tracks.any { option ->
+        option.selected && option.sampleMimeType in setOf(
+            androidx.media3.common.MimeTypes.APPLICATION_PGS,
+            androidx.media3.common.MimeTypes.APPLICATION_DVBSUBS,
+            androidx.media3.common.MimeTypes.APPLICATION_VOBSUB,
+        )
+    }
     NovumSwitchRow(
         text = stringResource(R.string.player_drawer_subtitle_switch),
         checked = tracks.any { it.selected },
@@ -684,6 +693,7 @@ private fun SubtitleTab(
         },
         consumeAtBoundary = true,
     )
+    if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
     // 延迟/字号/高度：左右键无级调节（OK 保留原循环作为兼容）
     DrawerRow(
         label = stringResource(R.string.player_drawer_subtitle_delay),
@@ -696,59 +706,61 @@ private fun SubtitleTab(
         onAdjustFocus = onAdjustFocus,
         adjustmentFraction = subtitleDelayMs / 2_000f,
     )
-    DrawerRow(
-        label = stringResource(R.string.settings_subtitle_size),
-        value = stringResource(
-            when (subtitleSize) {
-                1 -> R.string.subtitle_size_small
-                3 -> R.string.subtitle_size_large
-                4 -> R.string.subtitle_size_xlarge
-                else -> R.string.subtitle_size_medium
-            },
-        ),
-        selected = subtitleSize != 2,
-        onClick = { onSubtitleSizeChanged(if (subtitleSize >= 4) 1 else subtitleSize + 1) },
-        onStep = { dir -> onSubtitleSizeChanged((subtitleSize + dir).coerceIn(1, 4)) },
-        onAdjustFocus = onAdjustFocus,
-        segmentCount = 4,
-        segmentLevel = subtitleSize - 1,
-    )
-    DrawerRow(
-        label = stringResource(R.string.settings_subtitle_weight),
-        value = stringResource(
-            when (subtitleWeight) {
-                0 -> R.string.subtitle_weight_thin
-                2 -> R.string.subtitle_weight_bold
-                else -> R.string.subtitle_weight_normal
-            },
-        ),
-        selected = false,
-        onClick = { onSubtitleWeightChanged((subtitleWeight + 1) % 3) },
-        segmentCount = 3,
-        segmentLevel = subtitleWeight,
-    )
-    // 保留存储值，按实际高度排列控制条：低 → 默认 → 高。
-    val heightLevels = listOf(4, 3, 0, 1, 2)
-    val heightIndex = heightLevels.indexOf(subtitleOffsetLevel).coerceAtLeast(0)
-    DrawerRow(
-        label = stringResource(R.string.player_drawer_subtitle_height),
-        value = stringResource(
-            when (subtitleOffsetLevel) {
-                1 -> R.string.subtitle_height_up1
-                2 -> R.string.subtitle_height_up2
-                3 -> R.string.subtitle_height_down1
-                4 -> R.string.subtitle_height_down2
-                else -> R.string.subtitle_height_default
-            },
-        ),
-        selected = subtitleOffsetLevel != 0,
-        onClick = { onSubtitleOffsetLevelChanged(heightLevels[(heightIndex + 1) % heightLevels.size]) },
-        onStep = { dir -> onSubtitleOffsetLevelChanged(heightLevels[(heightIndex + dir).coerceIn(0, 4)]) },
-        onAdjustFocus = onAdjustFocus,
-        segmentCount = 5,
-        segmentLevel = heightIndex,
-        adjustmentCenterFraction = 0.5f,
-    )
+    if (!bitmapSubtitle) {
+        DrawerRow(
+            label = stringResource(R.string.settings_subtitle_size),
+            value = stringResource(
+                when (subtitleSize) {
+                    1 -> R.string.subtitle_size_small
+                    3 -> R.string.subtitle_size_large
+                    4 -> R.string.subtitle_size_xlarge
+                    else -> R.string.subtitle_size_medium
+                },
+            ),
+            selected = subtitleSize != 2,
+            onClick = { onSubtitleSizeChanged(if (subtitleSize >= 4) 1 else subtitleSize + 1) },
+            onStep = { dir -> onSubtitleSizeChanged((subtitleSize + dir).coerceIn(1, 4)) },
+            onAdjustFocus = onAdjustFocus,
+            segmentCount = 4,
+            segmentLevel = subtitleSize - 1,
+        )
+        DrawerRow(
+            label = stringResource(R.string.settings_subtitle_weight),
+            value = stringResource(
+                when (subtitleWeight) {
+                    0 -> R.string.subtitle_weight_thin
+                    2 -> R.string.subtitle_weight_bold
+                    else -> R.string.subtitle_weight_normal
+                },
+            ),
+            selected = false,
+            onClick = { onSubtitleWeightChanged((subtitleWeight + 1) % 3) },
+            segmentCount = 3,
+            segmentLevel = subtitleWeight,
+        )
+        // 保留存储值，按实际高度排列控制条：低 → 默认 → 高。
+        val heightLevels = listOf(4, 3, 0, 1, 2)
+        val heightIndex = heightLevels.indexOf(subtitleOffsetLevel).coerceAtLeast(0)
+        DrawerRow(
+            label = stringResource(R.string.player_drawer_subtitle_height),
+            value = stringResource(
+                when (subtitleOffsetLevel) {
+                    1 -> R.string.subtitle_height_up1
+                    2 -> R.string.subtitle_height_up2
+                    3 -> R.string.subtitle_height_down1
+                    4 -> R.string.subtitle_height_down2
+                    else -> R.string.subtitle_height_default
+                },
+            ),
+            selected = subtitleOffsetLevel != 0,
+            onClick = { onSubtitleOffsetLevelChanged(heightLevels[(heightIndex + 1) % heightLevels.size]) },
+            onStep = { dir -> onSubtitleOffsetLevelChanged(heightLevels[(heightIndex + dir).coerceIn(0, 4)]) },
+            onAdjustFocus = onAdjustFocus,
+            segmentCount = 5,
+            segmentLevel = heightIndex,
+            adjustmentCenterFraction = 0.5f,
+        )
+    }
     tracks.forEach { option ->
         DrawerRow(
             label = option.label,
@@ -776,6 +788,7 @@ private fun ServerSubtitleTracks(
     val selectable = !switching && !plan.mediaSourceId.isNullOrBlank()
     if (plan.burnedInSubtitleLabel != null) {
         HintRow(stringResource(R.string.player_subtitle_burned_in))
+        HintRow(stringResource(R.string.player_subtitle_burned_in_hint))
     }
     if (switching) HintRow(stringResource(R.string.player_subtitle_switching))
     error?.takeIf { it.isNotBlank() }?.let { HintRow(it) }

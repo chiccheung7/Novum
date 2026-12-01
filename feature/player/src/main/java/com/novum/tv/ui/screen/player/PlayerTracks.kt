@@ -249,6 +249,7 @@ internal fun buildTrackOptions(
                     rawLabel = format.label.orEmpty(),
                     formatId = format.id,
                     runtimeGroup = group.mediaTrackGroup,
+                    sampleMimeType = format.sampleMimeType,
                     supported = group.isTrackSupported(trackIndex),
                     channels = if (type == C.TRACK_TYPE_AUDIO) format.channelCount.takeIf { it > 0 } else null,
                     codec = if (type == C.TRACK_TYPE_AUDIO) audioCodecLabel(format) else null,

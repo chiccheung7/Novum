@@ -38,6 +38,30 @@ class ItemPlaybackPrefsStoreTest {
     )
 
     @Test
+    fun automaticSelectionDistinguishesAFreshStoreFromUnreadableOrRecoveredMemory() = runTest {
+        val missing = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), Dispatchers.Unconfined)
+        assertTrue(missing.getForAutomaticSelection("item").isSuccess)
+        assertNull(missing.getForAutomaticSelection("item").getOrNull())
+
+        val unreadableFile = folder.newFolder()
+        val unreadable = ItemPlaybackPrefsStore(unreadableFile, Dispatchers.Unconfined)
+        assertTrue(unreadable.getForAutomaticSelection("item").isFailure)
+        assertTrue(unreadableFile.delete())
+        unreadableFile.writeText("{}")
+        assertTrue(unreadable.getForAutomaticSelection("item").isSuccess)
+
+        for (contents in listOf("{broken", "")) {
+            val file = File(folder.newFolder(), "prefs.json").apply { writeText(contents) }
+            val recovered = ItemPlaybackPrefsStore(file, Dispatchers.Unconfined)
+            assertNull(recovered.get("item"))
+            assertTrue(recovered.getForAutomaticSelection("item").isFailure)
+            recovered.update("item", subtitleDisabled = true)
+            assertTrue(recovered.getForAutomaticSelection("item").isSuccess)
+            assertEquals(true, recovered.getForAutomaticSelection("item").getOrNull()?.subtitleDisabled)
+        }
+    }
+
+    @Test
     fun serverSubtitleOffAndItsVersionSurviveDiskRoundTripWithoutChangingOtherPrefs() = runTest {
         val store = newStore()
         val audio = ItemPlaybackPrefsStore.TrackRef("English", "en")

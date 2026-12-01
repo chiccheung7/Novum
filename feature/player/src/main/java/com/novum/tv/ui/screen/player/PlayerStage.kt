@@ -141,6 +141,7 @@ internal fun PlayerStage(
     onSubtitleSizeChanged: (Int) -> Unit = {},
     /** 字幕粗细：0 细、1 标准、2 粗。 */
     subtitleWeight: Int = 1,
+    preferredSubtitleLanguage: String = "",
     onSubtitleWeightChanged: (Int) -> Unit = {},
     /** 字幕抬升切换回调（抽屉字幕 tab）。 */
     onSubtitleOffsetLevelChanged: (Int) -> Unit = {},
@@ -973,6 +974,7 @@ internal fun PlayerStage(
                 cues = subtitleCues,
                 sizeLevel = subtitleSize,
                 weightLevel = subtitleWeight,
+                primaryLanguage = preferredSubtitleLanguage,
                 offsetLevel = subtitleOffsetLevel,
                 controlsShown = controlsVisible || peeked,
                 bottomBarHeight = bottomBarHeight,

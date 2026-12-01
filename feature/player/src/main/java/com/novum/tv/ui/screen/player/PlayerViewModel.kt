@@ -206,8 +206,10 @@ class PlayerViewModel @Inject constructor(
      */
     private var speedAdopted = false
 
-    /** 首次读取后沿用当前粗细，重取计划不覆盖尚未落盘的调节值。 */
+    /** 首次读取后沿用当前字幕样式，重取计划不覆盖尚未落盘的调节值。 */
+    private var subtitleSizeAdopted = false
     private var subtitleWeightAdopted = false
+    private var subtitleOffsetAdopted = false
 
     private fun replan(
         subtitleSwitching: Boolean = false,
@@ -248,6 +250,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun setSubtitleSize(level: Int) {
         val coerced = level.coerceIn(1, 4)
+        subtitleSizeAdopted = true
         _state.update { it.copy(subtitleSize = coerced) }
         viewModelScope.launch {
             runCatchingSuspend {
@@ -274,6 +277,7 @@ class PlayerViewModel @Inject constructor(
      */
     fun setSubtitleOffsetLevel(level: Int) {
         val coerced = level.coerceIn(0, 4)
+        subtitleOffsetAdopted = true
         _state.update { it.copy(subtitleOffsetLevel = coerced) }
         viewModelScope.launch {
             runCatchingSuspend {
@@ -593,8 +597,6 @@ class PlayerViewModel @Inject constructor(
             val title = series?.title ?: detail?.title.orEmpty()
             val snapshot = runCatchingSuspend { settings.settings.first() }.getOrNull()
             val subtitlesEnabled = snapshot?.subtitleEnabledByDefault ?: true
-            val subtitleSize = snapshot?.subtitleSize ?: 2
-            val subtitleOffsetLevel = snapshot?.subtitleOffsetLevel ?: 0
             // 条目级手动记忆：上次手动选过的版本/字幕/音轨
             // 优先于语言偏好与画质策略；读取失败静默（记忆只是增强，不阻塞播放）
             var remembered = runCatchingSuspend { playbackPrefs.get(itemId) }.getOrNull()
@@ -711,12 +713,24 @@ class PlayerViewModel @Inject constructor(
                     planFileName = result.value.fileName
                     danmuEpisodeId = remembered?.danmuEpisodeId
                     speedAdopted = true
+                    val subtitleSize = if (subtitleSizeAdopted) {
+                        _state.value.subtitleSize
+                    } else {
+                        (snapshot?.subtitleSize ?: 2).coerceIn(1, 4)
+                    }
                     val subtitleWeight = if (subtitleWeightAdopted) {
                         _state.value.subtitleWeight
                     } else {
                         (snapshot?.subtitleWeight ?: 1).coerceIn(0, 2)
                     }
+                    val subtitleOffsetLevel = if (subtitleOffsetAdopted) {
+                        _state.value.subtitleOffsetLevel
+                    } else {
+                        (snapshot?.subtitleOffsetLevel ?: 0).coerceIn(0, 4)
+                    }
+                    subtitleSizeAdopted = true
                     subtitleWeightAdopted = true
+                    subtitleOffsetAdopted = true
                     _state.update {
                         it.copy(
                             plan = UiState.Success(result.value),

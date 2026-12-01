@@ -198,6 +198,8 @@
     <string name="player_drawer_no_episodes">暂无分集</string>
     <string name="player_drawer_subtitle_off">关闭字幕</string>
     <string name="player_subtitle_burned_in">服务器烧录字幕</string>
+    <string name="player_subtitle_burned_in_hint">字幕已合入视频，字号、粗细、高度和延迟无法在本机调整。</string>
+    <string name="player_subtitle_bitmap_hint">当前为图像字幕，不能在本机调整字号、粗细或高度；仍可调节延迟或切换字幕轨。</string>
     <string name="player_subtitle_switching">正在切换字幕…</string>
     <string name="player_drawer_subtitle_switch">字幕开关</string>
     <string name="player_drawer_no_subtitle">此片源不支持字幕操作</string>
@@ -266,6 +268,7 @@
     <string name="settings_group_subtitle">字幕与音轨</string>
     <string name="settings_subtitle_default">默认开启字幕</string>
     <string name="settings_subtitle_ass_burn_in">ASS 字幕烧录保样式</string>
+    <string name="settings_subtitle_ass_burn_in_hint">开启后向服务器请求 ASS/SSA 烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。</string>
     <string name="settings_subtitle_size">字幕字号</string>
     <string name="settings_subtitle_weight">字幕粗细</string>
     <string name="subtitle_weight_thin">细</string>

@@ -56,6 +56,21 @@ class PlayerGroupedTracksTest {
         assertEquals(listOf(false, true), options.map { it.selected })
         assertEquals(listOf(null, null), options.map { it.channels })
         assertEquals(listOf(null, null), options.map { it.codec })
+        assertEquals(subtitleFormats.map { it.sampleMimeType }, options.map { it.sampleMimeType })
+    }
+
+    @Test
+    fun bitmapSubtitleIdentificationUsesTheFormatRatherThanTheUserFacingTrackTitle() {
+        val formats = listOf(
+            Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_PGS).setLabel("SRT").build(),
+            Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_SUBRIP).setLabel("PGS").build(),
+        )
+        val tracks = Tracks(listOf(group("text", formats, selected = 0)))
+
+        val options = options(tracks, C.TRACK_TYPE_TEXT)
+
+        assertEquals(listOf("SRT", "PGS"), options.map { it.label })
+        assertEquals(listOf(MimeTypes.APPLICATION_PGS, MimeTypes.APPLICATION_SUBRIP), options.map { it.sampleMimeType })
     }
 
     @Test

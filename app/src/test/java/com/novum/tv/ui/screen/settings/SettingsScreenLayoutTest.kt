@@ -250,6 +250,24 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
+    @Config(qualifiers = "w800dp-h450dp-land-mdpi")
+    fun assBurnInExplainsTheServerRequirementAndLocalAdjustmentLimitsWithoutAnExtraFocusStop() {
+        showSettings(width = 800, height = 450)
+        selectSection("字幕与音轨")
+        val hint = composeRule.onNodeWithText(
+            "开启后向服务器请求 ASS/SSA 烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。",
+        )
+        hint.performScrollTo().assertIsDisplayed()
+        val node = hint.fetchSemanticsNode()
+        assertTrue(!node.config.contains(SemanticsActions.RequestFocus))
+        assertTrue(!node.config.contains(SemanticsActions.OnClick))
+        val layouts = mutableListOf<TextLayoutResult>()
+        hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        composeRule.runOnIdle { assertTrue(!layouts.single().hasVisualOverflow) }
+        savePreview("settings-subtitle-burn-in.png", width = 800, height = 450)
+    }
+
+    @Test
     fun rightPaneActionLabelsAndValuesStayBrightAcrossFocusChanges() {
         composeRule.setContent {
             NovumTheme {
@@ -339,7 +357,7 @@ class SettingsScreenLayoutTest {
         composeRule.onAllNodesWithText(text).assertCountEquals(0)
     }
 
-    private fun savePreview(filename: String) {
+    private fun savePreview(filename: String, width: Int = 1280, height: Int = 720) {
         composeRule.mainClock.advanceTimeBy(800L)
         composeRule.waitForIdle()
         shadowOf(Looper.getMainLooper()).idleFor(32L, TimeUnit.MILLISECONDS)
@@ -347,8 +365,8 @@ class SettingsScreenLayoutTest {
         assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
         composeRule.activityRule.scenario.onActivity { activity ->
             val view = activity.window.decorView
-            assertEquals(1280, view.width)
-            assertEquals(720, view.height)
+            assertEquals(width, view.width)
+            assertEquals(height, view.height)
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.invalidate()
             view.draw(Canvas(bitmap))

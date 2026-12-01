@@ -73,6 +73,7 @@ internal fun SubtitleLayer(
     scaleMode: VideoScaleMode,
     modifier: Modifier = Modifier,
     weightLevel: Int = 1,
+    primaryLanguage: String = "",
 ) {
     if (cues.isEmpty()) return
     // 高度档位：0=按黑边自适应，1/2 上移，3/4 下移（负档在满屏画面触底钳制）
@@ -93,11 +94,12 @@ internal fun SubtitleLayer(
         else -> 6.dp
     }
     val inBar = bottomBarHeight >= SUBTITLE_BAR_MIN
+    val idleBottom = if (inBar) (bottomBarHeight * SUBTITLE_BAR_OFFSET_RATIO - sizeSink).coerceAtLeast(4.dp)
+        else SUBTITLE_BOTTOM_IDLE
     val baseBottom = when {
         // 控制条出现：上移到控制条上方，且随字号增大额外抬高，确保真正躲避进度条
         controlsShown -> SUBTITLE_BOTTOM_WITH_CONTROLS + sizeSink / 2
-        inBar -> (bottomBarHeight * SUBTITLE_BAR_OFFSET_RATIO - sizeSink).coerceAtLeast(4.dp)
-        else -> SUBTITLE_BOTTOM_IDLE
+        else -> idleBottom
     }
     val bottom = animateDpAsState(
         targetValue = (baseBottom + lift).coerceAtLeast(SUBTITLE_BOTTOM_MIN),
@@ -106,7 +108,8 @@ internal fun SubtitleLayer(
     )
     // 字幕四档入字阶表：档位值唯一来源 NovumType.SubtitleSizes
     val fontSize = NovumType.subtitleSize(sizeLevel)
-    val fontPx = with(LocalDensity.current) { fontSize.toPx() }
+    val density = LocalDensity.current
+    val fontPx = with(density) { fontSize.toPx() }
     val typeface = remember(weightLevel) {
         android.graphics.Typeface.create(
             if (weightLevel == 0) "sans-serif-light" else "sans-serif",
@@ -124,19 +127,22 @@ internal fun SubtitleLayer(
     // Bitmap cues and text cues at different positions remain independent (signs and PGS/DVB art
     // must keep their authored geometry).
     val normalizedCues = remember(cues) { normalizeSubtitleCues(cues) }
-    // Normal dialogue can use the adaptive lower bar. Positioned text and bitmap cues remain
-    // in video coordinates so PGS/DVB graphics and ASS positioning keep their original geometry.
     val defaultCues = remember(normalizedCues) { normalizedCues.filter(::usesDefaultSubtitlePosition) }
     val positionedCues = remember(normalizedCues) { normalizedCues.filterNot(::usesDefaultSubtitlePosition) }
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         if (defaultCues.isNotEmpty()) {
             NativeSubtitleView(defaultCues, captionStyle, fontPx,
-                (bottom.value.value / maxHeight.value.coerceAtLeast(1f)).coerceIn(0f, 0.9f), Modifier.fillMaxSize())
+                (bottom.value.value / maxHeight.value.coerceAtLeast(1f)).coerceIn(0f, 0.9f), Modifier.fillMaxSize(), primaryLanguage)
         }
         if (positionedCues.isNotEmpty()) {
             val viewport = videoViewport(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode)
-            NativeSubtitleView(positionedCues, captionStyle, fontPx, 0f,
-                Modifier.requiredSize(viewport.width.dp, viewport.height.dp))
+            // SSA gives ordinary dialogue an explicit line too. Translate those lines together
+            // instead of clearing coordinates: distinct authored rows must not collapse again.
+            val shiftedCues = shiftPositionedSubtitleCues(positionedCues,
+                (bottom.value.value - idleBottom.value.coerceAtLeast(SUBTITLE_BOTTOM_MIN.value)) / viewport.height.coerceAtLeast(1f),
+                lineHeightFraction = fontPx * 1.5f / (viewport.height * density.density).coerceAtLeast(1f))
+            NativeSubtitleView(shiftedCues, captionStyle, fontPx, 0f,
+                Modifier.requiredSize(viewport.width.dp, viewport.height.dp), primaryLanguage)
         }
     }
 }
@@ -213,7 +219,7 @@ private fun mergeSubtitleCueGroup(textCues: List<Cue>): Cue {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun NativeSubtitleView(cues: List<Cue>, style: CaptionStyleCompat, fontPx: Float, bottomFraction: Float, modifier: Modifier) {
+private fun NativeSubtitleView(cues: List<Cue>, style: CaptionStyleCompat, fontPx: Float, bottomFraction: Float, modifier: Modifier, primaryLanguage: String) {
     AndroidView(
         factory = { context -> SubtitleView(context).apply {
             isFocusable = false
@@ -221,17 +227,18 @@ private fun NativeSubtitleView(cues: List<Cue>, style: CaptionStyleCompat, fontP
             setApplyEmbeddedStyles(true)
             setApplyEmbeddedFontSizes(true)
         } },
-        update = { view -> configureSubtitleView(view, cues, style, fontPx, bottomFraction) },
+        update = { view -> configureSubtitleView(view, cues, style, fontPx, bottomFraction, primaryLanguage) },
         modifier = modifier,
     )
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun configureSubtitleView(view: SubtitleView, cues: List<Cue>, style: CaptionStyleCompat, fontPx: Float, bottomFraction: Float) {
+internal fun configureSubtitleView(view: SubtitleView, cues: List<Cue>, style: CaptionStyleCompat, fontPx: Float, bottomFraction: Float, primaryLanguage: String = "") {
     view.setStyle(style)
     view.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fontPx)
     view.setBottomPaddingFraction(bottomFraction)
-    view.setCues(cues)
+    // Keep embedded spans enabled: our secondary-language size is itself a RelativeSizeSpan.
+    view.setCues(cues.map { withUserSubtitleStyle(it, primaryLanguage) })
 }
 
 /**

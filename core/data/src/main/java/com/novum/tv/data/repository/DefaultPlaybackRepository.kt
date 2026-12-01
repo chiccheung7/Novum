@@ -63,6 +63,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private val lineProbe: LineProbe,
     private val strings: MediaStrings,
     private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessionHolder),
+    private val playbackPrefs: ItemPlaybackPrefsStore? = null,
 ) : PlaybackRepository {
 
     override suspend fun plan(
@@ -190,11 +191,24 @@ class DefaultPlaybackRepository @Inject constructor(
                             subtitleStreamIndex = subtitleStreamIndex,
                         )
                     }
+                    val subtitlePrefsRead = if (!explicitSubtitle && snapshot?.assBurnIn == true && playbackPrefs != null) {
+                        runCatchingSuspend { playbackPrefs.getForAutomaticSelection(itemId).getOrThrow() }
+                    } else null
+                    if (!isCurrent(owner)) return@withContext failureOf(NovumError.Unauthorized())
                     val urls = if (explicitSubtitle) {
                         resolveSubtitleUrls(mediaServer, source, preferDirect, requireTranscode, subtitleStreamIndex)
                             ?: return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable))
                     } else {
-                        resolveUrls(mediaServer, source, itemId, preferDirect, forceTranscode, owner.tokenForUrl(mediaServer))
+                        // 仅采纳匹配实际选轨的烧录流；能力声明本身不代表服务器已烧录。
+                        val assIndex = if (subtitlePrefsRead?.isSuccess == true) {
+                            snapshot?.let { source.automaticAssBurnInIndex(it, subtitlePrefsRead.getOrNull()) }
+                        } else null
+                        val assUrl = source.TranscodingUrl.toAbsoluteUrl(mediaServer)?.takeIf { url ->
+                            assIndex != null && !source.Id.isNullOrBlank() && urlMatchesSource(url, source.Id) &&
+                                burnedInSubtitleIndex(url) == assIndex
+                        }
+                        if (assUrl != null) ResolvedUrls(assUrl, PlayMethod.Transcode, null, null)
+                        else resolveUrls(mediaServer, source, itemId, preferDirect, forceTranscode, owner.tokenForUrl(mediaServer))
                     }
                     fun burnedLabel(url: String?): String? = url?.let(::burnedInSubtitleIndex)?.let { index ->
                         source.MediaStreams.firstOrNull { it.Type == "Subtitle" && it.Index == index }

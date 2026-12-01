@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.media3.common.MimeTypes
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.TrackOption as ServerTrack
@@ -33,6 +34,57 @@ class PlayerServerSubtitleDrawerTest {
     private val error = mutableStateOf<String?>(null)
     private val serverSelections = mutableListOf<Int>()
     private val localSelections = mutableListOf<TrackOption>()
+    private val localTracks = mutableStateOf(
+        listOf(
+            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
+            TrackOption("1:0", "Local simplified", true),
+            TrackOption("1:1", "Local traditional", false),
+        ),
+    )
+
+    @Test
+    fun burnedSubtitlesExplainWhyLocalAppearanceAndDelayCannotChange() {
+        showDrawer()
+
+        composeRule.onNodeWithText("字幕已合入视频，字号、粗细、高度和延迟无法在本机调整。").assertExists()
+        listOf("字幕延迟", "字幕字号", "字幕粗细", "字幕高度").forEach {
+            composeRule.onNodeWithText(it).assertDoesNotExist()
+        }
+        composeRule.onNodeWithContentDescription("字幕开关").assertIsEnabled()
+    }
+
+    @Test
+    fun bitmapSubtitlesKeepDelayAndTracksButOnlyTextTracksExposeAppearanceControls() {
+        currentPlan.value = burnedPlan().copy(
+            method = PlayMethod.DirectPlay,
+            burnedInSubtitleLabel = null,
+            burnedInSubtitleIndex = null,
+            serverSubtitleSelection = false,
+            serverSubtitleStreamIndex = null,
+        )
+        localTracks.value = listOf(
+            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
+            TrackOption("1:0", "PGS", true, sampleMimeType = MimeTypes.APPLICATION_PGS),
+            TrackOption("1:1", "Text", false, sampleMimeType = MimeTypes.APPLICATION_SUBRIP),
+        )
+        showDrawer()
+
+        val hint = "当前为图像字幕，不能在本机调整字号、粗细或高度；仍可调节延迟或切换字幕轨。"
+        composeRule.onNodeWithText(hint).assertExists()
+        composeRule.onNodeWithText("字幕延迟").assertExists()
+        listOf("字幕字号", "字幕粗细", "字幕高度").forEach {
+            composeRule.onNodeWithText(it).assertDoesNotExist()
+        }
+        click("Text")
+        composeRule.runOnIdle {
+            assertEquals(listOf("1:1"), localSelections.map { it.id })
+            localTracks.value = localTracks.value.map { it.copy(selected = it.id == "1:1") }
+        }
+        composeRule.onNodeWithText(hint).assertDoesNotExist()
+        listOf("字幕延迟", "字幕字号", "字幕粗细", "字幕高度").forEach {
+            composeRule.onNodeWithText(it).assertExists()
+        }
+    }
 
     @Test
     fun selectingBurnedSubtitleDispatchesTheServerIndexAndWaitsForTheConfirmedPlan() {
@@ -157,11 +209,7 @@ class PlayerServerSubtitleDrawerTest {
                         modifier = Modifier.align(Alignment.CenterEnd),
                         onTabsFocusChanged = {},
                         audioTracks = emptyList(),
-                        textTracks = listOf(
-                            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
-                            TrackOption("1:0", "Local simplified", true),
-                            TrackOption("1:1", "Local traditional", false),
-                        ),
+                        textTracks = localTracks.value,
                         passthrough = false,
                         plan = currentPlan.value,
                         subtitle = "",

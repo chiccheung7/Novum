@@ -106,12 +106,19 @@ mkdir -p docker-output
 - 输出目录和工作卷会保留先前产物；是否成功请以本次命令退出码和报告时间为准。
   `docker compose run --rm dev clean :app:assembleDebug` 可先清理容器工作副本中的构建结果。
 - `dev` 与 `ffmpeg` 服务共享工作卷，请顺序运行，避免同时写入同一套 Gradle / 原生构建目录。
-- Compose 默认项目名是 `novum-dev`；同一机器使用多个源码克隆时，应为每个克隆统一附加不同的 `-p` 参数，例如 `docker compose -p novum-test run --rm dev`，避免共享工作卷。
 - Compose 默认项目名为 `novum-dev`。同机使用多个源码克隆时，为每个克隆统一指定
   不同的项目名，例如 `docker compose -p novum-feature run --rm dev`；该克隆的 build、run
   和 down 命令均使用相同的 `-p` 值，避免共用工作卷和 debug 签名。
 - 此环境默认用于 debug、测试、lint 和无本机签名的 release 构建；正式签名仍按单独的
   发布流程处理。容器的 debug 签名也可能与主机不同，覆盖安装已签名 APK 可能失败。
+
+默认无需 `.env`。当前 Compose 只插值 `NOVUM_UID` / `NOVUM_GID`（默认均为 `1000`）；
+可选 `.env` 用于这两个配置，其他变量不会自动传入容器。无需在其中填写 Emby 地址、
+账号或 Windows SDK 路径；Emby 在应用登录页配置，容器 SDK 固定安装在 `/opt/android-sdk`。
+SDK 许可仍通过上述显式 `--build-arg ACCEPT_ANDROID_SDK_LICENSES=yes` 参数传入。
+
+产物安装使用宿主机的 Platform Tools / ADB，连接与授权由设备完成，步骤见
+[README 的电视安装说明](../README.md#5-安装到电视)。容器不承担电视、模拟器或 Emby 服务的运行。
 
 查看空间占用用 `docker system df`。确实需要重置本项目容器缓存时再执行：
 

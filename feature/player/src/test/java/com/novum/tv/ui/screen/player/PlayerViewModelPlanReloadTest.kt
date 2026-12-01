@@ -799,6 +799,24 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun subtitleSizeAndHeightDoNotRevertWhenReloadReadsAStaleSettingsSnapshot() = runTest {
+        val viewModel = viewModel(RecordingPlaybackRepository(), StaleSettingsRepository(playbackSpeed = 1f))
+        advanceUntilIdle()
+        assertEquals(2, viewModel.state.value.subtitleSize)
+        assertEquals(0, viewModel.state.value.subtitleOffsetLevel)
+
+        viewModel.setSubtitleSize(99)
+        viewModel.setSubtitleOffsetLevel(99)
+        assertEquals(4, viewModel.state.value.subtitleSize)
+        assertEquals(4, viewModel.state.value.subtitleOffsetLevel)
+        viewModel.load(startOverrideMs = 20_000)
+        advanceUntilIdle()
+
+        assertEquals(4, viewModel.state.value.subtitleSize)
+        assertEquals(4, viewModel.state.value.subtitleOffsetLevel)
+    }
+
+    @Test
     fun `手动选择和关闭字幕立即更新恢复策略而不等待落盘`() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
         val oldAudio = ItemPlaybackPrefsStore.TrackRef("原音轨", "zh", rawLabel = "原音轨")

@@ -593,6 +593,12 @@ private fun SectionContent(
                         checked = settings.assBurnIn,
                         onCheckedChange = viewModel::setAssBurnIn,
                     )
+                    Text(
+                        text = stringResource(R.string.settings_subtitle_ass_burn_in_hint),
+                        style = NovumType.Caption,
+                        color = NovumPalette.PaperMuted,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    )
                 }
 
                 SettingsSection.About -> {
