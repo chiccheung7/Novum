@@ -72,7 +72,9 @@ python .\tools\prepare-libass-source.py
 
 默认生成 `build/Novum-libass-source-0.5.1.tar.gz` 和同名 `.sha256`。可用 `--cache-dir` 指定下载缓存、`--output` 指定新的输出路径、`--aar` 指定已下载的 AAR；已有输出不会被覆盖。缓存完整时加 `--offline`，仍会逐项核对 SHA-256。输入不匹配则终止，不会改为下载浮动分支。
 
-源码包展开后是 `Novum-libass-source-0.5.1/`，包含原始 v0.5.1 工程、全部固定的 libass-cmake 及原生子模块（包括 FreeType 内的 dlg）、许可原件、不可变来源清单、逐文件校验清单与 `rebuild-native.sh`。脚本不提取下载归档到宿主机、不读取 Git 凭据、不收集账户/签名材料，也不执行发布。
+源码包展开后是 `Novum-libass-source-0.5.1/`，包含原始 v0.5.1 工程、全部固定的 libass-cmake 及原生子模块（包括 FreeType 内的 dlg）、许可原件、不可变来源清单、逐文件校验清单与 `rebuild-native.sh`。`novum/libass-media/` 额外保存打包时的本地 Media3 适配源码快照：完整 `src/`、`build.gradle.kts`、`consumer-rules.pro`、`LICENSE` 和 `UPSTREAM`；`novum/gradle/libs.versions.toml` 保存对应依赖版本目录。适配快照不收集 `build/`、IDE/Gradle 缓存或本机配置。脚本不提取下载归档到宿主机、不读取 Git 凭据、不收集账户/签名材料，也不执行发布。
+
+本包提供原生依赖和本地适配层的源码材料，不是完整 APK 工程。重建完整 APK 时，仍须检出本次发布对应的不可变 Novum 标签，使用该标签的完整工程及其构建说明；包内 `novum/` 用于核对适配源码和版本，不应当作可独立构建 APK 的项目。`v0.2.20` 发布附件使用文件名 `Novum-0.2.20-libass-source.tar.gz`，内部原生源码根目录仍按固定依赖版本命名。
 
 ### 重建与替换共享库
 
@@ -88,7 +90,7 @@ bash ./rebuild-native.sh
 
 ## 验证范围
 
-构建和自动化测试应覆盖 Media3 版本锁、ASS 与普通 Cue 路由隔离、字体缩放、seek / 延迟 / 选轨、字体附件边界、释放和 R8。真实电视还需验证复杂动画字幕、缺字字体回退、4K/不同缩放模式、HDR/Dolby Vision、反复进退播放与后台切换。未进行的设备验收不能由单元测试或依赖库 README 代替；本次接入不自动修改既有 `v0.2.19` Release。
+构建和自动化测试应覆盖 Media3 版本锁、ASS 与普通 Cue 路由隔离、字体缩放、seek / 延迟 / 选轨、字体附件边界、释放和 R8。真实电视还需验证复杂动画字幕、缺字字体回退、4K/不同缩放模式、HDR/Dolby Vision、反复进退播放与后台切换。未进行的设备验收不能由单元测试或依赖库 README 代替。`v0.2.20` 将本地 libass 接入及后续质量、性能修复纳入同一发布；应随该版本提供对应源码包、许可和 SHA256SUMS，最终发布验证以该版本构建及发布记录为准。
 
 设备测试入口（需要已经连接并授权的 Android 目标）：
 
@@ -98,7 +100,7 @@ bash ./rebuild-native.sh
 
 播放器集成测试使用真实 Media3 播放本地 WAV、外挂 ASS，以及由测试代码生成的 PCM + 内封 ASS Matroska 文件。内封文件的 CodecPrivate 不含对白，必须由原始字幕 Block 生成像素；测试同时检查暂停/seek、字幕延迟、切换 SRT、关闭字幕及释放，防止重复 Cue 和残留原生轨道。外挂字幕异步加载可以晚于音频 READY，测试需等待原生字幕轨就绪。原生模块还覆盖 JNI 字形输出、字号变化、媒体切换释放、过期帧缓存失效，以及同一暂停位置关闭/重选字幕和禁用/恢复时钟后的重绘。
 
-2026-12-02 在 Windows / JDK 17、Android 35 x86_64 的 NovumTV 模拟器上完成的 libass 接入阶段验证：
+2026-12-02 在 Windows / JDK 17、Android 35 x86_64 的 NovumTV 模拟器上完成的 libass 接入阶段验证（早于后续性能维护及 `v0.2.20` 最终发布构建）：
 
 - 全项目 **1117 项 Debug 单元测试通过**；播放器集成 **2 项**、原生模块 **5 项**设备测试通过。
 - Debug / Release Lint 均为 **0 错误、9 警告**。警告是 6 项既有依赖升级提示、2 项仅程序化创建的 View 缺少 XML 工具构造函数提示，以及固定原生依赖未使用版本目录的提示。

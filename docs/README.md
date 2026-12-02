@@ -15,8 +15,9 @@
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
-| [0.2.19 发布说明](releases/v0.2.19.md) | 字幕控制、双语排版、ASS 烧录与 Docker 文档更新 |
-| [0.2.18 发布说明](releases/v0.2.18.md) | 上一发布版本的修复与验证记录 |
+| [0.2.20 发布说明](releases/v0.2.20.md) | libass 原生字幕、播放与图片性能、数据可靠性 |
+| [0.2.19 发布说明](releases/v0.2.19.md) | 上一发布版本的字幕控制与 Docker 文档更新 |
+| [0.2.18 发布说明](releases/v0.2.18.md) | 历史版本的修复与验证记录 |
 
 构建版本以代码为准：应用版本见 [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)，Gradle 版本及校验值见 [`gradle-wrapper.properties`](../gradle/wrapper/gradle-wrapper.properties)，SDK 和安装版本编号见 [`app/build.gradle.kts`](../app/build.gradle.kts)。
 

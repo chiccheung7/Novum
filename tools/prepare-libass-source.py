@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Prepare pinned libass native source material; never build or publish binaries.
+"""Prepare pinned libass native sources and the current Novum Media3 adapter.
 
 Python 3.11+, standard library only. Every input archive/AAR is SHA-256 pinned.
 The package expands all upstream git submodules, including FreeType's dlg.
+It also snapshots local adapter sources/configuration; it never builds or publishes binaries.
 """
 
 from __future__ import annotations
@@ -147,6 +148,19 @@ def main() -> None:
             add_bytes(target, "NOVUM-LIBASS.md", (REPO / "docs/libass.md").read_bytes())
             add_bytes(target, "NOVUM-NOTICE", (REPO / "NOTICE").read_bytes())
             add_bytes(target, "NOVUM-LICENSE", (REPO / "LICENSE").read_bytes())
+            adapter = REPO / "libass-media"
+            for name in ("build.gradle.kts", "consumer-rules.pro", "LICENSE", "UPSTREAM"):
+                add_bytes(target, f"novum/libass-media/{name}", (adapter / name).read_bytes())
+            excluded = {"build", ".gradle", ".kotlin", ".idea", "local.properties", "keystore.properties", "signing.properties"}
+            for source in sorted((adapter / "src").rglob("*")):
+                relative = source.relative_to(adapter)
+                if any(part in excluded for part in relative.parts):
+                    continue
+                if source.is_symlink():
+                    raise ValueError(f"Unexpected local adapter symlink: {relative}")
+                if source.is_file():
+                    add_bytes(target, f"novum/libass-media/{relative.as_posix()}", source.read_bytes())
+            add_bytes(target, "novum/gradle/libs.versions.toml", (REPO / "gradle/libs.versions.toml").read_bytes())
             for licence in sorted((REPO / "docs/licenses").glob("*")):
                 if licence.is_file():
                     add_bytes(target, f"licenses/{licence.name}", licence.read_bytes())
