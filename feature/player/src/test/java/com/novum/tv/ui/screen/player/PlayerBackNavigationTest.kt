@@ -36,6 +36,12 @@ class PlayerBackNavigationTest {
 
     @Test fun visibleControlsCloseBeforeTheSecondBackShowsExitConfirmationAndHeldBackDoesNotSkipLayers() = withStage {
         composeRule.onNodeWithContentDescription("播放").assertIsFocused()
+        composeRule.onNodeWithText("后退10秒").assertExists()
+        composeRule.onNodeWithText("播放").assertExists()
+        composeRule.onNodeWithText("快进10秒").assertExists()
+        composeRule.onNodeWithText("倍速").assertExists()
+        composeRule.onNodeWithText("画面比例").assertExists()
+        composeRule.onNodeWithText("播放设置").assertExists()
         key(NativeKeyEvent.KEYCODE_BACK)
         // A held remote button must not count as another deliberate Back press.
         key(NativeKeyEvent.KEYCODE_BACK, repeatCount = 1)

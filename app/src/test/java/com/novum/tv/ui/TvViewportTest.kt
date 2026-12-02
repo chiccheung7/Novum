@@ -106,16 +106,16 @@ class TvViewportTest {
         assertEquals(1280f, 1024f / normalized.density, 0.001f)
     }
 
-    /** 系统字体放大不参与归一化：TV 固定画布，字体会撑破行高（字号由「界面大小」提供）。 */
+    /** 系统字体缩放独立于画布归一化与应用整体界面大小。 */
     @Test
-    fun fontScaleIsPinnedToOne() {
+    fun systemFontScaleIsPreserved() {
         val normalized = normalizeTvViewportDensity(
             windowWidthDp = 1280f,
             windowHeightDp = 720f,
             systemDensity = Density(2f, fontScale = 1.35f),
         )
 
-        assertEquals(1f, normalized.fontScale, 0.001f)
+        assertEquals(1.35f, normalized.fontScale, 0.001f)
     }
 
     /** 「界面大小」档位：>1 表示界面更大（密度更大、画布更小）。 */

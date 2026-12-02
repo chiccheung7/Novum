@@ -94,6 +94,7 @@ class HomeHeroRefreshTest {
         composeRule.mainClock.advanceTimeBy(1_100L)
         composeRule.onNodeWithText("原推荐").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.mainClock.advanceTimeBy(1_500L)
         composeRule.onNodeWithText("新推荐").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsFocused()
             .performSemanticsAction(SemanticsActions.OnClick)

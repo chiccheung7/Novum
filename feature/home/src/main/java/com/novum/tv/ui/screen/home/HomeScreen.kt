@@ -514,7 +514,7 @@ private const val FOCUS_REQUEST_FRAMES = 3
 
 /**
  * Hero 自动轮播：当前背景图加载结束后，再静默等待 [HERO_ROTATE_IDLE_MS] 推进下一部作品。
- * 操作区聚焦时延长至 1.5 倍；任意按键重置计时，离开首页暂停，返回后重新计时。
+ * 操作区聚焦时延长至 3 倍（18 秒）；任意按键重置计时，离开首页暂停，返回后重新计时。
  */
 private const val HERO_ROTATE_IDLE_MS = 6_000L
 

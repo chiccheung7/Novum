@@ -1280,6 +1280,7 @@ private fun DrawerScrollIndicator(
 /** 只读规格行：标签在上，完整规格在下，长轨道名与大字号不挤占彼此。 */
 @Composable
 private fun InfoLine(labelRes: Int, value: String?) {
+    if (value.isNullOrBlank()) return
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1288,7 +1289,7 @@ private fun InfoLine(labelRes: Int, value: String?) {
     ) {
         Text(text = stringResource(labelRes), style = NovumType.Caption, color = NovumPalette.PaperMuted)
         Text(
-            text = value?.takeIf { it.isNotBlank() } ?: stringResource(R.string.player_info_unknown),
+            text = value,
             style = NovumType.Caption,
             color = NovumPalette.Paper,
             modifier = Modifier.fillMaxWidth(),

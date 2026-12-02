@@ -12,6 +12,10 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
@@ -32,6 +36,7 @@ import com.novum.tv.ui.screen.login.LoginScreen
 import com.novum.tv.ui.screen.person.PersonScreen
 import com.novum.tv.ui.screen.player.PlayerScreen
 import com.novum.tv.ui.screen.search.SearchScreen
+import com.novum.tv.ui.screen.search.SearchCategory
 import com.novum.tv.ui.screen.settings.SettingsScreen
 
 /**
@@ -54,6 +59,11 @@ fun NovumNavHost(
     startDestination: Any = HomeRoute,
     navController: NavHostController = rememberNavController(),
 ) {
+    // Keep only the user's search inputs when the destination is popped. The
+    // SearchScreen/ViewModel are recreated on return, so results load afresh.
+    var retainedSearchQuery by rememberSaveable { mutableStateOf("") }
+    var retainedSearchCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
+
     val navigateTab: (NovumNavTab) -> Unit = { tab ->
         val route: Any = when (tab) {
             NovumNavTab.Home -> HomeRoute
@@ -193,6 +203,12 @@ fun NovumNavHost(
             SearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                initialQuery = retainedSearchQuery,
+                initialCategory = retainedSearchCategory,
+                onSearchStateChanged = { query, category ->
+                    retainedSearchQuery = query
+                    retainedSearchCategory = category
+                },
             )
         }
         composable<GridRoute> { backStackEntry ->
@@ -201,6 +217,7 @@ fun NovumNavHost(
                 libraryId = route.parentId,
                 title = route.title,
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                onBack = { navController.popBackStack() },
             )
         }
         composable<SettingsRoute>(

@@ -176,6 +176,59 @@ class SearchScreenTest {
         }
     }
 
+    @Test
+    fun leavingSearchKeepsQueryAndCategoryButReloadsResultsOnReturn() {
+        val repository = SearchScreenRepository()
+        val grid = mutableStateOf(GridViewModel(repository))
+        val history = historyViewModel()
+        val visible = mutableStateOf(true)
+        val retainedQuery = mutableStateOf("")
+        val retainedCategory = mutableStateOf(SearchCategory.All)
+        composeRule.setContent {
+            if (visible.value) {
+                NovumTheme {
+                    SearchScreen(
+                        onOpenDetail = {},
+                        viewModel = grid.value,
+                        historyViewModel = history,
+                        initialQuery = retainedQuery.value,
+                        initialCategory = retainedCategory.value,
+                        onSearchStateChanged = { query, category ->
+                            retainedQuery.value = query
+                            retainedCategory.value = category
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNode(hasSetTextAction()).performTextInput("测试")
+        awaitDebouncedSearch()
+        composeRule.onNodeWithText("电影").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals("测试", retainedQuery.value)
+            assertEquals(SearchCategory.Movie, retainedCategory.value)
+            assertEquals(2, repository.itemCalls)
+        }
+
+        composeRule.runOnIdle { visible.value = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            grid.value = GridViewModel(repository)
+            visible.value = true
+        }
+        awaitDebouncedSearch()
+
+        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        composeRule.onNodeWithText("电影").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals("返回搜索页会用保留的条件重新发起请求", 3, repository.itemCalls)
+            assertEquals("测试" to "Movie", repository.searches.last())
+        }
+    }
+
     private fun enterQueryAndWait() {
         composeRule.onNode(hasSetTextAction()).performTextInput("测试")
         awaitDebouncedSearch()
@@ -201,12 +254,14 @@ class SearchScreenTest {
 private class SearchScreenRepository : MediaRepository by NoopMediaRepository {
     var itemCalls = 0
     var personCalls = 0
+    val searches = mutableListOf<Pair<String?, String?>>()
 
     override suspend fun items(
         parentId: String?, startIndex: Int, limit: Int, sortBy: String, ascending: Boolean,
         filters: String?, searchTerm: String?, includeItemTypes: String?,
     ): NovumResult<MediaPage> {
         itemCalls++
+        searches += searchTerm to includeItemTypes
         return NovumResult.Success(
             MediaPage(
                 (startIndex until (startIndex + limit).coerceAtMost(120)).map { index ->

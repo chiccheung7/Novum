@@ -147,7 +147,6 @@ class DetailActionRowTest {
                         onToggleFavorite = {},
                         onTogglePlayed = {},
                         onMarkSeasonMenuOpen = {},
-                        onReadOverview = {},
                     )
                 }
             }
@@ -156,7 +155,6 @@ class DetailActionRowTest {
         composeRule.onNodeWithText("从头播放").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         val finalButton = composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val overview = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("播放 S100E101", useUnmergedTree = true)
@@ -164,7 +162,6 @@ class DetailActionRowTest {
 
         composeRule.runOnIdle {
             assertTrue("最大字体下续播操作行不能越出屏幕", finalButton.right <= root.right)
-            assertTrue("大字体下完整简介可随操作组自然换行且不能越出视口", overview.right <= root.right && overview.bottom <= root.bottom)
             assertTrue(layouts.isNotEmpty())
             assertFalse(layouts.any { it.hasVisualOverflow })
         }
@@ -199,25 +196,20 @@ class DetailActionRowTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun fullOverviewSharesTheNormalSizeActionRowWithPlaybackAndStateButtons() {
+    fun overviewActionIsNotPartOfTheNormalSizePlaybackAndStateRow() {
         composeRule.setContent {
             NovumTheme {
                 ActionRow(
                     data = detail("Movie"), episode = null, playFocus = remember { FocusRequester() },
                     onPlay = {}, onPlayLongClick = null, onReplayLongClick = null, onToggleFavorite = {},
-                    onTogglePlayed = {}, onMarkSeasonMenuOpen = {}, onReadOverview = {},
+                    onTogglePlayed = {}, onMarkSeasonMenuOpen = {},
                 )
             }
         }
-        val overview = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        listOf("继续播放", "从头播放").forEach { label ->
-            val button = composeRule.onNodeWithText(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertEquals("$label 应与完整简介同行", overview.center.y, button.center.y, 1f)
-        }
-        listOf("收藏", "标为已看").forEach { label ->
-            val button = composeRule.onNodeWithContentDescription(label).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-            assertEquals("$label 应与完整简介同行", overview.center.y, button.center.y, 1f)
-        }
+        composeRule.onNodeWithText("展开简介").assertDoesNotExist()
+        composeRule.onNodeWithText("继续播放").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
     }
 
     @Test

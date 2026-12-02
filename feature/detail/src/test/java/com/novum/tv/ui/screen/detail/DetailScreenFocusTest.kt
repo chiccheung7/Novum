@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -57,31 +58,25 @@ class DetailScreenFocusTest {
         val overview = "这是作品完整的剧情简介。\n".repeat(100)
         mountMovieOverview(overview)
         val play = composeRule.onNodeWithText("立即播放").assertIsFocused()
-        val overviewAction = composeRule.onNodeWithText("查看完整简介").assertIsDisplayed()
+        val overviewAction = composeRule.onNodeWithText("展开简介").assertIsDisplayed()
         val actionY = overviewAction.fetchSemanticsNode().boundsInRoot.center.y
-        assertEquals("完整简介应与播放同行", play.fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
-        assertEquals("完整简介应与收藏同行",
-            composeRule.onNodeWithContentDescription("收藏").fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
-        assertEquals("完整简介应与已看同行",
-            composeRule.onNodeWithContentDescription("标为已看").fetchSemanticsNode().boundsInRoot.center.y, actionY, 1f)
-        play.performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.onNodeWithContentDescription("标为已看").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionRight) }
+        assertTrue("展开简介应位于作品简介附近、播放操作之前", actionY < play.fetchSemanticsNode().boundsInRoot.center.y)
+        assertTrue("展开简介不应再占据播放操作行", actionY < composeRule.onNodeWithContentDescription("收藏")
+            .fetchSemanticsNode().boundsInRoot.center.y)
+        play.performKeyInput { pressKey(Key.DirectionUp) }
         overviewAction.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNodeWithText("剧情简介").assertIsDisplayed()
         composeRule.onNodeWithText("关闭").assertIsDisplayed().assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("查看完整简介").assertIsFocused()
+        composeRule.onNodeWithText("展开简介").assertIsFocused()
     }
 
     @Test
     fun shortOverviewDoesNotCreateAnActionInTheButtonGroup() {
         mountMovieOverview("简短剧情介绍。")
         composeRule.onNodeWithText("立即播放").assertIsDisplayed()
-        composeRule.onNodeWithText("查看完整简介").assertDoesNotExist()
+        composeRule.onNodeWithText("展开简介").assertDoesNotExist()
     }
 
     @Test

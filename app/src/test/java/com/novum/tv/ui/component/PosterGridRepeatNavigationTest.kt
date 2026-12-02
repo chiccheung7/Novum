@@ -4,6 +4,7 @@ import android.view.KeyEvent as NativeKeyEvent
 import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,18 +15,22 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.activity.ComponentActivity
 import com.novum.tv.model.MediaItem
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -33,7 +38,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
 class PosterGridRepeatNavigationTest {
-    @get:Rule val composeRule = createComposeRule()
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun headerControlsKeepTheirOwnRepeatsAndCanBeReachedWithRepeatedUp() {
@@ -160,6 +165,59 @@ class PosterGridRepeatNavigationTest {
         hold(view, NativeKeyEvent.KEYCODE_DPAD_UP, 70)
         composeRule.onNodeWithContentDescription("条目 0").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle { assertTrue("Must cross a server pagination boundary", loadedPages > 1) }
+    }
+
+    @Test
+    fun firstBackReturnsToTopAndRestoresFocusThenSecondBackExits() {
+        var exited = false
+        composeRule.setContent {
+            NovumTheme {
+                PosterGrid(
+                    items = mediaItems(120),
+                    onOpenDetail = {},
+                    onLoadMore = {},
+                    onBack = { exited = true },
+                    header = { androidx.tv.material3.Text("网格标题") },
+                )
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(36)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("网格标题").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(false, exited) }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnIdle { assertEquals(true, exited) }
+    }
+
+    @Test
+    fun secondBackExitsAfterFirstCardFocusRevealsOnlyPartOfTheHeader() {
+        var exited = false
+        composeRule.setContent {
+            NovumTheme {
+                Box(Modifier.requiredSize(800.dp, 450.dp)) {
+                    PosterGrid(
+                        items = mediaItems(120),
+                        onOpenDetail = {},
+                        onLoadMore = {},
+                        onBack = { exited = true },
+                        header = {
+                            Box(Modifier.requiredSize(664.dp, 180.dp)) {
+                                androidx.tv.material3.Text("网格标题")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(36)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnIdle { assertEquals(true, exited) }
     }
 
     private fun mediaItems(count: Int) =

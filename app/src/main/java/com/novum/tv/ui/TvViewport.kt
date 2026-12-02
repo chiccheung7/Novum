@@ -61,8 +61,8 @@ internal const val MAX_UI_SCALE = 1.6f
  *
  * [uiScale] 是用户在设置里的「界面大小」：>1 表示界面更大（密度更大、画布更小）。
  *
- * `fontScale` 固定为 1：TV 是固定画布布局，系统字体放大会把行高/按钮撑破，
- * 字号档位由应用内设置（[uiScale]）提供。
+ * 保留系统 `fontScale`，让用户的无障碍文字缩放偏好生效；[uiScale] 仍独立控制
+ * 整体界面尺寸。需要固定高度的区域应能容纳更大字号，或允许内容滚动。
  *
  * @param windowWidthDp 实际窗口宽度（dp，系统密度口径）。
  * @param windowHeightDp 实际窗口高度（dp，系统密度口径）。
@@ -82,7 +82,10 @@ internal fun normalizeTvViewportDensity(
     val scaleX = windowWidthDp / windowWidthDp.coerceIn(TV_BASE_WIDTH_DP, TV_MAX_WIDTH_DP)
     val scaleY = windowHeightDp / windowHeightDp.coerceIn(TV_BASE_HEIGHT_DP, TV_MAX_HEIGHT_DP)
     val userScale = uiScale.takeIf { it.isFinite() }?.coerceIn(MIN_UI_SCALE, MAX_UI_SCALE) ?: 1f
-    return Density(density = systemDensity.density * min(scaleX, scaleY) * userScale, fontScale = 1f)
+    return Density(
+        density = systemDensity.density * min(scaleX, scaleY) * userScale,
+        fontScale = systemDensity.fontScale,
+    )
 }
 
 /**
@@ -105,7 +108,7 @@ internal fun TvViewport(
     // 且 lint 也会提示改用 WindowInfo（窗口尺寸变化会以状态形式通知重组）。
     val windowSize = LocalWindowInfo.current.containerSize
     val systemDensity = LocalDensity.current
-    val normalized = remember(windowSize.width, windowSize.height, systemDensity.density, uiScale) {
+    val normalized = remember(windowSize.width, windowSize.height, systemDensity.density, systemDensity.fontScale, uiScale) {
         val density = systemDensity.density
         normalizeTvViewportDensity(
             windowWidthDp = if (density > 0f) windowSize.width / density else 0f,

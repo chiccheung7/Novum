@@ -12,9 +12,9 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HeroRotationTest {
     @Test
-    fun focusedActionsUseNineSecondsAndLeavingRestoresSixSeconds() {
+    fun focusedActionsUseEighteenSecondsAndLeavingRestoresSixSeconds() {
         assertEquals(6_000L, heroRotationInterval(6_000L, actionsFocused = false))
-        assertEquals(9_000L, heroRotationInterval(6_000L, actionsFocused = true))
+        assertEquals(18_000L, heroRotationInterval(6_000L, actionsFocused = true))
         assertEquals(6_000L, heroRotationInterval(6_000L, actionsFocused = false))
     }
 

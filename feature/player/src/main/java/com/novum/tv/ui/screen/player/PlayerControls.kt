@@ -3,6 +3,7 @@ package com.novum.tv.ui.screen.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -34,6 +35,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -198,9 +201,9 @@ internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modi
 }
 
 /**
- * 按钮行：全部**纯图标**——
+ * 按钮行：每项常驻文字标签——
  * 后退10s / 播放暂停 / 快进10s / 倍速 / 画面比例 / 播放设置。
- * 文案语义走 contentDescription 兜底；声明顺序即左右焦点序。
+ * 声明顺序即左右焦点序。
  * 左右焦点移动由 Compose 焦点系统处理。
  */
 @Composable
@@ -214,6 +217,7 @@ private fun ActionRow(
     onActivate: (ControlItem) -> Unit,
 ) {
     Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -269,7 +273,7 @@ private fun ActionRow(
     }
 }
 
-/** 主播放键：56dp 圆形，焦点态白底黑图标。 */
+/** 主播放键：与次级控制项统一使用胶囊形标签按钮，焦点态白底反色。 */
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
@@ -282,38 +286,47 @@ private fun PlayPauseButton(
     // 控制条隐藏时焦点的回收顺序不受我们控制，用父层状态画高亮会出现
     // 「控制条都藏了，某个按钮还白着」的假焦点。
     var isFocused by remember { mutableStateOf(false) }
-    Box(
-        contentAlignment = Alignment.Center,
+    val label = stringResource(
+        if (isPlaying) R.string.player_control_pause else R.string.player_control_play,
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .size(56.dp)
             .focusRequester(requester)
             .focusProperties { canFocus = interactive }
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .clip(CircleShape)
-            .background(if (isFocused) NovumPalette.Paper else NovumPalette.GlassVideo)
+            .clip(NovumShapes.Pill)
+            .background(if (isFocused) NovumPalette.Paper else NovumPalette.GlassVideoSoft)
             .border(
                 width = 1.dp,
                 color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = CircleShape,
+                shape = NovumShapes.Pill,
             )
-            .clickable(onClick = onActivate),
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .clickable(onClick = onActivate)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
             imageVector = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
-            contentDescription = stringResource(
-                if (isPlaying) R.string.player_control_pause else R.string.player_control_play,
-            ),
+            contentDescription = null,
             tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            modifier = Modifier.size(26.dp),
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = NovumType.Label,
+            color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+            maxLines = 1,
         )
     }
 }
 
 /**
- * 次级控制按钮：纯图标，语义走 [label] 作 contentDescription
+ * 次级控制按钮：图标与常驻 [label] 并列展示
  * 聚焦白底反色。[valueText] 非空时在图标旁显示当前值（倍速钮显示当前档位
  * 切换要有可感知的区分）。
  */
@@ -344,14 +357,22 @@ private fun ControlChip(
                 color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
                 shape = NovumShapes.Pill,
             )
+            .semantics(mergeDescendants = true) { contentDescription = label }
             .clickable(onClick = onActivate)
             .padding(14.dp),
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
             modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = NovumType.Label,
+            color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+            maxLines = 1,
         )
         if (valueText != null) {
             Spacer(modifier = Modifier.width(6.dp))

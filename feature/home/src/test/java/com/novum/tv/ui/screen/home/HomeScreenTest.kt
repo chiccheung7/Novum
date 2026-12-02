@@ -399,14 +399,14 @@ class HomeScreenTest {
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals("h1", playedId) }
-        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.mainClock.advanceTimeBy(2_600L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsFocused()
         composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
-        composeRule.mainClock.advanceTimeBy(600L)
+        composeRule.mainClock.advanceTimeBy(2_600L)
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
     }
 
@@ -427,7 +427,7 @@ class HomeScreenTest {
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(1_200L)
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
-        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.mainClock.advanceTimeBy(1_800L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsFocused()
     }

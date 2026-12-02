@@ -47,6 +47,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumBrowseScaffold
+import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumMediaInfoBlock
 import com.novum.tv.ui.component.NovumScrollableInfoDialog
@@ -294,7 +295,7 @@ private fun DetailBody(
         if (backdrop != null) {
             NovumImage(
                 url = backdrop,
-                contentDescription = data.title,
+                contentDescription = null,
                 // 与首页 Hero 预取共用同一解码尺寸 → 缓存 key 一致，进详情直接
                 // 命中首页已缓存的图且尺寸稳定，避免翻页重组反复解码大图。
                 requestSize = backdropRequestSize(
@@ -377,6 +378,12 @@ private fun DetailBody(
                         overview = data.overview,
                         onOverviewOverflowChanged = { overviewOverflows = it },
                     )
+                    if (overviewOverflows) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        NovumButton(onClick = { overviewOpen = true }) {
+                            Text(text = stringResource(R.string.detail_overview_read_full), style = NovumType.ButtonLg)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(26.dp))
                     Box {
                         // 单一操作行：播放/已看目标 = 当前集
@@ -391,7 +398,6 @@ private fun DetailBody(
                             onReplayLongClick = longPressPick?.let { open -> { open(0L) } },
                             onToggleFavorite = onToggleFavorite,
                             onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
-                            onReadOverview = if (overviewOverflows) ({ overviewOpen = true }) else null,
                             onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
                                 { openVersionPick(currentEpisode, false, null) }
                             } else {

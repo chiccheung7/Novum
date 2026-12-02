@@ -48,7 +48,7 @@ import kotlinx.coroutines.delay
 /** 输入防抖时长：停顿即搜，无需确认按钮。 */
 private const val SEARCH_DEBOUNCE_MS = 500L
 
-private enum class SearchCategory(val labelRes: Int) {
+enum class SearchCategory(val labelRes: Int) {
     All(R.string.search_category_all),
     Movie(R.string.search_category_movies),
     Series(R.string.search_category_series),
@@ -56,6 +56,10 @@ private enum class SearchCategory(val labelRes: Int) {
 
 /**
  * 搜索页：影片分类筛选、最近搜索，以及可通过遥控器浏览的结果。
+ *
+ * @param initialQuery 上次离开搜索页时保留的关键词。
+ * @param initialCategory 上次离开搜索页时保留的分类。
+ * @param onSearchStateChanged 将关键词和分类交给页面宿主保存。
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -64,11 +68,14 @@ fun SearchScreen(
     modifier: Modifier = Modifier,
     viewModel: GridViewModel = hiltViewModel(),
     historyViewModel: SearchHistoryViewModel = hiltViewModel(),
+    initialQuery: String = "",
+    initialCategory: SearchCategory = SearchCategory.All,
+    onSearchStateChanged: (query: String, category: SearchCategory) -> Unit = { _, _ -> },
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var searchedQuery by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf(SearchCategory.All) }
+    var category by rememberSaveable { mutableStateOf(initialCategory) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recentSearches by historyViewModel.recentSearches.collectAsStateWithLifecycle()
     val inputFocus = remember { FocusRequester() }
@@ -130,6 +137,7 @@ fun SearchScreen(
                 value = query,
                 onValueChange = {
                     query = it
+                    onSearchStateChanged(it, category)
                 },
                 label = stringResource(R.string.search_label),
                 placeholder = stringResource(R.string.search_placeholder),
@@ -156,6 +164,7 @@ fun SearchScreen(
                         onClick = {
                             if (category != candidate) {
                                 category = candidate
+                                onSearchStateChanged(query, candidate)
                                 // An explicit filter choice should update results immediately.
                                 // Only text input needs the debounce window.
                                 searchNow(query, candidate, force = false, recordHistory = false)
@@ -172,6 +181,7 @@ fun SearchScreen(
                         onSelect = { selectedQuery ->
                             category = SearchCategory.All
                             query = selectedQuery
+                            onSearchStateChanged(selectedQuery, SearchCategory.All)
                             runCatching { inputFocus.requestFocus() }
                         },
                         onClear = historyViewModel::clear,

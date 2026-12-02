@@ -52,6 +52,7 @@ fun GridScreen(
     libraryId: String,
     title: String,
     onOpenDetail: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     viewModel: GridViewModel = hiltViewModel(),
 ) {
@@ -142,6 +143,7 @@ fun GridScreen(
                 onOpenDetail = onOpenDetail,
                 onLoadMore = viewModel::loadMore,
                 focusOnEnter = !sortedInPage,
+                onBack = onBack,
                 header = {
                     Column(verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter)) {
                         GridHeader()

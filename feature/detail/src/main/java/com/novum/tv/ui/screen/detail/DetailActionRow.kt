@@ -7,13 +7,20 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -37,7 +44,7 @@ import com.novum.tv.ui.theme.NovumType
 
 /**
  * 操作行：立即播放/继续播放 + 从头播放 +
- * 收藏 + 标为已看/未看 + 实际溢出时查看完整简介。
+ * 收藏 + 标为已看/未看 + 版本选择入口。
  *
  * 剧集播放按钮显示当前目标集号；电影使用「立即播放 / 继续播放」。
  * 多版本时若优先视频质量策略为「每次询问」，播放点击先弹版本层；长按播放/从头播放可手动选版本。
@@ -72,7 +79,6 @@ internal fun ActionRow(
     onToggleFavorite: () -> Unit,
     onTogglePlayed: () -> Unit,
     onMarkSeasonMenuOpen: (byLongPress: Boolean) -> Unit,
-    onReadOverview: (() -> Unit)? = null,
     onChooseVersion: (() -> Unit)? = null,
 ) {
     // 剧集分集尚未加载/加载失败时无可播目标：主按钮禁用占位（防误播剧集 id），
@@ -94,6 +100,15 @@ internal fun ActionRow(
         episodeNumber != null -> stringResource(R.string.detail_play_episode, episodeNumber)
         resume -> stringResource(R.string.detail_resume)
         else -> stringResource(R.string.detail_play)
+    }
+    val selectionFade = remember { Animatable(1f) }
+    var previousEpisodeId by remember { mutableStateOf(episode?.id) }
+    LaunchedEffect(episode?.id) {
+        if (previousEpisodeId != episode?.id) {
+            previousEpisodeId = episode?.id
+            selectionFade.snapTo(0f)
+            selectionFade.animateTo(1f, animationSpec = tween(durationMillis = SELECTION_FEEDBACK_FADE_MS))
+        }
     }
     // 只为实际图标和文字预留空间，电影不再沿用分集按钮的 280dp 固定宽度。
     val density = LocalDensity.current
@@ -167,6 +182,7 @@ internal fun ActionRow(
                 Text(
                     text = playLabel,
                     style = playTextStyle,
+                    modifier = Modifier.graphicsLayer { alpha = selectionFade.value },
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -216,7 +232,9 @@ internal fun ActionRow(
                 onLongClick = if (data.isSeries) ({ onMarkSeasonMenuOpen(true) }) else null,
                 enabled = playable,
                 tintOverride = if (playedState) NovumPalette.Success else null,
-                modifier = Modifier.onPreviewKeyEvent { event ->
+                modifier = Modifier
+                    .graphicsLayer { alpha = selectionFade.value }
+                    .onPreviewKeyEvent { event ->
             // 在 preview 阶段拦截 Menu；图标钮自身不消费该键：
                     // onKeyDown 类的后置拦截会被 clickable 的焦点容器吞掉）
                     if (event.type == KeyEventType.KeyDown && event.key == Key.Menu && data.isSeries) {
@@ -227,20 +245,6 @@ internal fun ActionRow(
                     }
                 },
             )
-        }
-        if (onReadOverview != null) {
-            key("overview") {
-                NovumButton(onClick = onReadOverview) {
-                    Icon(NovumIcons.Info, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
-                    Spacer(Modifier.width(ACTION_ICON_GAP))
-                    Text(
-                        text = stringResource(R.string.detail_overview_read_full),
-                        style = NovumType.ButtonLg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
         }
         if (onChooseVersion != null) {
             key("version") {
@@ -333,3 +337,6 @@ private val ACTION_HORIZONTAL_PADDING = 48.dp
 
 private val COMPACT_ACTION_ROW_BREAKPOINT = 680.dp
 private val COMPACT_ACTION_ROW_GAP = 12.dp
+
+/** Briefly fades selected-episode labels and watch state when D-pad focus changes. */
+private const val SELECTION_FEEDBACK_FADE_MS = 150

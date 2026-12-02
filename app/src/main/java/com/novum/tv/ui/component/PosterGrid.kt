@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -68,10 +69,12 @@ fun PosterGrid(
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)? = null,
     focusOnEnter: Boolean = true,
+    onBack: (() -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
     val firstFocus = remember { FocusRequester() }
     var focusedIndex by remember { mutableIntStateOf(-1) }
+    var returnedToTopAfterBack by remember { mutableStateOf(false) }
     // A repeat key can arrive while LazyGrid is still animating the previous
     // bring-into-view request. Keep a requester per stable media id so the
     // repeat path can compose the next item, move the viewport immediately,
@@ -80,6 +83,26 @@ fun PosterGrid(
     val navigationScope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
     var pendingNavigationIndex by remember { mutableStateOf<Int?>(null) }
+
+    BackHandler(enabled = onBack != null) {
+        val returnToTop = gridState.firstVisibleItemIndex > 0 ||
+            gridState.firstVisibleItemScrollOffset > 0
+        if (returnToTop && !returnedToTopAfterBack) {
+            // Restoring first-card focus can scroll the header slightly out of
+            // view when the viewport cannot fit both. Treat the next Back as
+            // the requested exit even if that focus reveal changed the offset.
+            returnedToTopAfterBack = true
+            navigationJob?.cancel()
+            pendingNavigationIndex = null
+            navigationScope.launch {
+                gridState.animateScrollToItem(0)
+                withFrameNanos { }
+                runCatching { firstFocus.requestFocus() }
+            }
+        } else {
+            onBack?.invoke()
+        }
+    }
 
     // 首焦落首卡：NovumInitialFocus 等帧重试——网格 item 在 measure 期才组合，
     // 数据刚到位的那一帧 requestFocus 会因节点未挂载而静默失败
@@ -298,7 +321,10 @@ fun PosterGrid(
                         modifier = Modifier
                             .onFocusChanged {
                                 val layoutIndex = index + headerOffset
-                                if (it.hasFocus) focusedIndex = layoutIndex
+                                if (it.hasFocus) {
+                                    focusedIndex = layoutIndex
+                                    if (layoutIndex != headerOffset) returnedToTopAfterBack = false
+                                }
                                 else if (focusedIndex == layoutIndex) focusedIndex = -1
                             }
                             .focusRequester(itemRequester),

@@ -238,6 +238,44 @@ class PlayerSettingsDrawerFocusTest {
     }
 
     @Test
+    fun qualityTabOmitsRowsWithoutAvailableValuesInsteadOfShowingUnknownPlaceholders() {
+        composeRule.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerSettingsDrawer(
+                        visible = true,
+                        initialTab = DrawerTab.Quality,
+                        onTabsFocusChanged = {},
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        audioTracks = emptyList(),
+                        textTracks = emptyList(),
+                        passthrough = false,
+                        plan = PlaybackPlan(
+                            url = "https://example.test/video",
+                            method = PlayMethod.DirectPlay,
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList(),
+                            subtitles = emptyList(),
+                            durationMs = null,
+                            startPositionMs = 0,
+                        ),
+                        subtitle = "",
+                        audioLabel = "",
+                        subtitleLabel = "",
+                        onSelectAudio = {},
+                        onSelectText = {},
+                        onTogglePassthrough = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("未知").assertDoesNotExist()
+        composeRule.onNodeWithText("SDR").assertExists()
+    }
+
+    @Test
     fun informationAndTrackNamesWrapCompletelyAtLargeFontScale() {
         val audioName = "Commentary · Dolby TrueHD Atmos 7.1 · Director and cinematographer discussion · Extended collector edition"
         val subtitleName = "Chinese-English bilingual · Full dialogue, song lyrics and signs · Extended collector edition subtitle"

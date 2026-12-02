@@ -324,6 +324,11 @@ internal fun PlayerStage(
                 autoNextSecondsLeft.intValue == 0
         }
     }
+    val nextEpisodeFocusWindow by remember(nextEpisodeId) {
+        derivedStateOf {
+            showNextEpisode && duration.longValue - position.longValue in 1..AUTO_NEXT_COUNTDOWN_MS
+        }
+    }
 
     val rootRequester = remember { FocusRequester() }
     val progressRequester = remember { FocusRequester() }
@@ -680,12 +685,12 @@ internal fun PlayerStage(
         runCatching { requesters.getValue(ControlItem.Settings).requestFocus() }
     }
 
-    // 「下一集」浮钮出现即落焦：仅在控制条/抽屉/确认框
-    // 都不在场时接手——用户正操作控制条时不动焦点（控制条上本就有下一集钮）。
+    // 「下一集」浮钮只在片尾最终 10 秒窗口落焦：出现得较早时不打断正常播放，
+    // 控制条/抽屉/确认框在场时也不接手焦点。自动连播倒计时浮层本身不抢焦。
     // 必须声明在「焦点跟随显隐」之后：控制条隐藏瞬间两边都要落焦，后声明者
     // 后恢复执行，浮钮落焦胜出
-    LaunchedEffect(showNextEpisode, controlsVisible, peeked, drawerVisible, confirmExit) {
-        if (!showNextEpisode) return@LaunchedEffect
+    LaunchedEffect(nextEpisodeFocusWindow, controlsVisible, peeked, drawerVisible, confirmExit) {
+        if (!nextEpisodeFocusWindow) return@LaunchedEffect
         if (controlsVisible || peeked || drawerVisible || confirmExit) return@LaunchedEffect
         withFrameNanos { }
         runCatching { nextEpisodeRequester.requestFocus() }
