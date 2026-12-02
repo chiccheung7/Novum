@@ -69,6 +69,10 @@ data class PlayerUiState(
     val subtitleWeight: Int = 1,
     /** 字幕抬升档位（0=默认居中 1/2 往高 3/4 往低（五档双向，二次））。 */
     val subtitleOffsetLevel: Int = 0,
+    /** 本条目记忆的片头结束位置（毫秒）。 */
+    val introEndMs: Long? = null,
+    /** 本条目记忆的片尾开始位置（毫秒）。 */
+    val outroStartMs: Long? = null,
     /** 音频直通开关当前值（抽屉里展示与切换）。 */
     val audioPassthrough: Boolean = true,
     /** 下一集 id；电影 / 定位失败时为 null（播放结束浮钮）。 */
@@ -83,6 +87,8 @@ data class PlayerUiState(
     val overview: String? = null,
     /** 记忆的倍速档：起播即应用、切换即持久化。 */
     val playbackSpeed: Float = 1f,
+    /** 全局快进/快退步长（秒）。 */
+    val seekStepSeconds: Int = 10,
     /** 音频 offload 能力位：直通探测非空 → 渲染器工厂开 DSP offload。 */
     val offloadCapable: Boolean = false,
     /** 音轨语言偏好（设置，空串=自动选最高规格；起播经 ExoPlayer 语言偏好消费）。 */
@@ -283,6 +289,41 @@ class PlayerViewModel @Inject constructor(
             runCatchingSuspend {
                 settings.update { it.copy(subtitleOffsetLevel = coerced) }
             }.onFailure { logger.w(TAG, "字幕高度偏好写入失败", it) }
+        }
+    }
+
+    /** 调整遥控器快进/快退的全局单次步长。 */
+    fun setSeekStepSeconds(seconds: Int) {
+        val value = seconds.coerceIn(3, 60)
+        _state.update { it.copy(seekStepSeconds = value) }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.update { it.copy(seekStepSeconds = value) }
+            }.onFailure { logger.w(TAG, "快进步长偏好写入失败", it) }
+        }
+    }
+
+    /** 将当前位置记为片头结束点；传 null 清除本条目标记。 */
+    fun setIntroEndMarker(positionMs: Long?) = updateItemMarker(positionMs, intro = true)
+
+    /** 将当前位置记为片尾开始点；传 null 清除本条目标记。 */
+    fun setOutroStartMarker(positionMs: Long?) = updateItemMarker(positionMs, intro = false)
+
+    private fun updateItemMarker(positionMs: Long?, intro: Boolean) {
+        val value = positionMs?.coerceAtLeast(0L)
+        _state.update {
+            if (intro) it.copy(introEndMs = value) else it.copy(outroStartMs = value)
+        }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                playbackPrefs.update(
+                    itemId = itemId,
+                    introEndMs = if (intro) value else null,
+                    outroStartMs = if (intro) null else value,
+                    clearIntroEndMs = intro && value == null,
+                    clearOutroStartMs = !intro && value == null,
+                )
+            }.onFailure { logger.w(TAG, "片头片尾标记写入失败", it) }
         }
     }
 
@@ -604,7 +645,9 @@ class PlayerViewModel @Inject constructor(
             val startMs = startOverrideMs
                 ?: routeStartMs
                 ?: if (snapshot?.skipIntro == true && resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS) {
-                    snapshot.skipIntroSeconds * 1000L
+                    remembered?.introEndMs?.takeIf {
+                        it > 0L && (detail?.runtimeMinutes?.let { runtime -> it < runtime * 60_000L } ?: true)
+                    } ?: snapshot.skipIntroSeconds * 1000L
                 } else {
                     resumeMs
                 }
@@ -746,8 +789,11 @@ class PlayerViewModel @Inject constructor(
                             subtitleSize = subtitleSize,
                             subtitleWeight = subtitleWeight,
                             subtitleOffsetLevel = subtitleOffsetLevel,
+                            introEndMs = remembered?.introEndMs,
+                            outroStartMs = remembered?.outroStartMs,
                             audioPassthrough = snapshot?.audioPassthrough ?: true,
                             playbackSpeed = speed,
+                            seekStepSeconds = snapshot?.seekStepSeconds?.coerceIn(3, 60) ?: 10,
                             offloadCapable = audioPassthroughAvailable,
                             preferredAudioLanguage = snapshot?.audioLanguage.orEmpty(),
                             preferredSubtitleLanguage = snapshot?.subtitleLanguage.orEmpty(),

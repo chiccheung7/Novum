@@ -97,6 +97,9 @@ internal enum class DrawerTab(
     /** 当前集简介（独立一页，不与选集挤在一起）。 */
     Overview(R.string.player_drawer_overview),
 
+    /** 按当前作品记忆片头结束、片尾开始位置。 */
+    Markers(R.string.player_drawer_markers),
+
     Subtitle(R.string.player_drawer_subtitle),
 
     /** 弹幕（UHDNOW 原生能力；开关/渲染参数/匹配与手动搜索）。 */
@@ -224,6 +227,13 @@ internal fun PlayerSettingsDrawer(
     subtitleOffsetLevel: Int = 0,
     /** 字幕抬升切换回调（OK 循环档位，立即生效并持久化）。 */
     onSubtitleOffsetLevelChanged: (Int) -> Unit = {},
+    introEndMs: Long? = null,
+    outroStartMs: Long? = null,
+    currentPositionMs: Long = 0L,
+    onSetIntroEndMarker: () -> Unit = {},
+    onSetOutroStartMarker: () -> Unit = {},
+    onClearIntroEndMarker: () -> Unit = {},
+    onClearOutroStartMarker: () -> Unit = {},
     /** 弹幕会话（配置/加载状态/数据/偏移/搜索流程）。 */
     danmu: DanmuSession = DanmuSession(),
     /** 弹幕操作回调束（null = 弹幕交互不可用，tab 只展示状态）。 */
@@ -416,6 +426,16 @@ internal fun PlayerSettingsDrawer(
                             title = title,
                             episode = episodes.firstOrNull { it.id == currentEpisodeId },
                             overview = overview,
+                        )
+
+                        DrawerTab.Markers -> PlaybackMarkersTab(
+                            introEndMs = introEndMs,
+                            outroStartMs = outroStartMs,
+                            currentPositionMs = currentPositionMs,
+                            onSetIntroEndMarker = onSetIntroEndMarker,
+                            onSetOutroStartMarker = onSetOutroStartMarker,
+                            onClearIntroEndMarker = onClearIntroEndMarker,
+                            onClearOutroStartMarker = onClearOutroStartMarker,
                         )
 
                         DrawerTab.Subtitle -> SubtitleTab(
@@ -625,6 +645,46 @@ private fun OverviewTab(
     )
 }
 
+/** Save the current position as this episode/work's opening and ending boundaries. */
+@Composable
+private fun PlaybackMarkersTab(
+    introEndMs: Long?,
+    outroStartMs: Long?,
+    currentPositionMs: Long,
+    onSetIntroEndMarker: () -> Unit,
+    onSetOutroStartMarker: () -> Unit,
+    onClearIntroEndMarker: () -> Unit,
+    onClearOutroStartMarker: () -> Unit,
+) {
+    HintRow(stringResource(R.string.player_marker_hint, formatTime(currentPositionMs)))
+    DrawerRow(
+        label = stringResource(R.string.player_marker_intro_end),
+        value = introEndMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
+        selected = introEndMs != null,
+        onClick = onSetIntroEndMarker,
+    )
+    DrawerRow(
+        label = stringResource(R.string.player_marker_clear_intro),
+        value = null,
+        selected = false,
+        onClick = onClearIntroEndMarker,
+        enabled = introEndMs != null,
+    )
+    DrawerRow(
+        label = stringResource(R.string.player_marker_outro_start),
+        value = outroStartMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
+        selected = outroStartMs != null,
+        onClick = onSetOutroStartMarker,
+    )
+    DrawerRow(
+        label = stringResource(R.string.player_marker_clear_outro),
+        value = null,
+        selected = false,
+        onClick = onClearOutroStartMarker,
+        enabled = outroStartMs != null,
+    )
+}
+
 /** 集名前缀：`第1集` / `S01E01` / `EP01` 及其后的分隔符；简介页标题只留纯集名。 */
 private val EPISODE_PREFIX = Regex(
     // 中文用 \uXXXX 写：UI 源码禁止出现中文字面量（UiCopyContractTest 会拦），
@@ -745,6 +805,8 @@ private fun SubtitleTab(
             segmentCount = 3,
             segmentLevel = subtitleWeight,
         )
+    }
+    if (!bitmapSubtitle) {
         // 保留存储值，按实际高度排列控制条：低 → 默认 → 高。
         val heightLevels = listOf(4, 3, 0, 1, 2)
         val heightIndex = heightLevels.indexOf(subtitleOffsetLevel).coerceAtLeast(0)

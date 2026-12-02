@@ -87,6 +87,8 @@ internal fun resolvePlayerCommand(
     progressFocused: Boolean,
     confirmVisible: Boolean,
     overlayActionFocused: Boolean = false,
+    coarseStepMs: Long = 10_000L,
+    fineStepMs: Long = (coarseStepMs / 2L).coerceAtLeast(1_000L),
 ): PlayerCommand? {
     // 弹层打开时按键交给弹层自己（确认框是独立 Dialog 窗口），父层不介入
     if (confirmVisible) return null
@@ -97,15 +99,15 @@ internal fun resolvePlayerCommand(
 
     // 专用快进/快退键不承担焦点导航，控制条显示时也应立即跳转。
     when (key) {
-        Key.MediaRewind -> return PlayerCommand.SeekBy(-seekStepMs(repeatCount))
-        Key.MediaFastForward -> return PlayerCommand.SeekBy(seekStepMs(repeatCount))
+        Key.MediaRewind -> return PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseStepMs))
+        Key.MediaFastForward -> return PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseStepMs))
     }
 
     if (!controlsVisible) {
         return when (key) {
             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> PlayerCommand.TogglePlay
-            Key.DirectionLeft -> PlayerCommand.SeekBy(-seekStepMs(repeatCount))
-            Key.DirectionRight -> PlayerCommand.SeekBy(seekStepMs(repeatCount))
+            Key.DirectionLeft -> PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseStepMs))
+            Key.DirectionRight -> PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseStepMs))
             Key.DirectionUp, Key.DirectionDown -> PlayerCommand.ShowControls
             Key.Menu -> PlayerCommand.OpenSettings
             else -> null
@@ -115,8 +117,8 @@ internal fun resolvePlayerCommand(
     // 显示态：只有进度条聚焦时才需要父层截走左右键做精细 seek
     if (progressFocused) {
         return when (key) {
-            Key.DirectionLeft -> PlayerCommand.FineSeek(-fineSeekStepMs(repeatCount))
-            Key.DirectionRight -> PlayerCommand.FineSeek(fineSeekStepMs(repeatCount))
+            Key.DirectionLeft -> PlayerCommand.FineSeek(-fineSeekStepMs(repeatCount, fineStepMs))
+            Key.DirectionRight -> PlayerCommand.FineSeek(fineSeekStepMs(repeatCount, fineStepMs))
             Key.Menu -> PlayerCommand.OpenSettings
             else -> null
         }
@@ -128,9 +130,6 @@ internal fun resolvePlayerCommand(
 /** 精细 seek 单击步长：5 秒，比粗调更可控。 */
 private const val FINE_SEEK_MS = 5_000L
 
-/** 精细 seek 长按步长。 */
-private const val FINE_SEEK_FAST_MS = 10_000L
-
 /** 按住多少次后进入快速精细 seek。 */
 private const val FINE_SEEK_FAST_REPEAT = 3
 
@@ -139,5 +138,7 @@ private const val FINE_SEEK_FAST_REPEAT = 3
  *
  * @param repeatCount 系统按键重复次数。
  */
-internal fun fineSeekStepMs(repeatCount: Int): Long =
-    if (repeatCount > FINE_SEEK_FAST_REPEAT) FINE_SEEK_FAST_MS else FINE_SEEK_MS
+internal fun fineSeekStepMs(repeatCount: Int, baseStepMs: Long = FINE_SEEK_MS): Long {
+    val step = baseStepMs.coerceAtLeast(1_000L)
+    return if (repeatCount > FINE_SEEK_FAST_REPEAT) step * 2L else step
+}

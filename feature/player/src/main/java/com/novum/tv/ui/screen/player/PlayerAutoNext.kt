@@ -5,8 +5,11 @@ package com.novum.tv.ui.screen.player
  *
  * 时长未知或短于预留片尾时长时，不启用自动连播窗口。
  */
-internal fun computeAutoNextSwitchAt(durationMs: Long): Long? =
-    (durationMs - AUTO_NEXT_FALLBACK_TAIL_MS).takeIf { durationMs > 0L && it > 0L }
+internal fun computeAutoNextSwitchAt(durationMs: Long, outroStartMs: Long? = null): Long? {
+    if (durationMs <= 0L) return null
+    outroStartMs?.takeIf { it > 0L && it < durationMs }?.let { return it }
+    return (durationMs - AUTO_NEXT_FALLBACK_TAIL_MS).takeIf { it > 0L }
+}
 
 /** 自动连播倒计时长度（10 秒）。 */
 internal const val AUTO_NEXT_COUNTDOWN_MS = 10_000L

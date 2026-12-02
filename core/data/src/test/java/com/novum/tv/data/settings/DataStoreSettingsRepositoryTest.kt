@@ -73,6 +73,18 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun seekStepPersistsAndClampsToSupportedRange() = runTest {
+        val repository = createRepository()
+        assertEquals(10, repository.settings.first().seekStepSeconds)
+
+        repository.update { it.copy(seekStepSeconds = 30) }
+        assertEquals(30, repository.settings.first().seekStepSeconds)
+
+        repository.update { it.copy(seekStepSeconds = 99) }
+        assertEquals(60, repository.settings.first().seekStepSeconds)
+    }
+
+    @Test
     fun heroSourceAndRewatchPreferencePersistWithAccountOwnership() = runTest {
         val dataStore = createDataStore()
         val repository = DataStoreSettingsRepository(dataStore)

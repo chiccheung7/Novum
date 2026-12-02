@@ -121,16 +121,15 @@ private fun Player.trackLabel(type: Int, fallback: String): String {
 /** 一次快进/快退的步长。 */
 private const val SEEK_STEP_MS = 10_000L
 
-/** 长按加速后的步进。 */
-private const val SEEK_STEP_FAST_MS = 30_000L
-
 /** 按住多少次重复后开始加速（遥控器重复间隔约 50ms）。 */
 private const val SEEK_FAST_REPEAT_THRESHOLD = 3
 
 /**
- * 根据按键重复次数决定 seek 步进：单击 10 秒，按住超过 3 次后加速到 30 秒。
+ * 根据按键重复次数决定 seek 步进：长按超过阈值后使用基础步长的三倍。
  *
  * @param repeatCount 系统按键重复次数，首次按下为 0。
  */
-fun seekStepMs(repeatCount: Int): Long =
-    if (repeatCount > SEEK_FAST_REPEAT_THRESHOLD) SEEK_STEP_FAST_MS else SEEK_STEP_MS
+fun seekStepMs(repeatCount: Int, baseStepMs: Long = SEEK_STEP_MS): Long {
+    val step = baseStepMs.coerceAtLeast(1_000L)
+    return if (repeatCount > SEEK_FAST_REPEAT_THRESHOLD) step * 3L else step
+}

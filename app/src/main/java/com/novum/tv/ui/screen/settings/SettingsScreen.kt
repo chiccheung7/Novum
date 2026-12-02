@@ -481,6 +481,13 @@ private fun SectionContent(
                             onLevelChange = viewModel::setSkipIntroSecondsLevel,
                         )
                     }
+                    NovumStepperRow(
+                        label = stringResource(R.string.settings_seek_step),
+                        value = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
+                        level = SEEK_STEP_STEPS.indexOf(settings.seekStepSeconds).coerceAtLeast(0),
+                        levelCount = SEEK_STEP_STEPS.size,
+                        onLevelChange = viewModel::setSeekStepSecondsLevel,
+                    )
                     // 自动连播默认开启，片尾倒计时 10 秒，任意键取消。
                     // 季末 nextEpisodeId 为 null，播放结束返回详情页。
                     NovumSwitchRow(

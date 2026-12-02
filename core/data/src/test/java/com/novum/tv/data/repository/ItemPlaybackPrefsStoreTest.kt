@@ -42,6 +42,23 @@ class ItemPlaybackPrefsStoreTest {
     )
 
     @Test
+    fun openingAndEndingMarkersPersistPerItemWithoutOverwritingOtherPreferences() = runTest {
+        val store = newStore()
+        store.update("episode-a", mediaSourceId = "source-a", introEndMs = 82_500L, outroStartMs = 1_230_000L)
+        store.update("episode-b", introEndMs = 91_000L)
+
+        assertEquals(82_500L, store.get("episode-a")?.introEndMs)
+        assertEquals(1_230_000L, store.get("episode-a")?.outroStartMs)
+        assertEquals("source-a", store.get("episode-a")?.mediaSourceId)
+        assertEquals(91_000L, store.get("episode-b")?.introEndMs)
+        assertNull(store.get("episode-b")?.outroStartMs)
+
+        store.update("episode-a", clearIntroEndMs = true)
+        assertNull(store.get("episode-a")?.introEndMs)
+        assertEquals(1_230_000L, store.get("episode-a")?.outroStartMs)
+    }
+
+    @Test
     fun interruptedWriteRestoresTheLastCompleteSnapshotBeforeTheNextUpdate() = runTest {
         val file = File(folder.root, "item_prefs.json")
         newStore().update("original", mediaSourceId = "saved-source")

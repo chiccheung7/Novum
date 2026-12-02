@@ -104,10 +104,10 @@ class PlayerServerSubtitleDrawerTest {
         libassActive.value = true
         showDrawer()
 
-        val hint = "当前 ASS/SSA 使用本机 libass 保留作者样式、双语行序及相对字号；字号调节为整体缩放，粗细和高度按字幕原样呈现。"
+        val hint = "当前 ASS/SSA 使用本机 libass 保留作者样式及双语行序；字号可整体缩放，高度支持整体微调，粗细保持片源样式。"
         composeRule.onNodeWithText(hint).assertExists()
-        listOf("字幕延迟", "字幕字号").forEach { composeRule.onNodeWithText(it).assertExists() }
-        listOf("字幕粗细", "字幕高度").forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
+        listOf("字幕延迟", "字幕字号", "字幕高度").forEach { composeRule.onNodeWithText(it).assertExists() }
+        composeRule.onNodeWithText("字幕粗细").assertDoesNotExist()
 
         click("Plain text")
         composeRule.runOnIdle {

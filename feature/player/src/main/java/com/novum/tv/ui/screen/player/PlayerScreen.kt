@@ -407,6 +407,11 @@ fun PlayerScreen(
                     onSubtitleWeightChanged = viewModel::setSubtitleWeight,
                     subtitleOffsetLevel = state.subtitleOffsetLevel,
                     onSubtitleOffsetLevelChanged = viewModel::setSubtitleOffsetLevel,
+                    introEndMs = state.introEndMs,
+                    outroStartMs = state.outroStartMs,
+                    seekStepSeconds = state.seekStepSeconds,
+                    onSetIntroEndMarker = viewModel::setIntroEndMarker,
+                    onSetOutroStartMarker = viewModel::setOutroStartMarker,
                     subtitlesEnabled = subtitlesEnabled,
                     nextEpisodeId = state.nextEpisodeId,
                     onOpenEpisode = { nextId, sourceId, finished ->

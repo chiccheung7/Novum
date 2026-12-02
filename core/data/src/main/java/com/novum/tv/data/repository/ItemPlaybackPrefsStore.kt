@@ -66,6 +66,10 @@ class ItemPlaybackPrefsStore(
         /** Server subtitle indices belong to one MediaSource, never to another version. */
         val serverSubtitleStreamIndex: Int? = null,
         val serverSubtitleMediaSourceId: String? = null,
+        /** 本条目的片头结束位置（毫秒）；null = 未标记。 */
+        val introEndMs: Long? = null,
+        /** 本条目的片尾开始位置（毫秒）；null = 未标记。 */
+        val outroStartMs: Long? = null,
     )
 
     private val mutex = Mutex()
@@ -114,6 +118,10 @@ class ItemPlaybackPrefsStore(
         serverSubtitleStreamIndex: Int? = null,
         serverSubtitleMediaSourceId: String? = null,
         clearServerSubtitle: Boolean = false,
+        introEndMs: Long? = null,
+        outroStartMs: Long? = null,
+        clearIntroEndMs: Boolean = false,
+        clearOutroStartMs: Boolean = false,
     ) {
         // 挂起等待锁或 IO 前固定账号，切会话不能把旧操作写进新账号。
         val key = storageKey(itemId) ?: return
@@ -131,6 +139,8 @@ class ItemPlaybackPrefsStore(
                 danmuOffsetMs = danmuOffsetMs ?: old.danmuOffsetMs,
                 serverSubtitleStreamIndex = if (clearServerSubtitle) null else serverSubtitleStreamIndex ?: old.serverSubtitleStreamIndex,
                 serverSubtitleMediaSourceId = if (clearServerSubtitle) null else serverSubtitleMediaSourceId ?: old.serverSubtitleMediaSourceId,
+                introEndMs = if (clearIntroEndMs) null else introEndMs ?: old.introEndMs,
+                outroStartMs = if (clearOutroStartMs) null else outroStartMs ?: old.outroStartMs,
             )
             if (map[key] == next && cacheIsAuthoritative && !cacheNeedsPersistence) return@withLock
             map[key] = next

@@ -1,9 +1,18 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SubtitleGeometryTest {
+    @Test fun libassHeightStepsAndControlsAvoidanceCombine() {
+        val levels = listOf(4, 3, 0, 1, 2)
+        assertEquals(listOf(-80.dp, -40.dp, 0.dp, 40.dp, 80.dp), levels.map { libassSubtitleLift(it, false) })
+        assertEquals(listOf(32.dp, 72.dp, 112.dp, 152.dp, 192.dp), levels.map { libassSubtitleLift(it, true) })
+        assertEquals(32.dp, libassSubtitleLift(99, true))
+        assertEquals(0.dp, libassSubtitleLift(-1, false))
+    }
+
     @Test fun widescreenLetterboxUsesContainerWidth() {
         assertEquals(92.2176f, bottomLetterboxHeight(1280f, 720f, 2.39f, VideoScaleMode.Fit), 0.01f)
     }

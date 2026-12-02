@@ -147,6 +147,11 @@ internal fun PlayerStage(
     /** 字幕抬升切换回调（抽屉字幕 tab）。 */
     onSubtitleOffsetLevelChanged: (Int) -> Unit = {},
     subtitleOffsetLevel: Int = 0,
+    introEndMs: Long? = null,
+    outroStartMs: Long? = null,
+    seekStepSeconds: Int = 10,
+    onSetIntroEndMarker: (Long?) -> Unit = {},
+    onSetOutroStartMarker: (Long?) -> Unit = {},
     subtitlesEnabled: Boolean,
     nextEpisodeId: String?,
     /**
@@ -309,6 +314,7 @@ internal fun PlayerStage(
     // 采集闭包经 rememberUpdatedState 取最新参数（LaunchedEffect(plan.url) 不随参数重启）
     val autoNextEnabledLive by rememberUpdatedState(autoPlayNext)
     val nextEpisodeIdLive by rememberUpdatedState(nextEpisodeId)
+    val outroStartMsLive by rememberUpdatedState(outroStartMs)
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
     // 字幕延迟在抽屉里实时变化，listener 只随 player 注册，必须读最新值
@@ -607,7 +613,7 @@ internal fun PlayerStage(
                     return@collect
                 }
                 val nextId = nextEpisodeIdLive
-                val switchAt = computeAutoNextSwitchAt(dur)
+                val switchAt = computeAutoNextSwitchAt(dur, outroStartMsLive)
                 if (nextId == null || switchAt == null) {
                     autoNextSecondsLeft.intValue = 0
                     return@collect
@@ -790,8 +796,8 @@ internal fun PlayerStage(
                 if (player.playWhenReady) player.pause() else player.play()
             }
 
-            ControlItem.SeekBack -> seekBy(-SEEK_BUTTON_MS)
-            ControlItem.SeekFwd -> seekBy(SEEK_BUTTON_MS)
+            ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekStepSeconds * 1_000L))
+            ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekStepSeconds * 1_000L))
 
             ControlItem.Speed -> speedPickerVisible = true
 
@@ -884,13 +890,13 @@ internal fun PlayerStage(
 
                         Key.DirectionLeft -> {
                             runCatching { rootRequester.requestFocus() }
-                            seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount))
+                            seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
 
                         Key.DirectionRight -> {
                             runCatching { rootRequester.requestFocus() }
-                            seekBy(seekStepMs(event.nativeKeyEvent.repeatCount))
+                            seekBy(seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
 
@@ -917,6 +923,7 @@ internal fun PlayerStage(
                     progressFocused = focusedItem == ControlItem.Progress,
                     confirmVisible = confirmExit,
                     overlayActionFocused = playbackFailed,
+                    coarseStepMs = seekStepSeconds * 1_000L,
                 )
 
                 // 可见态下任何按键都重置自动隐藏计时（包括交给焦点系统处理的那些）
@@ -1006,6 +1013,8 @@ internal fun PlayerStage(
             LibassSubtitleLayer(
                 session = libassSession,
                 sizeLevel = subtitleSize,
+                offsetLevel = subtitleOffsetLevel,
+                controlsShown = controlsVisible || peeked,
                 subtitleDelayMs = subtitleDelayMs,
                 videoAspectRatio = videoAspectRatio,
                 scaleMode = scaleMode,
@@ -1169,6 +1178,13 @@ internal fun PlayerStage(
                 onSubtitleWeightChanged = onSubtitleWeightChanged,
                 subtitleOffsetLevel = subtitleOffsetLevel,
                 onSubtitleOffsetLevelChanged = onSubtitleOffsetLevelChanged,
+                introEndMs = introEndMs,
+                outroStartMs = outroStartMs,
+                currentPositionMs = position.longValue,
+                onSetIntroEndMarker = { onSetIntroEndMarker(player.mediaPositionMs()) },
+                onSetOutroStartMarker = { onSetOutroStartMarker(player.mediaPositionMs()) },
+                onClearIntroEndMarker = { onSetIntroEndMarker(null) },
+                onClearOutroStartMarker = { onSetOutroStartMarker(null) },
                 danmu = danmu,
                 danmuActions = danmuActions,
                 danmuSearchPrefill = danmuSearchPrefill,
@@ -1439,7 +1455,6 @@ private const val SCRUB_THROTTLE_MS = 120L
 private const val LOCAL_SEEK_CONFIRM_MS = 750L
 
 /** 控制条快进/后退按钮的步长。 */
-private const val SEEK_BUTTON_MS = 10_000L
 
 /** 临近结束浮出「下一集」按钮的窗口：最后 60 秒。 */
 private const val NEXT_EPISODE_WINDOW_MS = 60_000L

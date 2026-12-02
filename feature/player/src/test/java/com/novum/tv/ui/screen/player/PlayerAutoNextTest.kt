@@ -11,6 +11,17 @@ class PlayerAutoNextTest {
     }
 
     @Test
+    fun rememberedOutroMarkerOverridesTheFallbackSwitchPoint() {
+        assertEquals(1_100_000L, computeAutoNextSwitchAt(1_200_000L, 1_100_000L))
+    }
+
+    @Test
+    fun invalidOutroMarkerUsesTheFallbackSwitchPoint() {
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 1_300_000L))
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 0L))
+    }
+
+    @Test
     fun unknownDurationDisablesAutoNext() {
         assertNull(computeAutoNextSwitchAt(0L))
         assertNull(computeAutoNextSwitchAt(-1L))

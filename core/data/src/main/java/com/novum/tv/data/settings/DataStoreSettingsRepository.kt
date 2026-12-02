@@ -52,6 +52,7 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.FailedVideoCodecs] = next.failedVideoCodecs
             preferences[SettingsKeys.SkipIntro] = next.skipIntro
             preferences[SettingsKeys.SkipIntroSeconds] = next.skipIntroSeconds
+            preferences[SettingsKeys.SeekStepSeconds] = next.seekStepSeconds
             preferences[SettingsKeys.PinnedLineUrl] = next.pinnedLineUrl
             preferences[SettingsKeys.PinnedLineName] = next.pinnedLineName
             preferences[SettingsKeys.PinnedLineAccountKey] = next.pinnedLineAccountKey
@@ -88,6 +89,7 @@ private object SettingsKeys {
     val FailedVideoCodecs = stringPreferencesKey("failed_video_codecs")
     val SkipIntro = booleanPreferencesKey("skip_intro")
     val SkipIntroSeconds = intPreferencesKey("skip_intro_seconds")
+    val SeekStepSeconds = intPreferencesKey("seek_step_seconds")
     val PinnedLineUrl = stringPreferencesKey("pinned_line_url")
     val PinnedLineName = stringPreferencesKey("pinned_line_name")
     val PinnedLineAccountKey = stringPreferencesKey("pinned_line_account_key")
@@ -125,6 +127,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         failedVideoCodecs = this[SettingsKeys.FailedVideoCodecs] ?: defaults.failedVideoCodecs,
         skipIntro = this[SettingsKeys.SkipIntro] ?: defaults.skipIntro,
         skipIntroSeconds = this[SettingsKeys.SkipIntroSeconds] ?: defaults.skipIntroSeconds,
+        seekStepSeconds = this[SettingsKeys.SeekStepSeconds] ?: defaults.seekStepSeconds,
         pinnedLineUrl = this[SettingsKeys.PinnedLineUrl] ?: defaults.pinnedLineUrl,
         pinnedLineName = this[SettingsKeys.PinnedLineName] ?: defaults.pinnedLineName,
         pinnedLineAccountKey = this[SettingsKeys.PinnedLineAccountKey] ?: defaults.pinnedLineAccountKey,
@@ -154,6 +157,7 @@ private fun AppSettings.sanitized(): AppSettings {
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),
         skipIntroSeconds = skipIntroSeconds.coerceIn(15, 600),
+        seekStepSeconds = seekStepSeconds.coerceIn(3, 60),
         playbackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) {
             playbackSpeed.coerceIn(0.75f, 2f)
         } else defaults.playbackSpeed,

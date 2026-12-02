@@ -1,6 +1,8 @@
 package com.novum.tv.ui.screen.player
 
 import android.view.View
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
@@ -13,7 +15,9 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,6 +41,18 @@ internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(1
     else -> 1f
 }
 
+/** Manual subtitle height plus the automatic lift used while playback controls are visible. */
+internal fun libassSubtitleLift(offsetLevel: Int, controlsShown: Boolean): Dp {
+    val manualLift = when (offsetLevel.coerceIn(0, 4)) {
+        1 -> 40.dp
+        2 -> 80.dp
+        3 -> (-40).dp
+        4 -> (-80).dp
+        else -> 0.dp
+    }
+    return manualLift + if (controlsShown) 112.dp else 0.dp
+}
+
 /**
  * Transparent ASS-only GL overlay. The video continues on its original hardware SurfaceView.
  * No Media3 cue normalization, font replacement, black-bar relocation or wall-clock delay applies.
@@ -46,6 +62,8 @@ internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(1
 internal fun LibassSubtitleLayer(
     session: LibassSession,
     sizeLevel: Int,
+    offsetLevel: Int,
+    controlsShown: Boolean,
     subtitleDelayMs: Long,
     videoAspectRatio: Float?,
     scaleMode: VideoScaleMode,
@@ -54,6 +72,11 @@ internal fun LibassSubtitleLayer(
     val failed by session.renderingFailed.collectAsStateWithLifecycle()
     LaunchedEffect(session, sizeLevel) { session.setFontScale(libassFontScale(sizeLevel)) }
     LaunchedEffect(session, subtitleDelayMs) { session.setSubtitleDelayMs(subtitleDelayMs) }
+    val lift = animateDpAsState(
+        targetValue = libassSubtitleLift(offsetLevel, controlsShown),
+        animationSpec = tween(200),
+        label = "libassSubtitleLift",
+    )
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         if (!failed) {
             val viewport = videoViewport(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode)
@@ -64,7 +87,8 @@ internal fun LibassSubtitleLayer(
                             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         }
                     },
-                    modifier = Modifier.requiredSize(viewport.width.dp, viewport.height.dp),
+                    modifier = Modifier.requiredSize(viewport.width.dp, viewport.height.dp)
+                        .graphicsLayer { translationY = -lift.value.toPx() },
                 )
             }
         } else {

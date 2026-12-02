@@ -20,6 +20,8 @@ class PlayerCommandsTest {
         progressFocused: Boolean = false,
         confirmVisible: Boolean = false,
         overlayActionFocused: Boolean = false,
+        coarseStepMs: Long = 10_000L,
+        fineStepMs: Long = coarseStepMs / 2L,
     ): PlayerCommand? = resolvePlayerCommand(
         key = key,
         repeatCount = repeatCount,
@@ -27,6 +29,8 @@ class PlayerCommandsTest {
         progressFocused = progressFocused,
         confirmVisible = confirmVisible,
         overlayActionFocused = overlayActionFocused,
+        coarseStepMs = coarseStepMs,
+        fineStepMs = fineStepMs,
     )
 
     @Test
@@ -55,6 +59,24 @@ class PlayerCommandsTest {
     @Test
     fun `隐藏态长按左右键加速到三十秒`() {
         assertEquals(PlayerCommand.SeekBy(30_000L), resolve(Key.DirectionRight, repeatCount = 4))
+    }
+
+    @Test
+    fun `自定义粗调步长应用于短按和长按`() {
+        assertEquals(PlayerCommand.SeekBy(15_000L), resolve(Key.DirectionRight, coarseStepMs = 15_000L))
+        assertEquals(PlayerCommand.SeekBy(45_000L), resolve(Key.DirectionRight, repeatCount = 4, coarseStepMs = 15_000L))
+    }
+
+    @Test
+    fun `自定义精调步长应用于进度条方向键`() {
+        assertEquals(
+            PlayerCommand.FineSeek(-7_500L),
+            resolve(Key.DirectionLeft, controlsVisible = true, progressFocused = true, fineStepMs = 7_500L),
+        )
+        assertEquals(
+            PlayerCommand.FineSeek(15_000L),
+            resolve(Key.DirectionRight, repeatCount = 4, controlsVisible = true, progressFocused = true, fineStepMs = 7_500L),
+        )
     }
 
     @Test

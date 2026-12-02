@@ -39,6 +39,9 @@ import kotlinx.coroutines.launch
 /** 片头时长可选档位（秒）。 */
 internal val SKIP_INTRO_STEPS = listOf(30, 60, 90, 120)
 
+/** 快进/快退步长可选档位（秒）。 */
+internal val SEEK_STEP_STEPS = listOf(5, 10, 15, 30)
+
 /** 「界面大小」可选档位（0.85 = 更紧凑，1.5 = 大画布电视恢复设计尺寸）。 */
 internal val UI_SCALE_STEPS = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f)
 
@@ -227,6 +230,12 @@ class SettingsViewModel @Inject constructor(
     fun setSkipIntroSecondsLevel(level: Int) {
         val next = SKIP_INTRO_STEPS[level.coerceIn(0, SKIP_INTRO_STEPS.lastIndex)]
         update { it.copy(skipIntroSeconds = next) }
+    }
+
+    /** 设置遥控器快进/快退的单次步长；长按加速档按三倍计算。 */
+    fun setSeekStepSecondsLevel(level: Int) {
+        val next = SEEK_STEP_STEPS[level.coerceIn(0, SEEK_STEP_STEPS.lastIndex)]
+        update { it.copy(seekStepSeconds = next) }
     }
 
     /** 弹幕显示区域档位：0=仅顶部，1=上半屏，2=全屏。 */
