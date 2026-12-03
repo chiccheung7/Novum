@@ -21,9 +21,9 @@
 
 ## 本机构建
 
-当前后续开发使用 `0.2.26-dev` / versionCode `30`，与已发布的 `v0.2.24` / `28`
-区分。正式版的源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告均固定在
-`v0.2.24` Release；开发分支的改动不会覆盖这些附件。
+当前正式构建使用 `0.2.26` / versionCode `31`，包含 `0.2.25-dev`、`0.2.26-dev`
+阶段验证过的播放改动。源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告
+随各自 Release 固定保存；后续开发不会覆盖已经发布的附件。
 
 准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
 或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
