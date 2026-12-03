@@ -24,8 +24,14 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -55,6 +61,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
@@ -68,6 +75,7 @@ class PlayerDrawerControlsTest {
     private val subtitleWeight = mutableStateOf(1)
     private val danmu = mutableStateOf(DanmuSession(config = DanmuConfig(enabled = true)))
     private val playbackSettings = mutableStateOf(AppSettings())
+    private var playbackChanges = 0
     private var adjusting = false
 
     @Test
@@ -106,9 +114,17 @@ class PlayerDrawerControlsTest {
         showDrawer(DrawerTab.Playback)
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsSelected()
+        pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine) }
+        target("播放内核").assertIsFocused()
         press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine) }
+        target("播放内核").assertIsFocused()
         focus("播放模式")
         press("播放模式", NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertEquals(PlaybackMode.Auto, playbackSettings.value.playbackMode) }
@@ -116,6 +132,80 @@ class PlayerDrawerControlsTest {
         press("最大直连码率", NativeKeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.runOnIdle { assertEquals(80_000_000L, playbackSettings.value.maxStreamingBitrate) }
         composeRule.onNodeWithContentDescription("最大直连码率").assertIsFocused()
+    }
+
+    @Test
+    fun engineListOpensAtTheCurrentChoiceAndRemoteNavigationDoesNotChangeIt() {
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.LibVlc)
+        showDrawer(DrawerTab.Playback)
+        focus("播放内核")
+        target("播放内核").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.Media3).assertIsNotSelected()
+        engineOption(PlayerEngineType.Mpv).assertIsNotSelected()
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_UP)
+        engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsNotSelected()
+        engineOption(PlayerEngineType.LibVlc).assertIsSelected()
+        pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsNotSelected()
+        composeRule.runOnIdle {
+            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(0, playbackChanges)
+        }
+    }
+
+    @Test
+    fun engineSelectionClosesTheListRestoresFocusAndBecomesTheNextSelectedChoice() {
+        showDrawer(DrawerTab.Playback)
+        focus("播放内核")
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_ENTER)
+        composeRule.runOnIdle {
+            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(1, playbackChanges)
+        }
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        target("播放内核").assertIsFocused().assertIsDisplayed()
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.Media3).assertIsNotSelected()
+    }
+
+    @Test
+    fun backCancelsEngineSelectionAndRestoresTheScrollableEngineRow() {
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.LibVlc)
+        showDrawer(DrawerTab.Playback)
+        focus("播放内核")
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        engineOption(PlayerEngineType.Mpv).assertIsFocused()
+        composeRule.runOnIdle {
+            requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        target("播放内核").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(0, playbackChanges)
+        }
+        press("播放内核", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        target("播放模式").assertIsFocused()
+    }
+
+    @Test
+    fun engineListKeepsTheSelectedChoiceVisibleAtDoubleFontScale() {
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
+        showDrawer(DrawerTab.Playback, fontScale = 2f)
+        focus("播放内核")
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected().assertIsDisplayed()
+        engineOption(PlayerEngineType.Media3).assertIsDisplayed()
+        engineOption(PlayerEngineType.LibVlc).assertIsDisplayed()
+        savePreview("drawer-engine-list-large-font.png")
     }
 
     @Test
@@ -287,7 +377,7 @@ class PlayerDrawerControlsTest {
                             ),
                             subtitle = "", audioLabel = "", subtitleLabel = "",
                             playbackSettings = playbackSettings.value.takeIf { tab == DrawerTab.Playback },
-                            onPlaybackSettingsChanged = { playbackSettings.value = it },
+                            onPlaybackSettingsChanged = { playbackChanges++; playbackSettings.value = it },
                             onSeekStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = it) },
                             episodes = listOf(
                                 Episode("ep-1", "第一集", 1, 1, true, 0L, 45, null, overview = null),
@@ -340,10 +430,28 @@ class PlayerDrawerControlsTest {
         ))
     }
 
-    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "播放内核", "播放模式", "最大直连码率", "快进 / 快退步长")) {
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "播放模式", "最大直连码率", "快进 / 快退步长")) {
         composeRule.onNodeWithContentDescription(text)
     } else {
         composeRule.onNodeWithText(text)
+    }
+
+    private fun engineOption(engine: PlayerEngineType) = composeRule.onNode(
+        hasText(composeRule.activity.getString(when (engine) {
+            PlayerEngineType.Media3 -> com.novum.tv.core.designsystem.R.string.settings_player_engine_media3
+            PlayerEngineType.LibVlc -> com.novum.tv.core.designsystem.R.string.settings_player_engine_vlc
+            PlayerEngineType.Mpv -> com.novum.tv.core.designsystem.R.string.settings_player_engine_mpv
+        })) and hasAnyAncestor(isDialog()),
+    )
+
+    private fun pressEngineOption(engine: PlayerEngineType, key: Int) {
+        engineOption(engine).performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
+        )
+        engineOption(engine).performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, key, 0)),
+        )
+        composeRule.waitForIdle()
     }
 
     private fun savePreview(filename: String) {
@@ -352,9 +460,10 @@ class PlayerDrawerControlsTest {
         val output = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/$filename")
         assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
         composeRule.activityRule.scenario.onActivity { activity ->
-            val view = activity.window.decorView
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.draw(Canvas(bitmap))
+            val rootView = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView
+                ?: activity.window.decorView
+            val bitmap = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+            rootView.draw(Canvas(bitmap))
             output.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             bitmap.recycle()
         }

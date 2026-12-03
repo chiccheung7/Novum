@@ -78,6 +78,7 @@ import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumAdjustmentRow
 import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
@@ -145,8 +146,8 @@ internal data class TrackOption(
 /**
  * 播放实时状态（画质 tab「实时播放状态」分区的数据载体）。
  *
- * State 字段由 PlayerStage 的播放器 listener（画面尺寸/丢帧）与 500ms 轮询
- * （显示模式/缓冲/带宽）写入，抽屉画质 tab 读取——读取方只在抽屉打开且画质
+ * State 字段由 PlayerStage 的播放器 listener（画面尺寸）与 500ms 轮询
+ * （内核运行状态/显示模式/带宽）写入，抽屉画质 tab 读取——读取方只在抽屉打开且画质
  * tab 在场时组合，常态下零重组成本。
  */
 internal class PlayerLiveStats {
@@ -159,11 +160,8 @@ internal class PlayerLiveStats {
     /** 解码画面高。 */
     var videoHeight by mutableIntStateOf(0)
 
-    /** 本场累计丢帧数（onDroppedVideoFrames 累加）。 */
-    var droppedFrames by mutableIntStateOf(0)
-
-    /** 缓冲健康：已缓冲百分比（0–100）。 */
-    var bufferedPercentage by mutableIntStateOf(0)
+    var engineType by mutableStateOf<PlayerEngineType?>(null)
+    var runtime by mutableStateOf(com.novum.tv.core.player.EngineRuntimeStats.EMPTY)
 
     /** 缓冲健康：前方已缓冲秒数。 */
     var bufferedAheadSeconds by mutableLongStateOf(0L)
@@ -414,8 +412,11 @@ internal fun PlayerSettingsDrawer(
                         .fillMaxSize()
                         .verticalScroll(contentScroll)
                         .padding(horizontal = 24.dp)
-                        // 首行留一点空隙（各页不再重复页签名小标题）、末行不贴面板底边
-                        .padding(top = 8.dp, bottom = 28.dp),
+                        // 信息页额外留出渐隐带的滚动余量，末项规格可完整滚到遮罩上方。
+                        .padding(
+                            top = 8.dp,
+                            bottom = if (currentTab == DrawerTab.Quality) 28.dp + DRAWER_EDGE_FADE else 28.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     when (currentTab) {
@@ -1283,22 +1284,41 @@ private fun PlaybackSettingsTab(
         segmentLevel = seekLevel,
         onAdjustFocus = onAdjustFocus,
     )
-    val engineLabel = stringResource(when (settings.playerEngine) {
-        PlayerEngineType.Media3 -> R.string.settings_player_engine_media3
-        PlayerEngineType.LibVlc -> R.string.settings_player_engine_vlc
-        PlayerEngineType.Mpv -> R.string.settings_player_engine_mpv
-    })
-    DrawerRow(
-        label = stringResource(R.string.settings_player_engine),
-        value = engineLabel,
-        selected = false,
-        onClick = { onChange(settings.copy(playerEngine = PlayerEngineType.entries[
-            (settings.playerEngine.ordinal + 1) % PlayerEngineType.entries.size
-        ])) },
-        segmentCount = PlayerEngineType.entries.size,
-        segmentLevel = settings.playerEngine.ordinal,
-        onAdjustFocus = onAdjustFocus,
+    val engineTitle = stringResource(R.string.settings_player_engine)
+    val engineOptions = listOf(
+        stringResource(R.string.settings_player_engine_media3),
+        stringResource(R.string.settings_player_engine_vlc),
+        stringResource(R.string.settings_player_engine_mpv),
     )
+    val engineFocus = remember { FocusRequester() }
+    var engineListVisible by remember { mutableStateOf(false) }
+    var engineFocusReturn by remember { mutableIntStateOf(0) }
+    if (!engineListVisible && engineFocusReturn > 0) {
+        NovumInitialFocus(engineFocus, key = engineFocusReturn)
+    }
+    DrawerRow(
+        label = engineTitle,
+        value = engineOptions[settings.playerEngine.ordinal],
+        selected = false,
+        onClick = { engineListVisible = true },
+        focusRequester = engineFocus,
+    )
+    if (engineListVisible) {
+        NovumOptionListDialog(
+            title = engineTitle,
+            options = engineOptions,
+            selectedIndex = settings.playerEngine.ordinal,
+            onSelect = { index ->
+                engineListVisible = false
+                engineFocusReturn++
+                onChange(settings.copy(playerEngine = PlayerEngineType.entries[index]))
+            },
+            onDismiss = {
+                engineListVisible = false
+                engineFocusReturn++
+            },
+        )
+    }
     val modeLabel = stringResource(when (settings.playbackMode) {
         PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
         PlaybackMode.Auto -> R.string.settings_playback_mode_auto
@@ -1393,17 +1413,34 @@ private fun QualityTab(
     InfoLine(R.string.player_info_audio_output, liveStats?.audioOutput)
     InfoLine(R.string.player_info_subtitle, subtitleLabel.ifBlank { null })
     liveStats?.let { stats ->
+        val measured = stats.runtime
+        val unknown = stringResource(R.string.player_info_unknown)
+        InfoLine(R.string.player_stats_engine, when (stats.engineType) {
+            PlayerEngineType.Media3 -> "Media3"
+            PlayerEngineType.Mpv -> "MPV"
+            PlayerEngineType.LibVlc -> "LibVLC"
+            null -> unknown
+        })
+        InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)
+        InfoLine(R.string.player_stats_runtime_codec, measured.videoCodec)
+        InfoLine(R.string.player_stats_decode_mode, when (measured.decoderMode) {
+            com.novum.tv.core.player.VideoDecoderMode.Hardware -> listOfNotNull(stringResource(R.string.player_stats_hardware), measured.hardwareDecoder).joinToString(" · ")
+            com.novum.tv.core.player.VideoDecoderMode.Software -> stringResource(R.string.player_stats_software)
+            null -> unknown
+        })
         InfoLine(
             R.string.player_stats_dropped,
-            stringResource(R.string.player_stats_dropped_fmt, stats.droppedFrames),
+            measured.droppedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) } ?: unknown,
         )
+        InfoLine(R.string.player_stats_decoder_dropped, measured.decoderDroppedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
+        InfoLine(R.string.player_stats_decoded_frames, measured.decodedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
+        InfoLine(R.string.player_stats_rendered_frames, measured.renderedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
         InfoLine(
             R.string.player_stats_buffer,
-            stringResource(
-                R.string.player_stats_buffer_fmt,
-                stats.bufferedPercentage,
-                stats.bufferedAheadSeconds,
-            ),
+            measured.cacheAheadMs?.let { ahead ->
+                measured.bufferedPercentage?.let { percent -> stringResource(R.string.player_stats_buffer_fmt, percent, ahead / 1_000) }
+                    ?: stringResource(R.string.player_stats_cache_fmt, ahead / 1_000)
+            } ?: unknown,
         )
     }
 }

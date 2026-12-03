@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Looper
 import android.view.Surface
+import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -96,10 +97,80 @@ class NativePlayerEngineTest {
         assertNull(engine.currentMediaItem)
         assertEquals(Player.STATE_IDLE, engine.playbackState)
         engine.release()
-        engine.setSubtitleSurface(null)
+        engine.setSubtitleSurfaceView(null)
         engine.setAudioDelayMs(0)
         engine.setSubtitleDelayMs(0)
         assertTrue(backend.released)
+    }
+
+    @Test fun runtimeStatsReuseTheNativeSampleAndResetBetweenPlaybackAttempts() {
+        val backend = FakeBackend()
+        val engine = engine(backend)
+        val measured = EngineRuntimeStats(decoderName = "h264", decoderMode = VideoDecoderMode.Hardware,
+            hardwareDecoder = "mediacodec-copy", droppedFrames = 7, decoderDroppedFrames = 2, cacheAheadMs = 12_000)
+        try {
+            assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+            engine.setMediaItem(MediaItem.fromUri("https://private.invalid/movie?api_key=never-in-stats"))
+            engine.prepare()
+            backend.current = NativeSnapshot(state = Player.STATE_READY, runtimeStats = measured)
+            backend.changed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(measured, engine.runtimeStats())
+            val snapshots = backend.snapshotCount
+            repeat(100) { assertEquals(measured, engine.runtimeStats()) }
+            assertEquals(snapshots, backend.snapshotCount)
+            assertFalse(engine.runtimeStats().toString().contains("never-in-stats"))
+            engine.stop()
+            backend.changed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+            engine.setMediaItem(MediaItem.fromUri("https://private.invalid/next"))
+            assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+            backend.current = NativeSnapshot(state = Player.STATE_BUFFERING)
+            engine.prepare()
+            backend.changed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+            engine.clearMediaItems()
+            assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+        } finally { engine.release() }
+        assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
+    }
+
+    @Test fun nativeEventBurstsQueueOnlyOneRefresh() {
+        val backend = FakeBackend()
+        val engine = engine(backend)
+        try {
+            shadowOf(Looper.getMainLooper()).idle()
+            engine.setMediaItem(MediaItem.fromUri("https://example.invalid/video"))
+            engine.prepare()
+            backend.current = NativeSnapshot(state = Player.STATE_READY)
+            val before = backend.snapshotCount
+            repeat(10_000) { backend.changed() }
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(before + 1, backend.snapshotCount)
+        } finally { engine.release() }
+    }
+
+    @Test fun subtitleViewIsPreservedAcrossPrepareAndStaleViewsCannotClearReplacement() {
+        val backend = FakeBackend()
+        val engine = engine(backend)
+        val first = SurfaceView(context)
+        val replacement = SurfaceView(context)
+        try {
+            engine.setSubtitleSurfaceView(first)
+            engine.setMediaItem(MediaItem.fromUri("https://example.invalid/video"))
+            engine.prepare()
+            assertSame(first, backend.subtitleView)
+            engine.setSubtitleSurfaceView(replacement)
+            engine.clearSubtitleSurfaceView(first)
+            assertSame(replacement, backend.subtitleView)
+            engine.clearSubtitleSurfaceView(replacement)
+            assertNull(backend.subtitleView)
+        } finally { engine.release() }
+        engine.setSubtitleSurfaceView(first)
+        engine.clearSubtitleSurfaceView(first)
+        assertNull(backend.subtitleView)
     }
 
     private fun engine(backend: FakeBackend) = NativePlayerEngine(
@@ -114,6 +185,8 @@ class NativePlayerEngineTest {
         var time = 0L
         var rate = 1f
         var released = false
+        var snapshotCount = 0
+        var subtitleView: SurfaceView? = null
         val selected = mutableListOf<Pair<Int, String?>>()
         override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
             this.item = item; time = positionMs; playing = play
@@ -123,10 +196,11 @@ class NativePlayerEngineTest {
         override fun setSpeed(speed: Float) { this.rate = speed }
         override fun setVolume(volume: Float) = Unit
         override fun setVideoSurface(surface: Surface?) = Unit
+        override fun setSubtitleSurfaceView(view: SurfaceView?) { subtitleView = view }
         override fun selectTrack(type: Int, id: String?) { selected += type to id }
         override fun setAudioDelayMs(delayMs: Long) = Unit
         override fun setSubtitleDelayMs(delayMs: Long) = Unit
-        override fun snapshot() = current
+        override fun snapshot(): NativeSnapshot { snapshotCount++; return current }
         override fun stop() { playing = false }
         override fun release() { released = true }
     }

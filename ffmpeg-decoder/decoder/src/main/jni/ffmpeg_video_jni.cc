@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <new>
+#include "video_conversion_cache.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>
@@ -16,8 +17,9 @@ extern "C" {
 
 namespace {
 constexpr int64_t kMaxPixels = 4096LL * 2304;
-struct VideoContext { AVCodecContext* codec; AVPacket* packet; };
-struct VideoFrame { AVFrame* frame; int width; int height; };
+using novum::VideoConversionCache;
+struct VideoContext { AVCodecContext* codec; AVPacket* packet; VideoConversionCache* conversion; };
+struct VideoFrame { AVFrame* frame; int width; int height; VideoConversionCache* conversion; };
 void fail(JNIEnv* env, const char* text) {
   if (!env->ExceptionCheck()) {
     jclass exception = env->FindClass("androidx/media3/decoder/ffmpeg/FfmpegDecoderException");
@@ -35,36 +37,22 @@ void closeContext(VideoContext* ctx) {
   if (!ctx) return;
   av_packet_free(&ctx->packet);
   avcodec_free_context(&ctx->codec);
+  if (ctx->conversion) ctx->conversion->release();
   delete ctx;
 }
 void closeFrame(VideoFrame* frame) {
   if (!frame) return;
   av_frame_free(&frame->frame);
+  frame->conversion->release();
   delete frame;
 }
 int matrixFor(const AVFrame* frame) {
-  switch (frame->colorspace) {
-    case AVCOL_SPC_BT709: return SWS_CS_ITU709;
-    case AVCOL_SPC_FCC: return SWS_CS_FCC;
-    case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
-    case AVCOL_SPC_BT470BG:
-    case AVCOL_SPC_SMPTE170M: return SWS_CS_ITU601;
-    default: return frame->width >= 1280 || frame->height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
-  }
+  return VideoConversionCache::matrixFor(frame);
 }
 int scale(VideoFrame* decoded, AVPixelFormat targetFormat, uint8_t* const target[4],
           const int strides[4]) {
-  const AVFrame* frame = decoded->frame;
-  SwsContext* sws = sws_getContext(frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
-      decoded->width, decoded->height, targetFormat, SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
-  if (!sws) return AVERROR(ENOMEM);
-  const int* table = sws_getCoefficients(matrixFor(frame));
-  const bool rgb = (av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format))->flags & AV_PIX_FMT_FLAG_RGB) != 0;
-  sws_setColorspaceDetails(sws, table, rgb || frame->color_range == AVCOL_RANGE_JPEG,
-      table, targetFormat == AV_PIX_FMT_RGBA, 0, 1 << 16, 1 << 16);
-  int result = sws_scale(sws, frame->data, frame->linesize, 0, frame->height, target, strides);
-  sws_freeContext(sws);
-  return result;
+  return decoded->conversion->scale(decoded->frame, decoded->width, decoded->height,
+      targetFormat, target, strides);
 }
 } // namespace
 
@@ -80,7 +68,10 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeInitialize(
   if (!ctx) { fail(env, "Video context allocation failed"); return 0; }
   ctx->codec = avcodec_alloc_context3(decoder);
   ctx->packet = av_packet_alloc();
-  if (!ctx->codec || !ctx->packet) { closeContext(ctx); fail(env, "Codec allocation failed"); return 0; }
+  ctx->conversion = VideoConversionCache::create();
+  if (!ctx->codec || !ctx->packet || !ctx->conversion) {
+    closeContext(ctx); fail(env, "Codec allocation failed"); return 0;
+  }
   AVCodecContext* codec = ctx->codec;
   codec->thread_count = std::max(1, std::min(threads, 4));
   codec->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
@@ -170,8 +161,9 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeReceive(
     }
     width = static_cast<int>(displayWidth);
   }
-  auto* decoded = new(std::nothrow) VideoFrame{frame, width, frame->height};
+  auto* decoded = new(std::nothrow) VideoFrame{frame, width, frame->height, ctx->conversion};
   if (!decoded) { av_frame_free(&frame); fail(env, "Video frame allocation failed"); return -1; }
+  decoded->conversion->retain();
   jclass cls = env->GetObjectClass(output);
   // best_effort_timestamp is in codec.pkt_timebase, including reordered frames. Never substitute input PTS.
   int64_t pts = frame->best_effort_timestamp;

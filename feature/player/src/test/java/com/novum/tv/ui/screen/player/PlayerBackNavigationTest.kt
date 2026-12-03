@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.test.assertIsFocused
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -24,6 +26,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.model.PlayMethod
@@ -54,25 +58,17 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithContentDescription("快进10秒").assertExists()
         composeRule.onNodeWithContentDescription("倍速").assertExists()
         composeRule.onNodeWithContentDescription("画面比例").assertExists()
-        composeRule.onNodeWithText("设置").assertExists()
+        composeRule.onAllNodesWithText("设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("倍速").assertCountEquals(0)
         composeRule.onAllNodesWithText("画面比例").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("10").assertCountEquals(0)
-        for (label in listOf("后退10秒", "播放", "快进10秒")) {
-            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
+        composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
+        for (label in listOf("后退10秒", "快进10秒", "播放设置")) {
+            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
         }
-        for (label in listOf("倍速", "画面比例", "播放设置")) {
-            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(128.dp).assertHeightIsEqualTo(56.dp)
-        }
-        val preview = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/player-controls.png")
-        assertTrue(preview.parentFile!!.isDirectory || preview.parentFile!!.mkdirs())
-        composeRule.runOnIdle {
-            val bitmap = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
-            rootView.draw(Canvas(bitmap))
-            preview.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            bitmap.recycle()
-        }
+        composeRule.onNodeWithText("1.0×").assertExists()
+        savePreview("player-controls.png")
         key(NativeKeyEvent.KEYCODE_BACK)
         // A held remote button must not count as another deliberate Back press.
         key(NativeKeyEvent.KEYCODE_BACK, repeatCount = 1)
@@ -117,6 +113,26 @@ class PlayerBackNavigationTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    @Test fun legacyControlsRemainReadableAtDoubleFontSizeAndUseTheConfiguredSeekStep() = withStage(fontScale = 2f, seekStepSeconds = 30) {
+        composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
+        for (label in listOf("后退30秒", "快进30秒", "播放设置")) {
+            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        }
+        composeRule.onNodeWithText("1.0×").assertExists()
+        composeRule.onAllNodesWithText("设置").assertCountEquals(0)
+        composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
+        savePreview("player-controls-v020-large-font.png")
+
+        composeRule.runOnIdle { player.setMediaItem(MediaItem.fromUri("https://fixture.invalid/video"), 60_000L) }
+        settle()
+        composeRule.onNodeWithContentDescription("快进30秒").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        composeRule.runOnIdle { assertEquals(90_000L, player.currentPosition) }
+        composeRule.onNodeWithContentDescription("后退30秒").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        composeRule.runOnIdle { assertEquals(60_000L, player.currentPosition) }
+    }
+
     @Test fun playbackPeekFromHiddenControlsAlsoClosesBeforeExitWithoutChangingPlaybackIntent() = withStage {
         press(NativeKeyEvent.KEYCODE_BACK)
         press(NativeKeyEvent.KEYCODE_DPAD_CENTER)
@@ -157,7 +173,7 @@ class PlayerBackNavigationTest {
     private lateinit var rootView: android.view.View
     private var exits = 0
 
-    private fun withStage(test: () -> Unit) {
+    private fun withStage(fontScale: Float = 1f, seekStepSeconds: Int = 10, test: () -> Unit) {
         player = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val mounted = mutableStateOf(true)
         composeRule.mainClock.autoAdvance = false
@@ -165,7 +181,9 @@ class PlayerBackNavigationTest {
             composeRule.setContent {
                 rootView = LocalView.current.rootView
                 dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
-                NovumTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+                    NovumTheme {
                     if (mounted.value) PlayerStage(
                         player = player,
                         audioDelayMs = 0, onAudioDelayChanged = {},
@@ -182,7 +200,9 @@ class PlayerBackNavigationTest {
                         onOpenEpisode = { _, _, _ -> }, onExit = { exits++ },
                         onMethodChanged = {}, onRequestTranscode = {},
                         audioPassthrough = false, onSetPassthrough = {}, onRetryNextLine = {},
+                        seekStepSeconds = seekStepSeconds,
                     )
+                    }
                 }
             }
             settle()
@@ -196,6 +216,17 @@ class PlayerBackNavigationTest {
 
     private fun press(code: Int) {
         key(code)
+    }
+
+    private fun savePreview(filename: String) {
+        val preview = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/$filename")
+        assertTrue(preview.parentFile!!.isDirectory || preview.parentFile!!.mkdirs())
+        composeRule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+            rootView.draw(Canvas(bitmap))
+            preview.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+        }
     }
 
     private fun key(code: Int, action: Int = NativeKeyEvent.ACTION_DOWN, repeatCount: Int = 0) {

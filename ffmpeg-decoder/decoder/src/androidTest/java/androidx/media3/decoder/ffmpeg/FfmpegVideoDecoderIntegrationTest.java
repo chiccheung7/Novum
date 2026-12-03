@@ -78,11 +78,45 @@ public final class FfmpegVideoDecoderIntegrationTest {
   }
 
   @Test(timeout = 60_000)
-  public void heldNativeFrameSurvivesFlushAndCodecReleaseAndRendersNonBlackRgba() throws Exception {
+  public void realH264ConvertsEveryRgbaAndYuvFrameAndReplaysAfterFlush() throws Exception {
+    EncodedVideo video = encodeClip();
+    FfmpegVideoDecoder decoder = new FfmpegVideoDecoder(video.format);
+    ImageReader reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+    try {
+      decoder.setOutputMode(C.VIDEO_OUTPUT_MODE_SURFACE_YUV);
+      List<Long> rgba = decodeToEos(decoder, video, output -> {
+        FfmpegVideoDecoder.render(output, reader.getSurface());
+        assertGreenRgba(reader);
+      });
+      assertEquals(video.presentationTimes(), rgba);
+      decoder.flush();
+      decoder.setOutputMode(C.VIDEO_OUTPUT_MODE_YUV);
+      List<Long> yuv = decodeToEos(decoder, video, output -> {
+        assertEquals(C.VIDEO_OUTPUT_MODE_YUV, output.mode);
+        assertNotNull(output.yuvPlanes);
+        assertNotNull(output.yuvStrides);
+        int y = output.yuvPlanes[0].get((HEIGHT / 2) * output.yuvStrides[0] + WIDTH / 2) & 0xff;
+        int u = output.yuvPlanes[1].get((HEIGHT / 4) * output.yuvStrides[1] + WIDTH / 4) & 0xff;
+        int v = output.yuvPlanes[2].get((HEIGHT / 4) * output.yuvStrides[2] + WIDTH / 4) & 0xff;
+        assertEquals("Decoded luma must match the encoded fixture", 146, y, 8);
+        assertEquals("Decoded U must match the encoded fixture", 54, u, 8);
+        assertEquals("Decoded V must match the encoded fixture", 34, v, 8);
+      });
+      assertEquals(rgba, yuv);
+      assertEquals(FRAME_COUNT, yuv.size());
+    } finally {
+      decoder.release();
+      reader.close();
+    }
+  }
+
+  @Test(timeout = 60_000)
+  public void heldFramesKeepUsedCacheAliveAcrossFlushAndCodecRelease() throws Exception {
     EncodedVideo video = encodeClip();
     assertTrue("This test requires the real native library", FfmpegLibrary.isAvailable());
     FfmpegVideoDecoder decoder = new FfmpegVideoDecoder(video.format);
     VideoDecoderOutputBuffer held = null;
+    VideoDecoderOutputBuffer afterSeek = null;
     ImageReader reader = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
     try {
       decoder.setOutputMode(C.VIDEO_OUTPUT_MODE_SURFACE_YUV);
@@ -90,32 +124,31 @@ public final class FfmpegVideoDecoderIntegrationTest {
       assertEquals(WIDTH, held.width);
       assertEquals(HEIGHT, held.height);
       assertTrue("JNI must attach a separately owned AVFrame", held.decoderPrivate != 0);
+      // Populate the conversion cache before flush/release, then keep its frame owner.
+      FfmpegVideoDecoder.render(held, reader.getSurface());
+      assertGreenRgba(reader);
 
       decoder.flush();
       // Receiving a fresh frame proves the worker completed the asynchronous native flush.
-      VideoDecoderOutputBuffer afterSeek = decodeFirstFrame(decoder, video);
-      afterSeek.release();
+      afterSeek = decodeFirstFrame(decoder, video);
+      FfmpegVideoDecoder.render(afterSeek, reader.getSurface());
+      assertGreenRgba(reader);
       // The renderer may still hold an output frame while the worker/context is retired.
       decoder.release();
       FfmpegVideoDecoder.render(held, reader.getSurface());
-      Image rendered = awaitImage(reader);
-      try {
-        assertEquals(PixelFormat.RGBA_8888, rendered.getFormat());
-        Image.Plane plane = rendered.getPlanes()[0];
-        ByteBuffer pixels = plane.getBuffer();
-        int center = (HEIGHT / 2) * plane.getRowStride() + (WIDTH / 2) * plane.getPixelStride();
-        int red = pixels.get(center) & 0xff;
-        int green = pixels.get(center + 1) & 0xff;
-        int blue = pixels.get(center + 2) & 0xff;
-        assertTrue("Rendered decoded pixels must be visibly non-black", Math.max(red, Math.max(green, blue)) > 32);
-      } finally {
-        rendered.close();
-      }
+      assertGreenRgba(reader);
       held.release();
       assertEquals("Output release must retire its AVFrame handle", 0L, held.decoderPrivate);
       held = null;
+      // The other frame must still own the cache after both codec and first frame retire.
+      FfmpegVideoDecoder.render(afterSeek, reader.getSurface());
+      assertGreenRgba(reader);
+      afterSeek.release();
+      assertEquals(0L, afterSeek.decoderPrivate);
+      afterSeek = null;
     } finally {
       if (held != null) held.release();
+      if (afterSeek != null) afterSeek.release();
       decoder.release();
       reader.close();
     }
@@ -261,6 +294,13 @@ public final class FfmpegVideoDecoderIntegrationTest {
   }
 
   private static List<Long> decodeToEos(FfmpegVideoDecoder decoder, EncodedVideo video) throws Exception {
+    return decodeToEos(decoder, video, output -> {});
+  }
+
+  private interface OutputCheck { void verify(VideoDecoderOutputBuffer output) throws Exception; }
+
+  private static List<Long> decodeToEos(FfmpegVideoDecoder decoder, EncodedVideo video,
+      OutputCheck check) throws Exception {
     List<Long> pts = new ArrayList<>();
     int nextPacket = 0;
     long deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS;
@@ -275,6 +315,7 @@ public final class FfmpegVideoDecoderIntegrationTest {
           }
           pts.add(output.timeUs);
           assertTrue(output.decoderPrivate != 0);
+          check.verify(output);
         } finally {
           output.release();
         }
@@ -424,6 +465,24 @@ public final class FfmpegVideoDecoderIntegrationTest {
       SystemClock.sleep(10);
     }
     throw new AssertionError("Native surface renderer did not post an RGBA image");
+  }
+
+  private static void assertGreenRgba(ImageReader reader) {
+    Image image = awaitImage(reader);
+    try {
+      assertEquals(PixelFormat.RGBA_8888, image.getFormat());
+      Image.Plane plane = image.getPlanes()[0];
+      ByteBuffer pixels = plane.getBuffer();
+      int center = (image.getHeight() / 2) * plane.getRowStride()
+          + (image.getWidth() / 2) * plane.getPixelStride();
+      int red = pixels.get(center) & 0xff;
+      int green = pixels.get(center + 1) & 0xff;
+      int blue = pixels.get(center + 2) & 0xff;
+      assertTrue("Fixture must render green, got RGB=" + red + "," + green + "," + blue,
+          red < 40 && green > 210 && blue < 40);
+    } finally {
+      image.close();
+    }
   }
 
   private static final class Packet {

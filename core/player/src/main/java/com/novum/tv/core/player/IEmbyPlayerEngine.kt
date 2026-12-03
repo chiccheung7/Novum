@@ -1,7 +1,7 @@
 package com.novum.tv.core.player
 
 import android.content.Context
-import android.view.Surface
+import android.view.SurfaceView
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -13,7 +13,10 @@ interface IEmbyPlayerEngine {
     val type: PlayerEngineType
     val rendersSubtitles: Boolean
     val supportsSubtitleStyle: Boolean get() = true
-    fun setSubtitleSurface(surface: Surface?) = Unit
+    /** Cached/scalar diagnostics; unavailable measurements stay null. */
+    fun runtimeStats(): EngineRuntimeStats = EngineRuntimeStats.EMPTY
+    fun setSubtitleSurfaceView(view: SurfaceView?) = Unit
+    fun clearSubtitleSurfaceView(view: SurfaceView) = setSubtitleSurfaceView(null)
     fun setAudioDelayMs(delayMs: Long) = Unit
     fun setSubtitleDelayMs(delayMs: Long) = Unit
     fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
@@ -45,16 +48,20 @@ object PlayerEngineFactory {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class Media3PlayerEngine(override val player: ExoPlayer) : IEmbyPlayerEngine {
     override val type = PlayerEngineType.Media3
     override val rendersSubtitles = false
     private var released = false
+    private val diagnostics = Media3RuntimeStats(player)
+    override fun runtimeStats(): EngineRuntimeStats = if (released) EngineRuntimeStats.EMPTY else diagnostics.snapshot()
     override fun setSubtitleDelayMs(delayMs: Long) {
         LibassSession.forPlayer(player)?.setSubtitleDelayMs(delayMs)
     }
     override fun release() {
         if (released) return
         released = true
+        diagnostics.release()
         val subtitles = LibassSession.forPlayer(player)
         try { player.release() } finally { subtitles?.release(player) }
     }

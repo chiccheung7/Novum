@@ -300,9 +300,9 @@ internal fun PlayerStage(
     val bandwidthEstimateLive by rememberUpdatedState(bandwidthEstimate)
     val networkSampleLive by rememberUpdatedState(networkSample)
 
-    // 播放实时状态：listener 写画面尺寸/丢帧，轮询写显示
-    // 模式/缓冲/带宽；只在抽屉·画质 tab 在场时被读取（常态零重组成本）
-    val liveStats = remember { PlayerLiveStats() }
+    // 播放实时状态：listener 写画面尺寸，轮询读取内核运行状态与显示
+    // 模式/带宽；只在抽屉·画质 tab 在场时被读取（常态零重组成本）
+    val liveStats = remember(player) { PlayerLiveStats() }
 
     // 临近结束「下一集」浮钮：最后 60 秒且确有下一集时浮出
     // 出现即落焦（OK 直接切集）；Back 收起后本集不再弹出（片尾仍会自动退出）。
@@ -550,24 +550,10 @@ internal fun PlayerStage(
             // 实时状态的画面尺寸（画质 tab）：与 PlayerScreen 里算显示比例的
             // 监听并存——那边要 SAR/DAR，这边只要原始宽高
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                if (videoSize.width > 0 && videoSize.height > 0) {
-                    cueHandler.post {
-                        liveStats.videoWidth = videoSize.width
-                        liveStats.videoHeight = videoSize.height
-                    }
+                cueHandler.post {
+                    liveStats.videoWidth = videoSize.width.coerceAtLeast(0)
+                    liveStats.videoHeight = videoSize.height.coerceAtLeast(0)
                 }
-            }
-        }
-        // 实时状态的丢帧数（画质 tab）：丢帧回调在 AnalyticsListener 上
-        // （Player.Listener 无此口径），按回调增量累计
-        val analytics = object : androidx.media3.exoplayer.analytics.AnalyticsListener {
-            override fun onDroppedVideoFrames(
-                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
-                droppedFrames: Int,
-                elapsedMs: Long,
-            ) {
-                // AnalyticsListener 可能在播放器线程回调，State 写入投递到主线程
-                cueHandler.post { liveStats.droppedFrames += droppedFrames }
             }
         }
         cueScheduler.setPlaybackSpeed(player.playbackParameters.speed)
@@ -575,14 +561,12 @@ internal fun PlayerStage(
         cueScheduler.onTracksChanged(player.currentTracks)
         assSelected = LibassSession.isAssSelected(player.currentTracks)
         player.addListener(listener)
-        (player as? ExoPlayer)?.addAnalyticsListener(analytics)
         onDispose {
             cueScheduler.cancel()
-            // 丢帧/尺寸/错误等回调投递到主线程的写 State 任务随页面一起清掉，
+            // 尺寸/错误等回调投递到主线程的写 State 任务随页面一起清掉，
             // 避免已退出播放页后仍有积压任务写 Compose State
             cueHandler.removeCallbacksAndMessages(null)
             player.removeListener(listener)
-            (player as? ExoPlayer)?.removeAnalyticsListener(analytics)
         }
     }
 
@@ -606,19 +590,19 @@ internal fun PlayerStage(
             bandwidthBps.longValue = sample?.receivedBitsPerSecond ?: bandwidthEstimateLive()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthBps.longValue)
             // 实时状态（画质 tab）：显示模式切换异步生效，500ms 轮询正好捕捉落地
-            liveStats.bufferedPercentage = player.bufferedPercentage
-            liveStats.bufferedAheadSeconds =
-                ((buffered.longValue - position.longValue).coerceAtLeast(0L)) / 1_000L
+            liveStats.engineType = engine?.type
+            liveStats.runtime = engine?.runtimeStats() ?: com.novum.tv.core.player.EngineRuntimeStats.EMPTY
+            liveStats.bufferedAheadSeconds = (liveStats.runtime.cacheAheadMs ?: 0L) / 1_000L
             liveStats.displayMode = displayModeText()
             // 音频输出路径（信息面板实时展示）：当前音轨编码 + 直通开关 + 设备能力
-            liveStats.audioOutput = audioOutputLabel(
-                codec = (player as? ExoPlayer)?.audioFormat?.let { it.sampleMimeType ?: it.codecs },
+            liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
+                codec = format.sampleMimeType ?: format.codecs,
                 passthrough = audioPassthrough,
                 deviceSupports = passthroughCapable,
                 pcmText = audioPcmText,
                 bitstreamText = audioBitstreamText,
                 pcmFallbackText = audioPcmFallbackText,
-            )
+            ) }
             delay(POSITION_TICK_MS)
         }
     }

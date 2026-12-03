@@ -16,6 +16,12 @@
   `mediacodec-copy` 硬解、原生 libass；默认 bilinear、无插帧和高负载 shader。
   “MPV 增强画质”仅开启较高质量缩放，不自动安装 Anime4K。
 
+`0.2.25-dev` 修正 LibVLC 的字幕输出绑定：视频保持现有 Surface 传递，字幕传递实际
+`SurfaceView`，由 AWindow 等待 holder 就绪。3.7.8 的两个 raw Surface helper 会在第二个
+helper attach 时触发重复 READY 转换并抛出 `invalid state`；不能用吞掉异常或关闭字幕代替修复。
+字幕 Surface 销毁时保留视图身份，等待重建后一起重挂输出，避免中间仅视频绑定导致黑屏。
+实际移除视图时才按对象身份清理，并在销毁分发结束后重挂仅视频输出；释放时取消待处理任务。
+
 FFmpeg 视频路径已经替换上游占位实现：Media3 解复用后将压缩样本交给有界异步 decoder，
 JNI 正确处理 send/receive、B 帧重排、EOS 排空与 seek flush；输出帧独立持有 AVFrame 引用，
 由 `DecoderVideoRenderer` 使用原播放器时钟决定呈现/丢帧。每个 codec 的线程数限制为 1–4，
@@ -26,7 +32,7 @@ JNI 正确处理 send/receive、B 帧重排、EOS 排空与 seek flush；输出�
 失败后再进入 VLC 恢复链。超过 1080p 且允许转码时优先服务器恢复，纯本地模式可尝试本地解码，
 但不承诺低端电视可实时软解 4K。协商层、单次 FFmpeg 重试和本地多内核恢复各有预算，避免回环。
 
-软件视频经逐帧 swscale 转 RGBA8 并 CPU 拷贝到真实 SurfaceView 的 ANativeWindow，
+软件视频经 swscale 转 RGBA8 并 CPU 拷贝到真实 SurfaceView 的 ANativeWindow，
 不属于 MediaCodec 零拷贝。renderer 与原生接收端共同拒绝 DRM、HDR/DV、BT.2020 标记及
 HDR/DV 帧元数据，不能把解压出像素等同于正确 HDR 显示。当前还拒绝非零画面旋转。
 更完整的格式、构建和时钟边界见 [FFmpeg 扩展](ffmpeg.md)。
@@ -57,6 +63,32 @@ MPV 目前独立配置 32 MiB 前向缓存、8 MiB 回溯缓存；两者不是�
 Android 11 及以上对视频 SurfaceView 调用 `Surface.setFrameRate()`；设置默认开启，
 关闭时清除帧率提示。系统决定能否无缝匹配实际显示刷新率，不强制不受支持的显示模式。
 单层 DV Profile 5 且设备不支持 Dolby Vision 时提示可能偏色，允许继续观看。
+
+## 播放交互（0.2.25-dev）
+
+控制栏恢复 `v0.2.20` 的紧凑图标样式：主播放键为 56 dp 圆钮，其余按钮沿用 20 dp 图标和
+14 dp 内边距，倍速与比例显示图标及当前值，设置仅显示齿轮。快进/快退不显示步长文字，
+无障碍标签仍使用当前步长；设置页面与播放抽屉继续共享持久化的步长偏好。
+
+播放抽屉的内核设置打开单选列表，进入时定位到当前值；确认后应用所选内核，取消不修改设置，
+关闭列表后将焦点归还内核设置行。内核切换仍沿用原有进度、暂停意图与轨道恢复流程。
+
+## 运行时诊断（0.2.25-dev）
+
+后续开发在已有播放抽屉的信息分区展示所选内核、实际解码器、硬件/软件解码状态、
+掉帧与缓存数据。`EngineRuntimeStats` 只接受有界的标识和标量，未获得的值保持 `null`，
+界面显示“未知”；实际测到的零值才显示为零。该结构不保存媒体 URL、鉴权、标题或原始日志。
+
+- **Media3** 从实际解码器初始化事件和 `DecoderCounters` 取得数据；只有明确的解码器分类
+  才显示硬解/软解，不能因配置“优先硬解”就把未知厂商解码器标成硬解。
+- **MPV** 读取实际 `hwdec-current`、编码、输出丢帧、decoder 丢帧和缓存时长；
+  两种丢帧计数口径分别展示，不相加，也不将配置的 `mediacodec-copy` 当成实际使用状态。
+- **LibVLC** 使用其公开 API 提供的 decoded/displayed/lost 计数。当前 Java API 无法证明
+  所选解码器、硬件状态及缓存时长，这些项目显示“未知”，不再把播放器位置的适配兜底值当缓存测量。
+
+原生诊断复用现有快照和 500 ms 采样上限，重复读取界面状态不另加 JNI 轮询；换片、停止、
+释放后清除旧数据。此阶段尚未建立 ARM 电视的解码耗时、峰值 RSS、起播和恢复日志样本库，
+也没有据单个慢片把整个设备的某种编码永久禁用。
 
 ## 原生依赖、网络与产物
 
@@ -93,9 +125,10 @@ VLC 使用 `libvlc.so/libvlcjni.so`，MPV 的 FFmpeg 使用独立动态 av*.so�
 | 没有颜色信息或音视频参数异常的文件 | 按解码帧及已有 metadata 处理，不能重建缺失的 HDR 元数据 | 保留可诊断的 codec/颜色信息，必要时尝试其它内核，避免全能力 profile 被误当作播放保证 |
 | 低内存设备同时叠加重 ASS、弹幕、软件视频 | 解码参考帧、字幕图层、Surface 与缓存共同消耗内存 | 以联合峰值 RSS/heap 和掉帧数据调预算，不能只看 Java targetBufferBytes |
 
-## 优先改善路径（尚未实现）
+## 改善进度与后续路线
 
-以下是后续开发路线，不能当作本轮已经开启的能力。
+`0.2.25-dev` 首先接入上述真实诊断，并复用 FFmpeg 的 YUV/RGBA 转换器。
+以下仍包含尚未完成的性能采集、GPU 输出及新格式路线，不能当作已经开启的能力。
 
 1. **先建立低端设备的性能与回退证据。** 在实际 ARMv7/ARM64 电视记录所选
    renderer/codec、视频像素格式与颜色参数、解码耗时、掉帧、起播时间、峰值 RSS 和恢复动作。
@@ -103,9 +136,10 @@ VLC 使用 `libvlc.so/libvlcjni.so`，MPV 的 FFmpeg 使用独立动态 av*.so�
    分别验收首播、连续 seek、内核切换、Home/恢复和长播；再据统计决定按编码/分辨率匹配的
    软解上限与设备降级策略。持久化判定应区分“硬件不支持”和“某片性能不足”，不能把一部影片
    播放慢写成全设备 HEVC 永久不可用。
-2. **降低软件视频的转换开销。** 先测量 JNI 中逐帧新建 swscale context、颜色转换和
-   Surface 写入的占比，再按宽高/像素格式/颜色矩阵缓存转换器，并明确输出帧与 renderer 的
-   生命周期和线程所有权。随后独立实现向同一 SurfaceView 的 EGL/YUV 输出，减少 RGBA CPU
+2. **继续降低软件视频的转换开销。** 当前开发为每个 decoder 复用独立的 YUV/RGBA
+   swscale context，按尺寸/像素格式匹配并逐帧更新颜色矩阵与范围；输出帧引用持有缓存，
+   支持跨 flush 和 codec 释放，两个输出目标分别加锁。缓存减少重复构建，尚未实测 ARM 性能增益，
+   也未消除颜色转换和 Surface 写入。随后独立实现向同一 SurfaceView 的 EGL/YUV 输出，减少 RGBA CPU
    拷贝；先覆盖 stride、SAR、矩阵、全/限范围、旋转和 Surface 重建，再与现有 RGBA 路径比较。
    在性能与兼容性证据完整之前保留可回退的 RGBA 路径。
 3. **补 AV1 软件解码。** 固定 libdav1d 源码与校验值，提供 NDK/Meson 交叉编译配置，
@@ -130,7 +164,7 @@ libplacebo tone mapping、Anime4K、去隔行或音频滤镜。
 | 可信 shader / 超分 | 以随应用打包的有限 shader 资源和校验值构建白名单，提供分辨率/设备档位与关闭入口。通过 `MpvBackend` 的受控参数应用，禁止把用户输入原样变成任意 MPV 命令、远程 shader 或 Lua 脚本；不在低端设备默认开启 |
 | 去隔行 | 增加明确的“自动/开/关”设置，读取素材与解码后的隔行标志，验证 MPV 输出链的实际去隔行实现与 25i/29.97i 等样片；评估是否使硬件链回落软件和是否倍增输出帧率，再决定按设备启用 |
 | PCM 音频滤镜 | 增加有界的响度、夜间动态压缩或声道映射配置。启用前明确切到 PCM、关闭压缩源码透传，并测量延迟；在 OSD 正确显示输出路径，保留音画延迟和倍速恢复测试 |
-| MPV 缓存与丢帧诊断 | 为桥接补充所需的标量/结构化 property 读取，展示硬件解码状态、缓存时长/字节、掉帧与 renderer 信息；前后向缓存按设备预算收敛。保持 loopback 代理/DataSource 鉴权出口，不让调优参数绕过网络授权 |
+| MPV 诊断继续扩展 | 当前开发已接入实际硬件状态、缓存时长及两种丢帧计数；缓存字节、renderer 细节和按设备收敛的前后向预算仍待补。保持 loopback 代理/DataSource 鉴权出口，不让调优参数绕过网络授权 |
 | FFmpeg 新 codec/滤镜 | 编码能力先落实为固定源码、每 ABI 构建和 MIME probe；滤镜则独立增加 libavfilter/依赖与受控配置。分别测量 CPU/内存和延迟，更新许可/来源及 EOS/seek 测试。codec、demuxer、滤镜和显示输出是不同能力，不能只打开一个 configure 选项便宣称整条链已兼容 |
 
 MPV 的动态 FFmpeg 和独立 Media3 扩展是不同主版本，扩展时必须各用匹配的头文件与依赖。
@@ -149,12 +183,26 @@ MPV 的动态 FFmpeg 和独立 Media3 扩展是不同主版本，扩展时必须
 
 JVM/Robolectric 覆盖协商序列化、三策略/降级/鉴权/取消、设置迁移、焦点操作、
 轨道/时间轴/暂停恢复、受控网络代理和内核控制桥接。
-2026-12-03 的本机构建通过主工程 1206 项测试、独立 FFmpeg 队列/生命周期测试 7 项，
+2026-12-03 的 `v0.2.24` 发布构建通过主工程 1206 项测试、独立 FFmpeg 队列/生命周期测试 7 项，
 以及 Android 15 x86_64 模拟器上的 3 项真实 JNI 测试。模拟器现场编码 64×64 AVC，
 验证解码帧数/PTS/EOS、flush 后重解、独立 AVFrame 跨 codec 释放后的 RGBA Surface 输出；
 另外经 `DefaultRenderersFactory` 的真实反射选中 `NovumFfmpegVideoRenderer`，
 由 ExoPlayer 时钟驱动输出非黑图像、上报首帧并完整到达 ENDED。
 这只证明该样例的真实软件链路可工作，不等同于 ARM 性能、全编码覆盖或 4K 验收。
+
+`0.2.25-dev` 另在 Android 15 x86_64 模拟器通过真实 LibVLC 集成测试：由实际内核工厂创建
+LibVLC，经生产 loopback 代理和测试 DataSource 播放现场生成的 MJPEG/Matroska（带字幕轨），
+使用 PixelCopy 检查绿色视频像素，在字幕及视频 Surface 实际销毁/重建后再次检查出图，
+验证播放时钟推进及退出释放。测试不访问外部媒体、Emby 账号或凭据，也没有构造 ExoPlayer。
+这项测试验证的是播放及双 Surface 生命周期，不等于已验收所有字幕字形、硬件解码或 ARM 驱动。
+FFmpeg 的新增 6 项原生缓存测试和 4 项 JNI 集成测试见 [扩展验证](ffmpeg.md#缓存链接与验证)。
+该开发版本的主工程干净回归通过 1255 项 JVM/Robolectric 测试（160 个测试套件），无失败、
+错误或跳过；其中 `core/player` 为 82 项，覆盖实际 AWindow 状态机、旧字幕视图隔离、
+Surface 重建、统计采样/重置和 Media3 每媒体计数基线。
+同轮干净构建的 Release Lint 零错误，R8/资源压缩与双 ARM 签名 APK 构建通过。
+两个开发 APK 均为 `0.2.25-dev / 29`、不可调试，沿用正式签名并通过 ZIP 16 KB 对齐检查；
+打包后的 FFmpeg JNI 与双 ARM AAR 经同等 strip 后字节一致，FFmpeg ELF LOAD 段满足 16 KB 对齐。
+
 原生库的实际解码、HDR/DV 输出、ASS/PGS 实际画面、HDMI 透传、低端盒子 CPU/内存与长时间播放
 仍需在两种 ABI 的真实设备验证；单测和 APK 构建不等同于这些实机结论。
 

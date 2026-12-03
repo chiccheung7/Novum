@@ -69,16 +69,19 @@ internal fun NativeSubtitleSurface(engine: IEmbyPlayerEngine, modifier: Modifier
                     isFocusable = false
                     setZOrderMediaOverlay(true)
                     holder.setFormat(PixelFormat.TRANSLUCENT)
+                    val view = this
                     holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) { engine.setSubtitleSurface(holder.surface) }
+                        override fun surfaceCreated(holder: SurfaceHolder) { engine.setSubtitleSurfaceView(view) }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            engine.setSubtitleSurface(holder.surface)
+                            engine.setSubtitleSurfaceView(view)
                         }
-                        override fun surfaceDestroyed(holder: SurfaceHolder) { engine.setSubtitleSurface(null) }
+                        // AWindow handles destruction. Keep the view identity so its next
+                        // created callback can reattach both outputs together.
+                        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
                     })
                 }
             },
-            onRelease = { engine.setSubtitleSurface(null) },
+            onRelease = { view -> engine.clearSubtitleSurfaceView(view) },
             modifier = modifier,
         )
     }

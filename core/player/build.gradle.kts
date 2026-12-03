@@ -30,6 +30,9 @@ android {
             isIncludeAndroidResources = true
         }
     }
+    // Native-engine instrumentation packages the same runtimes together as :app.
+    // Match :app's C++ runtime duplicate resolution for its standalone test APK.
+    packaging.jniLibs.pickFirsts += "**/libc++_shared.so"
 }
 
 kotlin {

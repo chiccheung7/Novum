@@ -47,6 +47,15 @@ endforeach()
 include_directories("${ffmpeg_binaries}/include")
 find_library(android_log_lib log)
 
+# Opt-in test library only. It exercises the production cache against real libswscale.
+option(NOVUM_FFMPEG_NATIVE_TESTS "Build native conversion-cache regression tests" OFF)
+if(NOVUM_FFMPEG_NATIVE_TESTS)
+    add_library(ffmpegVideoCacheTest SHARED ../../androidTest/jni/video_conversion_cache_test.cc)
+    target_include_directories(ffmpegVideoCacheTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ffmpegVideoCacheTest PRIVATE swscale avutil)
+    target_link_options(ffmpegVideoCacheTest PRIVATE "-Wl,--exclude-libs,ALL")
+endif()
+
 add_library(ffmpegJNI
             SHARED
             ffmpeg_jni.cc

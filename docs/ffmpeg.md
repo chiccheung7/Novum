@@ -48,6 +48,12 @@ ANativeWindow 的像素 stride 不保证等于 width；输出转换需使用实�
 并按输入 SDR 色彩矩阵和范围选择 swscale 参数。窗口销毁、lock/post 失败、decoder 异常与
 主动退出都必须释放帧引用和 window 引用。
 
+`0.2.25-dev` 将转换器改为每个 decoder 持有的引用计数缓存，YUV420P 与 RGBA 各用一个
+`SwsContext` 和互斥锁。已交付帧同时保留缓存引用，因此 codec 释放后仍可安全呈现和释放旧帧。
+`sws_getCachedContext` 按当前源/目标尺寸和像素格式复用或重建；颜色矩阵和范围每帧重新应用，
+不把同分辨率当成颜色信息也相同。分开输出目标的锁允许接收线程处理 YUV 时呈现旧 RGBA 帧。
+该改动减少转换器反复初始化，不消除 CPU 转换与 Surface 拷贝，也未增加 HDR、旋转或新 codec。
+
 ## 固定源码与本地工具链
 
 FFmpeg 源码固定为官方 [`ffmpeg-6.0.1.tar.xz`](https://ffmpeg.org/releases/ffmpeg-6.0.1.tar.xz)，
@@ -119,6 +125,22 @@ MPV 发行包内的 FFmpeg 是独立动态库。本轮实测其 `libavcodec.so` 
 ```sh
 ./gradlew -p ffmpeg-decoder :decoder:testDebugUnitTest :decoder:assembleRelease
 ```
+
+转换缓存的原生回归需显式启用独立测试库，默认生产构建不包含它。准备 x86_64 静态库并连接
+API 35 模拟器后，可执行：
+
+```sh
+./gradlew -p ffmpeg-decoder :decoder:connectedDebugAndroidTest -PnovumFfmpegAbis=x86_64 -PnovumFfmpegNativeTests=ON
+```
+
+`0.2.25-dev` 已通过 7 项 JVM 测试、6 项真实 libswscale 原生测试和 4 项 JNI 集成测试，
+无跳过。覆盖两种输出目标独立复用、颜色矩阵/范围变化、尺寸/像素格式重配、旧帧跨 codec
+释放、并发转换及失败后恢复；集成样例逐帧检查 RGBA/YUV，并验证 ExoPlayer renderer 输出。
+这些是 Android 15 x86_64 模拟器上的正确性检查，不是 ARM 电视性能测试。
+
+正式 AAR 必须重新按两个 ARM ABI、`novumFfmpegNativeTests=OFF` 构建；不得直接复制含模拟器
+或测试库的调试产物。本轮双 ARM AAR 已检查不含测试库、生产 JNI 导出未变且 ELF LOAD 段
+满足 16 KB 对齐。
 
 更新 AAR 后再运行主工程测试、lint、两个 ARM APK 构建和真机验证。扩展自己的 fake codec
 测试、主工程的恢复策略测试和真实样片测试各自证明不同能力，不能相互替代。

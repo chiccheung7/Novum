@@ -23,6 +23,8 @@ android {
             cmake {
                 abiFilters.addAll(ffmpegAbis)
                 arguments("-DANDROID_STL=c++_static")
+                arguments("-DNOVUM_FFMPEG_NATIVE_TESTS=" +
+                    providers.gradleProperty("novumFfmpegNativeTests").orElse("OFF").get())
             }
         }
     }

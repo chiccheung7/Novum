@@ -21,6 +21,10 @@
 
 ## 本机构建
 
+当前后续开发使用 `0.2.25-dev` / versionCode `29`，与已发布的 `v0.2.24` / `28`
+区分。正式版的源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告均固定在
+`v0.2.24` Release；开发分支的改动不会覆盖这些附件。
+
 准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
 或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
 

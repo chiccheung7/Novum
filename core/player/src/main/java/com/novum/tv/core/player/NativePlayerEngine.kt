@@ -27,6 +27,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.model.PlaybackPlan
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class NativeTrack(
     val id: String,
@@ -46,6 +47,7 @@ internal data class NativeSnapshot(
     val videoSize: VideoSize = VideoSize.UNKNOWN,
     val tracks: List<NativeTrack> = emptyList(),
     val failure: PlaybackException? = null,
+    val runtimeStats: EngineRuntimeStats = EngineRuntimeStats.EMPTY,
 )
 
 internal interface NativeBackend {
@@ -57,7 +59,7 @@ internal interface NativeBackend {
     fun setVolume(volume: Float)
     fun setVideoSurface(surface: Surface?)
     fun setSurfaceSize(width: Int, height: Int) = Unit
-    fun setSubtitleSurface(surface: Surface?) = Unit
+    fun setSubtitleSurfaceView(view: SurfaceView?) = Unit
     fun selectTrack(type: Int, id: String?)
     fun setAudioDelayMs(delayMs: Long)
     fun setSubtitleDelayMs(delayMs: Long)
@@ -79,6 +81,8 @@ internal class NativePlayerEngine(
     override val player: Player get() = this
     override val rendersSubtitles = true
     override val supportsSubtitleStyle: Boolean get() = type == PlayerEngineType.Mpv
+    override fun runtimeStats(): EngineRuntimeStats =
+        if (closed || !prepared || transportFailure != null || nativeState.failure != null) EngineRuntimeStats.EMPTY else nativeState.runtimeStats
     private val handler = Handler(Looper.getMainLooper())
     private var closed = false
     private var mediaItem: MediaItem? = null
@@ -113,7 +117,7 @@ internal class NativePlayerEngine(
     private var videoOutput: Any? = null
     private val transportFactory = dataSourceFactory
     private var backend: NativeBackend? = null
-    private var subtitleSurface: Surface? = null
+    private var subtitleSurfaceView: SurfaceView? = null
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
     private var subtitleStyle = Triple(2, 1, 0)
@@ -147,12 +151,18 @@ internal class NativePlayerEngine(
             handler.postDelayed(this, 500)
         }
     }
+    private val eventRefreshQueued = AtomicBoolean(false)
+    private val eventRefresh = Runnable {
+        eventRefreshQueued.set(false)
+        if (!closed) refresh()
+    }
 
     init {
         handler.post(tick)
     }
 
     private fun refresh() {
+        if (!prepared) return
         val previousTracks = nativeState.tracks
         nativeState = backend?.snapshot() ?: nativeState
         sampledAt = SystemClock.elapsedRealtime()
@@ -226,10 +236,12 @@ internal class NativePlayerEngine(
         try {
             val native = backend ?: backendFactory().also {
                 backend = it
-                it.changed = { handler.post { if (!closed) refresh() } }
+                it.changed = {
+                    if (!closed && eventRefreshQueued.compareAndSet(false, true)) handler.post(eventRefresh)
+                }
                 it.setVideoSurface(holder?.surface?.takeIf { surface -> surface.isValid }
                     ?: (videoOutput as? Surface)?.takeIf { surface -> surface.isValid })
-                it.setSubtitleSurface(subtitleSurface)
+                it.setSubtitleSurfaceView(subtitleSurfaceView)
                 it.setAudioDelayMs(audioDelayMs)
                 it.setSubtitleDelayMs(subtitleDelayMs)
                 it.setSubtitleStyle(subtitleStyle.first, subtitleStyle.second, subtitleStyle.third)
@@ -318,7 +330,12 @@ internal class NativePlayerEngine(
         backend?.setVideoSurface(null)
     }
 
-    override fun setSubtitleSurface(surface: Surface?) { if (!closed) { subtitleSurface = surface; backend?.setSubtitleSurface(surface) } }
+    override fun setSubtitleSurfaceView(view: SurfaceView?) {
+        if (!closed) { subtitleSurfaceView = view; backend?.setSubtitleSurfaceView(view) }
+    }
+    override fun clearSubtitleSurfaceView(view: SurfaceView) {
+        if (!closed && subtitleSurfaceView === view) setSubtitleSurfaceView(null)
+    }
     override fun setAudioDelayMs(delayMs: Long) { if (!closed) { audioDelayMs = delayMs; backend?.setAudioDelayMs(delayMs) } }
     override fun setSubtitleDelayMs(delayMs: Long) { if (!closed) { subtitleDelayMs = delayMs; backend?.setSubtitleDelayMs(delayMs) } }
     override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) {
@@ -344,7 +361,10 @@ internal class NativePlayerEngine(
         handler.removeCallbacksAndMessages(null)
         abandonAudioFocus()
         backend?.changed = {}
-        try { detachSurface(); backend?.release() } finally { proxy?.close() }
+        try { detachSurface(); backend?.release() } finally {
+            subtitleSurfaceView = null
+            proxy?.close()
+        }
         return done()
     }
 

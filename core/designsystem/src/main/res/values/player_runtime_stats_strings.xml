@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_stats_engine">当前内核</string>
+    <string name="player_stats_decoder">视频解码器</string>
+    <string name="player_stats_runtime_codec">运行时编码</string>
+    <string name="player_stats_decode_mode">视频解码方式</string>
+    <string name="player_stats_hardware">硬件解码</string>
+    <string name="player_stats_software">软件解码</string>
+    <string name="player_stats_decoder_dropped">解码阶段丢帧</string>
+    <string name="player_stats_decoded_frames">已解码帧</string>
+    <string name="player_stats_rendered_frames">已显示帧</string>
+    <string name="player_stats_cache_fmt">%1$d 秒</string>
+</resources>

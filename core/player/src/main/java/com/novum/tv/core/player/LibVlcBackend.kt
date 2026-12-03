@@ -2,7 +2,9 @@ package com.novum.tv.core.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.Surface
+import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -22,16 +24,16 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
         "--no-video-title-show", "--no-sub-autodetect-file", "--no-lua",
     ))
     private val native = MediaPlayer(lib)
+    private val surfaces = LibVlcSurfaceBinding(native.vlcVout)
     private var state = Player.STATE_IDLE
     private var failure: PlaybackException? = null
-    private var videoSurface: Surface? = null
-    private var subtitleSurface: Surface? = null
     private var released = false
     private var startPosition = 0L
     private var wantedPlaying = true
     private var starting = false
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
+    private val statsSampler = RuntimeStatsSampler()
     override var changed: () -> Unit = {}
 
     init {
@@ -66,6 +68,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
 
     override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
         native.stop()
+        statsSampler.reset()
         startPosition = positionMs
         wantedPlaying = play
         starting = true
@@ -84,7 +87,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
         } finally { media.release() }
         // VLC must start demuxing even for a paused request; its first Playing event
         // restores the requested seek/paused intent before further playback.
-        attachSurfaces()
+        surfaces.attach()
         native.play()
     }
 
@@ -97,27 +100,10 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
     override fun setVolume(volume: Float) { native.setVolume((volume.coerceIn(0f, 1f) * 100).toInt()) }
 
     override fun setVideoSurface(surface: Surface?) {
-        if (released) return
-        if (videoSurface === surface) return
-        detachSurfaces()
-        videoSurface = surface
-        attachSurfaces()
+        if (!released) surfaces.setVideoSurface(surface)
     }
-    override fun setSubtitleSurface(surface: Surface?) {
-        if (released) return
-        if (subtitleSurface === surface) return
-        detachSurfaces()
-        subtitleSurface = surface
-        attachSurfaces()
-    }
-    private fun detachSurfaces() { if (native.vlcVout.areViewsAttached()) native.vlcVout.detachViews() }
-    private fun attachSurfaces() {
-        val surface = videoSurface?.takeIf { it.isValid } ?: return
-        val vout = native.vlcVout
-        if (vout.areViewsAttached()) return
-        vout.setVideoSurface(surface, null)
-        subtitleSurface?.takeIf { it.isValid }?.let { vout.setSubtitlesSurface(it, null) }
-        vout.attachViews()
+    override fun setSubtitleSurfaceView(view: SurfaceView?) {
+        if (!released) surfaces.setSubtitleSurfaceView(view)
     }
     override fun setSurfaceSize(width: Int, height: Int) {
         if (!released && width > 0 && height > 0) native.vlcVout.setWindowSize(width, height)
@@ -155,21 +141,27 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
             val height = video?.height ?: 0
             val size = if (width > 0 && height > 0) VideoSize(width, height, 0,
                 if (video!!.sarDen > 0) video.sarNum.toFloat() / video.sarDen else 1f) else VideoSize.UNKNOWN
-            return NativeSnapshot(native.time.coerceAtLeast(0), native.length.coerceAtLeast(0), native.time.coerceAtLeast(0), state, size, tracks, failure)
+            val stats = if (starting || state == Player.STATE_IDLE) EngineRuntimeStats.EMPTY else statsSampler.sample(SystemClock.elapsedRealtime()) {
+                val measured = media?.stats
+                vlcRuntimeStats(measured?.decodedVideo, measured?.displayedPictures, measured?.lostPictures)
+            }
+            return NativeSnapshot(native.time.coerceAtLeast(0), native.length.coerceAtLeast(0), native.time.coerceAtLeast(0), state, size, tracks, failure, stats)
         } finally { media?.release() }
     }
 
     override fun stop() {
         if (released) return
         starting = false
+        statsSampler.reset()
         native.stop()
         state = Player.STATE_IDLE
     }
     override fun release() {
         if (released) return
         released = true
+        statsSampler.reset()
         native.setEventListener(null)
-        detachSurfaces()
+        surfaces.release()
         native.release()
         lib.release()
     }

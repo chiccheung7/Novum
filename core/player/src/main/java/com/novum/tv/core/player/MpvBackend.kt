@@ -2,6 +2,7 @@ package com.novum.tv.core.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -27,6 +28,8 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
     @Volatile private var routeSubtitle: ((Uri) -> Uri)? = null
     @Volatile private var subtitles = emptyList<MediaItem.SubtitleConfiguration>()
     private var surface: Surface? = null
+    @Volatile private var fileLoaded = false
+    private val statsSampler = RuntimeStatsSampler()
 
     init {
         // The official JNI bridge owns a process-wide mpv_handle. Retire an old MPV
@@ -77,6 +80,8 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
     override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
         check(!released)
         started = false
+        fileLoaded = false
+        statsSampler.reset()
         stopping = false
         state = Player.STATE_BUFFERING
         failure = null
@@ -162,8 +167,19 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
         val position = MPVLib.getPropertyDouble("time-pos")?.times(1_000)?.toLong() ?: startPosition
         val duration = MPVLib.getPropertyDouble("duration")?.times(1_000)?.toLong() ?: 0
         val cached = MPVLib.getPropertyDouble("demuxer-cache-time")?.times(1_000)?.toLong() ?: position
+        val stats = if (!fileLoaded || stopping || state == Player.STATE_IDLE) EngineRuntimeStats.EMPTY else statsSampler.sample(SystemClock.elapsedRealtime()) {
+            val hasVideo = width > 0 && height > 0
+            mpvRuntimeStats(
+                codec = if (hasVideo) MPVLib.getPropertyString("video-format") else null,
+                decoder = if (hasVideo) MPVLib.getPropertyString("video-codec") else null,
+                hwdec = if (hasVideo) MPVLib.getPropertyString("hwdec-current") else null,
+                outputDrops = if (hasVideo) MPVLib.getPropertyInt("frame-drop-count") else null,
+                decoderDrops = if (hasVideo) MPVLib.getPropertyInt("decoder-frame-drop-count") else null,
+                cacheSeconds = MPVLib.getPropertyDouble("demuxer-cache-duration"),
+            )
+        }
         return NativeSnapshot(position.coerceAtLeast(0), duration.coerceAtLeast(0), cached.coerceAtLeast(position), state,
-            if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure)
+            if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure, stats)
     }
 
     override fun event(eventId: Int) {
@@ -171,6 +187,7 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { started = true; state = Player.STATE_BUFFERING }
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                fileLoaded = true
                 state = Player.STATE_READY
                 subtitles.forEachIndexed { index, subtitle ->
                     val local = routeSubtitle?.invoke(subtitle.uri) ?: return@forEachIndexed
@@ -207,6 +224,8 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
         if (released) return
         stopping = true
         started = false
+        fileLoaded = false
+        statsSampler.reset()
         MPVLib.command(arrayOf("stop"))
         state = Player.STATE_IDLE
     }
@@ -214,6 +233,8 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
         synchronized(ownerLock) {
             if (released) return
             released = true
+            fileLoaded = false
+            statsSampler.reset()
             changed = {}
             MPVLib.removeObserver(this)
             if (surface != null) MPVLib.detachSurface()
