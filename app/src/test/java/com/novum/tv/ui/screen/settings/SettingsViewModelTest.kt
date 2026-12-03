@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.PlaybackMode
+import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
@@ -161,6 +164,53 @@ class SettingsViewModelTest {
             assertEquals(listOf("优先直连播放：已关闭"), toast.texts)
             val updated = awaitSuccess()
             assertFalse(updated.data.preferDirect)
+            assertEquals(PlaybackMode.Auto, updated.data.playbackMode)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun seekStepSelectorUsesTheSharedAbsoluteLevelsWithoutResettingPlaybackOptions() = runTest {
+        val repository = FakeSettingsRepository(AppSettings(playerEngine = PlayerEngineType.Mpv, playbackMode = PlaybackMode.Auto))
+        val (viewModel, _) = viewModel(repository)
+
+        viewModel.uiState.test {
+            awaitSuccess()
+            SEEK_STEP_STEPS.forEachIndexed { level, seconds ->
+                viewModel.setSeekStepSecondsLevel(level)
+                val saved = awaitSuccess().data
+                assertEquals(seconds, saved.seekStepSeconds)
+                assertEquals(PlayerEngineType.Mpv, saved.playerEngine)
+                assertEquals(PlaybackMode.Auto, saved.playbackMode)
+            }
+            viewModel.setSeekStepSecondsLevel(-1)
+            assertEquals(SEEK_STEP_STEPS.first(), awaitSuccess().data.seekStepSeconds)
+            viewModel.setSeekStepSecondsLevel(Int.MAX_VALUE)
+            assertEquals(SEEK_STEP_STEPS.last(), awaitSuccess().data.seekStepSeconds)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun playbackSelectorsWriteAbsoluteValuesAndPreserveOtherPreferences() = runTest {
+        val repository = FakeSettingsRepository(AppSettings(subtitleSize = 4))
+        val (viewModel, _) = viewModel(repository)
+        viewModel.uiState.test {
+            awaitSuccess()
+            viewModel.setPlayerEngine(PlayerEngineType.Mpv)
+            assertEquals(PlayerEngineType.Mpv, awaitSuccess().data.playerEngine)
+            viewModel.setPlaybackMode(PlaybackMode.ForceTranscode)
+            val force = awaitSuccess().data
+            assertEquals(PlaybackMode.ForceTranscode, force.playbackMode)
+            assertFalse(force.preferDirect)
+            viewModel.setMaxStreamingBitrateLevel(-10)
+            assertEquals(8_000_000L, awaitSuccess().data.maxStreamingBitrate)
+            viewModel.setFrameRateMatching(false)
+            assertFalse(awaitSuccess().data.frameRateMatching)
+            viewModel.setMpvHighQuality(true)
+            val enhanced = awaitSuccess().data
+            assertTrue(enhanced.mpvHighQuality)
+            assertEquals(4, enhanced.subtitleSize)
             cancelAndIgnoreRemainingEvents()
         }
     }

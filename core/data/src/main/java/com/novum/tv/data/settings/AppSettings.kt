@@ -10,7 +10,12 @@ import com.novum.tv.model.DanmuSpeed
  *
  * 默认值决定首次安装后的表现。
  *
- * @param preferDirect 优先直连播放：为 true 时不请求服务端转码。
+ * @param preferDirect 旧版直连优先标记，保留读取兼容；是否允许转码由 [playbackMode] 决定。
+ * @param playbackMode 本地直连 / 智能协商 / 强制转码策略。
+ * @param playerEngine 用户选择的播放内核。
+ * @param maxStreamingBitrate 服务端协商码率上限（bps）。
+ * @param frameRateMatching 允许按片源帧率匹配 Surface 刷新率。
+ * @param mpvHighQuality MPV 额外画质处理，默认关闭以控制低端设备负载。
  * @param audioPassthrough 音频直通：交给电视/功放解码杜比与 DTS。
  * @param subtitleEnabledByDefault 播放时自动开启字幕。
  * @param subtitleLanguage 字幕语言（BCP-47，空串表示跟随媒体默认轨）。
@@ -42,6 +47,13 @@ import com.novum.tv.model.DanmuSpeed
  */
 data class AppSettings(
     val preferDirect: Boolean = true,
+    val playbackMode: PlaybackMode = PlaybackMode.LocalDirect,
+    val playerEngine: PlayerEngineType = PlayerEngineType.Media3,
+    /** 协商码率上限，单位 bps；本地直连模式不据此触发服务端转码。 */
+    val maxStreamingBitrate: Long = 140_000_000L,
+    val frameRateMatching: Boolean = true,
+    /** MPV 额外画质处理会增加 GPU 负载，仅供有余量的设备手动开启。 */
+    val mpvHighQuality: Boolean = false,
     val audioPassthrough: Boolean = true,
     val subtitleEnabledByDefault: Boolean = true,
     /** 首选字幕语言：默认简体中文；空串跟随服务器默认轨，zhdual 按轨道标题匹配。 */
@@ -55,7 +67,7 @@ data class AppSettings(
     val versionStrategy: String = "",
     val skipIntro: Boolean = false,
     val skipIntroSeconds: Int = 90,
-    val seekStepSeconds: Int = 10,
+    val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
     /** 播放失败回写的视频编码列表（逗号分隔），DeviceProfile 协商时排除。 */
     val failedVideoCodecs: String = "",
     val pinnedLineUrl: String = "",

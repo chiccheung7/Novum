@@ -21,12 +21,14 @@ import com.novum.tv.testing.FakeCapabilityProvider
 import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.FakeSettingsRepository
+import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.remote.emby.PlaybackProgressDto
 import java.io.IOException
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
@@ -57,6 +59,144 @@ class DefaultPlaybackRepositoryTest {
 
     @get:Rule
     val folder = TemporaryFolder()
+
+    @Test
+    fun localDefaultNeverNegotiatesTranscodingEvenWhenTheLegacyRecoveryRequestsIt() = runTest(dispatcher) {
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "hi10p", SupportsDirectPlay = true, DirectStreamUrl = "/original",
+            TranscodingUrl = "/encoded.m3u8",
+            MediaStreams = listOf(MediaStreamDto(Type = "Video", Codec = "vc1")),
+        ))))
+        val settings = FakeSettingsRepository(AppSettings())
+        val plan = (repository(api, settings).plan("movie", forceTranscode = true) as NovumResult.Success).value
+        assertEquals(1, api.requests.size)
+        assertEquals(true, api.requests.single().EnableDirectPlay)
+        assertEquals(true, api.requests.single().EnableDirectStream)
+        assertEquals(false, api.requests.single().EnableTranscoding)
+        assertTrue(api.requests.single().DeviceProfile.TranscodingProfiles.isEmpty())
+        assertTrue(api.requests.single().DeviceProfile.DirectPlayProfiles.single().VideoCodec.contains("vc1"))
+        assertEquals(PlayMethod.DirectPlay, plan.method)
+        assertEquals(PlaybackMode.LocalDirect, plan.effectivePlaybackMode)
+        assertNull(plan.fallbackUrl)
+    }
+
+    @Test
+    fun localModeDoesNotUseAnEncoderUrlEvenWhenTheServerIgnoresTheProfile() = runTest(dispatcher) {
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "chosen", SupportsDirectPlay = true, DirectStreamUrl = "/server/master.m3u8",
+            TranscodingUrl = "/server/master.m3u8",
+        ))))
+        val plan = (repository(api, FakeSettingsRepository(AppSettings())).plan("movie") as NovumResult.Success).value
+        assertEquals(PlayMethod.DirectPlay, plan.method)
+        assertTrue(plan.url.contains("Static=true"))
+        assertEquals("chosen", plan.mediaSourceId)
+        assertNull(plan.fallbackUrl)
+    }
+
+    @Test
+    fun forceModeHttpFailureRetriesLocalOnceWithoutChangingTheSavedMode() = runTest(dispatcher) {
+        for (status in listOf(400, 500)) {
+            val requests = mutableListOf<PlaybackInfoRequestDto>()
+            val api = object : EmbyApiStub() {
+                override suspend fun playbackInfo(itemId: String, userId: String, body: PlaybackInfoRequestDto): PlaybackInfoDto {
+                    requests += body
+                    if (body.EnableTranscoding != false) {
+                        throw HttpException(Response.error<PlaybackInfoDto>(status, "encoder unavailable".toResponseBody()))
+                    }
+                    return PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+                        Id = "version-4k", SupportsDirectPlay = true, DirectStreamUrl = "/original",
+                    )))
+                }
+            }
+            val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.ForceTranscode))
+            val plan = (repository(api, settings).plan("movie", 120_000, mediaSourceId = "version-4k") as NovumResult.Success).value
+            assertEquals(2, requests.size)
+            assertEquals(false, requests.first().EnableDirectPlay)
+            assertTrue(requests.first().DeviceProfile.DirectPlayProfiles.isEmpty())
+            assertEquals(false, requests.last().EnableTranscoding)
+            assertEquals("version-4k", requests.last().MediaSourceId)
+            assertEquals(120_000L, plan.startPositionMs)
+            assertEquals(PlaybackMode.LocalDirect, plan.effectivePlaybackMode)
+            assertTrue(plan.transcodeFallback)
+            assertEquals(PlaybackMode.ForceTranscode, settings.settings.first().playbackMode)
+        }
+    }
+
+    @Test
+    fun localModeCannotStartAServerSubtitleEncoder() = runTest(dispatcher) {
+        val api = StubPlaybackApi()
+        val result = repository(api, FakeSettingsRepository(AppSettings())).plan(
+            "movie", mediaSourceId = "version", subtitleStreamIndex = 7,
+        )
+        assertTrue(result is NovumResult.Failure)
+        assertTrue(api.requests.isEmpty())
+    }
+
+    @Test
+    fun transcodePolicyNeverRetriesAuthenticationFailuresAsAnonymousStaticPlayback() = runTest(dispatcher) {
+        for (status in listOf(401, 403)) {
+            val api = StubPlaybackApi(error = HttpException(Response.error<PlaybackInfoDto>(status, "denied".toResponseBody())))
+            val result = repository(api, FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.ForceTranscode))).plan("movie")
+            assertTrue(result is NovumResult.Failure)
+            assertTrue((result as NovumResult.Failure).error is NovumError.Unauthorized)
+            assertEquals(1, api.requests.size)
+        }
+    }
+
+    @Test
+    fun cancellingTranscodeNegotiationDoesNotCreateANewDirectPlayRequest() = runTest(dispatcher) {
+        val api = StubPlaybackApi(error = CancellationException("screen disposed"))
+        val failure = runCatching {
+            repository(api, FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.ForceTranscode))).plan("movie")
+        }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertEquals(1, api.requests.size)
+    }
+
+    @Test
+    fun dvProfileFiveOnlyWarnsInLocalModeAndDoesNotRequestAnEncoder() = runTest(dispatcher) {
+        val source = MediaSourceDto(
+            Id = "dv", SupportsDirectPlay = true, DirectStreamUrl = "/original",
+            MediaStreams = listOf(MediaStreamDto(Type = "Video", Codec = "hevc", CodecTag = "dvhe.05.06")),
+        )
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
+        val plan = (repository(api, FakeSettingsRepository(AppSettings())).plan("movie") as NovumResult.Success).value
+        assertTrue(plan.dolbyVisionWarning)
+        assertEquals(1, api.requests.size)
+        assertEquals(false, api.requests.single().EnableTranscoding)
+        assertTrue(!source.copy(MediaStreams = listOf(MediaStreamDto(Type = "Video", CodecTag = "dvhe.08.06"))).isDolbyVisionProfile5())
+    }
+
+    @Test
+    fun autoModeUsesTheConfiguredBitrateAndTheHardwareCodecList() = runTest(dispatcher) {
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
+            Id = "plain", SupportsDirectPlay = true, DirectStreamUrl = "/original",
+        ))))
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto, maxStreamingBitrate = 8_000_000))
+        repository(api, settings, FakeCapabilityProvider(DeviceCapabilities(videoCodecs = setOf("h264")))).plan("movie")
+        assertEquals(8_000_000L, api.requests.single().MaxStreamingBitrate)
+        assertEquals(8_000_000L, api.requests.single().DeviceProfile.MaxStreamingBitrate)
+        assertEquals("h264", api.requests.single().DeviceProfile.DirectPlayProfiles.single().VideoCodec)
+        assertEquals(true, api.requests.single().EnableTranscoding)
+    }
+
+    @Test
+    fun main10LimitationNegotiatesAnEncoderWithoutBlacklistingAllHevcPlayback() = runTest(dispatcher) {
+        val source = MediaSourceDto(
+            Id = "main10", SupportsDirectPlay = true, DirectStreamUrl = "/original",
+            TranscodingUrl = "/encoded.m3u8",
+            MediaStreams = listOf(MediaStreamDto(Type = "Video", Codec = "hevc", BitDepth = 10)),
+        )
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto))
+        val caps = FakeCapabilityProvider(DeviceCapabilities(videoCodecs = setOf("h264", "hevc"), supportsHevcMain10 = false))
+        val plan = (repository(api, settings, caps).plan("movie") as NovumResult.Success).value
+        assertEquals(PlayMethod.Transcode, plan.method)
+        assertEquals(2, api.requests.size)
+        assertEquals(false, api.requests.last().EnableDirectPlay)
+        assertEquals("main10", api.requests.last().MediaSourceId)
+        assertEquals("", settings.settings.first().failedVideoCodecs)
+    }
 
     @Test
     fun assAndSsaAreAdvertisedAsExternalForLocalRendering() = runTest(dispatcher) {
@@ -347,39 +487,41 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
-    fun positionedForcedTranscodeReportsPlaybackInfoFailureInsteadOfReturningStatic() = runTest(dispatcher) {
+    fun positionedForcedTranscodeFailureRecoversLocalWithTheAbsoluteResumePosition() = runTest(dispatcher) {
         val result = repository(StubPlaybackApi(error = IOException("offline")))
             .plan("movie", startPositionMs = 45_000L, forceTranscode = true)
 
-        assertTrue(result is NovumResult.Failure)
-        assertTrue((result as NovumResult.Failure).error is NovumError.Network)
+        val plan = (result as NovumResult.Success).value
+        assertEquals(PlaybackMode.LocalDirect, plan.effectivePlaybackMode)
+        assertEquals(45_000L, plan.startPositionMs)
+        assertTrue(plan.transcodeFallback)
     }
 
     @Test
-    fun positionedForcedTranscodeRejectsAnEmptySourceListInsteadOfReturningStatic() = runTest(dispatcher) {
+    fun positionedForcedTranscodeWithNoSourceRetriesWithAnEncoderFreeProfile() = runTest(dispatcher) {
         val result = repository(StubPlaybackApi(info = PlaybackInfoDto()))
             .plan("movie", startPositionMs = 45_000L, forceTranscode = true)
 
-        assertTrue(result is NovumResult.Failure)
-        assertEquals(
-            NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable),
-            (result as NovumResult.Failure).error,
-        )
+        val plan = (result as NovumResult.Success).value
+        assertEquals(PlaybackMode.LocalDirect, plan.effectivePlaybackMode)
+        assertTrue(plan.transcodeFallback)
+        assertEquals(45_000L, plan.startPositionMs)
     }
 
     @Test
-    fun positionedForcedTranscodeRejectsMissingOrInvalidTranscodingUrls() = runTest(dispatcher) {
+    fun positionedForcedTranscodeWithInvalidUrlsRecoversTheSourceLocally() = runTest(dispatcher) {
         for (url in listOf(null, "", " ", "http://")) {
             val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(MediaSourceDto(
                 Id = "source", SupportsDirectPlay = true, DirectStreamUrl = "/old-static", TranscodingUrl = url,
             ))))
             val result = repository(api).plan("movie", startPositionMs = 45_000L, forceTranscode = true)
 
-            assertTrue("Must reject missing transcode URL: $url", result is NovumResult.Failure)
-            assertEquals(
-                NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SeekUnavailable),
-                (result as NovumResult.Failure).error,
-            )
+            val plan = (result as NovumResult.Success).value
+            assertEquals(PlaybackMode.LocalDirect, plan.effectivePlaybackMode)
+            assertEquals(PlayMethod.DirectPlay, plan.method)
+            assertTrue(plan.transcodeFallback)
+            assertEquals(45_000L, plan.startPositionMs)
+            assertEquals(false, api.requests.last().EnableTranscoding)
         }
     }
 
@@ -393,7 +535,8 @@ class DefaultPlaybackRepositoryTest {
             "movie", mediaSourceId = "source-4k", subtitleStreamIndex = 7,
         )
 
-        for (result in listOf(positioned, subtitle)) {
+        assertTrue((positioned as NovumResult.Success).value.transcodeFallback)
+        for (result in listOf(subtitle)) {
             assertTrue(result is NovumResult.Failure)
             val error = (result as NovumResult.Failure).error
             assertTrue(error is NovumError.Server)
@@ -478,7 +621,7 @@ class DefaultPlaybackRepositoryTest {
             Size = 900_000_000L, RunTimeTicks = 72_000_000_000L,
         )
         val larger = smaller.copy(Id = "estimated-10mbps", DirectStreamUrl = "/larger", Size = 9_000_000_000L)
-        val settings = FakeSettingsRepository(AppSettings(versionStrategy = "bitrate"))
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto, versionStrategy = "bitrate"))
         suspend fun selected(vararg sources: MediaSourceDto): PlaybackPlan =
             (repository(StubPlaybackApi(info = PlaybackInfoDto(MediaSources = sources.toList())), settings)
                 .plan("movie-1") as NovumResult.Success).value
@@ -494,7 +637,7 @@ class DefaultPlaybackRepositoryTest {
             MediaSourceDto(Id = "small", SupportsDirectPlay = true, DirectStreamUrl = "/small", Size = 1_000L),
             MediaSourceDto(Id = "large", SupportsDirectPlay = true, DirectStreamUrl = "/large", Size = 2_000L),
         )))
-        val settings = FakeSettingsRepository(AppSettings(versionStrategy = "bitrate"))
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto, versionStrategy = "bitrate"))
 
         val plan = (repository(api, settings).plan("movie-1") as NovumResult.Success).value
 
@@ -560,7 +703,7 @@ class DefaultPlaybackRepositoryTest {
             ),
         )
 
-        val settings = FakeSettingsRepository(AppSettings(preferDirect = false))
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto, preferDirect = false))
         val plan = (repository(api, settings).plan("movie-1") as NovumResult.Success).value
 
         assertEquals(
@@ -696,7 +839,7 @@ class DefaultPlaybackRepositoryTest {
             ),
         )
 
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto))
 
         val plan = (repository(api, settings = settings, capability = noDv).plan("movie-1") as NovumResult.Success).value
 
@@ -739,7 +882,7 @@ class DefaultPlaybackRepositoryTest {
             }
         }
         val h264Only = FakeCapabilityProvider(DeviceCapabilities(videoCodecs = setOf("h264")))
-        val settings = FakeSettingsRepository()
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto))
 
         val plan = (repository(api, settings = settings, capability = h264Only).plan("movie-1") as NovumResult.Success).value
 
@@ -770,7 +913,7 @@ class DefaultPlaybackRepositoryTest {
         val selected = MediaSourceDto(Id = "selected +&version", SupportsDirectPlay = true)
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(default, selected)))
         for ((preferDirect, forceTranscode) in listOf(true to false, false to false, true to true)) {
-            val plan = (repository(api, FakeSettingsRepository(AppSettings(preferDirect = preferDirect))).plan(
+            val plan = (repository(api, FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto, preferDirect = preferDirect))).plan(
                 "movie-1", mediaSourceId = selected.Id, forceTranscode = forceTranscode,
             ) as NovumResult.Success).value
             assertEquals(selected.Id, plan.mediaSourceId)
@@ -862,7 +1005,7 @@ class DefaultPlaybackRepositoryTest {
     @Test
     fun missingSourcesAndPlaybackInfoFailureKeepThePinnedLineWithoutLeakingLoginToken() = runTest(dispatcher) {
         val holder = SessionHolder().apply { update(holderSession("current")) }
-        val settings = FakeSettingsRepository(AppSettings(
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto,
             pinnedLineUrl = "https://selected-cdn.example/emby",
             pinnedLineAccountKey = holder.playbackPrefsNamespace().orEmpty(),
         ))
@@ -878,7 +1021,7 @@ class DefaultPlaybackRepositoryTest {
     @Test
     fun selectedLineDoesNotRewriteAbsoluteSignedMediaUrls() = runTest(dispatcher) {
         val holder = SessionHolder().apply { update(holderSession("current")) }
-        val settings = FakeSettingsRepository(AppSettings(
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto,
             pinnedLineUrl = "https://selected-cdn.example",
             pinnedLineAccountKey = holder.playbackPrefsNamespace().orEmpty(),
         ))
@@ -1046,7 +1189,7 @@ class DefaultPlaybackRepositoryTest {
         val settings = object : SettingsRepository {
             override val settings = flow {
                 holder.update(holderSession("second-user"))
-                emit(AppSettings())
+                emit(AppSettings(playbackMode = PlaybackMode.Auto, ))
             }
             override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
         }
@@ -1243,7 +1386,7 @@ class DefaultPlaybackRepositoryTest {
         val oldOwner = SessionHolder().apply {
             update(holderSession("other-account").copy(server = "https://old.example"))
         }
-        val settings = FakeSettingsRepository(AppSettings(
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto,
             pinnedLineUrl = "https://old-cdn.example",
             pinnedLineName = "Old account line",
             pinnedLineAccountKey = oldOwner.playbackPrefsNamespace().orEmpty(),
@@ -1260,7 +1403,7 @@ class DefaultPlaybackRepositoryTest {
     @Test
     fun aPinOwnedByTheCurrentAccountStillSelectsItsCdn() = runTest(dispatcher) {
         val holder = activeHolder()
-        val settings = FakeSettingsRepository(AppSettings(
+        val settings = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto,
             pinnedLineUrl = "https://current-cdn.example",
             pinnedLineAccountKey = holder.playbackPrefsNamespace().orEmpty(),
         ))
@@ -1295,7 +1438,7 @@ class DefaultPlaybackRepositoryTest {
 
     private fun repository(
         api: EmbyApi,
-        settings: SettingsRepository = FakeSettingsRepository(),
+        settings: SettingsRepository = FakeSettingsRepository(AppSettings(playbackMode = PlaybackMode.Auto)),
         capability: FakeCapabilityProvider = FakeCapabilityProvider(),
         server: String = "https://smart.uhdnow.com",
         token: String = "token",

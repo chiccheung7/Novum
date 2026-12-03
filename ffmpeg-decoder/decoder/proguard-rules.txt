@@ -9,3 +9,19 @@
 -keep, includedescriptorclasses class androidx.media3.decoder.ffmpeg.FfmpegAudioDecoder {
   private java.nio.ByteBuffer growOutputBuffer(androidx.media3.decoder.SimpleDecoderOutputBuffer, int);
 }
+
+# Reflection from Media3 DefaultRenderersFactory and fields/methods addressed by video JNI.
+-keep class androidx.media3.decoder.ffmpeg.FfmpegDecoderException {
+  <init>(java.lang.String);
+}
+-keep class androidx.media3.decoder.ffmpeg.ExperimentalFfmpegVideoRenderer {
+  public <init>(long, android.os.Handler, androidx.media3.exoplayer.video.VideoRendererEventListener, int);
+}
+-keepclassmembers class androidx.media3.decoder.VideoDecoderOutputBuffer {
+  long decoderPrivate;
+  int width;
+  int height;
+  java.nio.ByteBuffer data;
+  public void init(long, int, java.nio.ByteBuffer);
+  public boolean initForYuvFrame(int, int, int, int, int);
+}

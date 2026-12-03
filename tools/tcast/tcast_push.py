@@ -14,7 +14,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 TV_IP      = sys.argv[1] if len(sys.argv) > 1 else "192.168.5.25"
 APK        = sys.argv[2] if len(sys.argv) > 2 else str(
-    Path(__file__).resolve().parents[2] / "app/build/outputs/apk/release/app-release.apk")
+    Path(__file__).resolve().parents[2] / f"app/build/outputs/apk/release/app-{os.environ.get('TV_ABI', 'arm64-v8a')}-release.apk")
 PACKAGE    = os.environ.get("TV_PKG", "com.novum.tv")
 # 电视端的安装确认弹窗会显示这个名称，必须和应用名一致（app_name = Novum）
 LABEL      = os.environ.get("TV_LABEL", "Novum")

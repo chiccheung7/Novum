@@ -123,7 +123,7 @@ import com.novum.tv.ui.theme.NovumShapes
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun PlayerStage(
-    player: ExoPlayer,
+    player: Player,
     audioDelayMs: Long,
     onAudioDelayChanged: (Long) -> Unit,
     subtitleDelayMs: Long,
@@ -150,6 +150,7 @@ internal fun PlayerStage(
     introEndMs: Long? = null,
     outroStartMs: Long? = null,
     seekStepSeconds: Int = 10,
+    onSeekStepSecondsChanged: (Int) -> Unit = {},
     onSetIntroEndMarker: (Long?) -> Unit = {},
     onSetOutroStartMarker: (Long?) -> Unit = {},
     subtitlesEnabled: Boolean,
@@ -202,11 +203,16 @@ internal fun PlayerStage(
     onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
     playbackAttempt: Int = 0,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
+    engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
+    playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
+    onPlaybackSettingsChanged: (com.novum.tv.data.settings.AppSettings) -> Unit = {},
+    onTryLocalEngine: (Long) -> Boolean = { false },
+    onRequestLocalDirect: (Long) -> Unit = {},
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var buffering by remember { mutableStateOf(false) }
     var subtitleCues by remember(player) { mutableStateOf<List<Cue>>(emptyList()) }
-    val libassSession = remember(player) { LibassSession.forPlayer(player) }
+    val libassSession = remember(player) { (player as? ExoPlayer)?.let(LibassSession::forPlayer) }
     var assSelected by remember(player) { mutableStateOf(LibassSession.isAssSelected(player.currentTracks)) }
     // The scheduler callback captures this player's cue state. Recreate both together so a
     // new player cannot deliver into the detached player's remembered state or pending queue.
@@ -276,7 +282,7 @@ internal fun PlayerStage(
     var transcodeRequested by remember(plan.url) { mutableStateOf(false) }
     var playbackFailed by remember(plan, playbackAttempt) { mutableStateOf(false) }
     var failedPositionMs by remember(plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
-    var recoveryPending by remember(plan, playbackAttempt) { mutableStateOf(false) }
+    var recoveryPending by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
     var playerErrorTick by remember { mutableIntStateOf(0) }
     var failedMediaItem by remember { mutableStateOf<androidx.media3.common.MediaItem?>(null) }
     // Signed URLs change during refresh. The one automatic network retry belongs
@@ -372,7 +378,18 @@ internal fun PlayerStage(
     fun switchToFallback(positionMs: Long, networkError: NovumError? = null) {
         if (recoveryPending || playbackFailed) return
         if (onSubtitleSwitchFailed(player.activePlaybackPlan() ?: plan)) return
-        when (resolvePlaybackRecovery(plan, fallbackUsed, transcodeRequested, networkError, networkRetryUsed)) {
+        val current = player.activePlaybackPlan() ?: activePlan
+        val preferServer = ((current.videoSpec?.width ?: 0) > 1920 || (current.videoSpec?.height ?: 0) > 1080) &&
+            current.effectivePlaybackMode != com.novum.tv.data.settings.PlaybackMode.LocalDirect
+        if (networkError == null && current.method != PlayMethod.Transcode && !preferServer && onTryLocalEngine(positionMs)) {
+            recoveryPending = true
+            return
+        }
+        when (resolvePlaybackRecovery(current, false, transcodeRequested, networkError, networkRetryUsed)) {
+            PlaybackRecoveryAction.RequestLocalDirect -> {
+                recoveryPending = true
+                onRequestLocalDirect(positionMs)
+            }
             PlaybackRecoveryAction.RetryPlayback -> {
                 networkRetryUsed = true
                 recoveryPending = true
@@ -433,6 +450,10 @@ internal fun PlayerStage(
             onPlayIntent = { playWhenReady = it },
         ) {
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                (mediaItem?.localConfiguration?.tag as? PlaybackPlan)?.let {
+                    activePlan = it
+                    activeBurnedInLabel = it.burnedInSubtitleLabel
+                }
                 cueScheduler.cancel()
                 subtitleCues = emptyList()
                 assSelected = false
@@ -554,14 +575,14 @@ internal fun PlayerStage(
         cueScheduler.onTracksChanged(player.currentTracks)
         assSelected = LibassSession.isAssSelected(player.currentTracks)
         player.addListener(listener)
-        player.addAnalyticsListener(analytics)
+        (player as? ExoPlayer)?.addAnalyticsListener(analytics)
         onDispose {
             cueScheduler.cancel()
             // 丢帧/尺寸/错误等回调投递到主线程的写 State 任务随页面一起清掉，
             // 避免已退出播放页后仍有积压任务写 Compose State
             cueHandler.removeCallbacksAndMessages(null)
             player.removeListener(listener)
-            player.removeAnalyticsListener(analytics)
+            (player as? ExoPlayer)?.removeAnalyticsListener(analytics)
         }
     }
 
@@ -591,7 +612,7 @@ internal fun PlayerStage(
             liveStats.displayMode = displayModeText()
             // 音频输出路径（信息面板实时展示）：当前音轨编码 + 直通开关 + 设备能力
             liveStats.audioOutput = audioOutputLabel(
-                codec = player.audioFormat?.let { it.sampleMimeType ?: it.codecs },
+                codec = (player as? ExoPlayer)?.audioFormat?.let { it.sampleMimeType ?: it.codecs },
                 passthrough = audioPassthrough,
                 deviceSupports = passthroughCapable,
                 pcmText = audioPcmText,
@@ -924,6 +945,7 @@ internal fun PlayerStage(
                     confirmVisible = confirmExit,
                     overlayActionFocused = playbackFailed,
                     coarseStepMs = seekStepSeconds * 1_000L,
+                    fineStepMs = seekStepSeconds * 1_000L,
                 )
 
                 // 可见态下任何按键都重置自动隐藏计时（包括交给焦点系统处理的那些）
@@ -993,11 +1015,15 @@ internal fun PlayerStage(
                         }
                 }
             }
-            PlayerSurface(
+            EngineVideoSurface(
                 player = player,
-                surfaceType = SURFACE_TYPE_SURFACE_VIEW,
+                frameRateMatching = playbackSettings?.frameRateMatching != false,
+                frameRate = activePlan.videoSpec?.frameRate,
                 modifier = surfaceModifier,
             )
+            if (engine?.type == com.novum.tv.data.settings.PlayerEngineType.LibVlc) {
+                NativeSubtitleSurface(engine, surfaceModifier)
+            }
         }
 
         // 弹幕层：视频之上、字幕与控制层之下（默认上半屏，不与字幕抢位）
@@ -1155,6 +1181,9 @@ internal fun PlayerStage(
         NovumNoScrollDeadZone {
             PlayerSettingsDrawer(
                 visible = drawerVisible,
+                playbackSettings = playbackSettings,
+                onPlaybackSettingsChanged = onPlaybackSettingsChanged,
+                onSeekStepSecondsChanged = onSeekStepSecondsChanged,
                 initialTab = drawerTab,
                 onTabsFocusChanged = { drawerTabsFocused = it },
                 onAdjustFocusChanged = { drawerAdjusting = it },
@@ -1175,13 +1204,13 @@ internal fun PlayerStage(
                 onSubtitleDelayChanged = onSubtitleDelayChanged,
                 subtitleSize = subtitleSize,
                 onSubtitleSizeChanged = onSubtitleSizeChanged,
+                subtitleStyleSupported = engine?.supportsSubtitleStyle != false,
                 subtitleWeight = subtitleWeight,
                 onSubtitleWeightChanged = onSubtitleWeightChanged,
                 subtitleOffsetLevel = subtitleOffsetLevel,
                 onSubtitleOffsetLevelChanged = onSubtitleOffsetLevelChanged,
                 introEndMs = introEndMs,
                 outroStartMs = outroStartMs,
-                currentPositionMs = position.longValue,
                 onSetIntroEndMarker = { onSetIntroEndMarker(player.mediaPositionMs()) },
                 onSetOutroStartMarker = { onSetOutroStartMarker(player.mediaPositionMs()) },
                 onClearIntroEndMarker = { onSetIntroEndMarker(null) },

@@ -2,9 +2,13 @@ package com.novum.tv.core.player
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -38,14 +42,34 @@ class OffloadRenderersFactory(
     private val offloadCapable: Boolean,
     /** 音频直通开关（false 时 sink 拒绝压缩格式与 offload，强制先解码为 PCM）。 */
     private val passthrough: Boolean = true,
+    /** One-session retry after a supported SDR hardware video decoder fails. */
+    private val preferSoftwareVideo: Boolean = false,
     /** 音频延迟毫秒（音画同步微调，运行时变更经 configure 生效）。 */
     private val audioDelayMs: () -> Long = { 0L },
 ) : DefaultRenderersFactory(context) {
 
     init {
-        // FFmpeg 扩展（app/libs AAR）：平台解不了的音频（TrueHD 等）软解兜底；
+        // FFmpeg 扩展（app/libs AAR）：平台解不了的音视频软解兜底；
         // 平台解码器仍优先——扩展只做兜底，不抢硬解
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+        setEnableDecoderFallback(true)
+    }
+
+    override fun buildVideoRenderers(
+        context: Context,
+        extensionRendererMode: Int,
+        mediaCodecSelector: MediaCodecSelector,
+        enableDecoderFallback: Boolean,
+        eventHandler: Handler,
+        eventListener: VideoRendererEventListener,
+        allowedVideoJoiningTimeMs: Long,
+        out: ArrayList<Renderer>,
+    ) {
+        // Only change video priority. FFmpeg audio must not preempt working platform/offload audio.
+        super.buildVideoRenderers(context,
+            if (preferSoftwareVideo) EXTENSION_RENDERER_MODE_PREFER else extensionRendererMode,
+            mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener,
+            allowedVideoJoiningTimeMs, out)
     }
 
     override fun buildAudioSink(

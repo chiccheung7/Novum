@@ -1,6 +1,8 @@
 package com.novum.tv.ui.screen.player
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -9,6 +11,9 @@ import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -18,10 +23,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,10 +38,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerBackNavigationTest {
     @get:Rule val composeRule = createComposeRule()
 
@@ -43,9 +52,27 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithContentDescription("后退10秒").assertExists()
         composeRule.onNodeWithContentDescription("播放").assertExists()
         composeRule.onNodeWithContentDescription("快进10秒").assertExists()
-        composeRule.onNodeWithText("倍速").assertExists()
-        composeRule.onNodeWithText("画面比例").assertExists()
-        composeRule.onNodeWithText("播放设置").assertExists()
+        composeRule.onNodeWithContentDescription("倍速").assertExists()
+        composeRule.onNodeWithContentDescription("画面比例").assertExists()
+        composeRule.onNodeWithText("设置").assertExists()
+        composeRule.onAllNodesWithText("倍速").assertCountEquals(0)
+        composeRule.onAllNodesWithText("画面比例").assertCountEquals(0)
+        composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
+        composeRule.onAllNodesWithText("10").assertCountEquals(0)
+        for (label in listOf("后退10秒", "播放", "快进10秒")) {
+            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
+        }
+        for (label in listOf("倍速", "画面比例", "播放设置")) {
+            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(128.dp).assertHeightIsEqualTo(56.dp)
+        }
+        val preview = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/player-controls.png")
+        assertTrue(preview.parentFile!!.isDirectory || preview.parentFile!!.mkdirs())
+        composeRule.runOnIdle {
+            val bitmap = Bitmap.createBitmap(rootView.width, rootView.height, Bitmap.Config.ARGB_8888)
+            rootView.draw(Canvas(bitmap))
+            preview.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bitmap.recycle()
+        }
         key(NativeKeyEvent.KEYCODE_BACK)
         // A held remote button must not count as another deliberate Back press.
         key(NativeKeyEvent.KEYCODE_BACK, repeatCount = 1)
@@ -127,6 +154,7 @@ class PlayerBackNavigationTest {
 
     private lateinit var player: ExoPlayer
     private lateinit var dispatcher: OnBackPressedDispatcher
+    private lateinit var rootView: android.view.View
     private var exits = 0
 
     private fun withStage(test: () -> Unit) {
@@ -135,6 +163,7 @@ class PlayerBackNavigationTest {
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
+                rootView = LocalView.current.rootView
                 dispatcher = requireNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
                 NovumTheme {
                     if (mounted.value) PlayerStage(

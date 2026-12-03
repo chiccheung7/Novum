@@ -1,0 +1,61 @@
+package com.novum.tv.core.player
+
+import android.content.Context
+import android.view.Surface
+import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.ExoPlayer
+import com.novum.tv.data.settings.PlayerEngineType
+
+/** A screen owns one engine, its native resources and its SurfaceView for exactly one lifetime. */
+interface IEmbyPlayerEngine {
+    val player: Player
+    val type: PlayerEngineType
+    val rendersSubtitles: Boolean
+    val supportsSubtitleStyle: Boolean get() = true
+    fun setSubtitleSurface(surface: Surface?) = Unit
+    fun setAudioDelayMs(delayMs: Long) = Unit
+    fun setSubtitleDelayMs(delayMs: Long) = Unit
+    fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
+    fun release()
+}
+
+data class PlayerEngineOptions(
+    val passthrough: Boolean = true,
+    val subtitlesEnabled: Boolean = true,
+    val highQuality: Boolean = false,
+)
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+object PlayerEngineFactory {
+    fun create(
+        type: PlayerEngineType,
+        context: Context,
+        dataSourceFactory: DataSource.Factory,
+        options: PlayerEngineOptions = PlayerEngineOptions(),
+        createMedia3: () -> ExoPlayer,
+    ): IEmbyPlayerEngine = when (type) {
+        PlayerEngineType.Media3 -> Media3PlayerEngine(createMedia3())
+        PlayerEngineType.LibVlc -> NativePlayerEngine(
+            type, context.applicationContext, dataSourceFactory, options,
+        ) { LibVlcBackend(context.applicationContext, options) }
+        PlayerEngineType.Mpv -> NativePlayerEngine(
+            type, context.applicationContext, dataSourceFactory, options,
+        ) { MpvBackend(context.applicationContext, options) }
+    }
+}
+
+private class Media3PlayerEngine(override val player: ExoPlayer) : IEmbyPlayerEngine {
+    override val type = PlayerEngineType.Media3
+    override val rendersSubtitles = false
+    private var released = false
+    override fun setSubtitleDelayMs(delayMs: Long) {
+        LibassSession.forPlayer(player)?.setSubtitleDelayMs(delayMs)
+    }
+    override fun release() {
+        if (released) return
+        released = true
+        val subtitles = LibassSession.forPlayer(player)
+        try { player.release() } finally { subtitles?.release(player) }
+    }
+}

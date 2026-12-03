@@ -43,7 +43,8 @@ class AndroidCapabilityProvider @Inject constructor(
                 android.util.Log.d(
                     "NovumCapability",
                     "audioPassthrough=${caps.audioPassthrough} video=${caps.videoCodecs} " +
-                        "hdr=${caps.supportsHdr} dv=${caps.supportsDolbyVision} lowRam=${caps.isLowRam}",
+                        "hevcMain10=${caps.supportsHevcMain10} hdr=${caps.supportsHdr} " +
+                        "dv=${caps.supportsDolbyVision} lowRam=${caps.isLowRam}",
                 )
             }
         }
@@ -52,10 +53,12 @@ class AndroidCapabilityProvider @Inject constructor(
     /** 一次性探测全部能力。 */
     private fun detect(): DeviceCapabilities {
         val passthrough = detectPassthrough()
+        val video = detectVideoDecoders()
         return DeviceCapabilities(
             audioPassthrough = passthrough,
             supportsAudioOffload = passthrough.isNotEmpty(),
-            videoCodecs = detectVideoCodecs(),
+            videoCodecs = video.codecs,
+            supportsHevcMain10 = video.supportsHevcMain10,
             supportsHdr = detectHdr(),
             supportsDolbyVision = detectDolbyVision(),
             isLowRam = runCatching {
@@ -90,18 +93,29 @@ class AndroidCapabilityProvider @Inject constructor(
     }
 
     /** 枚举硬件解码器，映射为 Emby 使用的编码名。 */
-    private fun detectVideoCodecs(): Set<String> {
+    private fun detectVideoDecoders(): VideoDecoderCapabilities {
         val codecs = linkedSetOf<String>()
-        runCatching {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.forEach { info ->
-                if (info.isEncoder) return@forEach
-                if (!info.isHardwareDecoder()) return@forEach
-                info.supportedTypes.forEach { type ->
-                    VIDEO_MIME_TO_CODEC[type.lowercase()]?.let(codecs::add)
+        val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }.getOrNull()
+            ?: return VideoDecoderCapabilities(setOf("h264"), null)
+        val hevcProfiles = mutableListOf<Set<Int>?>()
+        infos.forEach { info ->
+            // A broken vendor codec must not discard capabilities from other decoders.
+            val types = runCatching {
+                if (info.isEncoder || !info.isHardwareDecoder()) emptyArray() else info.supportedTypes
+            }.getOrElse {
+                hevcProfiles += null
+                return@forEach
+            }
+            types.forEach { type ->
+                VIDEO_MIME_TO_CODEC[type.lowercase()]?.let(codecs::add)
+                if (type.equals("video/hevc", ignoreCase = true)) {
+                    hevcProfiles += runCatching {
+                        info.getCapabilitiesForType(type).profileLevels.map { it.profile }.toSet()
+                    }.getOrNull()
                 }
             }
         }
-        return codecs.ifEmpty { setOf("h264") }
+        return VideoDecoderCapabilities(codecs.ifEmpty { setOf("h264") }, hevcMain10Support(hevcProfiles))
     }
 
     /** 读显示器 HDR 能力；设备没有 HDR 时返回 false。 */
@@ -154,6 +168,26 @@ class AndroidCapabilityProvider @Inject constructor(
             "video/mp4v-es" to "mpeg4",
         )
     }
+}
+
+private data class VideoDecoderCapabilities(
+    val codecs: Set<String>,
+    val supportsHevcMain10: Boolean?,
+)
+
+/**
+ * Only hardware HEVC decoders are passed here. Missing vendor profiles are unknown,
+ * while no hardware HEVC decoder is a definite false. Any confirmed Main10 decoder wins.
+ */
+internal fun hevcMain10Support(hardwareDecoderProfiles: List<Set<Int>?>): Boolean? {
+    val main10Profiles = setOf(
+        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
+        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10,
+        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus,
+    )
+    if (hardwareDecoderProfiles.any { profiles -> profiles?.any { it in main10Profiles } == true }) return true
+    if (hardwareDecoderProfiles.any { it.isNullOrEmpty() }) return null
+    return false
 }
 
 /**

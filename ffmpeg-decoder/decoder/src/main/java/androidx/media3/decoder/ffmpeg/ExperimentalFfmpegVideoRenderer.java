@@ -1,136 +1,92 @@
-/*
- * Copyright (C) 2020 The Android Open Source Project
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *      http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
+/* Copyright 2020 The Android Open Source Project; Copyright 2026 Novum contributors.
+ * Licensed under the Apache License, Version 2.0. */
 package androidx.media3.decoder.ffmpeg;
-
-import static androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_MIME_TYPE_CHANGED;
-import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO;
-import static androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_YES_WITHOUT_RECONFIGURATION;
 
 import android.os.Handler;
 import android.view.Surface;
 import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
-import androidx.media3.common.util.ExperimentalApi;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.util.TraceUtil;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.decoder.CryptoConfig;
-import androidx.media3.decoder.Decoder;
-import androidx.media3.decoder.DecoderInputBuffer;
 import androidx.media3.decoder.VideoDecoderOutputBuffer;
-import androidx.media3.exoplayer.DecoderReuseEvaluation;
 import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.video.DecoderVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
-import java.util.Objects;
 
-// TODO: Merge actual implementation in https://github.com/androidx/media/pull/1591.
 /**
- * <b>NOTE: This class if under development and is not yet functional.</b>
- *
- * <p>Decodes and renders video using FFmpeg.
+ * Real software video extension; name/constructor match DefaultRenderersFactory's discovery API.
+ * Media3 owns clock synchronization, presentation, late-frame dropping and seek/first-frame events.
+ * Surface output is SDR RGBA8888: DRM, HDR, Dolby Vision and rotation are deliberately not claimed.
  */
-@ExperimentalApi // TODO: b/470357054 - Merge pull request and publish FfmpegVideoRenderer.
+@UnstableApi
 public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer {
+  @Nullable private FfmpegVideoDecoder videoDecoder;
+  private @C.VideoOutputMode int outputMode = C.VIDEO_OUTPUT_MODE_NONE;
 
-  private static final String TAG = "ExperimentalFfmpegVideoRenderer";
-
-  /**
-   * Creates a new instance.
-   *
-   * @param allowedJoiningTimeMs The maximum duration in milliseconds for which this video renderer
-   *     can attempt to seamlessly join an ongoing playback.
-   * @param eventHandler A handler to use when delivering events to {@code eventListener}. May be
-   *     null if delivery of events is not required.
-   * @param eventListener A listener of events. May be null if delivery of events is not required.
-   * @param maxDroppedFramesToNotify The maximum number of frames that can be dropped between
-   *     invocations of {@link VideoRendererEventListener#onDroppedFrames(int, long)}.
-   */
-  public ExperimentalFfmpegVideoRenderer(
-      long allowedJoiningTimeMs,
-      @Nullable Handler eventHandler,
-      @Nullable VideoRendererEventListener eventListener,
-      int maxDroppedFramesToNotify) {
-    super(allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify);
-    // TODO: Implement.
+  public ExperimentalFfmpegVideoRenderer(long joiningMs, @Nullable Handler handler,
+      @Nullable VideoRendererEventListener listener, int maxDroppedFrames) {
+    super(joiningMs, handler, listener, maxDroppedFrames);
   }
+  @Override public String getName() { return "NovumFfmpegVideoRenderer"; }
 
-  @Override
-  public String getName() {
-    return TAG;
-  }
-
-  @Override
-  public final @RendererCapabilities.Capabilities int supportsFormat(Format format) {
-    // TODO: Remove this line and uncomment the implementation below.
-    return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
-    /*
-    String mimeType = Assertions.checkNotNull(format.sampleMimeType);
-    if (!FfmpegLibrary.isAvailable() || !MimeTypes.isVideo(mimeType)) {
-      return FORMAT_UNSUPPORTED_TYPE;
-    } else if (!FfmpegLibrary.supportsFormat(format.sampleMimeType)) {
-      return RendererCapabilities.create(FORMAT_UNSUPPORTED_SUBTYPE);
-    } else if (format.exoMediaCryptoType != null) {
-      return RendererCapabilities.create(FORMAT_UNSUPPORTED_DRM);
-    } else {
-      return RendererCapabilities.create(
-          FORMAT_HANDLED,
-          ADAPTIVE_SEAMLESS,
-          TUNNELING_NOT_SUPPORTED);
+  @Override public @RendererCapabilities.Capabilities int supportsFormat(Format format) {
+    String mime = format.sampleMimeType;
+    if (mime == null || !MimeTypes.isVideo(mime)) return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
+    if (format.drmInitData != null || format.cryptoType != C.CRYPTO_TYPE_NONE) {
+      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM);
     }
-    */
+    if (!isSdrFormat(format) || !FfmpegLibrary.supportsFormat(mime)) {
+      return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
+    }
+    if (format.width > 4096 || format.height > 4096
+        || (format.width > 0 && format.height > 0 && (long) format.width * format.height > 4096L * 2304)) {
+      return RendererCapabilities.create(C.FORMAT_EXCEEDS_CAPABILITIES);
+    }
+    return RendererCapabilities.create(C.FORMAT_HANDLED, ADAPTIVE_NOT_SEAMLESS,
+        TUNNELING_NOT_SUPPORTED, HARDWARE_ACCELERATION_NOT_SUPPORTED, DECODER_SUPPORT_PRIMARY);
   }
-
-  @SuppressWarnings("nullness:return")
-  @Override
-  protected Decoder<DecoderInputBuffer, VideoDecoderOutputBuffer, FfmpegDecoderException>
-      createDecoder(Format format, @Nullable CryptoConfig cryptoConfig)
-          throws FfmpegDecoderException {
-    TraceUtil.beginSection("createFfmpegVideoDecoder");
-    // TODO: Implement, remove the SuppressWarnings annotation, and update the return type to use
-    // the concrete type of the decoder (probably FfmepgVideoDecoder).
-    TraceUtil.endSection();
-    return null;
+  static boolean isSdrFormat(Format format) {
+    return !MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) && format.rotationDegrees == 0
+        && (format.colorInfo == null || (format.colorInfo.colorSpace != C.COLOR_SPACE_BT2020
+            && format.colorInfo.colorTransfer != C.COLOR_TRANSFER_ST2084
+            && format.colorInfo.colorTransfer != C.COLOR_TRANSFER_HLG && format.colorInfo.hdrStaticInfo == null));
   }
-
-  @Override
-  protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer outputBuffer, Surface surface)
+  @Override protected FfmpegVideoDecoder createDecoder(Format format, @Nullable CryptoConfig crypto)
       throws FfmpegDecoderException {
-    // TODO: Implement.
+    if (crypto != null || !isSdrFormat(format)) throw new FfmpegDecoderException("Clear SDR video only");
+    TraceUtil.beginSection("createNovumFfmpegVideoDecoder");
+    try {
+      videoDecoder = new FfmpegVideoDecoder(format);
+      videoDecoder.setOutputMode(outputMode);
+      return videoDecoder;
+    } finally { TraceUtil.endSection(); }
   }
-
-  @Override
-  protected void setDecoderOutputMode(@C.VideoOutputMode int outputMode) {
-    // TODO: Uncomment the implementation below.
-    /*
-    if (decoder != null) {
-      decoder.setOutputMode(outputMode);
+  @Override protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer output, Surface surface)
+      throws FfmpegDecoderException {
+    try { FfmpegVideoDecoder.render(output, surface); }
+    finally { output.release(); }
+  }
+  @Override protected void renderOutputBuffer(VideoDecoderOutputBuffer output, long timeUs, Format format)
+      throws androidx.media3.decoder.DecoderException {
+    super.renderOutputBuffer(output, timeUs, format);
+    if (videoDecoder != null) videoDecoder.outputHandedOff(output);
+  }
+  @Override protected void releaseDecoder() {
+    try {
+      // Base Media3 clears its private pending-buffer field without calling release(). A native
+      // AVFrame ref must be retired here; frames already handed to a YUV consumer stay owned there.
+      if (videoDecoder != null) videoDecoder.releaseUnrenderedOutputs();
+    } finally {
+      super.releaseDecoder();
+      videoDecoder = null;
     }
-    */
   }
-
-  @Override
-  protected DecoderReuseEvaluation canReuseDecoder(
-      String decoderName, Format oldFormat, Format newFormat) {
-    boolean sameMimeType = Objects.equals(oldFormat.sampleMimeType, newFormat.sampleMimeType);
-    // TODO: Ability to reuse the decoder may be MIME type dependent.
-    return new DecoderReuseEvaluation(
-        decoderName,
-        oldFormat,
-        newFormat,
-        sameMimeType ? REUSE_RESULT_YES_WITHOUT_RECONFIGURATION : REUSE_RESULT_NO,
-        sameMimeType ? 0 : DISCARD_REASON_MIME_TYPE_CHANGED);
+  @Override protected void setDecoderOutputMode(@C.VideoOutputMode int mode) {
+    outputMode = mode;
+    if (videoDecoder != null) videoDecoder.setOutputMode(mode);
   }
+  // Default NO_REUSE drains B-frames and recreates the decoder on extradata/format changes.
 }

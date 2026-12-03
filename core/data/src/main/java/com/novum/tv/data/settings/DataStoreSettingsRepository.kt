@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.novum.tv.model.DanmuArea
 import java.io.IOException
@@ -40,6 +41,11 @@ class DataStoreSettingsRepository @Inject constructor(
         dataStore.edit { preferences ->
             val next = transform(preferences.toAppSettings()).sanitized()
             preferences[SettingsKeys.PreferDirect] = next.preferDirect
+            preferences[SettingsKeys.PlaybackMode] = next.playbackMode.name
+            preferences[SettingsKeys.PlayerEngine] = next.playerEngine.name
+            preferences[SettingsKeys.MaxStreamingBitrate] = next.maxStreamingBitrate
+            preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
+            preferences[SettingsKeys.MpvHighQuality] = next.mpvHighQuality
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough
             preferences[SettingsKeys.SubtitleEnabled] = next.subtitleEnabledByDefault
             preferences[SettingsKeys.SubtitleLanguage] = next.subtitleLanguage
@@ -79,6 +85,11 @@ class DataStoreSettingsRepository @Inject constructor(
 /** DataStore 键位；命名保持稳定，升级时不要随意改动，否则用户设置会丢失。 */
 private object SettingsKeys {
     val PreferDirect = booleanPreferencesKey("prefer_direct")
+    val PlaybackMode = stringPreferencesKey("playback_mode")
+    val PlayerEngine = stringPreferencesKey("player_engine")
+    val MaxStreamingBitrate = longPreferencesKey("max_streaming_bitrate")
+    val FrameRateMatching = booleanPreferencesKey("frame_rate_matching")
+    val MpvHighQuality = booleanPreferencesKey("mpv_high_quality")
     val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
     val SubtitleEnabled = booleanPreferencesKey("subtitle_enabled")
     val SubtitleLanguage = stringPreferencesKey("subtitle_language")
@@ -116,6 +127,16 @@ private fun Preferences.toAppSettings(): AppSettings {
     val defaults = AppSettings()
     return AppSettings(
         preferDirect = this[SettingsKeys.PreferDirect] ?: defaults.preferDirect,
+        // Old prefer_direct=false meant negotiating with the server, not forcing transcode.
+        playbackMode = PlaybackMode.entries.firstOrNull { it.name == this[SettingsKeys.PlaybackMode] }
+            ?: if (this[SettingsKeys.PlaybackMode] == null && this[SettingsKeys.PreferDirect] == false) {
+                PlaybackMode.Auto
+            } else defaults.playbackMode,
+        playerEngine = PlayerEngineType.entries.firstOrNull { it.name == this[SettingsKeys.PlayerEngine] }
+            ?: defaults.playerEngine,
+        maxStreamingBitrate = this[SettingsKeys.MaxStreamingBitrate] ?: defaults.maxStreamingBitrate,
+        frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
+        mpvHighQuality = this[SettingsKeys.MpvHighQuality] ?: defaults.mpvHighQuality,
         audioPassthrough = this[SettingsKeys.AudioPassthrough] ?: defaults.audioPassthrough,
         subtitleEnabledByDefault = this[SettingsKeys.SubtitleEnabled]
             ?: defaults.subtitleEnabledByDefault,
@@ -154,11 +175,12 @@ private fun Preferences.toAppSettings(): AppSettings {
 private fun AppSettings.sanitized(): AppSettings {
     val defaults = AppSettings()
     return copy(
+        maxStreamingBitrate = maxStreamingBitrate.coerceIn(MIN_STREAMING_BITRATE, MAX_STREAMING_BITRATE),
         subtitleSize = subtitleSize.coerceIn(1, 4),
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),
         skipIntroSeconds = skipIntroSeconds.coerceIn(15, 600),
-        seekStepSeconds = seekStepSeconds.coerceIn(3, 60),
+        seekStepSeconds = seekStepSeconds.clampedSeekStepSeconds(),
         playbackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) {
             playbackSpeed.coerceIn(0.75f, 2f)
         } else defaults.playbackSpeed,

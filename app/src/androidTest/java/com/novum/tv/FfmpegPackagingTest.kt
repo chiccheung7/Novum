@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class FfmpegPackagingTest {
     @Test
-    fun packagedNativeLibraryLoadsAndRegistersEnabledAudioDecoders() {
+    fun packagedNativeLibraryLoadsAndRegistersEnabledAudioAndVideoDecoders() {
         // 公开源码允许不包含本地可选 AAR；用反射避免测试源码也强制依赖它。
         val library = try {
             Class.forName("androidx.media3.decoder.ffmpeg.FfmpegLibrary")
@@ -33,9 +33,15 @@ class FfmpegPackagingTest {
             MimeTypes.AUDIO_DTS,
             MimeTypes.AUDIO_DTS_HD,
             MimeTypes.AUDIO_TRUEHD,
+            MimeTypes.VIDEO_H264,
+            MimeTypes.VIDEO_H265,
+            MimeTypes.VIDEO_VP8,
+            MimeTypes.VIDEO_VP9,
+            MimeTypes.VIDEO_MPEG2,
+            MimeTypes.VIDEO_MP4V,
         ).forEach { mime ->
             val supported = library.getMethod("supportsFormat", String::class.java).invoke(null, mime) as Boolean
-            assertTrue("缺少音频解码器：$mime", supported)
+            assertTrue("缺少解码器：$mime", supported)
         }
     }
 }

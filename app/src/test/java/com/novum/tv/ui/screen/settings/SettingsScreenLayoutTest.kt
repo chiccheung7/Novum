@@ -204,16 +204,20 @@ class SettingsScreenLayoutTest {
         selectSection("播放与续播")
 
         val actionLabel = textBounds("优先视频质量")
-        listOf("播放与续播", "播放线路", "优先直连播放", "片头时长").forEach { text ->
+        listOf("播放与续播", "播放线路", "播放内核", "播放模式").forEach { text ->
             assertEquals("$text 应与动作行标签同列", actionLabel.left, textBounds(text).left, 0.5f)
         }
-        assertEquals("调节行与动作行尾值同列", textBounds("默认").right, textBounds("90 秒").right, 0.5f)
+        val valueRight = textBounds("默认").right
         val actionRow = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
-        val switchRow = composeRule.onNodeWithContentDescription("优先直连播放")
+        composeRule.onNodeWithContentDescription("匹配视频刷新率").performScrollTo()
+        val switchRow = composeRule.onNodeWithContentDescription("匹配视频刷新率")
             .fetchSemanticsNode().boundsInRoot
         assertEquals("独立开关与行尾值对齐，保留20dp内边距", actionRow.right - 20f, switchRow.right, 0.5f)
-        assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, textBounds("默认").right, 0.5f)
+        assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, valueRight, 0.5f)
+        composeRule.onNodeWithContentDescription("片头时长").performScrollTo()
+        assertEquals("片头时长 应与动作行标签同列", actionLabel.left, textBounds("片头时长").left, 0.5f)
+        assertEquals("调节行与动作行尾值同列", valueRight, textBounds("90 秒").right, 0.5f)
         assertHintAbsent("播放行为")
         assertHintAbsent("弹幕显示")
         assertHintAbsent("这些选项影响后续播放；音频直通还取决于电视和音响支持。")

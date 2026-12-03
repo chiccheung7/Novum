@@ -22,12 +22,11 @@ class PlayerRecoveryTest {
     }
 
     @Test
-    fun failedTranscodePlanShowsFailureEvenAfterUrlResetsAttemptFlags() {
-        // 强转码返回新 URL，Stage 的 remember(plan.url) 标志会回到 false。
-        // 该流已经是恢复链终点，不能因 URL 不同而再次请求同一种转码。
+    fun failedTranscodePlanRequestsLocalDirectEvenAfterUrlResetsAttemptFlags() {
+        // A server encoder failure changes the session policy once, never requests another encoder.
         val plan = plan(PlayMethod.Transcode).copy(url = "http://media/new-transcode-session")
         assertEquals(
-            PlaybackRecoveryAction.ShowFailure,
+            PlaybackRecoveryAction.RequestLocalDirect,
             resolvePlaybackRecovery(plan, fallbackUsed = false, transcodeRequested = false),
         )
     }
@@ -43,7 +42,7 @@ class PlayerRecoveryTest {
             resolvePlaybackRecovery(plan, fallbackUsed = false, transcodeRequested = false),
         )
         assertEquals(
-            PlaybackRecoveryAction.ShowFailure,
+            PlaybackRecoveryAction.RequestLocalDirect,
             resolvePlaybackRecovery(plan, fallbackUsed = true, transcodeRequested = false),
         )
     }
@@ -52,7 +51,7 @@ class PlayerRecoveryTest {
     fun fallbackWithoutMethodUsesTheSameTranscodeDefaultAsPlayer() {
         val plan = plan(PlayMethod.DirectPlay).copy(fallbackUrl = "http://media/fallback")
         assertEquals(
-            PlaybackRecoveryAction.ShowFailure,
+            PlaybackRecoveryAction.RequestLocalDirect,
             resolvePlaybackRecovery(plan, fallbackUsed = true, transcodeRequested = false),
         )
     }
@@ -67,6 +66,29 @@ class PlayerRecoveryTest {
             PlaybackRecoveryAction.RequestTranscode,
             resolvePlaybackRecovery(plan, fallbackUsed = true, transcodeRequested = false),
         )
+    }
+
+    @Test
+    fun localOnlyNeverRequestsOrUsesServerTranscode() {
+        val direct = plan(PlayMethod.DirectPlay).copy(
+            effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect,
+            fallbackUrl = "http://media/transcode", fallbackMethod = PlayMethod.Transcode,
+        )
+        assertEquals(PlaybackRecoveryAction.ShowFailure,
+            resolvePlaybackRecovery(direct, false, false))
+    }
+
+    @Test
+    fun failedLocalFallbackCannotReenterTranscodingAndUnauthorizedNeverFallsBack() {
+        val local = plan(PlayMethod.DirectPlay).copy(
+            effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect,
+            transcodeFallback = true,
+        )
+        assertEquals(PlaybackRecoveryAction.ShowFailure, resolvePlaybackRecovery(local, false, false))
+        assertEquals(PlaybackRecoveryAction.ShowFailure, resolvePlaybackRecovery(
+            plan(PlayMethod.Transcode), false, false,
+            networkError = com.novum.tv.core.error.NovumError.Unauthorized(),
+        ))
     }
 
     private fun plan(method: PlayMethod) = PlaybackPlan(

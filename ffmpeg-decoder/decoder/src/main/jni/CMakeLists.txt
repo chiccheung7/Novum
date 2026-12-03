@@ -23,10 +23,14 @@ set(CMAKE_CXX_STANDARD 11)
 
 project(libffmpegJNI C CXX)
 
-set(ffmpeg_location "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg")
+set(ffmpeg_location "${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg-6.0.1")
 set(ffmpeg_binaries "${ffmpeg_location}/android-libs/${ANDROID_ABI}")
 
-foreach(ffmpeg_lib avutil swresample avcodec)
+if(NOT EXISTS "${ffmpeg_binaries}/.novum-build-fingerprint")
+    message(FATAL_ERROR "Run ffmpeg-decoder/build.sh --native-only for ${ANDROID_ABI} before assembling the AAR")
+endif()
+
+foreach(ffmpeg_lib avutil swresample swscale avcodec)
     set(ffmpeg_lib_filename lib${ffmpeg_lib}.a)
     set(ffmpeg_lib_file_path ${ffmpeg_binaries}/${ffmpeg_lib_filename})
     add_library(
@@ -39,12 +43,14 @@ foreach(ffmpeg_lib avutil swresample avcodec)
             ${ffmpeg_lib_file_path})
 endforeach()
 
-include_directories(${ffmpeg_location})
+# Only installed public headers. On Windows the source tree's VERSION file shadows C++ <version>.
+include_directories("${ffmpeg_binaries}/include")
 find_library(android_log_lib log)
 
 add_library(ffmpegJNI
             SHARED
-            ffmpeg_jni.cc)
+            ffmpeg_jni.cc
+            ffmpeg_video_jni.cc)
 
 set_target_properties(ffmpegJNI PROPERTIES
                       CXX_VISIBILITY_PRESET hidden
@@ -53,12 +59,14 @@ set_target_properties(ffmpegJNI PROPERTIES
 # NDK r26 defaults to 4 KB ELF segments. The final shared library must also
 # load on Android devices using 16 KB memory pages.
 target_link_options(ffmpegJNI PRIVATE
+                    "-Wl,--exclude-libs,ALL"
                     "-Wl,-z,max-page-size=16384"
                     "-Wl,-z,common-page-size=16384")
 
 target_link_libraries(ffmpegJNI
                       PRIVATE android
                       PRIVATE swresample
+                      PRIVATE swscale
                       PRIVATE avcodec
                       PRIVATE avutil
                       PRIVATE ${android_log_lib})

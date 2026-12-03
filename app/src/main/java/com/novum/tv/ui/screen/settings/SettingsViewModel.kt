@@ -15,6 +15,10 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.PlaybackMode
+import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
+import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.homeHeroSourceIdFor
 import com.novum.tv.model.DanmuArea
@@ -38,9 +42,6 @@ import kotlinx.coroutines.launch
 
 /** 片头时长可选档位（秒）。 */
 internal val SKIP_INTRO_STEPS = listOf(30, 60, 90, 120)
-
-/** 快进/快退步长可选档位（秒）。 */
-internal val SEEK_STEP_STEPS = listOf(5, 10, 15, 30)
 
 /** 「界面大小」可选档位（0.85 = 更紧凑，1.5 = 大画布电视恢复设计尺寸）。 */
 internal val UI_SCALE_STEPS = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f)
@@ -162,8 +163,28 @@ class SettingsViewModel @Inject constructor(
 
     /** 切换「优先直连播放」。 */
     fun setPreferDirect(enabled: Boolean) {
-        update { it.copy(preferDirect = enabled) }
+        update { it.copy(preferDirect = enabled, playbackMode = if (enabled) PlaybackMode.LocalDirect else PlaybackMode.Auto) }
         toastPref(R.string.settings_prefer_direct, enabled)
+    }
+
+    fun setPlaybackMode(mode: PlaybackMode) {
+        update { it.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode) }
+    }
+
+    fun setPlayerEngine(engine: PlayerEngineType) {
+        update { it.copy(playerEngine = engine) }
+    }
+
+    fun setMaxStreamingBitrateLevel(level: Int) {
+        update { it.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[level.coerceIn(0, STREAMING_BITRATE_STEPS.lastIndex)]) }
+    }
+
+    fun setFrameRateMatching(enabled: Boolean) {
+        update { it.copy(frameRateMatching = enabled) }
+    }
+
+    fun setMpvHighQuality(enabled: Boolean) {
+        update { it.copy(mpvHighQuality = enabled) }
     }
 
     /** 切换「音频直通」。 */

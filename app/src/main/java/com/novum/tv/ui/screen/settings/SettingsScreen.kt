@@ -40,6 +40,10 @@ import com.novum.tv.BuildConfig
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.PlaybackMode
+import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
+import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
@@ -253,7 +257,7 @@ private fun SettingsMenuRow(
 }
 
 /** 偏好浮层种类（字幕/音轨共用浮层结构；画质独立选项）。 */
-private enum class LangPrefKind { Subtitle, Audio, Quality }
+private enum class LangPrefKind { Subtitle, Audio, Quality, Engine, Mode }
 
 /** 偏好选项：资源标签与持久化值。 */
 private data class PrefOption(val value: String, val labelRes: Int)
@@ -294,6 +298,18 @@ private val QUALITY_OPTIONS = listOf(
     PrefOption("sdr", R.string.settings_option_quality_sdr),
     PrefOption("bitrate", R.string.settings_option_quality_bitrate),
     PrefOption("ask", R.string.settings_option_quality_ask),
+)
+
+private val ENGINE_OPTIONS = listOf(
+    PrefOption(PlayerEngineType.Media3.name, R.string.settings_player_engine_media3),
+    PrefOption(PlayerEngineType.LibVlc.name, R.string.settings_player_engine_vlc),
+    PrefOption(PlayerEngineType.Mpv.name, R.string.settings_player_engine_mpv),
+)
+
+private val MODE_OPTIONS = listOf(
+    PrefOption(PlaybackMode.LocalDirect.name, R.string.settings_playback_mode_local),
+    PrefOption(PlaybackMode.Auto.name, R.string.settings_playback_mode_auto),
+    PrefOption(PlaybackMode.ForceTranscode.name, R.string.settings_playback_mode_force),
 )
 
 /** 字幕语言偏好展示名：命中选项用其标签，未设置显示「默认」。 */
@@ -355,16 +371,22 @@ private fun SectionContent(
                 LangPrefKind.Subtitle -> stringResource(R.string.settings_pref_subtitle)
                 LangPrefKind.Audio -> stringResource(R.string.settings_pref_audio)
                 LangPrefKind.Quality -> stringResource(R.string.settings_pref_quality)
+                LangPrefKind.Engine -> stringResource(R.string.settings_player_engine)
+                LangPrefKind.Mode -> stringResource(R.string.settings_playback_mode)
             }
             val prefOptions: List<PrefOption> = when (kind) {
                 LangPrefKind.Subtitle -> SUBTITLE_LANG_OPTIONS
                 LangPrefKind.Audio -> AUDIO_LANG_OPTIONS
                 LangPrefKind.Quality -> QUALITY_OPTIONS
+                LangPrefKind.Engine -> ENGINE_OPTIONS
+                LangPrefKind.Mode -> MODE_OPTIONS
             }
             val prefCurrent: String = when (kind) {
                 LangPrefKind.Subtitle -> settings.subtitleLanguage
                 LangPrefKind.Audio -> settings.audioLanguage
                 LangPrefKind.Quality -> settings.versionStrategy
+                LangPrefKind.Engine -> settings.playerEngine.name
+                LangPrefKind.Mode -> settings.playbackMode.name
             }
             OptionPrefDialog(
                 title = prefTitle,
@@ -375,6 +397,8 @@ private fun SectionContent(
                         LangPrefKind.Subtitle -> viewModel.setSubtitleLanguage(value)
                         LangPrefKind.Audio -> viewModel.setAudioLanguage(value)
                         LangPrefKind.Quality -> viewModel.setVersionStrategy(value)
+                        LangPrefKind.Engine -> viewModel.setPlayerEngine(PlayerEngineType.valueOf(value))
+                        LangPrefKind.Mode -> viewModel.setPlaybackMode(PlaybackMode.valueOf(value))
                     }
                     langPrefDialog = null
                 },
@@ -472,11 +496,37 @@ private fun SectionContent(
                         value = strategyLabel(settings.versionStrategy),
                         onAction = { langPrefDialog = LangPrefKind.Quality },
                     )
-                    NovumSwitchRow(
-                        text = stringResource(R.string.settings_prefer_direct),
-                        checked = settings.preferDirect,
-                        onCheckedChange = viewModel::setPreferDirect,
+                    SettingRow(
+                        label = stringResource(R.string.settings_player_engine),
+                        value = stringResource(ENGINE_OPTIONS.first { it.value == settings.playerEngine.name }.labelRes),
+                        onAction = { langPrefDialog = LangPrefKind.Engine },
                     )
+                    SettingRow(
+                        label = stringResource(R.string.settings_playback_mode),
+                        value = stringResource(MODE_OPTIONS.first { it.value == settings.playbackMode.name }.labelRes),
+                        onAction = { langPrefDialog = LangPrefKind.Mode },
+                    )
+                    NovumStepperRow(
+                        label = stringResource(R.string.settings_max_streaming_bitrate),
+                        value = stringResource(R.string.settings_bitrate_mbps, settings.maxStreamingBitrate / 1_000_000L),
+                        level = STREAMING_BITRATE_STEPS.indexOfFirst { it >= settings.maxStreamingBitrate }.let {
+                            if (it >= 0) it else STREAMING_BITRATE_STEPS.lastIndex
+                        },
+                        levelCount = STREAMING_BITRATE_STEPS.size,
+                        onLevelChange = viewModel::setMaxStreamingBitrateLevel,
+                    )
+                    NovumSwitchRow(
+                        text = stringResource(R.string.settings_frame_rate_matching),
+                        checked = settings.frameRateMatching,
+                        onCheckedChange = viewModel::setFrameRateMatching,
+                    )
+                    if (settings.playerEngine == PlayerEngineType.Mpv) {
+                        NovumSwitchRow(
+                            text = stringResource(R.string.settings_mpv_high_quality),
+                            checked = settings.mpvHighQuality,
+                            onCheckedChange = viewModel::setMpvHighQuality,
+                        )
+                    }
                     NovumSwitchRow(
                         text = stringResource(R.string.settings_audio_passthrough),
                         checked = settings.audioPassthrough,

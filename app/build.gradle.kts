@@ -29,7 +29,7 @@ android {
         // navigation-compose 2.10.x 的 AAR 声明 minSdk 24，故下限锁 24（Android TV 7.0）
         minSdk = 24
         targetSdk = 37
-        versionCode = 27
+        versionCode = 28
         // 与 :core:network 的 BuildConfig.VERSION_NAME 同源（gradle/libs.versions.toml 的 novum）
         versionName = libs.versions.novum.get()
 
@@ -91,9 +91,24 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
+            // Each engine keeps its own JNI bridge. This resolves packaging duplicates only;
+            // it is not a substitute for compatible native ABIs (see docs/playback-engines.md).
+            pickFirsts += listOf(
+                "**/libc++_shared.so", "**/libavcodec.so", "**/libavformat.so",
+                "**/libavutil.so", "**/libswresample.so", "**/libswscale.so",
+            )
             // Compose / DataStore 依赖的预编译 .so 无对应符号表，显式保留以避免打包期 strip 告警
             keepDebugSymbols += "**/libandroidx.graphics.path.so"
             keepDebugSymbols += "**/libdatastore_shared_counter.so"
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a")
+            isUniversalApk = false
         }
     }
 
@@ -121,7 +136,7 @@ kotlin {
 }
 
 dependencies {
-    // FFmpeg 音频扩展 AAR：支持 AC3/E-AC3/DTS/DTS-HD/TrueHD 软解。
+    // FFmpeg 音视频扩展 AAR：平台优先，SDR 视频与压缩音频本地软解兜底。
     // 渲染器见 :core:player 的 OffloadRenderersFactory。
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     coreLibraryDesugaring(libs.tools.desugar.jdk.libs)

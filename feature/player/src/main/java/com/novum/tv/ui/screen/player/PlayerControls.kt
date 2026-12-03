@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -205,8 +206,7 @@ internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modi
 }
 
 /**
- * 按钮行：快退、播放/暂停、快进仅保留图标，步进秒数叠加在快退/快进图标上；
- * 其余控制保留文字标签。
+ * 三个播放圆钮保持相同尺寸；倍速和比例仅显示当前值，设置使用短标签。
  * 声明顺序即左右焦点序。
  * 左右焦点移动由 Compose 焦点系统处理。
  */
@@ -230,7 +230,6 @@ private fun ActionRow(
             icon = NovumIcons.Rewind,
             label = stringResource(R.string.player_control_rewind, seekStepSeconds),
             iconOnly = true,
-            iconBadge = seekStepSeconds.toString(),
             interactive = interactive,
             allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekBack),
@@ -249,7 +248,6 @@ private fun ActionRow(
             icon = NovumIcons.FastForward,
             label = stringResource(R.string.player_control_forward, seekStepSeconds),
             iconOnly = true,
-            iconBadge = seekStepSeconds.toString(),
             interactive = interactive,
             allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekFwd),
@@ -277,6 +275,7 @@ private fun ActionRow(
         ControlChip(
             icon = NovumIcons.Settings,
             label = stringResource(R.string.player_control_settings),
+            displayLabel = stringResource(R.string.player_control_settings_short),
             interactive = interactive,
             requester = requesters.getValue(ControlItem.Settings),
             onFocused = { onFocusedItemChange(ControlItem.Settings) },
@@ -285,7 +284,7 @@ private fun ActionRow(
     }
 }
 
-/** 主播放键：与次级控制项统一使用胶囊形标签按钮，焦点态白底反色。 */
+/** 播放、快进与快退共用同一尺寸和焦点反馈。 */
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
@@ -295,53 +294,23 @@ private fun PlayPauseButton(
     onFocused: () -> Unit,
     onActivate: () -> Unit,
 ) {
-    // 高亮以「节点真实焦点」为准，而不是父层记录的 focusedItem：
-    // 控制条隐藏时焦点的回收顺序不受我们控制，用父层状态画高亮会出现
-    // 「控制条都藏了，某个按钮还白着」的假焦点。
-    var isFocused by remember { mutableStateOf(false) }
     val label = stringResource(
         if (isPlaying) R.string.player_control_pause else R.string.player_control_play,
     )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .focusRequester(requester)
-            .focusProperties { canFocus = interactive }
-            .onFocusChanged {
-                isFocused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .clip(NovumShapes.Pill)
-            .background(if (isFocused) NovumPalette.Paper else NovumPalette.GlassVideoSoft)
-            .border(
-                width = 1.dp,
-                color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = NovumShapes.Pill,
-            )
-            .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
-            .then(
-                if (interactive || allowWhenHidden) {
-                    Modifier.semantics(mergeDescendants = true) { contentDescription = label }
-                } else {
-                    Modifier.clearAndSetSemantics { }
-                },
-            )
-            .padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
-            contentDescription = null,
-            tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            modifier = Modifier.size(28.dp),
-        )
-    }
+    ControlChip(
+        icon = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
+        label = label,
+        iconOnly = true,
+        interactive = interactive,
+        allowWhenHidden = allowWhenHidden,
+        requester = requester,
+        onFocused = onFocused,
+        onActivate = onActivate,
+    )
 }
 
 /**
- * 次级控制按钮：图标与常驻 [label] 并列展示
- * 聚焦白底反色。[valueText] 非空时在图标旁显示当前值（倍速钮显示当前档位
- * 切换要有可感知的区分）。
+ * 统一圆钮和药丸按钮的尺寸，语义保留操作标签与当前值。
  */
 @Composable
 private fun ControlChip(
@@ -351,15 +320,17 @@ private fun ControlChip(
     requester: FocusRequester,
     onFocused: () -> Unit,
     onActivate: () -> Unit,
+    displayLabel: String = label,
     iconOnly: Boolean = false,
     allowWhenHidden: Boolean = false,
-    iconBadge: String? = null,
     valueText: String? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
         modifier = Modifier
+            .size(width = if (iconOnly) PLAYER_CONTROL_HEIGHT else PLAYER_CONTROL_PILL_WIDTH, height = PLAYER_CONTROL_HEIGHT)
             .focusRequester(requester)
             .focusProperties { canFocus = interactive }
             .onFocusChanged {
@@ -376,32 +347,17 @@ private fun ControlChip(
             .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
             .then(
                 if (interactive || allowWhenHidden) {
-                    Modifier.semantics(mergeDescendants = true) { contentDescription = label }
+                    Modifier.semantics(mergeDescendants = true) {
+                        contentDescription = label
+                        valueText?.let { stateDescription = it }
+                    }
                 } else {
                     Modifier.clearAndSetSemantics { }
                 },
             )
-            .padding(14.dp),
+            .padding(horizontal = if (iconOnly) 0.dp else 12.dp),
     ) {
-        if (iconOnly && iconBadge != null) {
-            Box(Modifier.size(42.dp)) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-                    modifier = Modifier.align(Alignment.Center).size(28.dp),
-                )
-                Text(
-                    text = iconBadge,
-                    style = NovumType.Caption,
-                    color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-                    modifier = Modifier.align(Alignment.BottomEnd)
-                        .clip(NovumShapes.Pill)
-                        .background(if (isFocused) NovumPalette.Paper else NovumPalette.Ink)
-                        .padding(horizontal = 3.dp),
-                )
-            }
-        } else {
+        if (valueText == null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -409,22 +365,13 @@ private fun ControlChip(
                 modifier = Modifier.size(if (iconOnly) 28.dp else 20.dp),
             )
         }
-        if (!iconOnly) Spacer(modifier = Modifier.width(8.dp))
+        if (!iconOnly && valueText == null) Spacer(modifier = Modifier.width(8.dp))
         if (!iconOnly) Text(
-            text = label,
+            text = valueText ?: displayLabel,
             style = NovumType.Label,
             color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
             maxLines = 1,
         )
-        if (!iconOnly && valueText != null) {
-            if (!iconOnly) Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = valueText,
-                style = NovumType.Label,
-                color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-                maxLines = 1,
-            )
-        }
     }
 }
 
@@ -441,3 +388,6 @@ private val PLAYER_LOGO_HEIGHT = 52.dp
 
 /** ClearLogo 宽度上限（占屏比）：Fit 缩放下横版 logo 居左不满宽，超宽 logo 不吞屏。 */
 private const val PLAYER_LOGO_MAX_WIDTH_RATIO = 0.42f
+
+private val PLAYER_CONTROL_HEIGHT = 56.dp
+private val PLAYER_CONTROL_PILL_WIDTH = 128.dp

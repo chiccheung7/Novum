@@ -19,6 +19,8 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.SettingsRepository
+import com.novum.tv.data.settings.DEFAULT_SEEK_STEP_SECONDS
+import com.novum.tv.data.settings.clampedSeekStepSeconds
 import com.novum.tv.data.settings.danmuConfig
 import com.novum.tv.model.DanmuAnime
 import com.novum.tv.model.DanmuConfig
@@ -42,6 +44,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -75,6 +80,7 @@ data class PlayerUiState(
     val outroStartMs: Long? = null,
     /** 音频直通开关当前值（抽屉里展示与切换）。 */
     val audioPassthrough: Boolean = true,
+    val playbackSettings: com.novum.tv.data.settings.AppSettings = com.novum.tv.data.settings.AppSettings(),
     /** 下一集 id；电影 / 定位失败时为 null（播放结束浮钮）。 */
     val nextEpisodeId: String? = null,
     /** 当前季分集列表（抽屉「选集」页数据）；电影/定位失败为空。 */
@@ -88,7 +94,7 @@ data class PlayerUiState(
     /** 记忆的倍速档：起播即应用、切换即持久化。 */
     val playbackSpeed: Float = 1f,
     /** 全局快进/快退步长（秒）。 */
-    val seekStepSeconds: Int = 10,
+    val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
     /** 音频 offload 能力位：直通探测非空 → 渲染器工厂开 DSP offload。 */
     val offloadCapable: Boolean = false,
     /** 音轨语言偏好（设置，空串=自动选最高规格；起播经 ExoPlayer 语言偏好消费）。 */
@@ -216,6 +222,7 @@ class PlayerViewModel @Inject constructor(
     private var subtitleSizeAdopted = false
     private var subtitleWeightAdopted = false
     private var subtitleOffsetAdopted = false
+    private var seekStepAdopted = false
 
     private fun replan(
         subtitleSwitching: Boolean = false,
@@ -294,8 +301,9 @@ class PlayerViewModel @Inject constructor(
 
     /** 调整遥控器快进/快退的全局单次步长。 */
     fun setSeekStepSeconds(seconds: Int) {
-        val value = seconds.coerceIn(3, 60)
-        _state.update { it.copy(seekStepSeconds = value) }
+        val value = seconds.clampedSeekStepSeconds()
+        seekStepAdopted = true
+        _state.update { it.copy(seekStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekStepSeconds = value)) }
         viewModelScope.launch {
             runCatchingSuspend {
                 settings.update { it.copy(seekStepSeconds = value) }
@@ -614,6 +622,14 @@ class PlayerViewModel @Inject constructor(
     }
 
     init {
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.settings.map { it.seekStepSeconds.clampedSeekStepSeconds() }.distinctUntilChanged().collect { seconds ->
+                    seekStepAdopted = true
+                    _state.update { it.copy(seekStepSeconds = seconds, playbackSettings = it.playbackSettings.copy(seekStepSeconds = seconds)) }
+                }
+            }.onFailure { logger.w(TAG, "Seek step settings could not be observed", it) }
+        }
         load()
     }
 
@@ -662,8 +678,16 @@ class PlayerViewModel @Inject constructor(
                     versionId != null && (it == -1 || versionId == storedSubtitleSource)
                 }
             }
+            val effectiveMode = _state.value.data?.effectivePlaybackMode
+                ?: snapshot?.playbackMode ?: com.novum.tv.data.settings.PlaybackMode.LocalDirect
+            if (effectiveMode == com.novum.tv.data.settings.PlaybackMode.LocalDirect && (serverSubtitle ?: -1) >= 0) {
+                // A remembered server encoder selection must not prevent a local-only startup.
+                serverSubtitle = null
+                remembered = remembered?.copy(serverSubtitleStreamIndex = null, serverSubtitleMediaSourceId = null)
+            }
             requestedMediaSourceId = versionId
             var planResult = playback.plan(
+                playbackModeOverride = effectiveMode,
                 itemId = itemId,
                 startPositionMs = startMs,
                 mediaSourceId = versionId,
@@ -792,8 +816,11 @@ class PlayerViewModel @Inject constructor(
                             introEndMs = remembered?.introEndMs,
                             outroStartMs = remembered?.outroStartMs,
                             audioPassthrough = snapshot?.audioPassthrough ?: true,
+                            playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
+                                seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
+                            ),
                             playbackSpeed = speed,
-                            seekStepSeconds = snapshot?.seekStepSeconds?.coerceIn(3, 60) ?: 10,
+                            seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                             offloadCapable = audioPassthroughAvailable,
                             preferredAudioLanguage = snapshot?.audioLanguage.orEmpty(),
                             preferredSubtitleLanguage = snapshot?.subtitleLanguage.orEmpty(),
@@ -864,7 +891,13 @@ class PlayerViewModel @Inject constructor(
             // 写失败不阻塞重载（设置落盘异常不应让页面崩掉），但要留痕
             runCatchingSuspend { settings.update { it.copy(audioPassthrough = enabled) } }
                 .onFailure { logger.w(TAG, "音频直通设置写入失败", it) }
-            load(startOverrideMs = resumeAtMs)
+            val previous = _state.value.data
+            if (previous == null) load(startOverrideMs = resumeAtMs)
+            else {
+                _state.update { it.copy(audioPassthrough = enabled,
+                    playbackSettings = it.playbackSettings.copy(audioPassthrough = enabled)) }
+                retryPlayback(resumeAtMs, previous)
+            }
         }
     }
 
@@ -890,6 +923,7 @@ class PlayerViewModel @Inject constructor(
         replan(versionSwitching = true) {
             val result = playback.plan(
                 itemId = itemId,
+                playbackModeOverride = previous.effectivePlaybackMode,
                 startPositionMs = position,
                 mediaSourceId = sourceId,
                 subtitleStreamIndex = change.streamIndex,
@@ -945,6 +979,7 @@ class PlayerViewModel @Inject constructor(
                 mediaSourceId = sourceId,
                 // Preserve video-transcoding requirements when disabling burned subtitles too.
                 forceTranscode = previous.method == PlayMethod.Transcode,
+                playbackModeOverride = previous.effectivePlaybackMode,
                 subtitleStreamIndex = streamIndex,
             )
             currentCoroutineContext().ensureActive()
@@ -1037,7 +1072,8 @@ class PlayerViewModel @Inject constructor(
             val result = playback.plan(
                 itemId = itemId,
                 startPositionMs = targetPositionMs,
-                forceTranscode = true,
+                forceTranscode = plan.effectivePlaybackMode != com.novum.tv.data.settings.PlaybackMode.LocalDirect,
+                playbackModeOverride = plan.effectivePlaybackMode,
                 mediaSourceId = plan.mediaSourceId ?: requestedMediaSourceId,
                 subtitleStreamIndex = requestedSubtitleStreamIndex ?: plan.serverSubtitleStreamIndex ?: plan.burnedInSubtitleIndex,
             )
@@ -1077,6 +1113,7 @@ class PlayerViewModel @Inject constructor(
                 itemId,
                 positionMs,
                 forceTranscode = previous?.method == PlayMethod.Transcode,
+                playbackModeOverride = previous?.effectivePlaybackMode,
                 excludeLine = currentLine,
                 // 换线只换域名，不换版本：否则重试时悄悄回到默认版本
                 mediaSourceId = sourceId,
@@ -1116,30 +1153,34 @@ class PlayerViewModel @Inject constructor(
      * 网络失败只刷新当前实际播放的版本、字幕与方式，不把网关异常当成解码失败。
      * 保持旧成功态直至新计划返回，Stage 的按播放器计数的恢复预算才不会被重建。
      */
-    fun retryPlayback(positionMs: Long, activePlan: PlaybackPlan? = null, showLoading: Boolean = false) {
+    fun retryPlayback(positionMs: Long, activePlan: PlaybackPlan? = null, showLoading: Boolean = false,
+        modeOverride: com.novum.tv.data.settings.PlaybackMode? = null, localFallback: Boolean = false) {
         val previous = activePlan ?: _state.value.data ?: return
         val sourceId = previous.mediaSourceId ?: requestedMediaSourceId
         val subtitleIndex = previous.serverSubtitleStreamIndex ?: previous.burnedInSubtitleIndex
             ?: requestedSubtitleStreamIndex.takeIf { sourceId == requestedMediaSourceId }
         val position = positionMs.coerceAtLeast(0L)
+        val localOnly = (modeOverride ?: previous.effectivePlaybackMode) == com.novum.tv.data.settings.PlaybackMode.LocalDirect
         replan {
             if (showLoading) _state.update { it.copy(plan = UiState.Loading) }
             val result = playback.plan(
                 itemId = itemId,
                 startPositionMs = position,
-                forceTranscode = previous.method == PlayMethod.Transcode,
+                forceTranscode = modeOverride == null && previous.method == PlayMethod.Transcode,
+                playbackModeOverride = modeOverride ?: previous.effectivePlaybackMode,
                 mediaSourceId = sourceId,
-                subtitleStreamIndex = subtitleIndex,
+                subtitleStreamIndex = if (localFallback || localOnly) null else subtitleIndex,
             )
             currentCoroutineContext().ensureActive()
             when (result) {
                 is NovumResult.Success -> {
                     requestedMediaSourceId = result.value.mediaSourceId ?: sourceId
-                    requestedSubtitleStreamIndex = subtitleIndex ?: result.value.serverSubtitleStreamIndex
+                    requestedSubtitleStreamIndex = if (localFallback || localOnly)
+                        null else subtitleIndex ?: result.value.serverSubtitleStreamIndex
                     method = result.value.method
                     playSessionId = result.value.playSessionId
                     _state.update { it.copy(
-                        plan = UiState.Success(result.value),
+                        plan = UiState.Success(result.value.copy(transcodeFallback = localFallback || result.value.transcodeFallback)),
                         subtitle = result.value.method.label(appContext),
                         playbackAttempt = it.playbackAttempt + 1,
                     ) }
@@ -1150,6 +1191,37 @@ class PlayerViewModel @Inject constructor(
                 is NovumResult.Failure -> _state.update { it.copy(plan = UiState.Error(result.error)) }
             }
         }
+    }
+
+    /** Persist only the edited playback fields; an OSD snapshot must not overwrite other settings. */
+    fun setPlaybackSettings(next: com.novum.tv.data.settings.AppSettings, positionMs: Long, activePlan: PlaybackPlan?) {
+        viewModelScope.launch {
+            val saved = runCatchingSuspend {
+                settings.update { current -> current.copy(
+                    playerEngine = next.playerEngine, playbackMode = next.playbackMode,
+                    maxStreamingBitrate = next.maxStreamingBitrate,
+                    frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
+                ) }
+                settings.settings.first()
+            }.getOrElse {
+                logger.w(TAG, "播放设置写入失败", it)
+                return@launch
+            }
+            val old = _state.value.playbackSettings
+            if (old.playbackMode != saved.playbackMode) localFallbackRequested = false
+            _state.update { it.copy(playbackSettings = saved.copy(seekStepSeconds = it.seekStepSeconds)) }
+            if (old.playbackMode != saved.playbackMode || old.maxStreamingBitrate != saved.maxStreamingBitrate) {
+                retryPlayback(positionMs, activePlan, modeOverride = saved.playbackMode)
+            }
+        }
+    }
+
+    private var localFallbackRequested = false
+    fun retryLocalDirect(positionMs: Long, activePlan: PlaybackPlan?) {
+        if (localFallbackRequested) return
+        localFallbackRequested = true
+        retryPlayback(positionMs, activePlan,
+            modeOverride = com.novum.tv.data.settings.PlaybackMode.LocalDirect, localFallback = true)
     }
 
     /** Decode/unsupported-format recovery still advances to server transcoding. */

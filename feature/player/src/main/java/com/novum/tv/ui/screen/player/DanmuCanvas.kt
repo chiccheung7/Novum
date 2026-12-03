@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Player
 import com.novum.tv.model.DanmuComment
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuArea
@@ -157,7 +157,7 @@ internal fun DanmuOverlay(
     comments: List<DanmuComment>,
     config: DanmuConfig,
     offsetMs: Long,
-    player: ExoPlayer,
+    player: Player,
     modifier: Modifier = Modifier,
 ) {
     if (!config.enabled || comments.isEmpty()) return

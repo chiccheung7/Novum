@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -33,8 +34,15 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import com.novum.tv.core.player.PlayerEngineFactory
+import com.novum.tv.core.player.PlayerEngineOptions
+import com.novum.tv.core.player.memoryAwareLoadControl
+import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.core.player.OffloadRenderersFactory
+import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.core.player.LibassSession
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
@@ -74,9 +82,19 @@ fun PlayerScreen(
     var audioDelayMs by remember { mutableLongStateOf(0L) }
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
     val context = LocalContext.current
+    val transcodeFallbackNotice = stringResource(R.string.player_transcode_unavailable_local)
+    val unsupportedDvNotice = stringResource(R.string.player_dv5_unsupported)
+    val localEngineNotice = stringResource(R.string.player_try_vlc)
+    val ffmpegVideoNotice = stringResource(R.string.player_try_ffmpeg_video)
     val lifecycleOwner = LocalLifecycleOwner.current
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
     val continuity = remember(viewModel) { PlaybackContinuity() }
+    val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
+    var sessionEngineOverride by remember(viewModel) { mutableStateOf<PlayerEngineType?>(null) }
+    val localEnginesTried = remember(viewModel) { mutableSetOf<PlayerEngineType>() }
+    var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
+    var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
+    val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
 
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
@@ -88,7 +106,8 @@ fun PlayerScreen(
     val networkSpeed = remember { NetworkSpeedMeter() }
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
-    val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute) {
+    val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
+        effectiveEngine, state.playbackSettings.mpvHighQuality, preferSoftwareVideo) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -110,33 +129,51 @@ fun PlayerScreen(
         val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttp))
             .setTransferListener(networkSpeed)
         val builder = ExoPlayer.Builder(context)
+            .setLoadControl(memoryAwareLoadControl(context))
             .setBandwidthMeter(bandwidthMeter)
         // 保留现有音频 offload/直通和默认 MediaCodec 视频解码器。
         val renderers = OffloadRenderersFactory(
             context = context,
             offloadCapable = state.offloadCapable,
             passthrough = state.audioPassthrough,
+            preferSoftwareVideo = preferSoftwareVideo,
             audioDelayMs = { audioDelayMs },
         )
-        val subtitles = LibassSession.createIfAvailable()
-        val player = (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
-            ?: builder.setRenderersFactory(renderers)
-                .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory)).build()).apply {
-            // 直通出声双保险之二：必须声明媒体/电影用途，否则多声道仍可能被系统解成 PCM。
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build(),
-                /* handleAudioFocus = */ true,
-            )
-            // 解码帧先等比适配 Surface；最终缩放模式由 PlayerStage 控制。
-            videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
-            continuity.replace(this)
-        }
-        player to subtitles
+        val subtitles = if (effectiveEngine == PlayerEngineType.Media3) LibassSession.createIfAvailable() else null
+        continuity.prepareReplacement(trackContinuity::capture)
+        val engine = PlayerEngineFactory.create(
+            type = effectiveEngine,
+            context = context,
+            dataSourceFactory = dataSourceFactory,
+            options = PlayerEngineOptions(
+                passthrough = state.audioPassthrough,
+                subtitlesEnabled = state.subtitlesEnabled,
+                highQuality = state.playbackSettings.mpvHighQuality,
+            ),
+            createMedia3 = {
+                (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
+                    ?: builder.setRenderersFactory(renderers)
+                        .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory)).build()).apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true,
+                    )
+                    videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                }
+            },
+        )
+        continuity.replace(engine.player)
+        engine to subtitles
     }
-    val player = playback.first
+    val engine = playback.first
+    val player = engine.player
+    LaunchedEffect(engine, state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel) {
+        engine.setSubtitleStyle(state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel)
+    }
+    LaunchedEffect(engine, audioDelayMs, subtitleDelayMs) {
+        engine.setAudioDelayMs(audioDelayMs)
+        engine.setSubtitleDelayMs(subtitleDelayMs)
+    }
     DisposableEffect(player, lifecycleOwner) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
             continuity.onPlaybackIntent(player, intent)
@@ -152,11 +189,7 @@ fun PlayerScreen(
         onDispose {
             checkpoints.detach(player)
             continuity.detach(player)
-            try {
-                player.release()
-            } finally {
-                playback.second?.release(player)
-            }
+            engine.release()
         }
     }
     // Error/Loading remove Stage. Disposal is the final guard for navigation paths
@@ -204,6 +237,7 @@ fun PlayerScreen(
                 val activePlan = player.currentMediaItem?.localConfiguration?.tag as? com.novum.tv.model.PlaybackPlan
                 // 手动切轨后的回调可能早于下一帧重组，直接读取同步更新的恢复快照。
                 val rememberedPrefs = viewModel.state.value.rememberedPrefs
+                if (trackContinuity.restore(player)) return
                 val textEnabled = applySubtitleEnabledState(player,
                     burnedIn = activePlan?.serverSubtitleSelection == true || activePlan?.burnedInSubtitleLabel != null,
                     remembered = rememberedPrefs, enabledByDefault = viewModel.state.value.subtitlesEnabled)
@@ -263,6 +297,19 @@ fun PlayerScreen(
 
     val plan = state.data
     val subtitlesEnabled = state.subtitlesEnabled
+    LaunchedEffect(plan) {
+        if (plan?.transcodeFallback == true) {
+            android.widget.Toast.makeText(context, transcodeFallbackNotice, android.widget.Toast.LENGTH_LONG).show()
+            if (effectiveEngine == PlayerEngineType.Media3 && PlayerEngineType.LibVlc !in localEnginesTried) {
+                localEnginesTried += PlayerEngineType.Media3
+                localEnginesTried += PlayerEngineType.LibVlc
+                sessionEngineOverride = PlayerEngineType.LibVlc
+            }
+        }
+        if (plan?.dolbyVisionWarning == true) {
+            android.widget.Toast.makeText(context, unsupportedDvNotice, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val failed = state.plan is UiState.Error
     LaunchedEffect(player, failed) {
         if (failed) {
@@ -296,8 +343,9 @@ fun PlayerScreen(
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
             }
-            val startPosition = continuity.startPosition(plan)
-            player.preparePlayback(plan, subtitlesEnabled, startPosition)
+            val targetPlan = continuity.playbackPlan(plan)
+            val startPosition = continuity.startPosition(targetPlan)
+            player.preparePlayback(targetPlan, subtitlesEnabled, startPosition)
             viewModel.onStarted(startPosition)
         }
     }
@@ -374,6 +422,35 @@ fun PlayerScreen(
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
+                    engine = engine,
+                    playbackSettings = state.playbackSettings.copy(playerEngine = effectiveEngine),
+                    onPlaybackSettingsChanged = { settings ->
+                        sessionEngineOverride = null
+                        localEnginesTried.clear()
+                        preferSoftwareVideo = false
+                        softwareVideoTried = false
+                        viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
+                    },
+                    onTryLocalEngine = {
+                        val failure = player.playerError
+                        val format = (failure as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat
+                            ?: (player as? ExoPlayer)?.videoFormat
+                        if (effectiveEngine == PlayerEngineType.Media3 && !softwareVideoTried &&
+                            isHardwareVideoDecoderFailure(failure) && FfmpegVideoSupport.supports(format)
+                        ) {
+                            softwareVideoTried = true
+                            preferSoftwareVideo = true
+                            android.widget.Toast.makeText(context, ffmpegVideoNotice, android.widget.Toast.LENGTH_SHORT).show()
+                            true
+                        } else if (effectiveEngine == PlayerEngineType.Media3 && PlayerEngineType.LibVlc !in localEnginesTried) {
+                            localEnginesTried += PlayerEngineType.Media3
+                            localEnginesTried += PlayerEngineType.LibVlc
+                            sessionEngineOverride = PlayerEngineType.LibVlc
+                            android.widget.Toast.makeText(context, localEngineNotice, android.widget.Toast.LENGTH_SHORT).show()
+                            true
+                        } else false
+                    },
+                    onRequestLocalDirect = { position -> viewModel.retryLocalDirect(position, player.activePlaybackPlan()) },
                     audioDelayMs = audioDelayMs,
                     onAudioDelayChanged = { audioDelayMs = it },
                     subtitleDelayMs = subtitleDelayMs,
@@ -410,6 +487,7 @@ fun PlayerScreen(
                     introEndMs = state.introEndMs,
                     outroStartMs = state.outroStartMs,
                     seekStepSeconds = state.seekStepSeconds,
+                    onSeekStepSecondsChanged = viewModel::setSeekStepSeconds,
                     onSetIntroEndMarker = viewModel::setIntroEndMarker,
                     onSetOutroStartMarker = viewModel::setOutroStartMarker,
                     subtitlesEnabled = subtitlesEnabled,

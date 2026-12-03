@@ -23,6 +23,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.data.settings.SettingsRepository
+import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
@@ -73,6 +74,7 @@ class DefaultPlaybackRepository @Inject constructor(
         excludeLine: String?,
         mediaSourceId: String?,
         subtitleStreamIndex: Int?,
+        playbackModeOverride: PlaybackMode?,
     ): NovumResult<PlaybackPlan> {
         val owner = sessionHolder.capture()
         return withContext(dispatchers.io) {
@@ -84,13 +86,20 @@ class DefaultPlaybackRepository @Inject constructor(
             if (explicitSubtitle && (subtitleStreamIndex < -1 || mediaSourceId.isNullOrBlank())) {
                 return@withContext failureOf(NovumError.Server(400))
             }
-            val forceSubtitleBurnIn = subtitleStreamIndex != null && subtitleStreamIndex >= 0
-            val requireTranscode = forceTranscode || forceSubtitleBurnIn
-            // A seek recovery needs a new stream at the target, not the original unseekable static URL.
-            val requiresPositionedTranscode = forceTranscode && startPositionMs > 0L
             val snapshot = runCatchingSuspend { settings.settings.first() }.getOrNull()
             if (!isCurrent(owner)) return@withContext failureOf(NovumError.Unauthorized())
-            val preferDirect = snapshot?.preferDirect ?: true
+            val mode = playbackModeOverride ?: snapshot?.playbackMode ?: PlaybackMode.LocalDirect
+            val localOnly = mode == PlaybackMode.LocalDirect
+            val forceSubtitleBurnIn = subtitleStreamIndex != null && subtitleStreamIndex >= 0
+            // A local-only session must not start a hidden subtitle encoder either.
+            if (localOnly && forceSubtitleBurnIn) {
+                return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable))
+            }
+            val requireTranscode = !localOnly &&
+                (mode == PlaybackMode.ForceTranscode || forceTranscode || forceSubtitleBurnIn)
+            val requiresPositionedTranscode = !localOnly &&
+                (forceTranscode || mode == PlaybackMode.ForceTranscode) && startPositionMs > 0L
+            val preferDirect = mode != PlaybackMode.ForceTranscode && (snapshot?.preferDirect ?: true)
             // 媒体流域名选择（优先级）：手动锁定线路 > 测速最快线路 > 当前服务器；
             // API 调用仍用原服务器地址（鉴权域一致）——官方文档明确客户端内切线
             // 无需重登（docs.uhdnow.com/partner/emby-ext-domains）
@@ -108,6 +117,21 @@ class DefaultPlaybackRepository @Inject constructor(
                 else it.displayName
             }
             val audioPassthrough = snapshot?.audioPassthrough ?: true
+            suspend fun recoverLocal(selectedSourceId: String? = mediaSourceId): NovumResult<PlaybackPlan> {
+                if (!isCurrent(owner)) return failureOf(NovumError.Unauthorized())
+                val result = plan(
+                    itemId = itemId,
+                    startPositionMs = startPositionMs,
+                    excludeLine = excludeLine,
+                    mediaSourceId = selectedSourceId,
+                    playbackModeOverride = PlaybackMode.LocalDirect,
+                )
+                if (!isCurrent(owner)) return failureOf(NovumError.Unauthorized())
+                return when (result) {
+                    is NovumResult.Success -> successOf(result.value.copy(transcodeFallback = true))
+                    is NovumResult.Failure -> result
+                }
+            }
             try {
                 val info = requestPlan(
                     owner = owner,
@@ -120,6 +144,8 @@ class DefaultPlaybackRepository @Inject constructor(
                     // server also needs it when it selects a positioned transcode on its own.
                     startPositionMs = startPositionMs.coerceAtLeast(0L),
                     forceSubtitleBurnIn = forceSubtitleBurnIn,
+                    mode = mode,
+                    maxStreamingBitrate = snapshot?.maxStreamingBitrate ?: 140_000_000,
                     failedVideoCodecs = snapshot?.failedVideoCodecs
                         ?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet(),
                 )
@@ -131,12 +157,13 @@ class DefaultPlaybackRepository @Inject constructor(
                 val source = if (explicitSubtitle) requestedSource else
                     requestedSource ?: pickVersionByStrategy(info.MediaSources, snapshot?.versionStrategy)
                 if (source == null) {
+                    if (!localOnly && !explicitSubtitle) return@withContext recoverLocal()
                     if (explicitSubtitle || requiresPositionedTranscode) {
                         return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
                     }
                     successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer), mediaSourceId)
                         .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
-                            accountNamespace = owner.playbackPrefsNamespace()))
+                            accountNamespace = owner.playbackPrefsNamespace(), effectivePlaybackMode = mode))
                 } else {
                     if (forceSubtitleBurnIn && source.MediaStreams.none {
                             it.Type == "Subtitle" && it.Index == subtitleStreamIndex
@@ -157,6 +184,7 @@ class DefaultPlaybackRepository @Inject constructor(
                                     "resumePastDuration=$resumePastDuration",
                                 null,
                             )
+                            if (!explicitSubtitle) return@withContext recoverLocal(source.Id ?: mediaSourceId)
                             return@withContext failureOf(
                                 NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SeekUnavailable),
                             )
@@ -164,7 +192,13 @@ class DefaultPlaybackRepository @Inject constructor(
                     }
                     // 服务端按我们声明的能力判断，但它不知道「双层 DV 解不了」这类细节；
                     // 一旦片源超出本机能力，立刻换成「只声明转码」的请求，让服务端给转码流。
-                    val unsupported = if (requireTranscode) null else source.unsupportedReasonForLog(capability.capabilities)
+                    if (!explicitSubtitle && !localOnly &&
+                        (requireTranscode && source.TranscodingUrl.toAbsoluteUrl(mediaServer) == null ||
+                            source.TranscodingUrl.toAbsoluteUrl(mediaServer) == null && source.DirectStreamUrl.toAbsoluteUrl(mediaServer) == null)
+                    ) {
+                        return@withContext recoverLocal(source.Id ?: mediaSourceId)
+                    }
+                    val unsupported = if (localOnly || requireTranscode) null else source.unsupportedReasonForLog(capability.capabilities)
                     if (unsupported != null) {
                         logger.w(TAG, "片源超出设备能力（$unsupported），改请求服务端转码", null)
                         // 失败回写只针对「编码缺硬解」：Dolby Vision 是刻意转码保色彩，
@@ -186,16 +220,19 @@ class DefaultPlaybackRepository @Inject constructor(
                             startPositionMs,
                             forceTranscode = true,
                             excludeLine = excludeLine,
-                            mediaSourceId = mediaSourceId,
+                            mediaSourceId = source.Id ?: mediaSourceId,
                             subtitleStreamIndex = subtitleStreamIndex,
+                            playbackModeOverride = mode,
                         )
                     }
                     if (!isCurrent(owner)) return@withContext failureOf(NovumError.Unauthorized())
-                    val urls = if (explicitSubtitle) {
+                    val urls = if (localOnly) {
+                        resolveLocalUrls(mediaServer, source, itemId, owner.tokenForUrl(mediaServer))
+                    } else if (explicitSubtitle) {
                         resolveSubtitleUrls(mediaServer, source, preferDirect, requireTranscode, subtitleStreamIndex)
                             ?: return@withContext failureOf(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable))
                     } else {
-                        resolveUrls(mediaServer, source, itemId, preferDirect, forceTranscode, owner.tokenForUrl(mediaServer))
+                        resolveUrls(mediaServer, source, itemId, preferDirect, requireTranscode, owner.tokenForUrl(mediaServer))
                     }
                     fun burnedLabel(url: String?): String? = url?.let(::burnedInSubtitleIndex)?.let { index ->
                         source.MediaStreams.firstOrNull { it.Type == "Subtitle" && it.Index == index }
@@ -231,6 +268,8 @@ class DefaultPlaybackRepository @Inject constructor(
                             fallbackStreamStartPositionMs = urls.fallbackUrl?.let {
                                 transcodeStreamStartPositionMs(it, urls.fallbackMethod ?: PlayMethod.Transcode)
                             } ?: 0L,
+                            effectivePlaybackMode = mode,
+                            dolbyVisionWarning = localOnly && !capability.capabilities.supportsDolbyVision && source.isDolbyVisionProfile5(),
                         ),
                     )
                 }
@@ -241,13 +280,14 @@ class DefaultPlaybackRepository @Inject constructor(
                 // 播放信息接口失败不等于不能播：仍尝试静态直连兜底，
                 // 但鉴权失败必须显式返回，避免用户对着黑屏猜问题。
                 val error = throwable.toNovumError()
-                if (error is NovumError.Unauthorized || explicitSubtitle || requiresPositionedTranscode) {
+                if (error is NovumError.Unauthorized || explicitSubtitle) {
                     failureOf(error)
                 } else {
+                    if (!localOnly) return@withContext recoverLocal()
                     logger.w(TAG, "PlaybackInfo 失败，回落到静态流", throwable)
                     successOf(fallbackPlan(mediaServer, itemId, startPositionMs, owner.tokenForUrl(mediaServer), mediaSourceId)
                         .copy(lineLabel = lineLabel, lineBaseUrl = mediaServer,
-                            accountNamespace = owner.playbackPrefsNamespace()))
+                            accountNamespace = owner.playbackPrefsNamespace(), effectivePlaybackMode = mode))
                 }
             }
         }
@@ -268,24 +308,29 @@ class DefaultPlaybackRepository @Inject constructor(
         subtitleStreamIndex: Int? = null,
         startPositionMs: Long? = null,
         forceSubtitleBurnIn: Boolean = false,
+        mode: PlaybackMode,
+        maxStreamingBitrate: Long,
     ) = clients.api(owner.server, owner).playbackInfo(
         itemId = itemId,
         userId = owner.userId,
         // 能力来自实际探测：只声明这台机器真的能解的编码，
         // 直通开关再收敛一层（关掉时不给杜比 / DTS，服务端转 AAC）
         body = PlaybackInfoRequestDto(
-            DeviceProfile = DeviceProfileDto.forCapabilities(
+            DeviceProfile = if (mode == PlaybackMode.LocalDirect) DeviceProfileDto.universalDirectPlay() else DeviceProfileDto.forCapabilities(
                 audioCodecs = capability.audioCodecDeclaration(audioPassthrough),
                 videoCodecs = capability.videoCodecDeclaration(failedVideoCodecs),
                 allowDirectPlay = !forceTranscode,
                 forceSubtitleBurnIn = forceSubtitleBurnIn,
+                maxStreamingBitrate = maxStreamingBitrate,
+                supportsHevcMain10 = capability.capabilities.supportsHevcMain10,
             ),
             MediaSourceId = mediaSourceId,
             SubtitleStreamIndex = subtitleStreamIndex,
             StartTimeTicks = startPositionMs?.coerceIn(0L, Long.MAX_VALUE / TICKS_PER_MS)?.times(TICKS_PER_MS),
-            EnableDirectPlay = false.takeIf { forceTranscode },
-            EnableDirectStream = false.takeIf { forceTranscode },
-            EnableTranscoding = true.takeIf { forceTranscode || subtitleStreamIndex != null },
+            MaxStreamingBitrate = if (mode == PlaybackMode.LocalDirect) 140_000_000 else maxStreamingBitrate.coerceIn(1_000_000, 200_000_000),
+            EnableDirectPlay = if (mode == PlaybackMode.LocalDirect) true else false.takeIf { forceTranscode },
+            EnableDirectStream = if (mode == PlaybackMode.LocalDirect) true else false.takeIf { forceTranscode },
+            EnableTranscoding = mode != PlaybackMode.LocalDirect,
             AllowVideoStreamCopy = false.takeIf { forceSubtitleBurnIn },
             IsPlayback = true,
         ),
@@ -533,6 +578,27 @@ class DefaultPlaybackRepository @Inject constructor(
         )
     }
 
+    /** Never retain a server encoder URL in local-only mode, even if the server ignores our profile. */
+    private fun resolveLocalUrls(
+        server: String,
+        source: MediaSourceDto,
+        itemId: String,
+        token: String?,
+    ): ResolvedUrls {
+        val direct = source.DirectStreamUrl?.takeIf { it.isNotBlank() }
+            ?.takeIf { path ->
+                path != source.TranscodingUrl &&
+                    !queryParameter(path, "SubtitleMethod").equals("Encode", ignoreCase = true) &&
+                    !queryParameter(path, "Static").equals("false", ignoreCase = true) &&
+                    !path.substringBefore('?').endsWith(".m3u8", ignoreCase = true)
+            }?.toAbsoluteUrl(server)
+        val url = direct ?: fallbackPlan(server, itemId, 0L, token, source.Id).url
+        return ResolvedUrls(url,
+            if (direct != null && !source.SupportsDirectPlay && source.SupportsDirectStream) PlayMethod.DirectStream
+            else PlayMethod.DirectPlay,
+            null, null)
+    }
+
     /** An explicit subtitle choice may only use a server URL that honors that exact choice. */
     private fun resolveSubtitleUrls(
         server: String,
@@ -592,6 +658,9 @@ private fun MediaSourceDto.unsupportedReasonForLog(capabilities: DeviceCapabilit
         // 设备声明支持 DV 时保留直放与本地 seek；不支持时才请求服务端转换色彩空间。
         return "Dolby Vision（${video.VideoRangeType.orEmpty().ifBlank { "DOVI" }}，一律转码保色彩正确）"
     }
+    if (video.Codec?.lowercase() in setOf("hevc", "h265") &&
+        (video.BitDepth ?: 0) > 8 && capabilities.supportsHevcMain10 != true
+    ) return "HEVC Main10 缺少硬件解码"
     return unsupportedVideoCodec(capabilities)?.let { "缺少 $it 硬件解码" }
 }
 
@@ -613,7 +682,22 @@ internal fun MediaSourceDto.unsupportedVideoCodec(capabilities: DeviceCapabiliti
 private fun MediaSourceDto.isDolbyVision(): Boolean {
     val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return false
     return video.VideoRangeType?.contains("DOVI", ignoreCase = true) == true ||
-        video.VideoRange?.contains("Dolby", ignoreCase = true) == true
+        video.VideoRange?.contains("Dolby", ignoreCase = true) == true ||
+        video.CodecTag?.let { it.startsWith("dvhe", ignoreCase = true) || it.startsWith("dvh1", ignoreCase = true) } == true ||
+        video.Profile?.let { it.contains("Dolby Vision", ignoreCase = true) || it.contains("DOVI", ignoreCase = true) } == true ||
+        video.DvProfile != null
+}
+
+/** Profile 5 has no HDR10 base layer; other DV profiles must not show the color warning. */
+internal fun MediaSourceDto.isDolbyVisionProfile5(): Boolean {
+    val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return false
+    return video.DvProfile == 5 ||
+        video.CodecTag?.let { Regex("(?i)^dv(?:he|h1)\\.0?5(?:[.\\s]|$)").containsMatchIn(it) } == true ||
+        video.Profile?.let { profile ->
+            (isDolbyVision() && profile.trim() == "5") ||
+                Regex("(?i)(?:dolby\\s*vision|dovi|dvhe|dvh1).*?(?:profile\\s*)?0?5(?:\\D|$)").containsMatchIn(profile) ||
+                Regex("(?i)^profile\\s*0?5$").matches(profile.trim())
+        } == true
 }
 
 /**
@@ -669,7 +753,8 @@ private fun MediaSourceDto.videoSpec(): VideoSpec? {
         height = video.Height,
         codec = video.Codec,
         bitrate = video.BitRate,
-        frameRate = video.FrameRate,
+        frameRate = sequenceOf(video.FrameRate, video.AverageFrameRate, video.RealFrameRate)
+            .filterNotNull().firstOrNull { it.isFinite() && it > 0f },
         hdr = video.VideoRange?.takeIf { range ->
             range.contains("HDR", ignoreCase = true) || range.contains("Dolby", ignoreCase = true)
         },

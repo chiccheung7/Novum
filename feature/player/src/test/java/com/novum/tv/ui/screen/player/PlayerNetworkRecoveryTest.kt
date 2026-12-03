@@ -24,6 +24,29 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlayerNetworkRecoveryTest {
     @Test
+    fun engineReplacementKeepsActualFallbackStreamAndAbsoluteTimeline() {
+        val originalRequest = plan()
+        val fallback = originalRequest.copy(url = "https://media.example/fallback",
+            method = PlayMethod.Transcode, streamStartPositionMs = 120_000)
+        val continuity = PlaybackContinuity()
+        val previous = FakePlayer(false)
+        continuity.replace(previous.player)
+        continuity.playbackPlan(originalRequest)
+        previous.player.preparePlayback(fallback, true)
+        previous.positionMs = 31_000
+        continuity.onPlaybackIntent(previous.player, false)
+        continuity.prepareReplacement()
+        previous.player.release()
+        val replacement = FakePlayer(true)
+        continuity.replace(replacement.player)
+        val actual = continuity.playbackPlan(originalRequest)
+        assertEquals(fallback, actual)
+        replacement.player.preparePlayback(actual, true, continuity.startPosition(actual))
+        assertEquals(31_000L, replacement.positionMs)
+        assertFalse(replacement.playWhenReady)
+    }
+
+    @Test
     fun aFirstGatewayFailureWhileResumingRefreshesPlaybackInsteadOfRequestingTranscode() {
         val failure = gatewayFailure(502)
         val error = playbackNetworkError(failure)
@@ -39,7 +62,9 @@ class PlayerNetworkRecoveryTest {
             for (code in listOf(500, 502, 503, 504)) {
                 val refreshed = plan().copy(url = "https://media.example/refreshed", method = method,
                     fallbackUrl = "https://media.example/transcode", fallbackMethod = PlayMethod.Transcode)
-                assertEquals(PlaybackRecoveryAction.ShowFailure, resolvePlaybackRecovery(
+                val expected = if (method == PlayMethod.Transcode) PlaybackRecoveryAction.RequestLocalDirect
+                    else PlaybackRecoveryAction.ShowFailure
+                assertEquals(expected, resolvePlaybackRecovery(
                     refreshed, fallbackUsed = false, transcodeRequested = false,
                     networkError = playbackNetworkError(gatewayFailure(code)), networkRetryUsed = true,
                 ))

@@ -8,11 +8,11 @@
 
 三份字体的 name 表均标明 Inter 3.019（`git-0a5106e0b`），Copyright 2020 The Inter Project Authors，SIL Open Font License 1.1。完整许可证见 [INTER-OFL.txt](../core/designsystem/INTER-OFL.txt)，上游为 [rsms/inter v3.19](https://github.com/rsms/inter/tree/v3.19)。字体不适用 Apache-2.0。
 
-## FFmpeg 音频解码扩展：可重建源码与历史 Release 的差异
+## FFmpeg 音视频解码扩展：可重建源码与历史 Release 的差异
 
-当前源码在 `ffmpeg-decoder/` 收录了 Media3 FFmpeg 扩展的可重建工程：Media3 1.11.1 的 Java/JNI 包装层源码、FFmpeg 6.0 静态库编译脚本和一键构建脚本。构建产物 `app/libs/media3-ffmpeg-decoder.aar` 不入库；放入该路径后由 App 的 `OffloadRenderersFactory` 自动启用。未执行构建时，公开版只依赖电视平台解码器。构建脚本、启用的解码器和许可边界见 [扩展说明](ffmpeg.md)。
+当前源码在 `ffmpeg-decoder/` 收录了 Media3 FFmpeg 扩展的可重建工程：以 Media3 1.11.1 包装层为基础，补充 SDR 视频解码/JNI，固定官方 FFmpeg 6.0.1 归档并校验 SHA-256，默认构建两个 ARM ABI。构建产物 `app/libs/media3-ffmpeg-decoder.aar` 不入库；放入该路径后由 App 的渲染器工厂消费。未重建 AAR 时，新增源码不会自动进入应用；应用还可使用单独集成的 VLC/MPV 内核。构建脚本、音视频解码器、视频显示限制和许可边界见 [扩展说明](ffmpeg.md)。
 
-v0.2.6 的发布 APK 使用从源码重建的扩展，FFmpeg 源码快照标识为 6.0.2（`release/6.0`），启用 `ac3`、`eac3`、`truehd`、`dca` 解码器；构建使用 NDK `26.3.11579264`、CMake `3.22.1`，四个 ABI 的 JNI 均显式采用 16 KB ELF 段对齐。对应 FFmpeg 源码快照随该版本 Release 以 `Novum-0.2.6-ffmpeg-source.tar.gz` 提供，包装层及完整构建脚本位于同一 Release 标签的 `ffmpeg-decoder/`；发布文件校验值见 Release 的 `SHA256SUMS`。
+v0.2.6 的发布 APK 使用从源码重建的扩展，历史记录将 `release/6.0` 源码快照标识为 6.0.2；该分支快照标识不应当作本轮已校验的官方发布归档版本。该历史构建启用 `ac3`、`eac3`、`truehd`、`dca` 解码器，使用 NDK `26.3.11579264`、CMake `3.22.1`，四个 ABI 的 JNI 均显式采用 16 KB ELF 段对齐。对应 FFmpeg 源码快照随该版本 Release 以 `Novum-0.2.6-ffmpeg-source.tar.gz` 提供，包装层及完整构建脚本位于同一 Release 标签的 `ffmpeg-decoder/`；历史产物以该 Release 对应源码和 `SHA256SUMS` 为准，不用当前 6.0.1 构建反推。
 
 历史私有基线曾包含 `app/libs/media3-ffmpeg-decoder.aar`，但当时无法定位其完整源码、构建配置和许可材料；公开源码快照未包含该文件，也不包含带有它的旧 Git 历史。维护者同时发布了原始 `ad5fe33` 的完整 APK，其中保留该历史扩展。历史 AAR 的 SHA-256 为 `1E094BEB7DFB709C262F5B7CC5B1F8A2EFFD1C6415446B1204F32866AF9E216E`；该哈希仅对应旧产物（Java 包 `androidx.media3.decoder.ffmpeg`，四种 ABI 含 `libffmpegJNI.so`），不代表按当前脚本重建出的 AAR。
 
@@ -37,3 +37,21 @@ AndroidX、Kotlin、Media3、Hilt、Retrofit、OkHttp、Coil 和其他通过 Gra
 ```
 
 发布 APK 时还需要保留这些依赖要求的版权及许可材料；本文件不是依赖许可证的替代品，也不代表 FFmpeg AAR 的分发核验已完成。
+
+## 新增 LibVLC 与 MPV 播放内核
+
+LibVLC 使用官方 Maven 工件 `org.videolan.android:libvlc-all:3.7.8`。
+上游源码与各模块许可见 [VideoLAN VLC Android](https://code.videolan.org/videolan/vlc-android)
+以及对应版本的 libvlc 构建依赖；不得将 Novum 的 Apache-2.0 许可套用于其原生库。
+
+`core/player/src/main/java/is/xyz/mpv/MPVLib.kt` 来源为
+[mpv-android 2026-09-17](https://github.com/mpv-android/mpv-android/tree/2026-09-17)，
+按上游 GPL-3.0-or-later 许可保留 JNI 接口、原包名和来源说明。
+MPV 原生库从该固定版本官方 APK 提取，固定 ABI、下载地址与 SHA-256 在
+`core/player/build.gradle.kts`。对应 libmpv、FFmpeg、libass 与传递依赖保持上游各自许可。
+完整构建来源参见该标签中的 buildscripts 与子模块版本；发布应同时准备这些版本的
+对应源码、修改与可重建材料，不能只用项目 Apache-2.0 LICENSE 或哈希替代。
+
+包含新增 GPL 组件的组合 APK 不应继续标为“纯 Apache-2.0 发行包”。
+自有源文件继续保留原版权与许可，第三方源文件与二进制按其原许可分发。
+构建成功只验证工程集成，不表示发行材料已经齐备。

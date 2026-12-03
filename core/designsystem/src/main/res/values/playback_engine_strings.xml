@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_player_engine">播放内核</string>
+    <string name="settings_player_engine_media3">Media3（默认）</string>
+    <string name="settings_player_engine_vlc">LibVLC</string>
+    <string name="settings_player_engine_mpv">MPV</string>
+    <string name="settings_playback_mode">播放模式</string>
+    <string name="settings_playback_mode_local">本地直连</string>
+    <string name="settings_playback_mode_auto">智能转码</string>
+    <string name="settings_playback_mode_force">强制转码</string>
+    <string name="settings_max_streaming_bitrate">最大直连码率</string>
+    <string name="settings_bitrate_mbps">%1$d Mbps</string>
+    <string name="settings_frame_rate_matching">匹配视频刷新率</string>
+    <string name="settings_mpv_high_quality">MPV 画质增强</string>
+    <string name="player_drawer_playback">播放</string>
+    <string name="player_transcode_unavailable_local">服务器转码不可用，已自动切换为本地直连播放</string>
+    <string name="player_dv5_unsupported">当前电视不支持单层杜比视界，画面可能偏色，可尝试切换内核或开启服务器转码</string>
+    <string name="player_try_vlc">已切换 LibVLC 尝试本地解码</string>
+    <string name="player_try_ffmpeg_video">正在使用 FFmpeg 视频软解重试</string>
+    <string name="player_native_subtitle_style_unavailable">当前内核使用原生字幕样式；切换 Media3 或 MPV 可调节字号和高度</string>
+</resources>

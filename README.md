@@ -63,7 +63,7 @@ docker compose run --rm dev clean :app:assembleDebug
 
 | 内容 | 宿主机位置 |
 | --- | --- |
-| Debug APK | `docker-output/app/build/outputs/apk/debug/app-debug.apk` |
+| Debug APK | `docker-output/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk` |
 | App 单元测试报告 | `docker-output/app/build/reports/tests/testDebugUnitTest/index.html` |
 | App Lint 报告 | `docker-output/app/build/reports/lint-results-debug.html` |
 | 其他模块报告 | `docker-output/<模块路径>/build/reports/` |
@@ -77,7 +77,7 @@ ADB 在**宿主机**使用，需要另外安装 Android Platform Tools、连接�
 
 ```powershell
 adb devices
-adb install -r .\docker-output\app\build\outputs\apk\debug\app-debug.apk
+adb install -r .\docker-output\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
 ```
 
 多设备时使用 `adb -s 设备序列号 install -r ...` 指定目标。USB 或网络连接方式按设备的调试能力配置；构建容器不负责发现、授权或连接电视。
@@ -108,6 +108,9 @@ Windows Docker Desktop 通常使用默认 UID/GID 即可。Linux 用户按 [开�
 
 查看占用可执行 `docker system df`。确需重置本项目时，`docker compose down --volumes` 会删除工作卷、Gradle 缓存和容器 Debug 签名，保留源码及宿主机 `docker-output/`。
 
+默认输出 `arm64-v8a` 和 `armeabi-v7a` 两个独立 APK；32 位电视请安装文件名含 `armeabi-v7a` 的版本。
+三内核配置、原生依赖下载与验证边界见 [播放架构](docs/playback-engines.md)。
+
 ## Release 与可选 FFmpeg
 
 普通 Release 构建：
@@ -118,7 +121,7 @@ docker compose run --rm dev :app:assembleRelease
 
 结果位于 `docker-output/app/build/outputs/apk/release/`。默认工作副本不导入 `keystore.properties` 或密钥，因此该流程生成**未签名 Release**，不能直接当作可安装的正式包分发。正式签名配置见 [`keystore.properties.example`](keystore.properties.example) 与 [开发环境](docs/development.md)。
 
-仓库不包含预编译 FFmpeg AAR。需要 AC3 / E-AC3 / DTS / TrueHD 等格式的额外音频软解兜底时，可选原生工具链镜像：
+仓库不包含预编译 FFmpeg AAR。需要 AC3 / E-AC3 / DTS / TrueHD 等格式的音频软解，以及硬件不支持时的 SDR 视频软解兜底，可用原生工具链镜像重建扩展：
 
 ```powershell
 docker compose --profile native build --build-arg ACCEPT_ANDROID_SDK_LICENSES=yes ffmpeg
@@ -128,7 +131,7 @@ Copy-Item .\docker-output\app\libs\media3-ffmpeg-decoder.aar .\app\libs\
 docker compose run --rm dev
 ```
 
-该镜像另含 NDK `26.3.11579264` 和 CMake `3.22.1`。AAR 不入库；源码、构建参数、版本对齐和 LGPL 分发要求见 [FFmpeg 扩展说明](docs/ffmpeg.md)。容器化不保证浮动 FFmpeg 分支在不同时间构建出完全相同的二进制。
+该镜像另含 NDK `26.3.11579264` 和 CMake `3.22.1`。脚本固定官方 FFmpeg `6.0.1` 归档并校验 SHA-256，按源码/工具链/配置指纹复用缓存，默认只构建两个 ARM ABI；不会因旧音频静态库存在就跳过新增视频与 swscale。AAR 不入库；校验值、可选模拟器 ABI、SDR RGBA8 输出限制、版本对齐和分发要求见 [FFmpeg 扩展说明](docs/ffmpeg.md)。固定归档不等于承诺跨宿主机逐字节相同的二进制。
 
 ## 不使用 Docker 的本机构建
 
@@ -138,11 +141,11 @@ docker compose run --rm dev
 .\gradlew.bat testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain
 ```
 
-Linux / macOS 使用 `./gradlew` 执行相同任务。Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`；本机 SDK、APK、私有配置及签名材料保持不入库。完整环境说明见 [开发与 Docker 编译环境](docs/development.md)。
+Linux / macOS 使用 `./gradlew` 执行相同任务。Debug APK 位于 `app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`；本机 SDK、APK、私有配置及签名材料保持不入库。完整环境说明见 [开发与 Docker 编译环境](docs/development.md)。
 
 ## ASS/SSA 字幕渲染
 
-ASS/SSA 由 libass 本地渲染，保留原作字体、定位、双语相对字号与动画；字号档位作用于整幅原生字幕缩放，不再叠加旧文字 Cue 的强制粗体、高度或双语 82% 重排。普通 SRT / WebVTT 保留原有样式控制。原生字幕使用独立 OpenGL 叠层，视频仍走现有硬件解码路径，不调用视频帧 Effect 链处理字幕。
+ASS/SSA 由 libass 本地渲染，保留原作字体、定位、双语相对字号与动画；字号档位作用于整幅原生字幕缩放，不再叠加旧文字 Cue 的强制粗体、高度或双语 82% 重排。普通 SRT / WebVTT 保留原有样式控制。Media3 原生字幕使用独立 OpenGL 叠层，与视频硬解或软件 renderer 分离，不调用视频帧 Effect 链处理字幕。
 
 ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；字幕样式控制尽量在本机完成。接入采用 MIT 的 libass-android 适配器，未引入 GPL-3.0 Nextlib；但原生 FriBidi 的 LGPL 义务仍需遵守。普通 Docker 构建直接获取固定的原生 AAR，无需新增 NDK；源码与版本对齐、许可及原生重建流程见 [libass 说明](docs/libass.md)。
 
@@ -150,10 +153,10 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 
 - 媒体库、搜索、收藏、人物作品、电影与季集详情，继续观看及观看状态同步。
 - 首页推荐按媒体库、观看状态和权重抽样；支持媒体版本、音轨与字幕切换、播放线路及网络诊断。
-- 直放、封装直传或转码取决于服务器和设备；字幕样式、解码与显示能力需要实际设备验证。ASS/SSA 使用本地渲染；位图字幕等不受本机渲染的格式仍取决于服务器支持。
+- 支持 Media3 / LibVLC / MPV 内核、本地直连 / 智能转码 / 强制转码三种策略及播放中热切换。本地直连明确禁止服务端转码；软件解码、位图字幕与 HDR/DV 的实际能力依赖所选内核和设备，不能从宽能力协商声明推定流畅或正确显示。
 - 弹幕依赖特定服务端扩展；项目未承诺已验证 Jellyfin 兼容性。应用内更新由用户检查、下载并交给 Android 系统确认安装。
 
-当前仓库的 [Android checks 工作流](.github/workflows/ci.yml) 使用 Ubuntu / JDK 17 直接运行单测、Lint 与 Debug 打包，**没有构建或验收 Docker 镜像**。Docker 配置已有 Bash 语法、YAML 结构和模拟入口检查；本次整理所用 Windows 主机没有可用 Docker CLI，尚未完成镜像安装 SDK、容器内 APK / 单测 / Lint 或 FFmpeg 全量构建。首次在具备 Docker 的机器使用时，应执行上述完整检查命令验收。
+当前仓库的 [Android checks 工作流](.github/workflows/ci.yml) 使用 Ubuntu / JDK 17 直接运行单测、Lint 与 Debug 打包，**没有构建或验收 Docker 镜像**。Docker 配置已有 Bash 语法、YAML 结构和模拟入口检查；容器内安装 SDK、APK / 单测 / Lint 与 FFmpeg 构建仍待具备 Docker 的机器验收。2026-12-03 已在本机完成新版 FFmpeg 两 ARM 及 x86_64 静态库、ARM AAR、扩展单测及 x86_64 真 JNI 仪器化测试；这些结果不替代 Docker 或真实电视性能/HDR 验收。
 
 ## 项目结构与文档
 
@@ -163,7 +166,7 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 | `core/` | 公共类型、网络、Emby 仓储与持久化、Media3、设计系统和测试辅助 |
 | `feature/home/`、`feature/detail/`、`feature/player/` | 首页、详情与播放界面 |
 | `benchmark/` | 设备端启动和性能基准 |
-| `ffmpeg-decoder/` | 可选音频扩展源码构建工程 |
+| `ffmpeg-decoder/` | 固定 FFmpeg 6.0.1 的可选音视频软解扩展源码构建工程 |
 | `libass-media/` | 与项目 Media3 版本对齐的本地 ASS/SSA 适配器 |
 | `tools/` | Docker 入口、品牌资源与 T-Cast 工具 |
 | `docs/` | 维护文档；`docs/local/` 是 Git 忽略的本机记录 |

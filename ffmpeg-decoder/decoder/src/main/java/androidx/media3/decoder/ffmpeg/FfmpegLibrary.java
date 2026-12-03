@@ -154,6 +154,20 @@ public final class FfmpegLibrary {
         return "h264";
       case MimeTypes.VIDEO_H265:
         return "hevc";
+      case MimeTypes.VIDEO_VP8:
+        return "vp8";
+      case MimeTypes.VIDEO_VP9:
+        return "vp9";
+      case MimeTypes.VIDEO_MPEG2:
+        return "mpeg2video";
+      case MimeTypes.VIDEO_MP4V:
+        return "mpeg4";
+      case "video/mjpeg":
+        return "mjpeg";
+      case "video/wvc1":
+        return "vc1";
+      case "video/x-ms-wmv":
+        return "wmv3";
       default:
         return null;
     }

@@ -13,6 +13,7 @@ data class PlaybackInfoRequestDto(
     val MediaSourceId: String? = null,
     val SubtitleStreamIndex: Int? = null,
     val StartTimeTicks: Long? = null,
+    val MaxStreamingBitrate: Long? = null,
     // Nullable defaults keep explicit false / zero in encodeDefaults=false requests.
     val EnableDirectPlay: Boolean? = null,
     val EnableDirectStream: Boolean? = null,
@@ -34,7 +35,10 @@ data class PlaybackInfoRequestDto(
  */
 @Serializable
 data class DeviceProfileDto(
+    val Name: String? = null,
     val MaxStreamingBitrate: Long = 40_000_000,
+    val MaxStaticBitrate: Long? = null,
+    val CodecProfiles: List<CodecProfileDto> = emptyList(),
     val DirectPlayProfiles: List<DirectPlayProfileDto> = listOf(
         DirectPlayProfileDto(
             Container = "mkv,mp4,m4v,ts,m2ts,avi,webm",
@@ -65,6 +69,31 @@ data class DeviceProfileDto(
     ),
 ) {
     companion object {
+        /** Local engines own codec compatibility; this profile must never request a server encoder. */
+        fun universalDirectPlay(): DeviceProfileDto = DeviceProfileDto(
+            Name = "AndroidTV-Universal-DirectPlay",
+            MaxStreamingBitrate = 140_000_000,
+            MaxStaticBitrate = 140_000_000,
+            DirectPlayProfiles = listOf(DirectPlayProfileDto(
+                Container = "mkv,mp4,m4v,mov,ts,m2ts,avi,flv,webm,asf,wmv",
+                Type = "Video",
+                VideoCodec = "h264,hevc,h265,av1,vp9,vp8,mpeg2video,mpeg4,vc1",
+                AudioCodec = "aac,ac3,eac3,dts,dtshd,truehd,flac,mp3,opus,vorbis,pcm,wma",
+            )),
+            TranscodingProfiles = emptyList(),
+            SubtitleProfiles = listOf(
+                SubtitleProfileDto("srt", "External"),
+                SubtitleProfileDto("srt", "Embed"),
+                SubtitleProfileDto("subrip", "External"),
+                SubtitleProfileDto("ass", "External"),
+                SubtitleProfileDto("ass", "Embed"),
+                SubtitleProfileDto("ssa", "External"),
+                SubtitleProfileDto("ssa", "Embed"),
+                SubtitleProfileDto("pgssub", "Embed"),
+                SubtitleProfileDto("vtt", "External"),
+            ),
+        )
+
         /**
          * 按设备真实能力生成描述。
          *
@@ -81,8 +110,17 @@ data class DeviceProfileDto(
             videoCodecs: String,
             allowDirectPlay: Boolean = true,
             forceSubtitleBurnIn: Boolean = false,
+            maxStreamingBitrate: Long = 40_000_000,
+            supportsHevcMain10: Boolean? = null,
         ): DeviceProfileDto {
             val profile = DeviceProfileDto(
+                Name = "AndroidTV-Hardware-Capabilities",
+                MaxStreamingBitrate = maxStreamingBitrate.coerceIn(1_000_000, 200_000_000),
+                CodecProfiles = if (supportsHevcMain10 != true) listOf(
+                    CodecProfileDto("Video", "hevc,h265", listOf(
+                        CodecConditionDto("VideoBitDepth", "LessThanEqual", "8"),
+                    )),
+                ) else emptyList(),
                 DirectPlayProfiles = if (allowDirectPlay) {
                     listOf(
                         DirectPlayProfileDto(
@@ -115,6 +153,22 @@ data class DeviceProfileDto(
         }
     }
 }
+
+/** 直连能力声明。 */
+@Serializable
+data class CodecProfileDto(
+    val Type: String,
+    val Codec: String,
+    val Conditions: List<CodecConditionDto>,
+)
+
+@Serializable
+data class CodecConditionDto(
+    val Property: String,
+    val Condition: String,
+    val Value: String,
+    val IsRequired: Boolean = false,
+)
 
 /** 直连能力声明。 */
 @Serializable
@@ -236,6 +290,8 @@ data class MediaStreamDto(
     val Channels: Int? = null,
     /** 编码 Profile（`Dolby Atmos` 等），Hero 杜比全景声标志用。 */
     val Profile: String? = null,
+    val CodecTag: String? = null,
+    val DvProfile: Int? = null,
 )
 
 /**

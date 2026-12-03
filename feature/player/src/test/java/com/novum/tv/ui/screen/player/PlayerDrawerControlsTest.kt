@@ -41,6 +41,9 @@ import com.novum.tv.model.DanmuArea
 import com.novum.tv.model.Episode
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.PlaybackMode
+import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumPalette
@@ -64,7 +67,56 @@ class PlayerDrawerControlsTest {
     private val subtitleHeight = mutableStateOf(0)
     private val subtitleWeight = mutableStateOf(1)
     private val danmu = mutableStateOf(DanmuSession(config = DanmuConfig(enabled = true)))
+    private val playbackSettings = mutableStateOf(AppSettings())
     private var adjusting = false
+
+    @Test
+    fun seekStepChangesWithRemoteAndKeepsItsFocusWithoutChangingThePlaybackEngine() {
+        showDrawer(DrawerTab.Playback)
+        focus("快进 / 快退步长")
+        assertProgress("快进 / 快退步长", 0.25f, steps = 3)
+        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.runOnIdle { assertEquals(15, playbackSettings.value.seekStepSeconds); assertTrue(adjusting) }
+        composeRule.onNodeWithContentDescription("快进 / 快退步长").assertIsFocused()
+        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.runOnIdle { assertEquals(10, playbackSettings.value.seekStepSeconds) }
+        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(15, playbackSettings.value.seekStepSeconds) }
+        composeRule.runOnIdle { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = 60) }
+        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.runOnIdle {
+            assertEquals(60, playbackSettings.value.seekStepSeconds)
+            assertEquals(PlayerEngineType.Media3, playbackSettings.value.playerEngine)
+        }
+        composeRule.onNodeWithContentDescription("快进 / 快退步长").assertIsFocused()
+        savePreview("drawer-playback.png")
+    }
+
+    @Test
+    fun openingAndEndingMarkersKeepTheirActionsWithoutTheInstructionLine() {
+        showDrawer(DrawerTab.Markers)
+        composeRule.onAllNodesWithText("跳到目标位置", substring = true).assertCountEquals(0)
+        composeRule.onNodeWithText(composeRule.activity.getString(com.novum.tv.core.designsystem.R.string.player_marker_intro_end)).assertExists()
+        composeRule.onNodeWithText(composeRule.activity.getString(com.novum.tv.core.designsystem.R.string.player_marker_outro_start)).assertExists()
+        savePreview("drawer-markers.png")
+    }
+
+    @Test
+    fun playbackOptionsCanBeChangedByRemoteWithoutLeavingTheDrawer() {
+        showDrawer(DrawerTab.Playback)
+        focus("播放内核")
+        press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine) }
+        press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine) }
+        focus("播放模式")
+        press("播放模式", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(PlaybackMode.Auto, playbackSettings.value.playbackMode) }
+        focus("最大直连码率")
+        press("最大直连码率", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.runOnIdle { assertEquals(80_000_000L, playbackSettings.value.maxStreamingBitrate) }
+        composeRule.onNodeWithContentDescription("最大直连码率").assertIsFocused()
+    }
 
     @Test
     fun audioBarTracksBothDirectionsAndKeepsFocusAtTheLimits() {
@@ -234,6 +286,9 @@ class PlayerDrawerControlsTest {
                                 durationMs = null, startPositionMs = 0,
                             ),
                             subtitle = "", audioLabel = "", subtitleLabel = "",
+                            playbackSettings = playbackSettings.value.takeIf { tab == DrawerTab.Playback },
+                            onPlaybackSettingsChanged = { playbackSettings.value = it },
+                            onSeekStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = it) },
                             episodes = listOf(
                                 Episode("ep-1", "第一集", 1, 1, true, 0L, 45, null, overview = null),
                                 Episode("ep-2", "第二集", 1, 2, false, 0L, 45, null, overview = null),
@@ -285,7 +340,7 @@ class PlayerDrawerControlsTest {
         ))
     }
 
-    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移")) {
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "播放内核", "播放模式", "最大直连码率", "快进 / 快退步长")) {
         composeRule.onNodeWithContentDescription(text)
     } else {
         composeRule.onNodeWithText(text)

@@ -12,6 +12,36 @@ import org.junit.Test
 
 class PlaybackInfoRequestDtoTest {
     @Test
+    fun universalDirectProfileExplicitlySerializesNoEncoderAndBroadLocalCapabilities() {
+        val request = PlaybackInfoRequestDto(
+            DeviceProfile = DeviceProfileDto.universalDirectPlay(),
+            EnableDirectPlay = true, EnableDirectStream = true, EnableTranscoding = false,
+        )
+        val json = Json { encodeDefaults = false }
+        val body = json.parseToJsonElement(json.encodeToString(PlaybackInfoRequestDto.serializer(), request)).jsonObject
+        assertEquals(false, body.getValue("EnableTranscoding").jsonPrimitive.boolean)
+        val profile = body.getValue("DeviceProfile").jsonObject
+        assertEquals("[]", profile.getValue("TranscodingProfiles").toString())
+        assertEquals(140_000_000L, profile.getValue("MaxStaticBitrate").jsonPrimitive.long)
+        assertTrue(request.DeviceProfile.DirectPlayProfiles.single().AudioCodec.contains("truehd"))
+        assertTrue(request.DeviceProfile.DirectPlayProfiles.single().VideoCodec.contains("vc1"))
+        assertTrue(request.DeviceProfile.SubtitleProfiles.none { it.Method == "Encode" })
+    }
+
+    @Test
+    fun negotiatedProfileConstrainsBitrateAndKnownEightBitOnlyHevcHardware() {
+        val profile = DeviceProfileDto.forCapabilities(
+            audioCodecs = "aac", videoCodecs = "h264,hevc", maxStreamingBitrate = 8_000_000,
+            supportsHevcMain10 = false,
+        )
+        assertEquals(8_000_000L, profile.MaxStreamingBitrate)
+        assertEquals("8", profile.CodecProfiles.single().Conditions.single().Value)
+        assertEquals("VideoBitDepth", profile.CodecProfiles.single().Conditions.single().Property)
+        assertEquals("8", DeviceProfileDto.forCapabilities("aac", "h264,hevc").CodecProfiles.single().Conditions.single().Value)
+        assertTrue(DeviceProfileDto.forCapabilities("aac", "h264,hevc", supportsHevcMain10 = true).CodecProfiles.isEmpty())
+    }
+
+    @Test
     fun explicitSubtitleZeroOffZeroPositionAndFalseDirectFlagsAreNotOmitted() {
         val json = Json { encodeDefaults = false }
         for (index in listOf(0, -1)) {

@@ -1,6 +1,6 @@
 # 开发与 Docker 编译环境
 
-核对日期：2026-12-01。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。
+构建基线核对日期：2026-12-03。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
 
 ## 当前构建基线
 
@@ -14,6 +14,7 @@
 | Android SDK Build Tools | `36.0.0` | CI、Dockerfile 的安装包参数 |
 | Android 最低版本 | API 24 | 各模块 `minSdk` |
 | 可选 FFmpeg NDK / CMake | `26.3.11579264` / `3.22.1` | `ffmpeg-decoder/` |
+| 可选 FFmpeg 源码 | 官方 `6.0.1` 归档，固定 SHA-256 | `ffmpeg-decoder/build.sh`、[扩展说明](ffmpeg.md) |
 
 不需要单独安装系统 Gradle。Wrapper 从 Gradle 官方地址下载对应发行包并校验 SHA-256；
 如所处网络无法访问官方发行站，可在本机改为可信镜像，但必须保留版本和校验值。
@@ -38,8 +39,9 @@ Linux / macOS：
 ```
 
 主工程不要求安装 NDK 或重建 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
-可选本地二进制。没有该 AAR 时仍可构建 App，但 AC3 / E-AC3 / DTS / DTS-HD / TrueHD
-等格式能否播放取决于设备本身的解码支持。需要软解兜底时按下文重建扩展。
+可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
+实际兼容能力还取决于设备及所选 VLC/MPV 内核。需要 Media3 本地软解时按下文重建扩展；
+本扩展的视频输出是 SDR RGBA8，不应当作 HDR/DV 软件输出支持。
 
 ## 用 Docker 快速准备另一台机器
 
@@ -102,7 +104,7 @@ mkdir -p docker-output
   编译结果与 debug 签名。它们与主机 SDK、全局 Gradle 缓存相互独立。
 - 各模块 `build/outputs`、`build/reports`、`build/test-results` 会在退出时导出到
   `docker-output/` 的相同相对路径，失败时也尽可能导出诊断报告。默认 APK 为
-  `docker-output/app/build/outputs/apk/debug/app-debug.apk`。
+  `docker-output/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
 - 输出目录和工作卷会保留先前产物；是否成功请以本次命令退出码和报告时间为准。
   `docker compose run --rm dev clean :app:assembleDebug` 可先清理容器工作副本中的构建结果。
 - `dev` 与 `ffmpeg` 服务共享工作卷，请顺序运行，避免同时写入同一套 Gradle / 原生构建目录。
@@ -129,7 +131,7 @@ docker compose down --volumes
 该命令删除本项目的三个命名卷，包括容器内的 debug 签名；保留仓库和宿主机
 `docker-output/`。不要使用全局 `docker system prune` 来代替项目清理。
 
-## 可选：在容器内重建 FFmpeg 音频扩展
+## 可选：在容器内重建 FFmpeg 音视频扩展
 
 原生工具链另设 `ffmpeg` target / Compose `native` profile，不增加日常镜像的 NDK 负担。
 FFmpeg 的源码、许可和解码器范围见 [扩展构建说明](ffmpeg.md)。
@@ -156,9 +158,12 @@ cp docker-output/app/libs/media3-ffmpeg-decoder.aar app/libs/
 docker compose run --rm dev
 ```
 
-此 AAR 保持不入库。FFmpeg 构建脚本目前下载 `release/6.0` 分支，并复用工作卷中的
-下载和静态库；分支内容可能变化，因此容器化不等于逐字节复现历史 AAR。若需要严格
-复现某次发版，仍须记录对应 FFmpeg commit、源码包与产物 SHA-256，并遵守 FFmpeg 的许可。
+此 AAR 保持不入库。脚本固定下载官方 FFmpeg `6.0.1` 归档并核对 SHA-256，默认构建
+`armeabi-v7a` 与 `arm64-v8a`，显式参数可增加模拟器 ABI。静态库缓存按源码归档、
+NDK/API、ABI、解码器配置和脚本指纹验证；旧音频库不会跳过新增视频与 swscale 的构建。
+源码及原生缓存保留在工作卷，本机下载目录由同步规则排除。归档校验值、只编原生库的
+`--native-only` 入口和可选 ABI 命令见 [扩展说明](ffmpeg.md)。固定源码不意味着跨工具链
+逐字节复现历史 AAR；发布仍需记录对应源码、构建参数和产物 SHA-256，并遵守各组件许可。
 
 ## 版本维护与验证状态
 
@@ -175,6 +180,10 @@ Google 官方命令行工具元数据与 Gradle 9.6.0 官方 SHA-256。此主机
 另外完成了 13 项 Bash 语法和入口边界检查，覆盖任务参数、失败退出码、导出错误、
 原生构建分派和源码/工作目录冲突。该检查使用记录型 rsync 替身与模拟构建脚本，
 只验证启动逻辑，不等同于真实文件同步、镜像或 Android 构建验证。
+
+2026-12-03 在 Windows 本机完成 FFmpeg 6.0.1 两 ARM 与 x86_64 静态库重建、
+ARM AAR、扩展 JVM 单测及 x86_64 真 JNI 仪器化测试。其验证范围和 Docker 检查不同，
+不代表已完成容器镜像或真实电视的播放性能、色彩与 HDR/DV 验收。
 
 参考：[sdkmanager](https://developer.android.com/tools/sdkmanager)、
 [Google SDK 仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)、

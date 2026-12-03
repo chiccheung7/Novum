@@ -1,0 +1,230 @@
+package com.novum.tv.core.player
+
+import android.content.Context
+import android.net.Uri
+import android.view.Surface
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import `is`.xyz.mpv.MPVLib
+
+/** Uses the upstream mpv-android JNI ABI and a fixed, SHA-256 verified native release. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class MpvBackend(context: Context, private val options: PlayerEngineOptions) : NativeBackend, MPVLib.EventObserver {
+    override var changed: () -> Unit = {}
+    @Volatile private var released = false
+    @Volatile private var state = Player.STATE_IDLE
+    @Volatile private var failure: PlaybackException? = null
+    @Volatile private var started = false
+    @Volatile private var stopping = false
+    @Volatile private var tracksDirty = true
+    private var tracks = emptyList<NativeTrack>()
+    private var startPosition = 0L
+    @Volatile private var wantedPlaying = true
+    @Volatile private var routeSubtitle: ((Uri) -> Uri)? = null
+    @Volatile private var subtitles = emptyList<MediaItem.SubtitleConfiguration>()
+    private var surface: Surface? = null
+
+    init {
+        // The official JNI bridge owns a process-wide mpv_handle. Retire an old MPV
+        // instance before constructing its replacement; its later release becomes a no-op.
+        synchronized(ownerLock) {
+            owner?.release()
+            MPVLib.create(context)
+            try {
+                fun option(name: String, value: String) {
+                    check(MPVLib.setOptionString(name, value) >= 0) { "Unsupported MPV option: $name" }
+                }
+                option("config", "no")
+                option("idle", "yes")
+                option("keep-open", "yes")
+                option("vo", "gpu")
+                option("gpu-context", "android")
+                option("opengl-es", "yes")
+                option("hwdec", "mediacodec-copy")
+                option("ao", "audiotrack")
+                option("cache", "yes")
+                option("demuxer-max-bytes", "32MiB")
+                option("demuxer-max-back-bytes", "8MiB")
+                option("ytdl", "no")
+                option("load-scripts", "no")
+                option("sub-auto", "no")
+                option("access-references", "no")
+                // No shaders or expensive resampling unless the user explicitly asks.
+                option("scale", if (options.highQuality) "ewa_lanczossharp" else "bilinear")
+                option("dscale", if (options.highQuality) "mitchell" else "bilinear")
+                option("interpolation", "no")
+                option("audio-spdif", if (options.passthrough) "ac3,eac3,dts,dts-hd,truehd" else "")
+                option("sub-visibility", if (options.subtitlesEnabled) "yes" else "no")
+                MPVLib.init()
+                MPVLib.setPropertyString("force-window", "no")
+                MPVLib.setPropertyString("vo", "null")
+                MPVLib.addObserver(this)
+                MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
+                MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                MPVLib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                owner = this
+            } catch (error: Throwable) {
+                MPVLib.destroy()
+                throw error
+            }
+        }
+    }
+
+    override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
+        check(!released)
+        started = false
+        stopping = false
+        state = Player.STATE_BUFFERING
+        failure = null
+        startPosition = positionMs
+        wantedPlaying = play
+        routeSubtitle = route
+        val config = requireNotNull(item.localConfiguration)
+        subtitles = config.subtitleConfigurations
+        tracks = emptyList()
+        tracksDirty = true
+        MPVLib.setPropertyBoolean("pause", !play)
+        MPVLib.command(arrayOf("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}"))
+    }
+
+    override fun play(value: Boolean) { wantedPlaying = value; if (!released) MPVLib.setPropertyBoolean("pause", !value) }
+    override fun seek(positionMs: Long) {
+        startPosition = positionMs
+        if (!released) MPVLib.command(arrayOf("seek", (positionMs / 1_000.0).toString(), "absolute+exact"))
+    }
+    override fun setSpeed(speed: Float) { if (!released) MPVLib.setPropertyDouble("speed", speed.toDouble()) }
+    override fun setVolume(volume: Float) { if (!released) MPVLib.setPropertyDouble("volume", volume.coerceIn(0f, 1f) * 100.0) }
+    override fun setVideoSurface(surface: Surface?) {
+        if (released || this.surface === surface) return
+        if (this.surface != null) {
+            MPVLib.setPropertyString("vo", "null")
+            MPVLib.setPropertyString("force-window", "no")
+            MPVLib.detachSurface()
+        }
+        this.surface = surface
+        if (surface != null && surface.isValid) {
+            MPVLib.attachSurface(surface)
+            MPVLib.setPropertyString("force-window", "yes")
+            MPVLib.setPropertyString("vo", "gpu")
+        }
+    }
+    override fun setSurfaceSize(width: Int, height: Int) {
+        if (!released && width > 0 && height > 0) MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+    }
+    override fun setAudioDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("audio-delay", delayMs / 1_000.0) }
+    override fun setSubtitleDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("sub-delay", delayMs / 1_000.0) }
+    override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) {
+        if (released) return
+        val scale = when (sizeLevel) { 1 -> 0.8; 3 -> 1.25; 4 -> 1.5; else -> 1.0 }
+        val position = when (offsetLevel) { 1 -> 90; 2 -> 80; 3 -> 105; 4 -> 110; else -> 100 }
+        MPVLib.setPropertyDouble("sub-scale", scale)
+        MPVLib.setPropertyBoolean("sub-bold", weightLevel >= 2)
+        MPVLib.setPropertyInt("sub-pos", position)
+    }
+    override fun selectTrack(type: Int, id: String?) {
+        if (released) return
+        when (type) {
+            C.TRACK_TYPE_AUDIO -> MPVLib.setPropertyString("aid", id?.substringAfter(':') ?: "no")
+            C.TRACK_TYPE_TEXT -> {
+                MPVLib.setPropertyBoolean("sub-visibility", id != null)
+                MPVLib.setPropertyString("sid", id?.substringAfter(':') ?: "no")
+            }
+        }
+        tracksDirty = true
+    }
+
+    override fun snapshot(): NativeSnapshot {
+        if (released) return NativeSnapshot()
+        if (tracksDirty) {
+            tracksDirty = false
+            val count = (MPVLib.getPropertyInt("track-list/count") ?: 0).coerceIn(0, 256)
+            tracks = (0 until count).mapNotNull { index ->
+                val path = "track-list/$index"
+                val type = when (MPVLib.getPropertyString("$path/type")) {
+                    "audio" -> C.TRACK_TYPE_AUDIO
+                    "sub" -> C.TRACK_TYPE_TEXT
+                    else -> return@mapNotNull null
+                }
+                val id = MPVLib.getPropertyInt("$path/id") ?: return@mapNotNull null
+                NativeTrack("${if (type == C.TRACK_TYPE_AUDIO) "audio" else "text"}:$id", type,
+                    MPVLib.getPropertyString("$path/title"), MPVLib.getPropertyString("$path/lang"),
+                    if (type == C.TRACK_TYPE_AUDIO) MimeTypes.AUDIO_RAW else subtitleMime(MPVLib.getPropertyString("$path/codec")),
+                    if (type == C.TRACK_TYPE_AUDIO) MPVLib.getPropertyInt("$path/demux-channel-count") ?: -1 else -1,
+                    MPVLib.getPropertyBoolean("$path/selected") == true)
+            }
+        }
+        val width = MPVLib.getPropertyInt("dwidth") ?: 0
+        val height = MPVLib.getPropertyInt("dheight") ?: 0
+        val position = MPVLib.getPropertyDouble("time-pos")?.times(1_000)?.toLong() ?: startPosition
+        val duration = MPVLib.getPropertyDouble("duration")?.times(1_000)?.toLong() ?: 0
+        val cached = MPVLib.getPropertyDouble("demuxer-cache-time")?.times(1_000)?.toLong() ?: position
+        return NativeSnapshot(position.coerceAtLeast(0), duration.coerceAtLeast(0), cached.coerceAtLeast(position), state,
+            if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure)
+    }
+
+    override fun event(eventId: Int) {
+        if (released) return
+        when (eventId) {
+            MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { started = true; state = Player.STATE_BUFFERING }
+            MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                state = Player.STATE_READY
+                subtitles.forEachIndexed { index, subtitle ->
+                    val local = routeSubtitle?.invoke(subtitle.uri) ?: return@forEachIndexed
+                    MPVLib.command(arrayOf("sub-add", local.toString(),
+                        if (index == 0 && options.subtitlesEnabled) "select" else "auto",
+                        subtitle.label.orEmpty(), subtitle.language.orEmpty()))
+                }
+                MPVLib.setPropertyBoolean("pause", !wantedPlaying)
+                tracksDirty = true
+            }
+            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> { state = Player.STATE_READY; tracksDirty = true }
+            MPVLib.MpvEvent.MPV_EVENT_END_FILE -> if (started && !stopping && state != Player.STATE_ENDED) {
+                if (MPVLib.getPropertyBoolean("eof-reached") == true) state = Player.STATE_ENDED
+                else {
+                    failure = PlaybackException("MPV could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
+                    state = Player.STATE_IDLE
+                }
+            }
+        }
+        changed()
+    }
+    override fun eventProperty(property: String) { if (property == "track-list") tracksDirty = true; changed() }
+    override fun eventProperty(property: String, value: Long) = changed()
+    override fun eventProperty(property: String, value: String) = changed()
+    override fun eventProperty(property: String, value: Double) = changed()
+    override fun eventProperty(property: String, value: Boolean) {
+        when (property) {
+            "paused-for-cache" -> if (started) state = if (value) Player.STATE_BUFFERING else Player.STATE_READY
+            "eof-reached" -> if (value && started && !stopping) state = Player.STATE_ENDED
+        }
+        changed()
+    }
+    override fun stop() {
+        if (released) return
+        stopping = true
+        started = false
+        MPVLib.command(arrayOf("stop"))
+        state = Player.STATE_IDLE
+    }
+    override fun release() {
+        synchronized(ownerLock) {
+            if (released) return
+            released = true
+            changed = {}
+            MPVLib.removeObserver(this)
+            if (surface != null) MPVLib.detachSurface()
+            surface = null
+            MPVLib.destroy()
+            if (owner === this) owner = null
+        }
+    }
+
+    companion object {
+        private val ownerLock = Any()
+        private var owner: MpvBackend? = null
+    }
+}

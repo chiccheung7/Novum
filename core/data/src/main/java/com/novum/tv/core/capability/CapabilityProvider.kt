@@ -13,6 +13,7 @@ package com.novum.tv.core.capability
  * @param supportsHdr 显示端是否支持 HDR（HDR10 / HLG / Dolby Vision 任一）。
  * @param supportsDolbyVision 显示端是否支持 Dolby Vision（双层 DV 还需解码器支持，见规划逻辑）。
  * @param isLowRam 系统是否判定为低内存设备，用于下调图片缓存与预加载。
+ * @param supportsHevcMain10 硬件明确支持 HEVC 10-bit；null 表示无法可靠探测，智能协商应保守声明。
  */
 data class DeviceCapabilities(
     val audioPassthrough: Set<String> = emptySet(),
@@ -21,6 +22,7 @@ data class DeviceCapabilities(
     val supportsHdr: Boolean = false,
     val supportsDolbyVision: Boolean = false,
     val isLowRam: Boolean = false,
+    val supportsHevcMain10: Boolean? = null,
 )
 
 /**

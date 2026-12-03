@@ -11,9 +11,25 @@ import com.novum.tv.model.PlaybackPlan
 /** 每次失败只沿恢复链向前走，已经失败的转码不能再次请求同一种转码。 */
 internal enum class PlaybackRecoveryAction {
     RetryPlayback,
+    RequestLocalDirect,
     UseFallback,
     RequestTranscode,
     ShowFailure,
+}
+
+/** Software video cannot repair audio, network, extractor or DRM failures. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun isHardwareVideoDecoderFailure(error: PlaybackException?): Boolean {
+    val rendererError = error as? androidx.media3.exoplayer.ExoPlaybackException ?: return false
+    return rendererError.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
+        rendererError.rendererName != "NovumFfmpegVideoRenderer" &&
+        androidx.media3.common.MimeTypes.isVideo(rendererError.rendererFormat?.sampleMimeType) &&
+        rendererError.errorCode in setOf(
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        )
 }
 internal fun resolvePlaybackRecovery(
     plan: PlaybackPlan,
@@ -22,6 +38,10 @@ internal fun resolvePlaybackRecovery(
     networkError: NovumError? = null,
     networkRetryUsed: Boolean = false,
 ): PlaybackRecoveryAction {
+    val currentMethod = if (fallbackUsed) plan.fallbackMethod ?: PlayMethod.Transcode else plan.method
+    if (networkError !is NovumError.Unauthorized && currentMethod == PlayMethod.Transcode &&
+        !plan.transcodeFallback && (networkError == null || networkError is NovumError.Server)
+    ) return PlaybackRecoveryAction.RequestLocalDirect
     // A gateway outage says nothing about decoder support. Refresh the same
     // playback once, then stop rather than falling into a transcode loop.
     if (networkError != null) {
@@ -30,9 +50,11 @@ internal fun resolvePlaybackRecovery(
         return if (retryable && !networkRetryUsed) PlaybackRecoveryAction.RetryPlayback
             else PlaybackRecoveryAction.ShowFailure
     }
-    if (plan.fallbackUrl != null && !fallbackUsed) return PlaybackRecoveryAction.UseFallback
-    val currentMethod = if (fallbackUsed) plan.fallbackMethod ?: PlayMethod.Transcode else plan.method
-    return if (currentMethod != PlayMethod.Transcode && !transcodeRequested) {
+    val localOnly = plan.effectivePlaybackMode == com.novum.tv.data.settings.PlaybackMode.LocalDirect
+    if (plan.fallbackUrl != null && !fallbackUsed && (!localOnly || plan.fallbackMethod != PlayMethod.Transcode)) {
+        return PlaybackRecoveryAction.UseFallback
+    }
+    return if (!localOnly && currentMethod != PlayMethod.Transcode && !transcodeRequested) {
         PlaybackRecoveryAction.RequestTranscode
     } else {
         PlaybackRecoveryAction.ShowFailure
@@ -71,6 +93,23 @@ internal class PlaybackContinuity {
         private set
     private var currentPlayer: Player? = null
     private var previousPosition: Pair<PlaybackPlan, Long>? = null
+    private var requestedPlan: PlaybackPlan? = null
+
+    /** Capture before a native singleton is retired by its replacement's factory. */
+    fun prepareReplacement(beforeCapture: (Player) -> Unit = {}) {
+        currentPlayer?.let { previous ->
+            beforeCapture(previous)
+            previous.activePlaybackPlan()?.let { previousPosition = it to previous.mediaPositionMs() }
+        }
+        currentPlayer = null
+    }
+
+    /** A local engine replacement inherits the active fallback stream as well as its clock. */
+    fun playbackPlan(request: PlaybackPlan): PlaybackPlan {
+        val inherited = previousPosition?.first?.takeIf { requestedPlan === request }
+        requestedPlan = request
+        return inherited ?: request
+    }
 
     fun onPlaybackIntent(player: Player, value: Boolean) {
         if (currentPlayer === player) playWhenReady = value

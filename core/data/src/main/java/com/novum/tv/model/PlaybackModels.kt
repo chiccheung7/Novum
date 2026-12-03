@@ -1,5 +1,7 @@
 package com.novum.tv.model
 
+import com.novum.tv.data.settings.PlaybackMode
+
 /**
  * 播放方式。
  *
@@ -181,4 +183,8 @@ data class PlaybackPlan(
     val fallbackStreamStartPositionMs: Long = 0L,
     /** Account/server namespace that owns this plan; never contains a credential. */
     val accountNamespace: String? = null,
+    /** Effective policy for this session; a failed transcode never changes the saved preference. */
+    val effectivePlaybackMode: PlaybackMode = PlaybackMode.Auto,
+    val transcodeFallback: Boolean = false,
+    val dolbyVisionWarning: Boolean = false,
 )

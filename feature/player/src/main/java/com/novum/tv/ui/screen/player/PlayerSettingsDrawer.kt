@@ -61,6 +61,11 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
+import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.SEEK_STEP_STEPS
+import com.novum.tv.data.settings.PlaybackMode
+import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuSize
@@ -107,6 +112,7 @@ internal enum class DrawerTab(
 
     Audio(R.string.player_drawer_audio),
     Quality(R.string.player_drawer_quality),
+    Playback(R.string.player_drawer_playback),
 }
 
 /**
@@ -221,6 +227,7 @@ internal fun PlayerSettingsDrawer(
     subtitleSize: Int = 2,
     /** 字幕字号切换回调（OK 循环档位，立即生效并持久化）。 */
     onSubtitleSizeChanged: (Int) -> Unit = {},
+    subtitleStyleSupported: Boolean = true,
     subtitleWeight: Int = 1,
     onSubtitleWeightChanged: (Int) -> Unit = {},
     /** 字幕抬升档位（0=默认居中，1/2 上移，3/4 下移）。 */
@@ -229,7 +236,6 @@ internal fun PlayerSettingsDrawer(
     onSubtitleOffsetLevelChanged: (Int) -> Unit = {},
     introEndMs: Long? = null,
     outroStartMs: Long? = null,
-    currentPositionMs: Long = 0L,
     onSetIntroEndMarker: () -> Unit = {},
     onSetOutroStartMarker: () -> Unit = {},
     onClearIntroEndMarker: () -> Unit = {},
@@ -246,6 +252,10 @@ internal fun PlayerSettingsDrawer(
     subtitleSwitchError: String? = null,
     /** True only when the selected ASS track has a live native rendering session. */
     libassActive: Boolean = false,
+    /** 播放内核与策略共用设置快照，变更由上层按当前进度重建。 */
+    playbackSettings: AppSettings? = null,
+    onPlaybackSettingsChanged: (AppSettings) -> Unit = {},
+    onSeekStepSecondsChanged: (Int) -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -369,6 +379,7 @@ internal fun PlayerSettingsDrawer(
                     ) {
                         DrawerTab.entries
                             .filter { tab -> tab != DrawerTab.Versions || versions.size > 1 }
+                            .filter { tab -> tab != DrawerTab.Playback || playbackSettings != null }
                             .forEach { tab ->
                             NovumChip(
                                 label = stringResource(tab.labelRes),
@@ -431,7 +442,6 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.Markers -> PlaybackMarkersTab(
                             introEndMs = introEndMs,
                             outroStartMs = outroStartMs,
-                            currentPositionMs = currentPositionMs,
                             onSetIntroEndMarker = onSetIntroEndMarker,
                             onSetOutroStartMarker = onSetOutroStartMarker,
                             onClearIntroEndMarker = onClearIntroEndMarker,
@@ -441,6 +451,7 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.Subtitle -> SubtitleTab(
                             plan = plan,
                             libassActive = libassActive,
+                            subtitleStyleSupported = subtitleStyleSupported,
                             textTracks = textTracks,
                             subtitleDelayMs = subtitleDelayMs,
                             onSubtitleDelayChanged = onSubtitleDelayChanged,
@@ -481,6 +492,10 @@ internal fun PlayerSettingsDrawer(
                             subtitleLabel = subtitleLabel,
                             liveStats = liveStats,
                         )
+
+                        DrawerTab.Playback -> playbackSettings?.let {
+                            PlaybackSettingsTab(it, onPlaybackSettingsChanged, onSeekStepSecondsChanged, ::onAdjustFocus)
+                        }
                     }
                 }
 
@@ -650,13 +665,11 @@ private fun OverviewTab(
 private fun PlaybackMarkersTab(
     introEndMs: Long?,
     outroStartMs: Long?,
-    currentPositionMs: Long,
     onSetIntroEndMarker: () -> Unit,
     onSetOutroStartMarker: () -> Unit,
     onClearIntroEndMarker: () -> Unit,
     onClearOutroStartMarker: () -> Unit,
 ) {
-    HintRow(stringResource(R.string.player_marker_hint, formatTime(currentPositionMs)))
     DrawerRow(
         label = stringResource(R.string.player_marker_intro_end),
         value = introEndMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
@@ -710,6 +723,7 @@ internal fun drawerEpisodeLabel(seasonIndex: Int, episodeIndex: Int, title: Stri
 @Composable
 private fun SubtitleTab(
     plan: PlaybackPlan,
+    subtitleStyleSupported: Boolean,
     libassActive: Boolean,
     textTracks: List<TrackOption>,
     subtitleDelayMs: Long,
@@ -762,6 +776,7 @@ private fun SubtitleTab(
         consumeAtBoundary = true,
         enabled = hasSupportedTrack,
     )
+    if (!subtitleStyleSupported) HintRow(stringResource(R.string.player_native_subtitle_style_unavailable))
     if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
     if (libassActive) HintRow(stringResource(R.string.player_subtitle_libass_hint))
     // 延迟/字号/高度：左右键无级调节（OK 保留原循环作为兼容）
@@ -776,7 +791,7 @@ private fun SubtitleTab(
         onAdjustFocus = onAdjustFocus,
         adjustmentFraction = subtitleDelayMs / 2_000f,
     )
-    if (!bitmapSubtitle) {
+    if (!bitmapSubtitle && subtitleStyleSupported) {
         DrawerRow(
             label = stringResource(R.string.settings_subtitle_size),
             value = stringResource(
@@ -795,7 +810,7 @@ private fun SubtitleTab(
             segmentLevel = subtitleSize - 1,
         )
     }
-    if (!bitmapSubtitle && !libassActive) {
+    if (!bitmapSubtitle && !libassActive && subtitleStyleSupported) {
         DrawerRow(
             label = stringResource(R.string.settings_subtitle_weight),
             value = stringResource(
@@ -811,7 +826,7 @@ private fun SubtitleTab(
             segmentLevel = subtitleWeight,
         )
     }
-    if (!bitmapSubtitle) {
+    if (!bitmapSubtitle && subtitleStyleSupported) {
         // 保留存储值，按实际高度排列控制条：低 → 默认 → 高。
         val heightLevels = listOf(4, 3, 0, 1, 2)
         val heightIndex = heightLevels.indexOf(subtitleOffsetLevel).coerceAtLeast(0)
@@ -1240,6 +1255,95 @@ private fun AudioTab(
             selected = option.selected,
             onClick = { onSelectAudio(option) },
             enabled = option.supported && !single,
+        )
+    }
+}
+
+/** 复用抽屉的焦点/调节行；修改快照不触碰条目级轨道记忆。 */
+@Composable
+private fun PlaybackSettingsTab(
+    settings: AppSettings,
+    onChange: (AppSettings) -> Unit,
+    onSeekStepSecondsChanged: (Int) -> Unit,
+    onAdjustFocus: (Boolean) -> Unit,
+) {
+    val seekLevel = SEEK_STEP_STEPS.indexOfFirst { it >= settings.seekStepSeconds }
+        .let { if (it >= 0) it else SEEK_STEP_STEPS.lastIndex }
+    DrawerRow(
+        label = stringResource(R.string.settings_seek_step),
+        value = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
+        selected = false,
+        onClick = { onSeekStepSecondsChanged(SEEK_STEP_STEPS.firstOrNull { it > settings.seekStepSeconds } ?: SEEK_STEP_STEPS.first()) },
+        onStep = { direction ->
+            val value = if (direction > 0) SEEK_STEP_STEPS.firstOrNull { it > settings.seekStepSeconds } ?: SEEK_STEP_STEPS.last()
+                else SEEK_STEP_STEPS.lastOrNull { it < settings.seekStepSeconds } ?: SEEK_STEP_STEPS.first()
+            onSeekStepSecondsChanged(value)
+        },
+        segmentCount = SEEK_STEP_STEPS.size,
+        segmentLevel = seekLevel,
+        onAdjustFocus = onAdjustFocus,
+    )
+    val engineLabel = stringResource(when (settings.playerEngine) {
+        PlayerEngineType.Media3 -> R.string.settings_player_engine_media3
+        PlayerEngineType.LibVlc -> R.string.settings_player_engine_vlc
+        PlayerEngineType.Mpv -> R.string.settings_player_engine_mpv
+    })
+    DrawerRow(
+        label = stringResource(R.string.settings_player_engine),
+        value = engineLabel,
+        selected = false,
+        onClick = { onChange(settings.copy(playerEngine = PlayerEngineType.entries[
+            (settings.playerEngine.ordinal + 1) % PlayerEngineType.entries.size
+        ])) },
+        segmentCount = PlayerEngineType.entries.size,
+        segmentLevel = settings.playerEngine.ordinal,
+        onAdjustFocus = onAdjustFocus,
+    )
+    val modeLabel = stringResource(when (settings.playbackMode) {
+        PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
+        PlaybackMode.Auto -> R.string.settings_playback_mode_auto
+        PlaybackMode.ForceTranscode -> R.string.settings_playback_mode_force
+    })
+    DrawerRow(
+        label = stringResource(R.string.settings_playback_mode),
+        value = modeLabel,
+        selected = false,
+        onClick = {
+            val mode = PlaybackMode.entries[(settings.playbackMode.ordinal + 1) % PlaybackMode.entries.size]
+            onChange(settings.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode))
+        },
+        segmentCount = PlaybackMode.entries.size,
+        segmentLevel = settings.playbackMode.ordinal,
+        onAdjustFocus = onAdjustFocus,
+    )
+    val bitrateLevel = STREAMING_BITRATE_STEPS.indexOfFirst { it >= settings.maxStreamingBitrate }
+        .let { if (it >= 0) it else STREAMING_BITRATE_STEPS.lastIndex }
+    DrawerRow(
+        label = stringResource(R.string.settings_max_streaming_bitrate),
+        value = stringResource(R.string.settings_bitrate_mbps, settings.maxStreamingBitrate / 1_000_000L),
+        selected = false,
+        onClick = { onChange(settings.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[
+            (bitrateLevel + 1) % STREAMING_BITRATE_STEPS.size
+        ])) },
+        onStep = { direction -> onChange(settings.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[
+            (bitrateLevel + direction).coerceIn(0, STREAMING_BITRATE_STEPS.lastIndex)
+        ])) },
+        segmentCount = STREAMING_BITRATE_STEPS.size,
+        segmentLevel = bitrateLevel,
+        onAdjustFocus = onAdjustFocus,
+    )
+    NovumSwitchRow(
+        text = stringResource(R.string.settings_frame_rate_matching),
+        checked = settings.frameRateMatching,
+        onCheckedChange = { onChange(settings.copy(frameRateMatching = it)) },
+        consumeAtBoundary = true,
+    )
+    if (settings.playerEngine == PlayerEngineType.Mpv) {
+        NovumSwitchRow(
+            text = stringResource(R.string.settings_mpv_high_quality),
+            checked = settings.mpvHighQuality,
+            onCheckedChange = { onChange(settings.copy(mpvHighQuality = it)) },
+            consumeAtBoundary = true,
         )
     }
 }

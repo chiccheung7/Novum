@@ -9,12 +9,14 @@
 | [代码贡献](contributing.md) | 变更、测试、实机验证和提交要求 |
 | [代码质量与性能维护](code-quality.md) | 模块审查、性能修复、回归入口和设备验证边界 |
 | [工作区维护](workspace-maintenance.md) | 源码、工具链、构建结果与过时文件的整理规则 |
-| [FFmpeg 音频扩展](ffmpeg.md) | 可选 AAR 的构建、版本对齐和许可边界 |
+| [FFmpeg 音视频扩展](ffmpeg.md) | 固定 6.0.1/SHA-256 的可选 AAR 构建、SDR 视频边界、版本对齐和许可 |
 | [FFmpeg 上游来源](ffmpeg-upstream.md) | 导入的 Media3 包装层与原生构建参考 |
+| [播放架构与多内核](playback-engines.md) | 本地/转码策略、热切换、ARM 分包、原生来源与验证范围 |
 | [libass 字幕渲染](libass.md) | 原生 ASS/SSA 管道、Media3 对齐、硬件解码隔离、完整源码与许可 |
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
+| [0.2.24 发布说明](releases/v0.2.24.md) | 三播放内核、真实 FFmpeg 视频软解与播放设置同步 |
 | [0.2.23 发布说明](releases/v0.2.23.md) | 播放器、详情页、搜索与字幕体验调整 |
 | [0.2.22 发布说明](releases/v0.2.22.md) | ASS 字幕高度与避让、逐作品播放标记及快进步长 |
 | [0.2.21 发布说明](releases/v0.2.21.md) | 电视端交互与浏览体验优化 |

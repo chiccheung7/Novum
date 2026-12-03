@@ -3,6 +3,7 @@ package com.novum.tv.data.repository
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.data.settings.PlaybackMode
 
 /**
  * 播放仓储：负责「拿到播放地址」与「回报播放进度」。
@@ -31,6 +32,7 @@ interface PlaybackRepository : PlaybackReporter {
         excludeLine: String? = null,
         mediaSourceId: String? = null,
         subtitleStreamIndex: Int? = null,
+        playbackModeOverride: PlaybackMode? = null,
     ): NovumResult<PlaybackPlan>
 
     /** Bind queued playback events to the account that owns this player. */

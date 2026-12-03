@@ -19,3 +19,4 @@ keystore/
 .env.*
 docker-output/
 ffmpeg-decoder/decoder/src/main/jni/ffmpeg/
+ffmpeg-decoder/decoder/src/main/jni/ffmpeg-*/
