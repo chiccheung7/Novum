@@ -38,6 +38,9 @@ public final class FfmpegVideoConversionCacheTest {
   @Test public void invalidFormatsFailWithoutPoisoningCache() {
     assertNull(nativeRunChecks(5));
   }
+  @Test public void yuvjFormatsRemainFullRangeAcrossMetadataChangesForBothOutputs() {
+    assertNull(nativeRunChecks(6));
+  }
 
   private static native String nativeRunChecks(int test);
 }

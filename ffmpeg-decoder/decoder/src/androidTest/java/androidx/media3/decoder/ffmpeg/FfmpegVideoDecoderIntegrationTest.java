@@ -7,6 +7,9 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.content.Context;
 import android.media.Image;
@@ -18,7 +21,15 @@ import android.media.MediaMuxer;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Bundle;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.view.PixelCopy;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MimeTypes;
@@ -33,6 +44,7 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -42,7 +54,9 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -151,6 +165,53 @@ public final class FfmpegVideoDecoderIntegrationTest {
       if (afterSeek != null) afterSeek.release();
       decoder.release();
       reader.close();
+    }
+  }
+
+  @Test(timeout = 60_000)
+  public void realFramesUseGpuAcrossFlushAndReleaseThenKeepCpuFallbackOnSameSurface() throws Exception {
+    EncodedVideo video = encodeClip();
+    FfmpegVideoDecoder decoder = new FfmpegVideoDecoder(video.format);
+    FfmpegVideoSurface output = new FfmpegVideoSurface();
+    ImageReader first = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+    ImageReader replacement = ImageReader.newInstance(WIDTH, HEIGHT, PixelFormat.RGBA_8888, 2);
+    VideoDecoderOutputBuffer held = null;
+    VideoDecoderOutputBuffer afterSeek = null;
+    try {
+      decoder.setOutputMode(C.VIDEO_OUTPUT_MODE_SURFACE_YUV);
+      held = decodeFirstFrame(decoder, video);
+      assertEquals("This must exercise the real EGL producer, not CPU fallback",
+          FfmpegVideoSurface.OUTPUT_EGL_YUV, output.render(held, first.getSurface()));
+      assertGreenRgba(first);
+      decoder.flush();
+      afterSeek = decodeFirstFrame(decoder, video);
+      assertEquals(FfmpegVideoSurface.OUTPUT_EGL_YUV, output.render(afterSeek, first.getSurface()));
+      assertGreenRgba(first);
+      decoder.release();
+      assertEquals("GPU uploads own no codec pointers", FfmpegVideoSurface.OUTPUT_EGL_YUV,
+          output.render(held, first.getSurface()));
+      assertGreenRgba(first);
+
+      // Disconnect EGL, then deliberately connect the retained CPU producer to the same window.
+      // A following EGL connect must fail safely and keep producing real CPU images thereafter.
+      output.setOutput(null);
+      FfmpegVideoDecoder.render(held, first.getSurface());
+      assertGreenRgba(first);
+      for (int frame = 0; frame < 3; frame++) {
+        assertEquals("An already CPU-connected window must latch the RGBA fallback",
+            FfmpegVideoSurface.OUTPUT_RGBA, output.render(afterSeek, first.getSurface()));
+        assertGreenRgba(first);
+      }
+      assertEquals("A replacement Surface can use EGL again", FfmpegVideoSurface.OUTPUT_EGL_YUV,
+          output.render(afterSeek, replacement.getSurface()));
+      assertGreenRgba(replacement);
+    } finally {
+      output.release();
+      if (held != null) held.release();
+      if (afterSeek != null) afterSeek.release();
+      decoder.release();
+      first.close();
+      replacement.close();
     }
   }
 
@@ -264,6 +325,193 @@ public final class FfmpegVideoDecoderIntegrationTest {
         }
       }
       assertFalse("ImageReader handler thread must terminate", imageThread.isAlive());
+    }
+  }
+
+  @Test(timeout = 90_000)
+  public void reflectedFfmpegRendererSurvivesRealSurfaceViewDestructionAndSeek() throws Exception {
+    EncodedVideo video = encodeClip();
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    File clip = File.createTempFile("novum-ffmpeg-surface-view-", ".mp4", context.getCacheDir());
+    ActivityScenario<SurfacePlaybackActivity> scenario = null;
+    AtomicReference<PlaybackException> playbackError = new AtomicReference<>();
+    AtomicReference<String> decoderName = new AtomicReference<>();
+    AtomicReference<String> rendererName = new AtomicReference<>();
+    AtomicInteger renderedFirstFrames = new AtomicInteger();
+    try {
+      muxMp4(video, clip);
+      scenario = ActivityScenario.launch(SurfacePlaybackActivity.class);
+      scenario.onActivity(activity -> {
+        DefaultRenderersFactory factory = new DefaultRenderersFactory(activity)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+        ExoPlayer actual = new ExoPlayer.Builder(activity, factory).build();
+        activity.player = actual;
+        actual.setTrackSelectionParameters(actual.getTrackSelectionParameters().buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build());
+        actual.addAnalyticsListener(new AnalyticsListener() {
+          @Override public void onVideoDecoderInitialized(EventTime eventTime, String name,
+              long initializedTimestampMs, long initializationDurationMs) {
+            decoderName.set(name);
+            for (int index = 0; index < actual.getRendererCount(); index++) {
+              Renderer candidate = actual.getRenderer(index);
+              if (candidate.getTrackType() == C.TRACK_TYPE_VIDEO
+                  && candidate.getState() != Renderer.STATE_DISABLED) {
+                rendererName.set(candidate.getName());
+              }
+            }
+          }
+        });
+        actual.addListener(new Player.Listener() {
+          @Override public void onRenderedFirstFrame() { renderedFirstFrames.incrementAndGet(); }
+          @Override public void onPlayerError(PlaybackException error) { playbackError.set(error); }
+        });
+        // Keep the locally encoded 8-frame fixture running while lifecycle assertions execute.
+        actual.setRepeatMode(Player.REPEAT_MODE_ONE);
+        // The real SurfaceHolder callbacks drive Media3 output removal/replacement; no fake holder.
+        actual.setVideoSurfaceView(activity.video);
+        actual.setMediaItem(MediaItem.fromUri(Uri.fromFile(clip)));
+        actual.prepare();
+        actual.play();
+      });
+
+      awaitSurfaceCondition(scenario, activity -> activity.creations.get() > 0
+          && activity.video.getHolder().getSurface().isValid(), "Initial SurfaceView creation");
+      awaitGreenSurface(scenario, playbackError);
+      assertEquals("NovumFfmpegVideoRenderer", rendererName.get());
+      assertNotNull("Expected actual FFmpeg decoder initialization", decoderName.get());
+      assertTrue("Reflection must discover and choose the FFmpeg renderer",
+          decoderName.get().startsWith("ffmpeg-"));
+      assertTrue("The player must report an initial rendered frame", renderedFirstFrames.get() > 0);
+      awaitSurfaceCondition(scenario, activity -> activity.player != null
+          && activity.player.isPlaying() && activity.player.getCurrentPosition() > 0,
+          "The real ExoPlayer clock must advance before Surface destruction");
+
+      AtomicInteger creationsBefore = new AtomicInteger();
+      AtomicInteger destructionsBefore = new AtomicInteger();
+      int firstFramesBefore = renderedFirstFrames.get();
+      scenario.onActivity(activity -> {
+        creationsBefore.set(activity.creations.get());
+        destructionsBefore.set(activity.destructions.get());
+        activity.player.pause();
+        activity.video.setVisibility(View.INVISIBLE);
+      });
+      awaitSurfaceCondition(scenario, activity -> activity.destructions.get() > destructionsBefore.get()
+          && !activity.video.getHolder().getSurface().isValid(),
+          "INVISIBLE must actually destroy the SurfaceView producer");
+      scenario.onActivity(activity -> activity.video.setVisibility(View.VISIBLE));
+      awaitSurfaceCondition(scenario, activity -> activity.creations.get() > creationsBefore.get()
+          && activity.video.getHolder().getSurface().isValid(),
+          "VISIBLE must create a new SurfaceView producer");
+      scenario.onActivity(activity -> {
+        assertNull("Surface recreation must not raise a playback error", activity.player.getPlayerError());
+        activity.player.seekTo(0);
+        activity.player.play();
+      });
+      awaitGreenSurface(scenario, playbackError);
+      awaitSurfaceCondition(scenario, activity -> renderedFirstFrames.get() > firstFramesBefore
+          && activity.player != null && activity.player.isPlaying()
+          && activity.player.getCurrentPosition() > 0,
+          "The recreated Surface must render a new first frame and advance after seek");
+      assertNull("Actual FFmpeg playback must survive Surface recreation", playbackError.get());
+      scenario.onActivity(activity -> {
+        assertNull(activity.player.getPlayerError());
+        activity.releasePlayer();
+        assertNull("Explicit release must clear the Activity's player owner", activity.player);
+      });
+    } finally {
+      try {
+        if (scenario != null) {
+          scenario.onActivity(SurfacePlaybackActivity::releasePlayer);
+          scenario.close();
+        }
+      } finally {
+        if (clip.exists()) assertTrue("Remove the generated SurfaceView MP4", clip.delete());
+      }
+    }
+  }
+
+  private static void awaitSurfaceCondition(ActivityScenario<SurfacePlaybackActivity> scenario,
+      Predicate<SurfacePlaybackActivity> condition, String message) {
+    long deadline = SystemClock.elapsedRealtime() + 10_000;
+    AtomicBoolean satisfied = new AtomicBoolean();
+    while (SystemClock.elapsedRealtime() < deadline) {
+      scenario.onActivity(activity -> {
+        if (activity.player != null && activity.player.getPlayerError() != null) {
+          throw new AssertionError(message + ": player failed", activity.player.getPlayerError());
+        }
+        satisfied.set(condition.test(activity));
+      });
+      if (satisfied.get()) return;
+      SystemClock.sleep(20);
+    }
+    throw new AssertionError(message);
+  }
+
+  private static void awaitGreenSurface(ActivityScenario<SurfacePlaybackActivity> scenario,
+      AtomicReference<PlaybackException> playbackError) throws Exception {
+    long deadline = SystemClock.elapsedRealtime() + 12_000;
+    int lastResult = -1;
+    int lastPixel = Color.BLACK;
+    Handler mainHandler = new Handler(Looper.getMainLooper());
+    while (SystemClock.elapsedRealtime() < deadline) {
+      assertNull("Actual SurfaceView playback failed", playbackError.get());
+      Bitmap bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+      CountDownLatch copied = new CountDownLatch(1);
+      AtomicInteger result = new AtomicInteger(-1);
+      try {
+        scenario.onActivity(activity -> {
+          if (activity.video.getHolder().getSurface().isValid()
+              && activity.video.getWidth() > 0 && activity.video.getHeight() > 0) {
+            PixelCopy.request(activity.video, bitmap, code -> {
+              result.set(code);
+              copied.countDown();
+            }, mainHandler);
+          } else copied.countDown();
+        });
+        assertTrue("SurfaceView PixelCopy callback must finish", copied.await(3, TimeUnit.SECONDS));
+        lastResult = result.get();
+        if (lastResult == PixelCopy.SUCCESS) {
+          lastPixel = bitmap.getPixel(32, 32);
+          if (Color.red(lastPixel) < 40 && Color.green(lastPixel) > 210 && Color.blue(lastPixel) < 40) return;
+        }
+      } finally { bitmap.recycle(); }
+      SystemClock.sleep(30);
+    }
+    throw new AssertionError("FFmpeg must show green video on a real SurfaceView; PixelCopy="
+        + lastResult + " RGB=" + Color.red(lastPixel) + "," + Color.green(lastPixel) + "," + Color.blue(lastPixel));
+  }
+
+  /** Test-only host; SurfaceView owns all Surface lifecycle events seen by ExoPlayer. */
+  public static final class SurfacePlaybackActivity extends Activity {
+    SurfaceView video;
+    ExoPlayer player;
+    final AtomicInteger creations = new AtomicInteger();
+    final AtomicInteger destructions = new AtomicInteger();
+
+    @Override public void onCreate(Bundle state) {
+      super.onCreate(state);
+      getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+      video = new SurfaceView(this);
+      video.getHolder().addCallback(new SurfaceHolder.Callback() {
+        @Override public void surfaceCreated(SurfaceHolder holder) { creations.incrementAndGet(); }
+        @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+        @Override public void surfaceDestroyed(SurfaceHolder holder) { destructions.incrementAndGet(); }
+      });
+      FrameLayout root = new FrameLayout(this);
+      root.addView(video, new FrameLayout.LayoutParams(
+          FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+      setContentView(root);
+    }
+
+    void releasePlayer() {
+      ExoPlayer retired = player;
+      player = null;
+      if (retired != null) retired.release();
+    }
+
+    @Override public void onDestroy() {
+      releasePlayer();
+      super.onDestroy();
     }
   }
 

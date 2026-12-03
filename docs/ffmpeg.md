@@ -17,8 +17,10 @@ MIME 映射、renderer 能力声明与轨道选择，不能把“静态库里存
 用于硬件不支持的 SDR 视频。FFmpeg 构建启用 H.264、HEVC、VP8、VP9、MPEG-2、MPEG-4、
 MJPEG、VC-1、WMV3；具体可播放集合以视频 renderer 的 MIME/颜色能力检查为准。
 
-- **SurfaceView 仍是视频输出。** 软件帧经 swscale 转 RGBA8 后写入 ANativeWindow；
-  这条软件路径有 CPU 转换和像素拷贝，不应称为 MediaCodec 零拷贝。
+- **SurfaceView 仍是视频输出。** `0.2.26-dev` 对 8-bit planar YUV420/422/444、
+  对应 YUVJ 及 NV12/NV21 使用 EGL/GLES2 上传 YUV 纹理，由 shader 转换 SDR 矩阵和缩放。
+  其余像素格式或 EGL 失败时经 swscale 转 RGBA8 后写入 ANativeWindow；同一 Surface
+  一旦回退便保持 CPU 输出，避免反复争用 producer。纹理上传仍有拷贝，不属于 MediaCodec 零拷贝。
 - **SDR 10-bit 与 HDR 不相同。** Hi10P 等 SDR 素材可以软件解码后降为 8-bit 显示；
   精度会降低，不能保证与 10-bit 硬件输出完全一致。
 - **HDR、Dolby Vision、DRM 拒绝走 RGBA8 软件路径。** 当前未实现 HDR tone mapping、
@@ -53,6 +55,28 @@ ANativeWindow 的像素 stride 不保证等于 width；输出转换需使用实�
 `sws_getCachedContext` 按当前源/目标尺寸和像素格式复用或重建；颜色矩阵和范围每帧重新应用，
 不把同分辨率当成颜色信息也相同。分开输出目标的锁允许接收线程处理 YUV 时呈现旧 RGBA 帧。
 该改动减少转换器反复初始化，不消除 CPU 转换与 Surface 拷贝，也未增加 HDR、旋转或新 codec。
+
+## EGL/YUV 输出与回退（0.2.26-dev）
+
+`FfmpegVideoSurface` 在播放线程持有独立原生输出对象，跨 decoder 重建复用 EGL context、
+shader 与纹理，不持有 codec 指针。GPU 对已交付 AVFrame 做同步上传后即可归还帧，仍由
+Media3 决定何时呈现或丢帧。全/限范围、BT.601/709/FCC/SMPTE240M 与缺失矩阵的尺寸推断
+逐帧应用；YUVJ 明确按全范围解释，CPU 缓存也使用相同语义，避免回退时黑白位跳变。
+可选 YUV consumer 统一输出限范围 YUV420P：源/目标 range 在 `sws_init_context` 前配置，
+源 range 改变时重建该目标的缓存，避免 FFmpeg 6 的 unscaled copy 快路径遗漏范围压缩；
+RGBA 缓存仍逐帧更新颜色参数，无需因 range 改变重建。
+
+GLES2 兼顾老电视：正/负 stride 与裁剪后的有效行需要打包时复用有界 scratch，不读取行尾
+padding；奇数尺寸和 chroma siting 单独计算采样坐标。SAR 通过目标 buffer 尺寸在 GPU 缩放，
+不要求 CPU 先拉伸成 RGBA。当前不增加旋转、高位深 GPU、HDR/DV 或新 codec 的能力声明。
+
+每次呈现恢复调用线程原来的 EGL context、draw/read surface 与 client API。输出替换、清空、
+切为 YUV consumer 或 renderer 禁用时立即销毁私有 EGL producer，释放 window 引用。
+GPU 初始化/上传/swap 失败时先断开 EGL，再尝试原有 RGBA CPU 输出；该 window 后续帧保持
+CPU 路径，新 Surface 才重新探测 GPU。CPU 本身失败则继续原有播放恢复链，不吞掉错误。
+
+该实现降低常见 8-bit 帧的 CPU 颜色转换和 RGBA 写入工作量，但仍有软件解码、纹理上传、
+必要的行打包和 GPU/Surface 缓冲；模拟器功能通过不能证明真实 ARM 电视的加速幅度。
 
 ## 固定源码与本地工具链
 
@@ -137,6 +161,16 @@ API 35 模拟器后，可执行：
 无跳过。覆盖两种输出目标独立复用、颜色矩阵/范围变化、尺寸/像素格式重配、旧帧跨 codec
 释放、并发转换及失败后恢复；集成样例逐帧检查 RGBA/YUV，并验证 ExoPlayer renderer 输出。
 这些是 Android 15 x86_64 模拟器上的正确性检查，不是 ARM 电视性能测试。
+
+`0.2.26-dev` 在同一 API 35 x86_64 环境通过 18 项扩展 JVM 测试和 23 项原生/集成测试，
+无失败或跳过：7 项转换缓存、10 项真实 EGL 输出、6 项真实 JNI/ExoPlayer 集成。
+EGL 用例通过 ImageReader 读回像素，并强制断言实际走 EGL 路径；覆盖矩阵/范围、8 种布局、
+正负 stride、奇数尺寸、SAR、色度 siting 渐变逐像素参考、外部 current context 恢复、
+同 display 多 renderer 隔离和 EGL 断开后同 window 的 CPU 连续输出。
+真实 AVC 帧另验证跨 flush/codec 释放的 GPU 输出、CPU producer 已连接后的持久回退及换
+Surface 后重新使用 EGL。生产 ExoPlayer 反射 renderer 在真实 SurfaceView 上通过 PixelCopy
+前后出绿、holder 销毁/重建、seek、时钟推进及释放；该生命周期用例允许内部兼容性回退，
+不单凭它宣称所有 SurfaceView/ARM 驱动都能使用 GPU。模拟器的 SwiftShader 不代表 ARM 加速收益。
 
 正式 AAR 必须重新按两个 ARM ABI、`novumFfmpegNativeTests=OFF` 构建；不得直接复制含模拟器
 或测试库的调试产物。本轮双 ARM AAR 已检查不含测试库、生产 JNI 导出未变且 ELF LOAD 段

@@ -9,6 +9,7 @@
 extern "C" {
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 }
@@ -45,15 +46,50 @@ class VideoConversionCache final {
     Entry& entry = targetFormat == AV_PIX_FMT_RGBA ? rgba_ : yuv_;
     // Receive/YUV conversion and rendering of older frames run on different threads.
     std::lock_guard<std::mutex> guard(entry.mutex);
-    // getCachedContext may free the old context on failure. Always store its result.
-    entry.context = sws_getCachedContext(entry.context, frame->width, frame->height, format,
-        width, height, targetFormat, SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
+    const bool rgb = (pixel->flags & AV_PIX_FMT_FLAG_RGB) != 0;
+    // Deprecated YUVJ formats intrinsically mean JPEG/full range, even when frame metadata
+    // is absent or contradictory. sws_setColorspaceDetails overrides swscale's YUVJ default.
+    const bool jpeg = format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P
+        || format == AV_PIX_FMT_YUVJ444P;
+    const bool fullRange = rgb || jpeg || frame->color_range == AVCOL_RANGE_JPEG;
+    if (targetFormat == AV_PIX_FMT_YUV420P) {
+      // FFmpeg 6 chooses an unscaled copy converter during initialization. Updating range
+      // afterward does not retire that converter, so full->limited YUV would silently copy.
+      // Configure both ranges before init and include the source range in the cache key.
+      if (!entry.context || entry.sourceWidth != frame->width || entry.sourceHeight != frame->height
+          || entry.sourceFormat != format || entry.width != width || entry.height != height
+          || entry.fullRange != fullRange) {
+        sws_freeContext(entry.context);
+        entry.context = nullptr;
+        SwsContext* replacement = sws_alloc_context();
+        if (!replacement) return AVERROR(ENOMEM);
+        const struct Option { const char* name; int64_t value; } options[] = {
+          {"srcw", frame->width}, {"srch", frame->height}, {"src_format", format},
+          {"dstw", width}, {"dsth", height}, {"dst_format", targetFormat},
+          {"sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND},
+          {"src_range", fullRange}, {"dst_range", 0}
+        };
+        for (const auto& option : options) {
+          const int result = av_opt_set_int(replacement, option.name, option.value, 0);
+          if (result < 0) { sws_freeContext(replacement); return result; }
+        }
+        const int initialized = sws_init_context(replacement, nullptr, nullptr);
+        if (initialized < 0) { sws_freeContext(replacement); return initialized; }
+        entry.context = replacement;
+        entry.sourceWidth = frame->width; entry.sourceHeight = frame->height;
+        entry.sourceFormat = format; entry.width = width; entry.height = height;
+        entry.fullRange = fullRange;
+      }
+    } else {
+      // getCachedContext may free the old context on failure. Always store its result.
+      entry.context = sws_getCachedContext(entry.context, frame->width, frame->height, format,
+          width, height, targetFormat, SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
+    }
     if (!entry.context) return AVERROR(ENOMEM);
     const int* table = sws_getCoefficients(matrixFor(frame));
-    const bool rgb = (pixel->flags & AV_PIX_FMT_FLAG_RGB) != 0;
     // Metadata can change without a size/format change. Unchanged details are cheap in FFmpeg.
     const int configured = sws_setColorspaceDetails(entry.context, table,
-        rgb || frame->color_range == AVCOL_RANGE_JPEG, table, targetFormat == AV_PIX_FMT_RGBA,
+        fullRange, table, targetFormat == AV_PIX_FMT_RGBA,
         0, 1 << 16, 1 << 16);
     if (configured < 0) return configured;
     return sws_scale(entry.context, frame->data, frame->linesize, 0, frame->height, target, strides);
@@ -64,6 +100,9 @@ class VideoConversionCache final {
   struct Entry {
     std::mutex mutex;
     SwsContext* context = nullptr;
+    int sourceWidth = 0, sourceHeight = 0, width = 0, height = 0;
+    AVPixelFormat sourceFormat = AV_PIX_FMT_NONE;
+    bool fullRange = false;
     ~Entry() { sws_freeContext(context); }
   };
   VideoConversionCache() = default;

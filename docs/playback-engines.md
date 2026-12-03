@@ -32,8 +32,9 @@ JNI 正确处理 send/receive、B 帧重排、EOS 排空与 seek flush；输出�
 失败后再进入 VLC 恢复链。超过 1080p 且允许转码时优先服务器恢复，纯本地模式可尝试本地解码，
 但不承诺低端电视可实时软解 4K。协商层、单次 FFmpeg 重试和本地多内核恢复各有预算，避免回环。
 
-软件视频经 swscale 转 RGBA8 并 CPU 拷贝到真实 SurfaceView 的 ANativeWindow，
-不属于 MediaCodec 零拷贝。renderer 与原生接收端共同拒绝 DRM、HDR/DV、BT.2020 标记及
+`0.2.26-dev` 对常见 8-bit YUV 软件帧增加 EGL/GLES2 输出，上传 YUV 纹理后由 GPU 做
+SDR 矩阵转换与缩放；不支持的像素格式或 EGL 失败时保留 swscale/RGBA CPU 输出。
+两种路径都使用原有 SurfaceView，不属于 MediaCodec 零拷贝。renderer 与原生接收端共同拒绝 DRM、HDR/DV、BT.2020 标记及
 HDR/DV 帧元数据，不能把解压出像素等同于正确 HDR 显示。当前还拒绝非零画面旋转。
 更完整的格式、构建和时钟边界见 [FFmpeg 扩展](ffmpeg.md)。
 
@@ -118,7 +119,7 @@ VLC 使用 `libvlc.so/libvlcjni.so`，MPV 的 FFmpeg 使用独立动态 av*.so�
 
 | 场景 | 当前边界 | 实际应对 |
 | --- | --- | --- |
-| 老盒子的 4K/高帧率/10-bit 软件视频 | RGBA8 转换和 CPU 拷贝较重；限线程/队列不等于实时保证 | 硬解优先；Auto 优先服务器；本地失败再试 VLC，MPV 由用户选择 |
+| 老盒子的 4K/高帧率/10-bit 软件视频 | 8-bit YUV 可走 GPU 输出，10-bit/RGB 等仍用 RGBA8 回退；限线程/队列不等于实时保证 | 硬解优先；Auto 优先服务器；本地失败再试 VLC，MPV 由用户选择 |
 | HDR10、HLG、Dolby Vision 软件路径 | 当前 FFmpeg renderer 主动拒绝，未实现 HDR tone mapping/高位深输出 | 使用实际支持该格式的硬件链；DV5 不支持时提示偏色风险，不承诺换内核能纠色 |
 | AV1 无硬解设备 | 新 FFmpeg 静态构建未启用 AV1/libdav1d，不能走本扩展的 AV1 软解 | 使用 VLC/MPV 本身实际具备的能力或服务器；是否流畅需按设备测量 |
 | 冷门容器、原盘目录或交互菜单 | 软件 codec 不会补齐 Media3 demuxer，已集成 VLC 也不等于实现蓝光菜单导航 | 单文件/实际网络流交给 native 内核验证；目录、光盘菜单应单独设计媒体打开协议 |
@@ -127,8 +128,8 @@ VLC 使用 `libvlc.so/libvlcjni.so`，MPV 的 FFmpeg 使用独立动态 av*.so�
 
 ## 改善进度与后续路线
 
-`0.2.25-dev` 首先接入上述真实诊断，并复用 FFmpeg 的 YUV/RGBA 转换器。
-以下仍包含尚未完成的性能采集、GPU 输出及新格式路线，不能当作已经开启的能力。
+`0.2.25-dev` 接入上述真实诊断并复用转换器；`0.2.26-dev` 继续加入 8-bit SDR EGL/YUV
+输出与 CPU 回退。以下仍包含尚未完成的 ARM 性能采集、高位深 GPU 及新格式路线。
 
 1. **先建立低端设备的性能与回退证据。** 在实际 ARMv7/ARM64 电视记录所选
    renderer/codec、视频像素格式与颜色参数、解码耗时、掉帧、起播时间、峰值 RSS 和恢复动作。
@@ -136,12 +137,12 @@ VLC 使用 `libvlc.so/libvlcjni.so`，MPV 的 FFmpeg 使用独立动态 av*.so�
    分别验收首播、连续 seek、内核切换、Home/恢复和长播；再据统计决定按编码/分辨率匹配的
    软解上限与设备降级策略。持久化判定应区分“硬件不支持”和“某片性能不足”，不能把一部影片
    播放慢写成全设备 HEVC 永久不可用。
-2. **继续降低软件视频的转换开销。** 当前开发为每个 decoder 复用独立的 YUV/RGBA
-   swscale context，按尺寸/像素格式匹配并逐帧更新颜色矩阵与范围；输出帧引用持有缓存，
-   支持跨 flush 和 codec 释放，两个输出目标分别加锁。缓存减少重复构建，尚未实测 ARM 性能增益，
-   也未消除颜色转换和 Surface 写入。随后独立实现向同一 SurfaceView 的 EGL/YUV 输出，减少 RGBA CPU
-   拷贝；先覆盖 stride、SAR、矩阵、全/限范围、旋转和 Surface 重建，再与现有 RGBA 路径比较。
-   在性能与兼容性证据完整之前保留可回退的 RGBA 路径。
+2. **继续降低软件视频的转换开销。** 已实现独立 EGL/YUV 输出，覆盖 8-bit planar
+   YUV420/422/444、YUVJ、NV12/NV21；逐帧处理矩阵、全/限范围、chroma siting、stride 和 SAR。
+   输出对象由播放线程持有并恢复外部 EGL 绑定，Surface 替换/清空/禁用时及时断开 producer；
+   GPU 失败后同 window 保持 RGBA CPU 回退，新 Surface 可重新探测。高位深/RGB 仍使用原有
+   引用计数 swscale 缓存。当前没有 ARM 性能对比证据，也未加入旋转、高精度或 HDR 输出；
+   这些能力需独立实现与验收，不能因增加 shader 就取消现有格式门控。
 3. **补 AV1 软件解码。** 固定 libdav1d 源码与校验值，提供 NDK/Meson 交叉编译配置，
    各 ABI 生成独立静态库；在 FFmpeg 构建启用 `libdav1d` 及对应 decoder，并将其加入 JNI 链接。
    同步 `FfmpegLibrary` 的 AV1 MIME 映射、真实 decoder probe、Profile/位深门控和回归样片。
@@ -202,6 +203,10 @@ Surface 重建、统计采样/重置和 Media3 每媒体计数基线。
 同轮干净构建的 Release Lint 零错误，R8/资源压缩与双 ARM 签名 APK 构建通过。
 两个开发 APK 均为 `0.2.25-dev / 29`、不可调试，沿用正式签名并通过 ZIP 16 KB 对齐检查；
 打包后的 FFmpeg JNI 与双 ARM AAR 经同等 strip 后字节一致，FFmpeg ELF LOAD 段满足 16 KB 对齐。
+
+`0.2.26-dev / 30` 的新增 EGL 输出、颜色范围和资源隔离回归已通过扩展 18 项 JVM 与
+23 项 API 35 x86_64 原生/集成测试；包括真实 SurfaceView 的 ExoPlayer 出图、销毁/重建和
+seek，及单独强制 EGL 模式的 ImageReader 像素检查。完整验证口径见 [扩展验证](ffmpeg.md#缓存链接与验证)。
 
 原生库的实际解码、HDR/DV 输出、ASS/PGS 实际画面、HDMI 透传、低端盒子 CPU/内存与长时间播放
 仍需在两种 ABI 的真实设备验证；单测和 APK 构建不等同于这些实机结论。

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 #include "video_conversion_cache.h"
@@ -15,6 +16,7 @@ namespace novum {
 struct VideoConversionCacheTestAccess {
   static SwsContext* rgba(VideoConversionCache* cache) { return cache->rgba_.context; }
   static SwsContext* yuv(VideoConversionCache* cache) { return cache->yuv_.context; }
+  static bool yuvFullRange(VideoConversionCache* cache) { return cache->yuv_.fullRange; }
   static unsigned owners(VideoConversionCache* cache) { return cache->references_.load(); }
 };
 }  // namespace novum
@@ -66,9 +68,15 @@ struct Frame {
         }
       }
     }
-    if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_NV12) {
-      for (int y = 0; y < (frame->height + 1) / 2; ++y) {
-        for (int x = 0; x < (frame->width + 1) / 2; ++x) {
+    if (format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUV422P
+        || format == AV_PIX_FMT_YUV444P || format == AV_PIX_FMT_NV12
+        || format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P
+        || format == AV_PIX_FMT_YUVJ444P) {
+      const AVPixFmtDescriptor* descriptor = av_pix_fmt_desc_get(format);
+      const int horizontal = 1 << descriptor->log2_chroma_w;
+      const int vertical = 1 << descriptor->log2_chroma_h;
+      for (int y = 0; y < (frame->height + vertical - 1) / vertical; ++y) {
+        for (int x = 0; x < (frame->width + horizontal - 1) / horizontal; ++x) {
           if (format == AV_PIX_FMT_NV12) {
             frame->data[1][y * frame->linesize[1] + 2 * x] = 64;
             frame->data[1][y * frame->linesize[1] + 2 * x + 1] = 192;
@@ -105,14 +113,31 @@ int referenceMatrix(const AVFrame* frame) {
 std::vector<uint8_t> matchesFresh(VideoConversionCache* cache, const AVFrame* source,
                                 int width, int height, AVPixelFormat target) {
   Frame actual(target, width, height), expected(target, width, height);
-  SwsContext* fresh = sws_getContext(source->width, source->height,
-      static_cast<AVPixelFormat>(source->format), width, height, target,
-      SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
-  check(fresh, "Create reference scaler");
   const int* matrix = sws_getCoefficients(referenceMatrix(source));
-  const AVPixFmtDescriptor* pixel = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(source->format));
+  const auto sourceFormat = static_cast<AVPixelFormat>(source->format);
+  const AVPixFmtDescriptor* pixel = av_pix_fmt_desc_get(sourceFormat);
+  // FFmpeg's pixel-format definition makes YUVJ full scale independently of color_range.
+  const bool jpeg = sourceFormat == AV_PIX_FMT_YUVJ420P || sourceFormat == AV_PIX_FMT_YUVJ422P
+      || sourceFormat == AV_PIX_FMT_YUVJ444P;
+  const bool fullRange = (pixel->flags & AV_PIX_FMT_FLAG_RGB) || jpeg
+      || source->color_range == AVCOL_RANGE_JPEG;
+  SwsContext* fresh = sws_alloc_context();
+  check(fresh, "Allocate fresh reference scaler");
+  const struct Option { const char* name; int64_t value; } options[] = {
+    {"srcw", source->width}, {"srch", source->height}, {"src_format", sourceFormat},
+    {"dstw", width}, {"dsth", height}, {"dst_format", target},
+    {"sws_flags", SWS_BILINEAR | SWS_ACCURATE_RND},
+    {"src_range", fullRange}, {"dst_range", target == AV_PIX_FMT_RGBA}
+  };
+  int initialized = 0;
+  for (const auto& option : options) {
+    initialized = av_opt_set_int(fresh, option.name, option.value, 0);
+    if (initialized < 0) break;
+  }
+  if (initialized >= 0) initialized = sws_init_context(fresh, nullptr, nullptr);
+  if (initialized < 0) { sws_freeContext(fresh); throw std::runtime_error("Initialize reference scaler ranges"); }
   const int configured = sws_setColorspaceDetails(fresh, matrix,
-      (pixel->flags & AV_PIX_FMT_FLAG_RGB) || source->color_range == AVCOL_RANGE_JPEG,
+      fullRange,
       matrix, target == AV_PIX_FMT_RGBA, 0, 1 << 16, 1 << 16);
   const int rows = configured < 0 ? configured : sws_scale(fresh, source->data, source->linesize,
       0, source->height, expected.frame->data, expected.frame->linesize);
@@ -230,6 +255,48 @@ void runChecks(int test) {
           output.frame->linesize) < 0, "Reject an invalid source descriptor");
       source.frame->format = AV_PIX_FMT_YUV420P;
       matchesFresh(cache, source.frame, 64, 48, AV_PIX_FMT_RGBA);
+      break;
+    }
+    case 6: {
+      const AVPixelFormat jpegFormats[] = {
+          AV_PIX_FMT_YUVJ420P, AV_PIX_FMT_YUVJ422P, AV_PIX_FMT_YUVJ444P};
+      const AVPixelFormat ordinaryFormats[] = {
+          AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV444P};
+      for (int index = 0; index < 3; ++index) {
+        Frame jpeg(jpegFormats[index], 65, 49);
+        Frame ordinary(ordinaryFormats[index], 65, 49);
+        jpeg.fill(); ordinary.fill();
+        for (auto target : {AV_PIX_FMT_RGBA, AV_PIX_FMT_YUV420P}) {
+          const std::string label = std::string(" format=") + av_get_pix_fmt_name(jpegFormats[index])
+              + " target=" + av_get_pix_fmt_name(target);
+          // A non-YUVJ frame explicitly tagged full range provides an independent semantic
+          // baseline, so copying the same YUVJ condition into both scalers cannot mask the bug.
+          ordinary.frame->color_range = AVCOL_RANGE_JPEG;
+          const auto full = matchesFresh(cache, ordinary.frame, 65, 49, target);
+          if (target == AV_PIX_FMT_YUV420P) {
+            // The first input Y is 32. Full->limited must map it to about 16+32*219/255,
+            // not leave 32 unchanged through FFmpeg's unscaled planar-copy fast path.
+            check(full[0] >= 42 && full[0] <= 45,
+                ("Full-range YUV luma must be converted into limited output" + label).c_str());
+            check(Access::yuvFullRange(cache), "Full-range YUV cache key must record its initialized range");
+          }
+          ordinary.frame->color_range = AVCOL_RANGE_MPEG;
+          check(matchesFresh(cache, ordinary.frame, 65, 49, target) != full,
+              ("YUVJ fixture must distinguish full-range from limited-range conversion" + label).c_str());
+          if (target == AV_PIX_FMT_YUV420P) {
+            check(!Access::yuvFullRange(cache), "Limited-range input must replace the YUV cache range key");
+          }
+          for (auto range : {AVCOL_RANGE_UNSPECIFIED, AVCOL_RANGE_MPEG, AVCOL_RANGE_JPEG,
+                             AVCOL_RANGE_UNSPECIFIED}) {
+            jpeg.frame->color_range = range;
+            check(matchesFresh(cache, jpeg.frame, 65, 49, target) == full,
+                ("YUVJ must remain full range for absent, limited, and full metadata" + label).c_str());
+            if (target == AV_PIX_FMT_YUV420P) {
+              check(Access::yuvFullRange(cache), "All YUVJ metadata variants must initialize full-range YUV");
+            }
+          }
+        }
+      }
       break;
     }
     default: throw std::runtime_error("Unknown native test");

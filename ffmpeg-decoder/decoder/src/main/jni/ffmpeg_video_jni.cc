@@ -8,6 +8,7 @@
 #include <cstring>
 #include <new>
 #include "video_conversion_cache.h"
+#include "video_surface_renderer.h"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>
@@ -20,6 +21,16 @@ constexpr int64_t kMaxPixels = 4096LL * 2304;
 using novum::VideoConversionCache;
 struct VideoContext { AVCodecContext* codec; AVPacket* packet; VideoConversionCache* conversion; };
 struct VideoFrame { AVFrame* frame; int width; int height; VideoConversionCache* conversion; };
+// Owned by the playback renderer, independently of codec/frame references on the worker thread.
+struct SurfaceOutput {
+  novum::VideoSurfaceRenderer gpu;
+  ANativeWindow* window = nullptr;
+  bool cpuOnly = false;
+  ~SurfaceOutput() {
+    gpu.reset();
+    if (window) ANativeWindow_release(window);
+  }
+};
 void fail(JNIEnv* env, const char* text) {
   if (!env->ExceptionCheck()) {
     jclass exception = env->FindClass("androidx/media3/decoder/ffmpeg/FfmpegDecoderException");
@@ -53,6 +64,21 @@ int scale(VideoFrame* decoded, AVPixelFormat targetFormat, uint8_t* const target
           const int strides[4]) {
   return decoded->conversion->scale(decoded->frame, decoded->width, decoded->height,
       targetFormat, target, strides);
+}
+void renderCpu(JNIEnv* env, VideoFrame* frame, ANativeWindow* window) {
+  int result = ANativeWindow_setBuffersGeometry(window, frame->width, frame->height, WINDOW_FORMAT_RGBA_8888);
+  ANativeWindow_Buffer buffer{};
+  if (result == 0) result = ANativeWindow_lock(window, &buffer, nullptr);
+  if (result != 0) { fail(env, "Unable to lock video surface"); return; }
+  uint8_t* planes[] = {static_cast<uint8_t*>(buffer.bits), nullptr, nullptr, nullptr};
+  const bool valid = buffer.width >= frame->width && buffer.height >= frame->height && buffer.bits
+      && buffer.stride >= frame->width && buffer.stride <= INT32_MAX / 4
+      && buffer.format == WINDOW_FORMAT_RGBA_8888;
+  int strides[] = {valid ? buffer.stride * 4 : 0, 0, 0, 0};
+  int converted = valid ? scale(frame, AV_PIX_FMT_RGBA, planes, strides) : AVERROR(EINVAL);
+  int posted = ANativeWindow_unlockAndPost(window);
+  if (converted != frame->height) fail(env, "SDR surface conversion failed");
+  else if (posted != 0) fail(env, "Unable to post video surface");
 }
 } // namespace
 
@@ -216,17 +242,42 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeRender(
   if (!frame) return;
   ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
   if (!window) { if (!env->ExceptionCheck()) fail(env, "Video surface unavailable"); return; }
-  int result = ANativeWindow_setBuffersGeometry(window, frame->width, frame->height, WINDOW_FORMAT_RGBA_8888);
-  ANativeWindow_Buffer buffer{};
-  if (result == 0) result = ANativeWindow_lock(window, &buffer, nullptr);
-  if (result != 0) { ANativeWindow_release(window); fail(env, "Unable to lock video surface"); return; }
-  uint8_t* planes[] = {static_cast<uint8_t*>(buffer.bits), nullptr, nullptr, nullptr};
-  int strides[] = {buffer.stride * 4, 0, 0, 0};
-  bool valid = buffer.width >= frame->width && buffer.height >= frame->height && buffer.bits
-      && buffer.format == WINDOW_FORMAT_RGBA_8888;
-  int converted = valid ? scale(frame, AV_PIX_FMT_RGBA, planes, strides) : AVERROR(EINVAL);
-  int posted = ANativeWindow_unlockAndPost(window);
+  renderCpu(env, frame, window);
   ANativeWindow_release(window);
-  if (converted != frame->height) fail(env, "SDR surface conversion failed");
-  else if (posted != 0) fail(env, "Unable to post video surface");
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_androidx_media3_decoder_ffmpeg_FfmpegVideoSurface_nativeCreate(JNIEnv*, jclass) {
+  return reinterpret_cast<jlong>(new(std::nothrow) SurfaceOutput);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_androidx_media3_decoder_ffmpeg_FfmpegVideoSurface_nativeRender(
+    JNIEnv* env, jclass, jlong outputHandle, jlong frameHandle, jobject surface) {
+  auto* output = reinterpret_cast<SurfaceOutput*>(outputHandle);
+  auto* frame = reinterpret_cast<VideoFrame*>(frameHandle);
+  if (!output || !frame) { fail(env, "Video output released"); return 0; }
+  ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+  if (!window) { if (!env->ExceptionCheck()) fail(env, "Video surface unavailable"); return 0; }
+  if (window != output->window) {
+    output->gpu.reset();
+    if (output->window) ANativeWindow_release(output->window);
+    output->window = window;  // Adopt the fromSurface reference for the lifetime of this binding.
+    output->cpuOnly = false;
+  } else ANativeWindow_release(window);
+  if (!output->cpuOnly) {
+    if (output->gpu.render(output->window, frame->frame, frame->width, frame->height)) return 1;
+    // An EGL producer must be disconnected before CPU lock. Once CPU is connected, do not
+    // repeatedly attempt to connect EGL to the same native window on every following frame.
+    output->gpu.reset();
+    output->cpuOnly = true;
+  }
+  renderCpu(env, frame, output->window);
+  return 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_androidx_media3_decoder_ffmpeg_FfmpegVideoSurface_nativeRelease(
+    JNIEnv*, jclass, jlong output) {
+  delete reinterpret_cast<SurfaceOutput*>(output);
 }

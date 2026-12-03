@@ -1,6 +1,6 @@
 # 开发与 Docker 编译环境
 
-构建基线核对日期：2026-12-03。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
+构建基线核对日期：2026-12-04。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
 
 ## 当前构建基线
 
@@ -21,7 +21,7 @@
 
 ## 本机构建
 
-当前后续开发使用 `0.2.25-dev` / versionCode `29`，与已发布的 `v0.2.24` / `28`
+当前后续开发使用 `0.2.26-dev` / versionCode `30`，与已发布的 `v0.2.24` / `28`
 区分。正式版的源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告均固定在
 `v0.2.24` Release；开发分支的改动不会覆盖这些附件。
 
@@ -45,7 +45,7 @@ Linux / macOS：
 主工程不要求安装 NDK 或重建 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
 可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
 实际兼容能力还取决于设备及所选 VLC/MPV 内核。需要 Media3 本地软解时按下文重建扩展；
-本扩展的视频输出是 SDR RGBA8，不应当作 HDR/DV 软件输出支持。
+本扩展的视频输出是 SDR EGL/YUV（8-bit）及 RGBA8 回退，不应当作 HDR/DV 软件输出支持。
 
 ## 用 Docker 快速准备另一台机器
 

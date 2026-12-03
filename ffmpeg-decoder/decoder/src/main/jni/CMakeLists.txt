@@ -54,12 +54,18 @@ if(NOVUM_FFMPEG_NATIVE_TESTS)
     target_include_directories(ffmpegVideoCacheTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(ffmpegVideoCacheTest PRIVATE swscale avutil)
     target_link_options(ffmpegVideoCacheTest PRIVATE "-Wl,--exclude-libs,ALL")
+    add_library(ffmpegVideoSurfaceTest SHARED
+        ../../androidTest/jni/video_surface_renderer_test.cc video_surface_renderer.cc)
+    target_include_directories(ffmpegVideoSurfaceTest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(ffmpegVideoSurfaceTest PRIVATE android EGL GLESv2 swscale avutil)
+    target_link_options(ffmpegVideoSurfaceTest PRIVATE "-Wl,--exclude-libs,ALL")
 endif()
 
 add_library(ffmpegJNI
             SHARED
             ffmpeg_jni.cc
-            ffmpeg_video_jni.cc)
+            ffmpeg_video_jni.cc
+            video_surface_renderer.cc)
 
 set_target_properties(ffmpegJNI PROPERTIES
                       CXX_VISIBILITY_PRESET hidden
@@ -74,6 +80,8 @@ target_link_options(ffmpegJNI PRIVATE
 
 target_link_libraries(ffmpegJNI
                       PRIVATE android
+                      PRIVATE EGL
+                      PRIVATE GLESv2
                       PRIVATE swresample
                       PRIVATE swscale
                       PRIVATE avcodec

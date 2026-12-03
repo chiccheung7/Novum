@@ -12,6 +12,8 @@ import androidx.media3.common.util.TraceUtil;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.decoder.CryptoConfig;
 import androidx.media3.decoder.VideoDecoderOutputBuffer;
+import androidx.media3.exoplayer.ExoPlaybackException;
+import androidx.media3.exoplayer.Renderer;
 import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.video.DecoderVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
@@ -19,18 +21,32 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
 /**
  * Real software video extension; name/constructor match DefaultRenderersFactory's discovery API.
  * Media3 owns clock synchronization, presentation, late-frame dropping and seek/first-frame events.
- * Surface output is SDR RGBA8888: DRM, HDR, Dolby Vision and rotation are deliberately not claimed.
+ * Surface output uses SDR EGL/YUV with an RGBA fallback. DRM, HDR, Dolby Vision and rotation are
+ * deliberately not claimed.
  */
 @UnstableApi
 public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer {
   @Nullable private FfmpegVideoDecoder videoDecoder;
+  private final FfmpegVideoSurface videoSurface;
   private @C.VideoOutputMode int outputMode = C.VIDEO_OUTPUT_MODE_NONE;
 
   public ExperimentalFfmpegVideoRenderer(long joiningMs, @Nullable Handler handler,
       @Nullable VideoRendererEventListener listener, int maxDroppedFrames) {
+    this(joiningMs, handler, listener, maxDroppedFrames, new FfmpegVideoSurface());
+  }
+  ExperimentalFfmpegVideoRenderer(long joiningMs, @Nullable Handler handler,
+      @Nullable VideoRendererEventListener listener, int maxDroppedFrames,
+      FfmpegVideoSurface videoSurface) {
     super(joiningMs, handler, listener, maxDroppedFrames);
+    this.videoSurface = videoSurface;
   }
   @Override public String getName() { return "NovumFfmpegVideoRenderer"; }
+
+  @Override public void handleMessage(int messageType, @Nullable Object message)
+      throws ExoPlaybackException {
+    if (messageType == Renderer.MSG_SET_VIDEO_OUTPUT) videoSurface.setOutput(message);
+    super.handleMessage(messageType, message);
+  }
 
   @Override public @RendererCapabilities.Capabilities int supportsFormat(Format format) {
     String mime = format.sampleMimeType;
@@ -66,7 +82,7 @@ public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer 
   }
   @Override protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer output, Surface surface)
       throws FfmpegDecoderException {
-    try { FfmpegVideoDecoder.render(output, surface); }
+    try { videoSurface.render(output, surface); }
     finally { output.release(); }
   }
   @Override protected void renderOutputBuffer(VideoDecoderOutputBuffer output, long timeUs, Format format)
@@ -85,8 +101,13 @@ public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer 
     }
   }
   @Override protected void setDecoderOutputMode(@C.VideoOutputMode int mode) {
+    if (mode != C.VIDEO_OUTPUT_MODE_SURFACE_YUV) videoSurface.setOutput(null);
     outputMode = mode;
     if (videoDecoder != null) videoDecoder.setOutputMode(mode);
+  }
+  @Override protected void onDisabled() {
+    try { super.onDisabled(); }
+    finally { videoSurface.release(); }
   }
   // Default NO_REUSE drains B-frames and recreates the decoder on extradata/format changes.
 }
