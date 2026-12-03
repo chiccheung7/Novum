@@ -7,6 +7,13 @@ import org.junit.Test
 class PlayerFormatTest {
 
     @Test
+    fun unknownDurationDoesNotLookLikeAnEndedVideo() {
+        assertEquals("--:--", formatRemaining(positionMs = 12_000L, durationMs = 0L))
+        assertEquals("--:--", formatRemaining(positionMs = 12_000L, durationMs = -1L))
+        assertEquals("-01:48", formatRemaining(positionMs = 12_000L, durationMs = 120_000L))
+    }
+
+    @Test
     fun convertsBitsToMegabytes() {
         // 8 Mbps = 1 MB/s
         assertEquals("1.0 MB/s", formatSpeed(8_000_000L))

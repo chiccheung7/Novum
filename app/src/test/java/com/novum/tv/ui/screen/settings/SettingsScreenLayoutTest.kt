@@ -102,7 +102,7 @@ class SettingsScreenLayoutTest {
             .performSemanticsAction(SemanticsActions.RequestFocus)
         update.assertIsFocused()
         selectSection("字幕与音轨")
-        composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
+        composeRule.onNodeWithContentDescription("默认开启字幕")
             .performScrollTo().assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .assertIsFocused()
@@ -223,48 +223,35 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun assBurnInStartsDisabledForLocalRenderingAndKeepsAnExplicitOptInAcrossSections() {
+    fun subtitleSettingsKeepLocalControlsAndOmitServerBurnInOptionAndHint() {
         showSettings()
         selectSection("字幕与音轨")
-        val row = composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
-        row.performScrollTo().assertIsDisplayed()
-        assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onNodeWithText("默认开启字幕").assertIsDisplayed()
+        composeRule.onAllNodesWithText("ASS 字幕烧录保样式").assertCountEquals(0)
+        composeRule.onAllNodesWithText("服务器转码支持").assertCountEquals(0)
+        savePreview("settings-subtitles.png")
+    }
 
-        row.performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
+    @Test
+    fun logoutRequiresConfirmationAndCancelLeavesTheSessionAlone() {
+        var loggedOut = false
+        showSettings(onLoggedOut = { loggedOut = true })
         selectSection("账号")
-        selectSection("字幕与音轨")
 
-        assertEquals("开", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-    }
+        composeRule.onNode(hasText("退出登录") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("退出登录？").assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue(!loggedOut) }
 
-    @Test
-    fun savedAssBurnInOptOutStaysOffWhenOpeningSettings() {
-        showSettings(AppSettings(assBurnIn = false))
-        selectSection("字幕与音轨")
-        val row = composeRule.onNodeWithContentDescription("ASS 字幕烧录保样式")
+        composeRule.onNodeWithText("取消").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onAllNodesWithText("退出登录？").assertCountEquals(0)
+        composeRule.runOnIdle { assertTrue(!loggedOut) }
 
-        row.performScrollTo().assertIsDisplayed()
-
-        assertEquals("关", row.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h450dp-land-mdpi")
-    fun assBurnInExplainsTheServerRequirementAndLocalAdjustmentLimitsWithoutAnExtraFocusStop() {
-        showSettings(width = 800, height = 450)
-        selectSection("字幕与音轨")
-        val hint = composeRule.onNodeWithText(
-            "关闭时优先使用本机 libass 保留 ASS/SSA 作者样式，字幕粗细与高度设置仅作用于普通文本字幕。开启后向服务器请求烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。",
-        )
-        hint.performScrollTo().assertIsDisplayed()
-        val node = hint.fetchSemanticsNode()
-        assertTrue(!node.config.contains(SemanticsActions.RequestFocus))
-        assertTrue(!node.config.contains(SemanticsActions.OnClick))
-        val layouts = mutableListOf<TextLayoutResult>()
-        hint.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        composeRule.runOnIdle { assertTrue(!layouts.single().hasVisualOverflow) }
-        savePreview("settings-subtitle-burn-in.png", width = 800, height = 450)
+        composeRule.onNode(hasText("退出登录") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("确认退出").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { assertTrue(loggedOut) }
     }
 
     @Test
@@ -294,6 +281,7 @@ class SettingsScreenLayoutTest {
     private fun showSettings(
         snapshot: AppSettings = AppSettings(),
         onBack: () -> Unit = {},
+        onLoggedOut: () -> Unit = {},
         width: Int = 1280,
         height: Int = 720,
     ) {
@@ -331,7 +319,7 @@ class SettingsScreenLayoutTest {
             ) {
                 NovumTheme {
                     Box(Modifier.requiredSize(width.dp, height.dp)) {
-                        SettingsScreen(onBack, {}, viewModel = viewModel, linePickerViewModel = lines)
+                        SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines)
                     }
                 }
             }

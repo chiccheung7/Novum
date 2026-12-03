@@ -38,10 +38,18 @@ class PlaybackInfoRequestDtoTest {
     }
 
     @Test
+    fun localSubtitleFormatsAreAdvertisedAsExternalByDefault() {
+        val profile = DeviceProfileDto.forCapabilities(audioCodecs = "aac", videoCodecs = "h264")
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "ass" }.Method)
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "ssa" }.Method)
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "srt" }.Method)
+    }
+
+    @Test
     fun explicitBurnInCannotOfferAnExternalAlternativeForTheNewSubtitle() {
         val profile = DeviceProfileDto.forCapabilities(
             audioCodecs = "aac", videoCodecs = "h264", allowDirectPlay = false,
-            assBurnIn = false, forceSubtitleBurnIn = true,
+            forceSubtitleBurnIn = true,
         )
         assertTrue(profile.DirectPlayProfiles.isEmpty())
         assertTrue(profile.SubtitleProfiles.all { it.Method == "Encode" })

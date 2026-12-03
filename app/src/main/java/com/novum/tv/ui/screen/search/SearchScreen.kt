@@ -75,6 +75,7 @@ fun SearchScreen(
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var searchedQuery by rememberSaveable { mutableStateOf("") }
+    var searchedCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
     var category by rememberSaveable { mutableStateOf(initialCategory) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recentSearches by historyViewModel.recentSearches.collectAsStateWithLifecycle()
@@ -92,6 +93,7 @@ fun SearchScreen(
         if (normalized.isEmpty()) return
         submitted = true
         searchedQuery = normalized
+        searchedCategory = selected
         if (recordHistory) historyViewModel.record(normalized)
         fun searchMedia(type: SearchType) {
             if (force) viewModel.search(normalized, type)
@@ -190,28 +192,34 @@ fun SearchScreen(
                 }
             } else {
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    when (val current = state) {
-                        UiState.Loading -> NovumSkeletonPosterGrid()
-                        is UiState.Empty -> NovumStateView(
-                            state = current,
-                            onRetry = { searchNow(query, category, recordHistory = false) },
-                            emptyMessage = stringResource(R.string.search_empty),
-                        )
-                        is UiState.Error -> NovumStateView(
-                            state = current,
-                            onRetry = { searchNow(query, category, recordHistory = false) },
-                        )
-                        is UiState.Success -> PosterGrid(
-                            items = current.data,
-                            onOpenDetail = { itemId ->
-                                // 自动输入不存半成品；选中结果时记录产生该列表的关键词。
-                                historyViewModel.record(searchedQuery)
-                                onOpenDetail(itemId)
-                            },
-                            onLoadMore = viewModel::loadMore,
-                            // 防抖结果不能打断正在输入或选择分类的遥控器焦点。
-                            focusOnEnter = false,
-                        )
+                    if (query.trim() != searchedQuery || category != searchedCategory) {
+                        // Do not leave results for the previous input actionable during debounce.
+                        // The skeleton has no focus targets, so the input/category keeps focus.
+                        NovumSkeletonPosterGrid()
+                    } else {
+                        when (val current = state) {
+                            UiState.Loading -> NovumSkeletonPosterGrid()
+                            is UiState.Empty -> NovumStateView(
+                                state = current,
+                                onRetry = { searchNow(query, category, recordHistory = false) },
+                                emptyMessage = stringResource(R.string.search_empty),
+                            )
+                            is UiState.Error -> NovumStateView(
+                                state = current,
+                                onRetry = { searchNow(query, category, recordHistory = false) },
+                            )
+                            is UiState.Success -> PosterGrid(
+                                items = current.data,
+                                onOpenDetail = { itemId ->
+                                    // 自动输入不存半成品；选中结果时记录产生该列表的关键词。
+                                    historyViewModel.record(searchedQuery)
+                                    onOpenDetail(itemId)
+                                },
+                                onLoadMore = viewModel::loadMore,
+                                // 防抖结果不能打断正在输入或选择分类的遥控器焦点。
+                                focusOnEnter = false,
+                            )
+                        }
                     }
                 }
             }

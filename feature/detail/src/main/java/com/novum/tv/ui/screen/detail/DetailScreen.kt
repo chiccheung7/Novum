@@ -135,12 +135,10 @@ fun DetailScreen(
  *
  * 信息块始终展示剧集标题、元信息与简介。
  * 有 ClearLogo 时用 logo 替代文字标题；分集标题与简介落到选集卡下方。
- * 焦点卡同步选中集；按一次 OK 即起播，操作行图标与背景随当前集变化，
- * 标题简介不动。背景优先当前集的图，
- * 缺少分集图时回落到剧集图。
+ * 焦点卡同步选中集；按一次 OK 即起播，操作行状态随当前集变化，标题与简介保持不动。
  *
- * 焦点路径：播放 → 从头播放 → 收藏 → 标为已看 → 分集行（季选择在行标题处）。
- * 简介与演职员不可聚焦。
+ * 焦点路径：播放 → 从头播放（有进度时）→ 收藏 → 标为已看 → 简介（有截断时）→ 版本（有多版本时）→ 分集行。
+ * 简介正文与演职员不可聚焦。
  *
  * 电影页操作行以下没有可聚焦内容，上下键用于翻页滚动。
  * 剧集页仍交给焦点系统去选集。翻页滚动是页面知识，留在本层。
@@ -378,12 +376,6 @@ private fun DetailBody(
                         overview = data.overview,
                         onOverviewOverflowChanged = { overviewOverflows = it },
                     )
-                    if (overviewOverflows) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        NovumButton(onClick = { overviewOpen = true }) {
-                            Text(text = stringResource(R.string.detail_overview_read_full), style = NovumType.ButtonLg)
-                        }
-                    }
                     Spacer(modifier = Modifier.height(26.dp))
                     Box {
                         // 单一操作行：播放/已看目标 = 当前集
@@ -398,6 +390,7 @@ private fun DetailBody(
                             onReplayLongClick = longPressPick?.let { open -> { open(0L) } },
                             onToggleFavorite = onToggleFavorite,
                             onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
+                            onOpenOverview = if (overviewOverflows) ({ overviewOpen = true }) else null,
                             onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
                                 { openVersionPick(currentEpisode, false, null) }
                             } else {

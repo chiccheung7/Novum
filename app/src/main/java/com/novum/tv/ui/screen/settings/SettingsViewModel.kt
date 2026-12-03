@@ -187,11 +187,6 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(versionStrategy = strategy) }
     }
 
-    /** ASS 字幕烧录保样式（开启 = 协商声明 Encode 走转码）。 */
-    fun setAssBurnIn(enabled: Boolean) {
-        update { it.copy(assBurnIn = enabled) }
-    }
-
     fun setSubtitleEnabled(enabled: Boolean) {
         update { it.copy(subtitleEnabledByDefault = enabled) }
         toastPref(R.string.settings_subtitle_default, enabled)

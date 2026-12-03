@@ -63,6 +63,7 @@ import com.novum.tv.ui.theme.NovumType
  * @param onReplayLongClick 从头播放按钮长按：同上。
  * @param onToggleFavorite 收藏切换。
  * @param onTogglePlayed 已看/未看切换（目标 = 当前集或整个条目）。
+ * @param onOpenOverview 打开完整简介；仅简介被截断时提供。
  * @param onMarkSeasonMenuOpen 呼出整季标记浮层（已看图标的菜单键/长按；电影无季不挂）
  *   参数 = 是否长按进入（长按的浮层要吞掉「松手」那一下 OK）。
  * @param onChooseVersion 多版本时打开版本选择页；单版本传 null。
@@ -78,6 +79,7 @@ internal fun ActionRow(
     onReplayLongClick: (() -> Unit)?,
     onToggleFavorite: () -> Unit,
     onTogglePlayed: () -> Unit,
+    onOpenOverview: (() -> Unit)? = null,
     onMarkSeasonMenuOpen: (byLongPress: Boolean) -> Unit,
     onChooseVersion: (() -> Unit)? = null,
 ) {
@@ -122,9 +124,7 @@ internal fun ActionRow(
     val measuredTextWidth = with(density) { textWidth.toDp() }
     val maxTextWidth = DETAIL_PLAY_MAX_TEXT_WIDTH * density.fontScale.coerceAtLeast(1f)
 
-    // 操作按钮成组：播放为文字主按钮
-    // 从头播放使用紧邻主播放按钮的文字按钮，遥控器扫视时能直接读出语义；
-    // 收藏/标为已看仍使用图标按钮。
+    // 操作按钮成组：播放为文字主按钮，其余动作使用图标按钮并保留语义描述。
     // 「从头播放」只在有进度时渲染（标为已看后进度清零、按钮消失、右侧左移）。
     // 每个按钮包 key：标为已看会让「从头播放」消失、Row 兄弟槽位重排
     // 不加 key 的话聚焦节点被当作新实例重建、焦点凭空丢失。
@@ -191,20 +191,13 @@ internal fun ActionRow(
         }
         if (resume) {
             key("replay") {
-                NovumButton(
+                NovumIconButton(
                     onClick = { onPlay(0L) },
                     onLongClick = onReplayLongClick,
                     enabled = playable,
-                ) {
-                    Icon(NovumIcons.Replay, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
-                    Spacer(Modifier.width(ACTION_ICON_GAP))
-                    Text(
-                        text = stringResource(R.string.detail_play_from_head),
-                        style = NovumType.ButtonLg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                    icon = NovumIcons.Replay,
+                    contentDescription = stringResource(R.string.detail_play_from_head),
+                )
             }
         }
         key("favorite") {
@@ -246,18 +239,22 @@ internal fun ActionRow(
                 },
             )
         }
+        if (onOpenOverview != null) {
+            key("overview") {
+                NovumIconButton(
+                    icon = NovumIcons.Info,
+                    contentDescription = stringResource(R.string.detail_overview_read_full),
+                    onClick = onOpenOverview,
+                )
+            }
+        }
         if (onChooseVersion != null) {
             key("version") {
-                NovumButton(onClick = onChooseVersion) {
-                    Icon(NovumIcons.Settings, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
-                    Spacer(Modifier.width(ACTION_ICON_GAP))
-                    Text(
-                        text = stringResource(R.string.detail_select_version),
-                        style = NovumType.ButtonLg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                NovumIconButton(
+                    icon = NovumIcons.FilmReel,
+                    contentDescription = stringResource(R.string.detail_select_version),
+                    onClick = onChooseVersion,
+                )
             }
         }
     }

@@ -48,7 +48,9 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.SubtitleOffsetLevel] = next.subtitleOffsetLevel
             preferences[SettingsKeys.AudioLanguage] = next.audioLanguage
             preferences[SettingsKeys.VersionStrategy] = next.versionStrategy
-            preferences[SettingsKeys.AssBurnIn] = next.assBurnIn
+            // Old versions exposed a server-side ASS burn-in toggle. Drop that stale key
+            // on the next settings write; ASS/SSA now stay on the local rendering path.
+            preferences.remove(SettingsKeys.LegacyAssBurnIn)
             preferences[SettingsKeys.FailedVideoCodecs] = next.failedVideoCodecs
             preferences[SettingsKeys.SkipIntro] = next.skipIntro
             preferences[SettingsKeys.SkipIntroSeconds] = next.skipIntroSeconds
@@ -85,7 +87,7 @@ private object SettingsKeys {
     val SubtitleOffsetLevel = intPreferencesKey("subtitle_offset_level")
     val AudioLanguage = stringPreferencesKey("audio_language")
     val VersionStrategy = stringPreferencesKey("version_strategy")
-    val AssBurnIn = booleanPreferencesKey("ass_burn_in")
+    val LegacyAssBurnIn = booleanPreferencesKey("ass_burn_in")
     val FailedVideoCodecs = stringPreferencesKey("failed_video_codecs")
     val SkipIntro = booleanPreferencesKey("skip_intro")
     val SkipIntroSeconds = intPreferencesKey("skip_intro_seconds")
@@ -123,7 +125,6 @@ private fun Preferences.toAppSettings(): AppSettings {
         subtitleOffsetLevel = this[SettingsKeys.SubtitleOffsetLevel] ?: defaults.subtitleOffsetLevel,
         audioLanguage = this[SettingsKeys.AudioLanguage] ?: defaults.audioLanguage,
         versionStrategy = this[SettingsKeys.VersionStrategy] ?: defaults.versionStrategy,
-        assBurnIn = this[SettingsKeys.AssBurnIn] ?: defaults.assBurnIn,
         failedVideoCodecs = this[SettingsKeys.FailedVideoCodecs] ?: defaults.failedVideoCodecs,
         skipIntro = this[SettingsKeys.SkipIntro] ?: defaults.skipIntro,
         skipIntroSeconds = this[SettingsKeys.SkipIntroSeconds] ?: defaults.skipIntroSeconds,

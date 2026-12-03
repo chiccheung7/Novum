@@ -59,163 +59,34 @@ class DefaultPlaybackRepositoryTest {
     val folder = TemporaryFolder()
 
     @Test
-    fun assBurnInPreferenceReachesTheRequestWithoutPretendingTheDirectStreamIsBurned() = runTest(dispatcher) {
-        for (enabled in listOf(false, true)) {
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(subtitleSource())))
-            val plan = (repository(api, FakeSettingsRepository(AppSettings(assBurnIn = enabled)))
-                .plan("movie") as NovumResult.Success).value
+    fun assAndSsaAreAdvertisedAsExternalForLocalRendering() = runTest(dispatcher) {
+        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(subtitleSource())))
+        val plan = (repository(api).plan("movie") as NovumResult.Success).value
 
-            val profile = api.requests.single().DeviceProfile
-            assertEquals(if (enabled) "Encode" else "External", profile.SubtitleProfiles.single { it.Format == "ass" }.Method)
-            assertEquals(if (enabled) "Encode" else "External", profile.SubtitleProfiles.single { it.Format == "ssa" }.Method)
-            assertEquals("External", profile.SubtitleProfiles.single { it.Format == "srt" }.Method)
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-            assertNull(plan.burnedInSubtitleIndex)
-            assertTrue(!plan.serverSubtitleSelection)
-        }
-    }
-
-    @Test
-    fun automaticAssBurnInUsesOnlyTheReturnedEncodedStreamAsEvidence() = runTest(dispatcher) {
-        val source = subtitleSource().copy(
-            SupportsDirectPlay = false,
-            DirectStreamUrl = null,
-            TranscodingUrl = "/provider/master.m3u8?SubtitleStreamIndex=3&SubtitleMethod=Encode",
-        )
-        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
-        val plan = (repository(api, FakeSettingsRepository(AppSettings(assBurnIn = true)))
-            .plan("movie") as NovumResult.Success).value
-
-        assertEquals(PlayMethod.Transcode, plan.method)
-        assertEquals("繁体（zh-Hant · ass）", plan.burnedInSubtitleLabel)
-        assertEquals(3, plan.burnedInSubtitleIndex)
-        assertEquals(3, plan.serverSubtitleStreamIndex)
-        assertTrue(plan.serverSubtitleSelection)
-        assertTrue(plan.subtitles.isEmpty())
-    }
-
-    @Test
-    fun anAssEncodeCapabilityAndTranscodingAloneDoNotProveThatSubtitlesWereBurned() = runTest(dispatcher) {
-        val source = subtitleSource().copy(
-            SupportsDirectPlay = false,
-            DirectStreamUrl = null,
-            TranscodingUrl = "/provider/master.m3u8",
-            MediaStreams = listOf(MediaStreamDto(
-                Type = "Subtitle", Index = 3, Codec = "ass", IsDefault = true, IsExternal = true,
-                DeliveryUrl = "/subtitles/3.ass", DisplayTitle = "ASS 简体",
-            )),
-        )
-        val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
-        val plan = (repository(api, FakeSettingsRepository(AppSettings(assBurnIn = true)))
-            .plan("movie") as NovumResult.Success).value
-
-        assertEquals(PlayMethod.Transcode, plan.method)
+        val profile = api.requests.single().DeviceProfile
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "ass" }.Method)
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "ssa" }.Method)
+        assertEquals("External", profile.SubtitleProfiles.single { it.Format == "srt" }.Method)
+        assertEquals(PlayMethod.DirectPlay, plan.method)
         assertNull(plan.burnedInSubtitleLabel)
         assertNull(plan.burnedInSubtitleIndex)
         assertTrue(!plan.serverSubtitleSelection)
-        assertEquals(1, plan.subtitles.size)
-        assertEquals("https://smart.uhdnow.com/subtitles/3.ass", plan.subtitles.single().url)
     }
 
     @Test
-    fun assPreferenceUsesTheMatchingEncodedStreamEvenWhenDirectPlaybackIsAvailable() = runTest(dispatcher) {
+    fun localAssRenderingDoesNotRequestAnAutomaticEncodedStream() = runTest(dispatcher) {
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
         val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-        val plan = (repository(api, FakeSettingsRepository(AppSettings(assBurnIn = true)), playbackPrefs = store)
-            .plan("movie", startPositionMs = 56_000L)
+        val plan = (repository(api, playbackPrefs = store).plan("movie", startPositionMs = 56_000L)
             as NovumResult.Success).value
 
-        assertEquals(PlayMethod.Transcode, plan.method)
-        assertEquals("https://smart.uhdnow.com/provider/master.m3u8?SubtitleMethod=Encode&SubtitleStreamIndex=3", plan.url)
-        assertEquals(3, plan.burnedInSubtitleIndex)
-        assertEquals(3, plan.serverSubtitleStreamIndex)
-        assertTrue(plan.serverSubtitleSelection)
+        assertEquals(PlayMethod.DirectPlay, plan.method)
+        assertNull(plan.burnedInSubtitleLabel)
+        assertNull(plan.burnedInSubtitleIndex)
+        assertTrue(!plan.serverSubtitleSelection)
         assertEquals(56_000L, plan.startPositionMs)
-        assertTrue(plan.subtitles.isEmpty())
-        assertNull(plan.fallbackUrl)
         assertEquals(1, api.requests.size)
-    }
-
-    @Test
-    fun disablingAssBurnInOrDefaultSubtitlesKeepsTheLocalDirectStream() = runTest(dispatcher) {
-        for (settings in listOf(AppSettings(assBurnIn = false), AppSettings(assBurnIn = true, subtitleEnabledByDefault = false))) {
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
-            val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-            val plan = (repository(api, FakeSettingsRepository(settings), playbackPrefs = store)
-                .plan("movie") as NovumResult.Success).value
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-            assertTrue(!plan.serverSubtitleSelection)
-        }
-    }
-
-    @Test
-    fun unavailableOrDamagedPreferenceStoresCannotAuthorizeAutomaticAssBurnIn() = runTest(dispatcher) {
-        val directory = folder.newFolder()
-        val damaged = File(folder.newFolder(), "prefs.json").apply { writeText("{broken") }
-        val blank = File(folder.newFolder(), "prefs.json").apply { writeText("") }
-        val cachedDamaged = ItemPlaybackPrefsStore(damaged, dispatcher)
-        assertNull(cachedDamaged.get("movie"))
-        for (store in listOf(null, ItemPlaybackPrefsStore(directory, dispatcher), cachedDamaged,
-            ItemPlaybackPrefsStore(blank, dispatcher))) {
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
-            val plan = (repository(api, playbackPrefs = store).plan("movie") as NovumResult.Success).value
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-            assertTrue(!plan.serverSubtitleSelection)
-        }
-    }
-
-    @Test
-    fun itemSubtitleOffOrManualTrackMemoryPreventsAutomaticAssBurnIn() = runTest(dispatcher) {
-        for (disabled in listOf(true, false)) {
-            val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-            store.update("movie", subtitleDisabled = disabled,
-                subtitleTrack = ItemPlaybackPrefsStore.TrackRef("ASS 简体", "zh-Hans").takeUnless { disabled })
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource())))
-            val plan = (repository(api, playbackPrefs = store).plan("movie") as NovumResult.Success).value
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-            assertTrue(!plan.serverSubtitleSelection)
-        }
-    }
-
-    @Test
-    fun automaticAssBurnInRejectsWrongTrackVersionMethodAndMissingProof() = runTest(dispatcher) {
-        for (url in listOf(
-            null,
-            "/provider/master.m3u8",
-            "/provider/master.m3u8?SubtitleMethod=Encode&SubtitleStreamIndex=4",
-            "/provider/master.m3u8?SubtitleMethod=External&SubtitleStreamIndex=3",
-            "/provider/master.m3u8?SubtitleMethod=Encode&SubtitleStreamIndex=3&MediaSourceId=other-source",
-            "/provider/master.m3u8?SubtitleMethod=Encode&SubtitleStreamIndex=3&SubtitleStreamIndex=4",
-        )) {
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(assSource().copy(TranscodingUrl = url))))
-            val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-            val plan = (repository(api, playbackPrefs = store).plan("movie") as NovumResult.Success).value
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-        }
-    }
-
-    @Test
-    fun automaticAssBurnInDoesNotOverrideAnotherPreferredLanguageOrANonAssTrack() = runTest(dispatcher) {
-        val ass = assSource()
-        for ((source, preferences) in listOf(
-            ass.copy(MediaStreams = ass.MediaStreams.map { it.copy(Codec = "srt") }) to AppSettings(),
-            ass.copy(MediaStreams = ass.MediaStreams + MediaStreamDto(
-                Type = "Subtitle", Index = 4, Codec = "srt", Language = "en", DisplayTitle = "English",
-            )) to AppSettings(subtitleLanguage = "en"),
-            ass.copy(MediaStreams = ass.MediaStreams + ass.MediaStreams.single().copy(Index = 4)) to AppSettings(),
-        )) {
-            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
-            val store = ItemPlaybackPrefsStore(File(folder.newFolder(), "prefs.json"), dispatcher)
-            val plan = (repository(api, FakeSettingsRepository(preferences), playbackPrefs = store)
-                .plan("movie") as NovumResult.Success).value
-            assertEquals(PlayMethod.DirectPlay, plan.method)
-            assertNull(plan.burnedInSubtitleLabel)
-        }
+        assertEquals("External", api.requests.single().DeviceProfile.SubtitleProfiles.single { it.Format == "ass" }.Method)
     }
 
     @Test

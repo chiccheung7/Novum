@@ -5,16 +5,20 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -53,7 +57,7 @@ class SearchScreenTest {
             }
         }
         enterQueryAndWait()
-        composeRule.onNodeWithText("人物").assertDoesNotExist()
+        composeRule.onAllNodesWithText("人物").assertCountEquals(0)
         composeRule.runOnIdle { assertEquals(0, repository.personCalls) }
         composeRule.onNode(hasSetTextAction()).assertIsFocused()
         composeRule.runOnIdle { assertEquals(1, repository.itemCalls) }
@@ -85,7 +89,7 @@ class SearchScreenTest {
                 SearchScreen({ opened += it }, viewModel = grid, historyViewModel = history)
             }
         }
-        composeRule.onNodeWithText("最近搜索").assertDoesNotExist()
+        composeRule.onAllNodesWithText("最近搜索").assertCountEquals(0)
         composeRule.onNode(hasSetTextAction()).performTextInput("  测试  ")
         awaitDebouncedSearch()
         composeRule.runOnIdle {
@@ -104,6 +108,37 @@ class SearchScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最近搜索").assertIsDisplayed()
         composeRule.onNodeWithText("测试").assertIsDisplayed()
+    }
+
+    @Test
+    fun previousResultsAreNotActionableWhileTheNextQueryIsDebouncing() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen({}, viewModel = grid, historyViewModel = history)
+            }
+        }
+        enterQueryAndWait()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("另一个关键词")
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodesWithContentDescription("条目 0").assertCountEquals(0)
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
+        composeRule.runOnIdle { assertEquals(1, repository.itemCalls) }
+
+        composeRule.mainClock.autoAdvance = true
+        awaitDebouncedSearch()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(2, repository.itemCalls)
+            assertEquals("另一个关键词", repository.searches.last().first)
+        }
     }
 
     @Test

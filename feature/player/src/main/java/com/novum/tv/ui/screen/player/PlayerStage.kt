@@ -1065,6 +1065,7 @@ internal fun PlayerStage(
             focusedItem = focusedItem,
             speedText = speedLabel(speed),
             scaleText = scaleText,
+            seekStepSeconds = seekStepSeconds,
             alpha = controlsAlpha,
             position = position,
             duration = duration,

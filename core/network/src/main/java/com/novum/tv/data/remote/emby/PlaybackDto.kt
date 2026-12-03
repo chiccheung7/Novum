@@ -55,8 +55,7 @@ data class DeviceProfileDto(
     val SubtitleProfiles: List<SubtitleProfileDto> = listOf(
         SubtitleProfileDto(Format = "srt", Method = "External"),
         SubtitleProfileDto(Format = "subrip", Method = "External"),
-        // ASS/SSA：ExoPlayer 样式支持很弱——默认外挂（样式打折），设置开启
-        // ASS/SSA 需要保留样式时声明 Encode，交由服务端转码。
+        // ASS/SSA remains external so the player can render it locally with libass.
         SubtitleProfileDto(Format = "ass", Method = "External"),
         SubtitleProfileDto(Format = "ssa", Method = "External"),
         // 图形字幕（PGS/VobSub）ExoPlayer 不渲染（media3 已知缺口）——声明
@@ -81,11 +80,8 @@ data class DeviceProfileDto(
             audioCodecs: String,
             videoCodecs: String,
             allowDirectPlay: Boolean = true,
-            assBurnIn: Boolean = false,
             forceSubtitleBurnIn: Boolean = false,
         ): DeviceProfileDto {
-            // ASS/SSA 开启烧录时声明 Encode，否则使用外挂字幕。
-            val assMethod = if (assBurnIn) "Encode" else "External"
             val profile = DeviceProfileDto(
                 DirectPlayProfiles = if (allowDirectPlay) {
                     listOf(
@@ -102,8 +98,8 @@ data class DeviceProfileDto(
                 SubtitleProfiles = listOf(
                     SubtitleProfileDto(Format = "srt", Method = "External"),
                     SubtitleProfileDto(Format = "subrip", Method = "External"),
-                    SubtitleProfileDto(Format = "ass", Method = assMethod),
-                    SubtitleProfileDto(Format = "ssa", Method = assMethod),
+                    SubtitleProfileDto(Format = "ass", Method = "External"),
+                    SubtitleProfileDto(Format = "ssa", Method = "External"),
                     SubtitleProfileDto(Format = "pgssub", Method = "Encode"),
                     SubtitleProfileDto(Format = "vobsub", Method = "Encode"),
                 ),

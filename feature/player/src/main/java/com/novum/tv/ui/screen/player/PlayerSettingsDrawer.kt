@@ -749,6 +749,10 @@ private fun SubtitleTab(
             androidx.media3.common.MimeTypes.APPLICATION_VOBSUB,
         )
     }
+    val hasSupportedTrack = tracks.any { it.supported }
+    if (!hasSupportedTrack) {
+        HintRow(stringResource(R.string.player_drawer_subtitle_unsupported))
+    }
     NovumSwitchRow(
         text = stringResource(R.string.player_drawer_subtitle_switch),
         checked = tracks.any { it.selected },
@@ -756,6 +760,7 @@ private fun SubtitleTab(
             (if (enabled) tracks.firstOrNull { it.supported } else offOption)?.let(onSelectText)
         },
         consumeAtBoundary = true,
+        enabled = hasSupportedTrack,
     )
     if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
     if (libassActive) HintRow(stringResource(R.string.player_subtitle_libass_hint))

@@ -7,9 +7,13 @@ import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -36,9 +40,9 @@ class PlayerBackNavigationTest {
 
     @Test fun visibleControlsCloseBeforeTheSecondBackShowsExitConfirmationAndHeldBackDoesNotSkipLayers() = withStage {
         composeRule.onNodeWithContentDescription("播放").assertIsFocused()
-        composeRule.onNodeWithText("后退10秒").assertExists()
-        composeRule.onNodeWithText("播放").assertExists()
-        composeRule.onNodeWithText("快进10秒").assertExists()
+        composeRule.onNodeWithContentDescription("后退10秒").assertExists()
+        composeRule.onNodeWithContentDescription("播放").assertExists()
+        composeRule.onNodeWithContentDescription("快进10秒").assertExists()
         composeRule.onNodeWithText("倍速").assertExists()
         composeRule.onNodeWithText("画面比例").assertExists()
         composeRule.onNodeWithText("播放设置").assertExists()
@@ -46,7 +50,7 @@ class PlayerBackNavigationTest {
         // A held remote button must not count as another deliberate Back press.
         key(NativeKeyEvent.KEYCODE_BACK, repeatCount = 1)
         key(NativeKeyEvent.KEYCODE_BACK, action = NativeKeyEvent.ACTION_UP)
-        composeRule.onNodeWithText("退出播放？").assertDoesNotExist()
+        composeRule.onAllNodesWithText("退出播放？").assertCountEquals(0)
 
         press(NativeKeyEvent.KEYCODE_BACK)
         composeRule.onNodeWithText("退出播放？").assertExists()
@@ -68,13 +72,31 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithContentDescription("播放").assertIsFocused()
     }
 
+    @Test fun hiddenControlsKeepOnlyPlaybackAndSeekActionsAvailable() = withStage {
+        composeRule.runOnIdle { player.play() }
+        settle()
+        press(NativeKeyEvent.KEYCODE_BACK)
+
+        composeRule.onNodeWithContentDescription("暂停").assertExists()
+        composeRule.onNodeWithContentDescription("后退10秒").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("快进10秒").assertIsEnabled()
+        composeRule.onAllNodesWithContentDescription("画面比例").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("播放设置").assertCountEquals(0)
+
+        composeRule.onNodeWithContentDescription("暂停")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertFalse("Hidden playback action remains intentionally usable", player.playWhenReady) }
+        composeRule.onNodeWithContentDescription("快进10秒")
+            .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     @Test fun playbackPeekFromHiddenControlsAlsoClosesBeforeExitWithoutChangingPlaybackIntent() = withStage {
         press(NativeKeyEvent.KEYCODE_BACK)
         press(NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertTrue(player.playWhenReady) }
 
         press(NativeKeyEvent.KEYCODE_BACK)
-        composeRule.onNodeWithText("退出播放？").assertDoesNotExist()
+        composeRule.onAllNodesWithText("退出播放？").assertCountEquals(0)
         composeRule.runOnIdle { assertTrue("Hiding controls must not pause or resume playback", player.playWhenReady) }
 
         press(NativeKeyEvent.KEYCODE_BACK)
@@ -89,11 +111,11 @@ class PlayerBackNavigationTest {
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         settle()
         composeRule.onNodeWithContentDescription("播放设置").assertIsFocused()
-        composeRule.onNodeWithText("退出播放？").assertDoesNotExist()
+        composeRule.onAllNodesWithText("退出播放？").assertCountEquals(0)
 
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         settle()
-        composeRule.onNodeWithText("退出播放？").assertDoesNotExist()
+        composeRule.onAllNodesWithText("退出播放？").assertCountEquals(0)
 
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         settle()

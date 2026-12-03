@@ -144,13 +144,13 @@ Linux / macOS 使用 `./gradlew` 执行相同任务。Debug APK 位于 `app/buil
 
 ASS/SSA 由 libass 本地渲染，保留原作字体、定位、双语相对字号与动画；字号档位作用于整幅原生字幕缩放，不再叠加旧文字 Cue 的强制粗体、高度或双语 82% 重排。普通 SRT / WebVTT 保留原有样式控制。原生字幕使用独立 OpenGL 叠层，视频仍走现有硬件解码路径，不调用视频帧 Effect 链处理字幕。
 
-新用户的“ASS 字幕烧录保样式”默认关闭；已有保存值不覆盖，显式开启仍要求服务器提供真实字幕烧录转码流。烧进视频后不能在本机单独调整字幕。接入采用 MIT 的 libass-android 适配器，未引入 GPL-3.0 Nextlib；但原生 FriBidi 的 LGPL 义务仍需遵守。普通 Docker 构建直接获取固定的原生 AAR，无需新增 NDK；源码与版本对齐、许可及原生重建流程见 [libass 说明](docs/libass.md)。
+ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；字幕样式控制尽量在本机完成。接入采用 MIT 的 libass-android 适配器，未引入 GPL-3.0 Nextlib；但原生 FriBidi 的 LGPL 义务仍需遵守。普通 Docker 构建直接获取固定的原生 AAR，无需新增 NDK；源码与版本对齐、许可及原生重建流程见 [libass 说明](docs/libass.md)。
 
 ## 功能与验证范围
 
 - 媒体库、搜索、收藏、人物作品、电影与季集详情，继续观看及观看状态同步。
 - 首页推荐按媒体库、观看状态和权重抽样；支持媒体版本、音轨与字幕切换、播放线路及网络诊断。
-- 直放、封装直传或转码取决于服务器和设备；字幕样式、解码与显示能力需要实际设备验证。ASS/SSA 烧录需要服务器转码，真正合入画面的字幕无法在本机调整样式。
+- 直放、封装直传或转码取决于服务器和设备；字幕样式、解码与显示能力需要实际设备验证。ASS/SSA 使用本地渲染；位图字幕等不受本机渲染的格式仍取决于服务器支持。
 - 弹幕依赖特定服务端扩展；项目未承诺已验证 Jellyfin 兼容性。应用内更新由用户检查、下载并交给 Android 系统确认安装。
 
 当前仓库的 [Android checks 工作流](.github/workflows/ci.yml) 使用 Ubuntu / JDK 17 直接运行单测、Lint 与 Debug 打包，**没有构建或验收 Docker 镜像**。Docker 配置已有 Bash 语法、YAML 结构和模拟入口检查；本次整理所用 Windows 主机没有可用 Docker CLI，尚未完成镜像安装 SDK、容器内 APK / 单测 / Lint 或 FFmpeg 全量构建。首次在具备 Docker 的机器使用时，应执行上述完整检查命令验收。

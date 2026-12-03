@@ -58,18 +58,18 @@ class DetailScreenFocusTest {
         val overview = "这是作品完整的剧情简介。\n".repeat(100)
         mountMovieOverview(overview)
         val play = composeRule.onNodeWithText("立即播放").assertIsFocused()
-        val overviewAction = composeRule.onNodeWithText("展开简介").assertIsDisplayed()
-        val actionY = overviewAction.fetchSemanticsNode().boundsInRoot.center.y
-        assertTrue("展开简介应位于作品简介附近、播放操作之前", actionY < play.fetchSemanticsNode().boundsInRoot.center.y)
-        assertTrue("展开简介不应再占据播放操作行", actionY < composeRule.onNodeWithContentDescription("收藏")
-            .fetchSemanticsNode().boundsInRoot.center.y)
-        play.performKeyInput { pressKey(Key.DirectionUp) }
-        overviewAction.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        val overviewAction = composeRule.onNodeWithContentDescription("展开简介").assertIsDisplayed()
+        val playBounds = play.fetchSemanticsNode().boundsInRoot
+        val overviewBounds = overviewAction.fetchSemanticsNode().boundsInRoot
+        assertTrue("简介图标与播放按钮应在同一操作行", kotlin.math.abs(overviewBounds.center.y - playBounds.center.y) < 2f)
+        assertTrue("简介图标应位于播放按钮右侧", overviewBounds.left > playBounds.right)
+        overviewAction.performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNodeWithText("剧情简介").assertIsDisplayed()
         composeRule.onNodeWithText("关闭").assertIsDisplayed().assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("展开简介").assertIsFocused()
+        overviewAction.assertIsFocused()
     }
 
     @Test

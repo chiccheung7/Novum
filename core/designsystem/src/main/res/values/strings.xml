@@ -180,8 +180,9 @@
     <string name="settings_autoplay_next">自动连播</string>
     <string name="player_autonext_countdown">下一集 %1$d 秒后播放</string>
     <string name="player_autonext_cancel_hint">按任意键取消</string>
-    <string name="player_control_rewind">后退10秒</string>
-    <string name="player_control_forward">快进10秒</string>
+    <string name="player_control_rewind">后退%1$d秒</string>
+    <string name="player_control_forward">快进%1$d秒</string>
+    <string name="player_drawer_subtitle_unsupported">设备无法解码这些字幕轨，无法在本机启用。</string>
     <string name="player_control_scale">画面比例</string>
     <string name="player_scale_fit">默认</string>
     <string name="player_scale_stretch">拉伸</string>
@@ -277,8 +278,6 @@
     <string name="settings_seconds">%1$d 秒</string>
     <string name="settings_group_subtitle">字幕与音轨</string>
     <string name="settings_subtitle_default">默认开启字幕</string>
-    <string name="settings_subtitle_ass_burn_in">ASS 字幕烧录保样式</string>
-    <string name="settings_subtitle_ass_burn_in_hint">关闭时优先使用本机 libass 保留 ASS/SSA 作者样式，字幕粗细与高度设置仅作用于普通文本字幕。开启后向服务器请求烧录，下次起播生效；需服务器转码支持。实际烧录后，字号、粗细、高度和延迟无法在本机调整。</string>
     <string name="settings_subtitle_size">字幕字号</string>
     <string name="settings_subtitle_weight">字幕粗细</string>
     <string name="subtitle_weight_thin">细</string>
@@ -291,6 +290,9 @@
     <string name="settings_connection_unknown">未登录</string>
     <string name="settings_logout">退出登录</string>
     <string name="settings_logout_action">退出</string>
+    <string name="settings_logout_confirm_title">退出登录？</string>
+    <string name="settings_logout_confirm_message">退出后需要重新登录，确定继续吗？</string>
+    <string name="settings_logout_confirm">确认退出</string>
     <string name="settings_logging_out">正在退出…</string>
     <string name="settings_logout_failed">退出失败，请重试</string>
     <string name="settings_state_on">开</string>

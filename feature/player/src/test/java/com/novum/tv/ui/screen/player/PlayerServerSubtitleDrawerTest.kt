@@ -265,6 +265,27 @@ class PlayerServerSubtitleDrawerTest {
         composeRule.runOnIdle { assertEquals(emptyList<Int>(), serverSelections) }
     }
 
+    @Test
+    fun allUnsupportedLocalSubtitleTracksDisableTheToggleAndExplainWhy() {
+        currentPlan.value = burnedPlan().copy(
+            method = PlayMethod.DirectPlay,
+            burnedInSubtitleLabel = null,
+            burnedInSubtitleIndex = null,
+            serverSubtitleSelection = false,
+            serverSubtitleStreamIndex = null,
+        )
+        localTracks.value = listOf(
+            TrackOption(TEXT_OFF_ID, "关闭字幕", false),
+            TrackOption("unsupported", "Unsupported bitmap", false, supported = false),
+        )
+        showDrawer()
+
+        composeRule.onNodeWithText("设备无法解码这些字幕轨，无法在本机启用。").assertExists()
+        composeRule.onNodeWithContentDescription("字幕开关").assertIsNotEnabled()
+        composeRule.onNodeWithText("Unsupported bitmap").assertIsNotEnabled()
+        composeRule.runOnIdle { assertEquals(emptyList<TrackOption>(), localSelections) }
+    }
+
     private fun showDrawer() {
         composeRule.setContent {
             NovumTheme {

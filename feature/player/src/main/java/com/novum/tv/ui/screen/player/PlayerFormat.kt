@@ -14,8 +14,9 @@ internal fun formatTime(ms: Long): String {
     }
 }
 
-/** 剩余时间：给进度条右侧用的 `-mm:ss`。 */
+/** 剩余时间：给进度条右侧用的 `-mm:ss`；未知时长显示 `--:--`。 */
 internal fun formatRemaining(positionMs: Long, durationMs: Long): String {
+    if (durationMs <= 0L) return "--:--"
     val remaining = (durationMs - positionMs).coerceAtLeast(0L)
     return "-${formatTime(remaining)}"
 }

@@ -44,14 +44,14 @@ class DetailActionRowTest {
     fun seriesReplayIsDisabledUntilAnEpisodeTargetExists() {
         mountActionRow("Series")
 
-        composeRule.onNodeWithText("从头播放").assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("从头播放").assertIsNotEnabled()
     }
 
     @Test
     fun movieReplayRemainsEnabledWithoutAnEpisode() {
         mountActionRow("Movie")
 
-        composeRule.onNodeWithText("从头播放").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("从头播放").assertIsEnabled()
         composeRule.onNodeWithText("继续播放").assertIsDisplayed()
     }
 
@@ -63,7 +63,7 @@ class DetailActionRowTest {
         )
 
         composeRule.onNodeWithText("播放 S02E07").assertIsDisplayed().assertIsEnabled()
-        composeRule.onNodeWithText("从头播放").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("从头播放").assertIsEnabled()
         composeRule.onNodeWithText("立即播放").assertDoesNotExist()
         composeRule.onNodeWithText("继续播放").assertDoesNotExist()
     }
@@ -152,7 +152,7 @@ class DetailActionRowTest {
             }
         }
         composeRule.onNodeWithText("播放 S100E101").assertIsDisplayed()
-        composeRule.onNodeWithText("从头播放").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("从头播放").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         val finalButton = composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
@@ -196,20 +196,20 @@ class DetailActionRowTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun overviewActionIsNotPartOfTheNormalSizePlaybackAndStateRow() {
+    fun overviewActionIsAnIconInThePlaybackAndStateRowWhenRequested() {
         composeRule.setContent {
             NovumTheme {
                 ActionRow(
                     data = detail("Movie"), episode = null, playFocus = remember { FocusRequester() },
                     onPlay = {}, onPlayLongClick = null, onReplayLongClick = null, onToggleFavorite = {},
-                    onTogglePlayed = {}, onMarkSeasonMenuOpen = {},
+                    onTogglePlayed = {}, onOpenOverview = {}, onMarkSeasonMenuOpen = {},
                 )
             }
         }
-        composeRule.onNodeWithText("展开简介").assertDoesNotExist()
         composeRule.onNodeWithText("继续播放").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("展开简介").assertIsDisplayed()
     }
 
     @Test

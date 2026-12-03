@@ -381,6 +381,21 @@ private fun SectionContent(
                 onDismiss = { langPrefDialog = null },
             )
         }
+        var confirmLogout by remember { mutableStateOf(false) }
+        if (confirmLogout) {
+            NovumConfirmDialog(
+                title = stringResource(R.string.settings_logout_confirm_title),
+                message = stringResource(R.string.settings_logout_confirm_message),
+                confirmText = stringResource(R.string.settings_logout_confirm),
+                cancelText = stringResource(R.string.action_cancel),
+                onConfirm = {
+                    confirmLogout = false
+                    viewModel.logout(onLoggedOut)
+                },
+                onCancel = { confirmLogout = false },
+                scrimAlpha = 0.45f,
+            )
+        }
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -424,7 +439,7 @@ private fun SectionContent(
                         } else {
                             stringResource(R.string.settings_logout_action)
                         },
-                        onAction = { viewModel.logout(onLoggedOut) },
+                        onAction = { if (!loggingOut) confirmLogout = true },
                     )
                 }
 
@@ -594,17 +609,6 @@ private fun SectionContent(
                         level = settings.subtitleWeight,
                         levelCount = 3,
                         onLevelChange = viewModel::setSubtitleWeightLevel,
-                    )
-                    NovumSwitchRow(
-                        text = stringResource(R.string.settings_subtitle_ass_burn_in),
-                        checked = settings.assBurnIn,
-                        onCheckedChange = viewModel::setAssBurnIn,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_subtitle_ass_burn_in_hint),
-                        style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
                     )
                 }
 

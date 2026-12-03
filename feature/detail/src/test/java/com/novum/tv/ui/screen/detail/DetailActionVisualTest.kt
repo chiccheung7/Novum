@@ -114,7 +114,8 @@ class DetailActionVisualTest {
         composeRule.mainClock.advanceTimeBy(800L)
         composeRule.waitForIdle()
         val play = composeRule.onNodeWithText(playLabel).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        val replay = composeRule.onNodeWithText("从头播放").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val replayNode = composeRule.onNodeWithContentDescription("从头播放").assertIsDisplayed()
+        val replay = replayNode.fetchSemanticsNode().boundsInRoot
         val favoriteNode = composeRule.onNodeWithContentDescription(if (isFavorite) "已收藏" else "收藏")
             .assertIsDisplayed()
         if (isFavorite) favoriteNode.assertIsSelected() else favoriteNode.assertIsNotSelected()
@@ -122,11 +123,11 @@ class DetailActionVisualTest {
         val played = composeRule.onNodeWithContentDescription("标为已看")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Movie and episode playback actions must be narrower than 280dp", play.width < 280f)
-        assertTrue("Replay should fit the arrow and its four-character label", replay.width in 160f..200f)
+        assertEquals("Replay is icon-only while retaining a TV-sized target", 64f, replay.width, 1f)
         assertTrue("Focused play must remain separate from replay", play.right < replay.left)
         assertTrue("Replay must remain separate from the favorite action", replay.right < favorite.left)
         println("ACTION_BOUNDS $filename play=${play.width}x${play.height}; replay=${replay.width}x${replay.height}")
-        listOf(playLabel, "从头播放").forEach { label ->
+        listOf(playLabel).forEach { label ->
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

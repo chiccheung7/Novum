@@ -49,7 +49,7 @@ class DataStoreSettingsRepositoryTest {
     )
 
     @Test
-    fun defaultsPreferLocalAssRenderingAndKeepPlaybackDefaults() = runTest {
+    fun defaultsPreferLocalSubtitlesAndKeepPlaybackDefaults() = runTest {
         val repository = createRepository()
 
         val settings = repository.settings.first()
@@ -57,7 +57,6 @@ class DataStoreSettingsRepositoryTest {
         assertTrue("优先直连默认开启", settings.preferDirect)
         assertTrue("音频直通默认开启", settings.audioPassthrough)
         assertTrue("字幕默认开启", settings.subtitleEnabledByDefault)
-        assertFalse("未保存设置时优先本机 libass，不主动请求 ASS 服务端烧录", settings.assBurnIn)
         assertEquals("片头默认 90 秒", 90, settings.skipIntroSeconds)
     }
 
@@ -106,33 +105,17 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun savedAssBurnInOptOutSurvivesReloadAndUnrelatedWrites() = runTest {
-        val dataStore = createDataStore()
-        val key = booleanPreferencesKey("ass_burn_in")
-        dataStore.edit { it[key] = false }
-        val repository = DataStoreSettingsRepository(dataStore)
-        assertFalse("An existing opt-out must survive the default change", repository.settings.first().assBurnIn)
-
-        repository.update { it.copy(audioPassthrough = false) }
-
-        assertFalse(DataStoreSettingsRepository(dataStore).settings.first().assBurnIn)
-        assertEquals(false, dataStore.data.first()[key])
-        repository.update { it.copy(assBurnIn = true) }
-        assertTrue(DataStoreSettingsRepository(dataStore).settings.first().assBurnIn)
-        repository.update { it.copy(assBurnIn = false) }
-        assertFalse(DataStoreSettingsRepository(dataStore).settings.first().assBurnIn)
-    }
-
-    @Test
-    fun savedAssBurnInOptInSurvivesNewLocalRenderingDefault() = runTest {
+    fun legacyServerBurnInPreferenceIsIgnoredAndRemovedOnWrite() = runTest {
         val dataStore = createDataStore()
         val key = booleanPreferencesKey("ass_burn_in")
         dataStore.edit { it[key] = true }
         val repository = DataStoreSettingsRepository(dataStore)
-        assertTrue(repository.settings.first().assBurnIn)
+        assertTrue("Old burn-in choice does not change local subtitle playback", repository.settings.first().subtitleEnabledByDefault)
+
         repository.update { it.copy(audioPassthrough = false) }
-        assertTrue(DataStoreSettingsRepository(dataStore).settings.first().assBurnIn)
-        assertEquals(true, dataStore.data.first()[key])
+
+        assertNull(dataStore.data.first()[key])
+        assertFalse(DataStoreSettingsRepository(dataStore).settings.first().audioPassthrough)
     }
 
     @Test

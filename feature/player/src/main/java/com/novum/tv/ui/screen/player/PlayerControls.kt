@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
@@ -64,10 +65,11 @@ import com.novum.tv.ui.theme.NovumType
  * @param title 作品标题（无 ClearLogo 时的文本回落）。
  * @param logoUrl 左上角 ClearLogo；null 时渲染 [title] 文本。
  * @param isPlaying 是否正在播放。
- * @param interactive 是否可聚焦（控制条隐藏或弹层打开时为 false）。
+ * @param interactive 是否可聚焦普通控制项（控制条隐藏或弹层打开时为 false）；播放与快退/快进保留操作入口。
  * @param focusedItem 当前焦点项。
  * @param speedText 倍速钮当前档位文案。
  * @param scaleText 画面比例钮当前档位文案。
+ * @param seekStepSeconds 快退/快进单次步长。
  * @param alpha 控制层透明度，绘制期读取。
  * @param position 播放位置（State，避免外层重组）。
  * @param duration 总时长。
@@ -90,6 +92,7 @@ internal fun PlayerControlOverlay(
     focusedItem: ControlItem,
     speedText: String,
     scaleText: String,
+    seekStepSeconds: Int,
     alpha: State<Float>,
     position: State<Long>,
     duration: State<Long>,
@@ -175,6 +178,7 @@ internal fun PlayerControlOverlay(
                 requesters = requesters,
                 onFocusedItemChange = onFocusedItemChange,
                 onActivate = onActivate,
+                seekStepSeconds = seekStepSeconds,
             )
         }
     }
@@ -201,8 +205,8 @@ internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modi
 }
 
 /**
- * 按钮行：每项常驻文字标签——
- * 后退10s / 播放暂停 / 快进10s / 倍速 / 画面比例 / 播放设置。
+ * 按钮行：快退、播放/暂停、快进仅保留图标，步进秒数叠加在快退/快进图标上；
+ * 其余控制保留文字标签。
  * 声明顺序即左右焦点序。
  * 左右焦点移动由 Compose 焦点系统处理。
  */
@@ -215,6 +219,7 @@ private fun ActionRow(
     requesters: Map<ControlItem, FocusRequester>,
     onFocusedItemChange: (ControlItem) -> Unit,
     onActivate: (ControlItem) -> Unit,
+    seekStepSeconds: Int,
 ) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -223,8 +228,11 @@ private fun ActionRow(
     ) {
         ControlChip(
             icon = NovumIcons.Rewind,
-            label = stringResource(R.string.player_control_rewind),
+            label = stringResource(R.string.player_control_rewind, seekStepSeconds),
+            iconOnly = true,
+            iconBadge = seekStepSeconds.toString(),
             interactive = interactive,
+            allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekBack),
             onFocused = { onFocusedItemChange(ControlItem.SeekBack) },
             onActivate = { onActivate(ControlItem.SeekBack) },
@@ -232,14 +240,18 @@ private fun ActionRow(
         PlayPauseButton(
             isPlaying = isPlaying,
             interactive = interactive,
+            allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.PlayPause),
             onFocused = { onFocusedItemChange(ControlItem.PlayPause) },
             onActivate = { onActivate(ControlItem.PlayPause) },
         )
         ControlChip(
             icon = NovumIcons.FastForward,
-            label = stringResource(R.string.player_control_forward),
+            label = stringResource(R.string.player_control_forward, seekStepSeconds),
+            iconOnly = true,
+            iconBadge = seekStepSeconds.toString(),
             interactive = interactive,
+            allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekFwd),
             onFocused = { onFocusedItemChange(ControlItem.SeekFwd) },
             onActivate = { onActivate(ControlItem.SeekFwd) },
@@ -278,6 +290,7 @@ private fun ActionRow(
 private fun PlayPauseButton(
     isPlaying: Boolean,
     interactive: Boolean,
+    allowWhenHidden: Boolean,
     requester: FocusRequester,
     onFocused: () -> Unit,
     onActivate: () -> Unit,
@@ -305,8 +318,14 @@ private fun PlayPauseButton(
                 color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
                 shape = NovumShapes.Pill,
             )
-            .semantics(mergeDescendants = true) { contentDescription = label }
-            .clickable(onClick = onActivate)
+            .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
+            .then(
+                if (interactive || allowWhenHidden) {
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = label }
+                } else {
+                    Modifier.clearAndSetSemantics { }
+                },
+            )
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -314,13 +333,7 @@ private fun PlayPauseButton(
             imageVector = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
             contentDescription = null,
             tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = label,
-            style = NovumType.Label,
-            color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            maxLines = 1,
+            modifier = Modifier.size(28.dp),
         )
     }
 }
@@ -338,6 +351,9 @@ private fun ControlChip(
     requester: FocusRequester,
     onFocused: () -> Unit,
     onActivate: () -> Unit,
+    iconOnly: Boolean = false,
+    allowWhenHidden: Boolean = false,
+    iconBadge: String? = null,
     valueText: String? = null,
 ) {
     var isFocused by remember { mutableStateOf(false) }
@@ -357,25 +373,51 @@ private fun ControlChip(
                 color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
                 shape = NovumShapes.Pill,
             )
-            .semantics(mergeDescendants = true) { contentDescription = label }
-            .clickable(onClick = onActivate)
+            .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
+            .then(
+                if (interactive || allowWhenHidden) {
+                    Modifier.semantics(mergeDescendants = true) { contentDescription = label }
+                } else {
+                    Modifier.clearAndSetSemantics { }
+                },
+            )
             .padding(14.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
+        if (iconOnly && iconBadge != null) {
+            Box(Modifier.size(42.dp)) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+                    modifier = Modifier.align(Alignment.Center).size(28.dp),
+                )
+                Text(
+                    text = iconBadge,
+                    style = NovumType.Caption,
+                    color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .clip(NovumShapes.Pill)
+                        .background(if (isFocused) NovumPalette.Paper else NovumPalette.Ink)
+                        .padding(horizontal = 3.dp),
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+                modifier = Modifier.size(if (iconOnly) 28.dp else 20.dp),
+            )
+        }
+        if (!iconOnly) Spacer(modifier = Modifier.width(8.dp))
+        if (!iconOnly) Text(
             text = label,
             style = NovumType.Label,
             color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
             maxLines = 1,
         )
-        if (valueText != null) {
-            Spacer(modifier = Modifier.width(6.dp))
+        if (!iconOnly && valueText != null) {
+            if (!iconOnly) Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = valueText,
                 style = NovumType.Label,
