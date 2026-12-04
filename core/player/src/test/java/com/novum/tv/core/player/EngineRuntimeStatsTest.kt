@@ -114,6 +114,32 @@ class EngineRuntimeStatsTest {
         assertEquals(EngineRuntimeStats.EMPTY, vlcRuntimeStats(decoded = -1, displayed = -2, lost = -3))
     }
 
+    @Test fun mpvReportsCacheWaitAndContainerRateWithoutInventingRenderFps() {
+        val stats = mpvRuntimeStats(null, null, null, null, null, null,
+            videoOutput = "gpu", sourceFrameRate = 23.976, pausedForCache = true, cacheFillPercentage = 38)
+        assertEquals("gpu", stats.videoOutput)
+        assertEquals(23.976, stats.sourceFrameRate!!, 0.001)
+        assertEquals(true, stats.pausedForCache)
+        assertEquals(38, stats.cacheFillPercentage)
+        assertNull(stats.bufferedPercentage)
+        assertNull(stats.renderedFrames)
+        assertEquals(false, mpvRuntimeStats(null, null, null, null, null, null, pausedForCache = false).pausedForCache)
+    }
+
+    @Test fun mpvRejectsInvalidOutputRatesAndCachePercentages() {
+        listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, 1_000.01).forEach {
+            assertNull(mpvRuntimeStats(null, null, null, null, null, null, sourceFrameRate = it).sourceFrameRate)
+        }
+        listOf(-1, 101, Int.MAX_VALUE).forEach {
+            assertNull(mpvRuntimeStats(null, null, null, null, null, null, cacheFillPercentage = it).cacheFillPercentage)
+        }
+        listOf(0, 100).forEach {
+            assertEquals(it, mpvRuntimeStats(null, null, null, null, null, null, cacheFillPercentage = it).cacheFillPercentage)
+        }
+        assertNull(mpvRuntimeStats(null, null, null, null, null, null,
+            videoOutput = "https://example.invalid/video?token=secret").videoOutput)
+    }
+
     @Test fun samplerReadsAtMostTwicePerSecondAndReusesTheSameSnapshot() {
         val sampler = RuntimeStatsSampler()
         val first = EngineRuntimeStats(droppedFrames = 1)

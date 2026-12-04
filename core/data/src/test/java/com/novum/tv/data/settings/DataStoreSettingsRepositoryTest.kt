@@ -66,6 +66,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(140_000_000L, settings.maxStreamingBitrate)
         assertTrue(settings.frameRateMatching)
         assertFalse(settings.mpvHighQuality)
+        assertEquals(MpvDecodeMode.Auto, settings.mpvDecodeMode)
     }
 
     @Test
@@ -78,6 +79,7 @@ class DataStoreSettingsRepositoryTest {
             maxStreamingBitrate = 20_000_000L,
             frameRateMatching = false,
             mpvHighQuality = true,
+            mpvDecodeMode = MpvDecodeMode.Copy,
         ) }
         repository.update { it.copy(subtitleSize = 3) }
 
@@ -87,6 +89,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(20_000_000L, saved.maxStreamingBitrate)
         assertFalse(saved.frameRateMatching)
         assertTrue(saved.mpvHighQuality)
+        assertEquals(MpvDecodeMode.Copy, saved.mpvDecodeMode)
     }
 
     @Test
@@ -100,17 +103,38 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun mpvDecodeModeSurvivesClosingAndReopeningTheDataStoreFile() = runTest {
+        val writerJob = SupervisorJob()
+        try {
+            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
+            MpvDecodeMode.entries.forEach { mode ->
+                repository.update { it.copy(mpvDecodeMode = mode, playerEngine = PlayerEngineType.Mpv) }
+                assertEquals(mode, repository.settings.first().mpvDecodeMode)
+            }
+            repository.update { it.copy(seekStepSeconds = 30) }
+        } finally {
+            writerJob.cancelAndJoin()
+        }
+        val reopened = createRepository().settings.first()
+        assertEquals(MpvDecodeMode.Software, reopened.mpvDecodeMode)
+        assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
+        assertEquals(30, reopened.seekStepSeconds)
+    }
+
+    @Test
     fun unknownPlaybackOptionsAndBitrateOutsideBoundsRemainUsable() = runTest {
         val dataStore = createDataStore()
         dataStore.edit {
             it[stringPreferencesKey("playback_mode")] = "FutureMode"
             it[stringPreferencesKey("player_engine")] = "RemovedEngine"
+            it[stringPreferencesKey("mpv_decode_mode")] = "FutureDecoder"
             it[longPreferencesKey("max_streaming_bitrate")] = Long.MAX_VALUE
         }
         val repository = DataStoreSettingsRepository(dataStore)
         val stored = repository.settings.first()
         assertEquals(PlaybackMode.LocalDirect, stored.playbackMode)
         assertEquals(PlayerEngineType.Media3, stored.playerEngine)
+        assertEquals(MpvDecodeMode.Auto, stored.mpvDecodeMode)
         assertEquals(MAX_STREAMING_BITRATE, stored.maxStreamingBitrate)
         repository.update { it.copy(maxStreamingBitrate = -1L) }
         assertEquals(MIN_STREAMING_BITRATE, repository.settings.first().maxStreamingBitrate)

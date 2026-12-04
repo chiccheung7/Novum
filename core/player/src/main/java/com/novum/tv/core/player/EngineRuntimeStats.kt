@@ -15,11 +15,19 @@ data class EngineRuntimeStats(
     val renderedFrames: Long? = null,
     val cacheAheadMs: Long? = null,
     val bufferedPercentage: Int? = null,
+    val videoOutput: String? = null,
+    /** Container metadata, not measured rendering throughput. */
+    val sourceFrameRate: Double? = null,
+    val pausedForCache: Boolean? = null,
+    /** Fill progress until playback can resume, not whole-file download progress. */
+    val cacheFillPercentage: Int? = null,
 ) {
     init {
-        require(listOf(decoderName, videoCodec, hardwareDecoder).all { it == null || safeRuntimeIdentifier(it) == it })
+        require(listOf(decoderName, videoCodec, hardwareDecoder, videoOutput).all { it == null || safeRuntimeIdentifier(it) == it })
         require(listOf(droppedFrames, decoderDroppedFrames, decodedFrames, renderedFrames, cacheAheadMs).all { it == null || it >= 0 })
         require(bufferedPercentage == null || bufferedPercentage in 0..100)
+        require(cacheFillPercentage == null || cacheFillPercentage in 0..100)
+        require(sourceFrameRate == null || sourceFrameRate.isFinite() && sourceFrameRate > 0 && sourceFrameRate <= 1_000)
     }
 
     companion object { val EMPTY = EngineRuntimeStats() }
@@ -42,6 +50,8 @@ internal fun secondsToRuntimeMs(value: Double?): Long? = value
 
 internal fun mpvRuntimeStats(
     codec: String?, decoder: String?, hwdec: String?, outputDrops: Int?, decoderDrops: Int?, cacheSeconds: Double?,
+    videoOutput: String? = null, sourceFrameRate: Double? = null,
+    pausedForCache: Boolean? = null, cacheFillPercentage: Int? = null,
 ): EngineRuntimeStats {
     val hardware = safeRuntimeIdentifier(hwdec)
     return EngineRuntimeStats(
@@ -50,6 +60,10 @@ internal fun mpvRuntimeStats(
         hardwareDecoder = hardware?.takeIf { it == "mediacodec" || it == "mediacodec-copy" },
         droppedFrames = outputDrops.nonNegativeLong(), decoderDroppedFrames = decoderDrops.nonNegativeLong(),
         cacheAheadMs = secondsToRuntimeMs(cacheSeconds),
+        videoOutput = safeRuntimeIdentifier(videoOutput),
+        sourceFrameRate = sourceFrameRate?.takeIf { it.isFinite() && it > 0 && it <= 1_000 },
+        pausedForCache = pausedForCache,
+        cacheFillPercentage = cacheFillPercentage?.takeIf { it in 0..100 },
     )
 }
 

@@ -5,6 +5,7 @@ import android.view.SurfaceView
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
+import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlayerEngineType
 
 /** A screen owns one engine, its native resources and its SurfaceView for exactly one lifetime. */
@@ -27,6 +28,7 @@ data class PlayerEngineOptions(
     val passthrough: Boolean = true,
     val subtitlesEnabled: Boolean = true,
     val highQuality: Boolean = false,
+    val mpvDecodeMode: MpvDecodeMode = MpvDecodeMode.Auto,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

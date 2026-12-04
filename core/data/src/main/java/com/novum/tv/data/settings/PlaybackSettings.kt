@@ -13,6 +13,13 @@ enum class PlayerEngineType {
     Mpv,
 }
 
+/** Persist names, not ordinals. Auto tries direct MediaCodec output before copy-back. */
+enum class MpvDecodeMode {
+    Auto,
+    Copy,
+    Software,
+}
+
 /** 遥控器档位，两处设置入口使用同一组 bps 值。 */
 val STREAMING_BITRATE_STEPS: List<Long> = listOf(
     8_000_000L, 20_000_000L, 40_000_000L, 80_000_000L, 140_000_000L,

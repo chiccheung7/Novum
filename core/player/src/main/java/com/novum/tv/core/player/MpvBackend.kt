@@ -2,6 +2,7 @@ package com.novum.tv.core.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
@@ -47,7 +48,8 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
                 option("vo", "gpu")
                 option("gpu-context", "android")
                 option("opengl-es", "yes")
-                option("hwdec", "mediacodec-copy")
+                option("hwdec", MpvPlaybackPolicy.hwdec(options.mpvDecodeMode, Build.VERSION.SDK_INT))
+                option("hwdec-codecs", MpvPlaybackPolicy.HWDEC_CODECS)
                 option("ao", "audiotrack")
                 option("cache", "yes")
                 option("demuxer-max-bytes", "32MiB")
@@ -176,6 +178,10 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
                 outputDrops = if (hasVideo) MPVLib.getPropertyInt("frame-drop-count") else null,
                 decoderDrops = if (hasVideo) MPVLib.getPropertyInt("decoder-frame-drop-count") else null,
                 cacheSeconds = MPVLib.getPropertyDouble("demuxer-cache-duration"),
+                videoOutput = if (hasVideo) MPVLib.getPropertyString("current-vo") else null,
+                sourceFrameRate = if (hasVideo) MPVLib.getPropertyDouble("container-fps") else null,
+                pausedForCache = MPVLib.getPropertyBoolean("paused-for-cache"),
+                cacheFillPercentage = MPVLib.getPropertyInt("cache-buffering-state"),
             )
         }
         return NativeSnapshot(position.coerceAtLeast(0), duration.coerceAtLeast(0), cached.coerceAtLeast(position), state,

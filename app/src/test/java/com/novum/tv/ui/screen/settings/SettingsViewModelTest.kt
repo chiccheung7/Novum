@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
@@ -193,7 +194,7 @@ class SettingsViewModelTest {
 
     @Test
     fun playbackSelectorsWriteAbsoluteValuesAndPreserveOtherPreferences() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(subtitleSize = 4))
+        val repository = FakeSettingsRepository(AppSettings(subtitleSize = 4, mpvDecodeMode = MpvDecodeMode.Software))
         val (viewModel, _) = viewModel(repository)
         viewModel.uiState.test {
             awaitSuccess()
@@ -211,6 +212,29 @@ class SettingsViewModelTest {
             val enhanced = awaitSuccess().data
             assertTrue(enhanced.mpvHighQuality)
             assertEquals(4, enhanced.subtitleSize)
+            assertEquals(MpvDecodeMode.Software, enhanced.mpvDecodeMode)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun mpvDecodeSelectorSavesEachModeWithoutResettingOtherPreferences() = runTest {
+        val initial = AppSettings(
+            playerEngine = PlayerEngineType.Mpv,
+            playbackMode = PlaybackMode.ForceTranscode,
+            preferDirect = false,
+            subtitleSize = 4,
+            mpvHighQuality = true,
+            frameRateMatching = false,
+        )
+        val (viewModel, _) = viewModel(FakeSettingsRepository(initial))
+
+        viewModel.uiState.test {
+            awaitSuccess()
+            listOf(MpvDecodeMode.Copy, MpvDecodeMode.Software, MpvDecodeMode.Auto).forEach { mode ->
+                viewModel.setMpvDecodeMode(mode)
+                assertEquals(initial.copy(mpvDecodeMode = mode), awaitSuccess().data)
+            }
             cancelAndIgnoreRemainingEvents()
         }
     }

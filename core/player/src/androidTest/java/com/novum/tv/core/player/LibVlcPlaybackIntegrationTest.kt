@@ -52,13 +52,22 @@ class LibVlcPlaybackIntegrationTest {
                 host.start(clip)
                 assertEquals(PlayerEngineType.LibVlc, host.engine?.type)
             }
-            awaitGreen(host)
-            var subtitleCreations = 0
-            instrumentation.runOnMainSync { subtitleCreations = host.subtitleCreations; host.recreateSubtitleSurface() }
-            awaitGreen(host, afterSubtitleCreations = subtitleCreations)
-            var videoCreations = 0
-            instrumentation.runOnMainSync { videoCreations = host.videoCreations; host.recreateVideoSurface() }
-            awaitGreen(host, afterVideoCreations = videoCreations)
+            awaitGreen(host, phase = "initial")
+            // Repeat detach/attach while playback is active: delayed retirement of an old
+            // VLC output must not leave the replacement surface permanently without frames.
+            repeat(4) { cycle ->
+                var subtitleCreations = 0
+                instrumentation.runOnMainSync {
+                    // Keep the 24-second fixture away from EOF on slower devices.
+                    if (host.engine!!.player.currentPosition > 8_000) host.engine!!.player.seekTo(1_000)
+                    subtitleCreations = host.subtitleCreations
+                    host.recreateSubtitleSurface()
+                }
+                awaitGreen(host, afterSubtitleCreations = subtitleCreations, phase = "cycle-$cycle.subtitle")
+                var videoCreations = 0
+                instrumentation.runOnMainSync { videoCreations = host.videoCreations; host.recreateVideoSurface() }
+                awaitGreen(host, afterVideoCreations = videoCreations, phase = "cycle-$cycle.video")
+            }
             instrumentation.runOnMainSync {
                 assertNull(host.engine?.player?.playerError)
                 assertTrue("Real LibVLC must advance the local video clock", host.engine!!.player.currentPosition > 0)
@@ -71,7 +80,8 @@ class LibVlcPlaybackIntegrationTest {
         }
     }
 
-    private fun awaitGreen(host: LibVlcSmokeActivity, afterVideoCreations: Int = 0, afterSubtitleCreations: Int = 0) {
+    private fun awaitGreen(host: LibVlcSmokeActivity, afterVideoCreations: Int = 0, afterSubtitleCreations: Int = 0,
+        phase: String = "frame") {
         val deadline = SystemClock.elapsedRealtime() + 12_000
         var lastResult = -1
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -87,13 +97,15 @@ class LibVlcPlaybackIntegrationTest {
                     PixelCopy.request(host.video, bitmap, { result -> lastResult = result; copied.countDown() }, Handler(Looper.getMainLooper()))
                 } else copied.countDown()
             }
-            assertTrue("PixelCopy callback", copied.await(3, TimeUnit.SECONDS))
+            assertTrue("PixelCopy callback for $phase", copied.await(3, TimeUnit.SECONDS))
             val pixel = if (lastResult == PixelCopy.SUCCESS) bitmap.getPixel(32, 16) else Color.BLACK
             bitmap.recycle()
             if (Color.green(pixel) > 160 && Color.red(pixel) < 80 && Color.blue(pixel) < 80) return
             SystemClock.sleep(50)
         }
-        fail("Real VLC did not render the green MJPEG fixture after surface handover; PixelCopy=$lastResult")
+        var diagnostics = ""
+        instrumentation.runOnMainSync { diagnostics = host.diagnostics() }
+        fail("Real VLC did not render the green MJPEG fixture during $phase; PixelCopy=$lastResult; $diagnostics")
     }
 
     private fun localVideo(): ByteArray {
@@ -143,6 +155,8 @@ class LibVlcSmokeActivity : Activity() {
         private set
     var subtitleCreations = 0
         private set
+    private var videoDestructions = 0
+    private var subtitleDestructions = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,7 +165,7 @@ class LibVlcSmokeActivity : Activity() {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) { videoCreations++ }
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) { videoDestructions++ }
             })
         }
         subtitles = SurfaceView(this).apply {
@@ -159,11 +173,14 @@ class LibVlcSmokeActivity : Activity() {
             holder.setFormat(PixelFormat.TRANSLUCENT)
             val view = this
             holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) { subtitleCreations++; engine?.setSubtitleSurfaceView(view) }
+                override fun surfaceCreated(holder: SurfaceHolder) {
+                    subtitleCreations++
+                    engine?.setSubtitleSurfaceView(view)
+                }
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
                     engine?.setSubtitleSurfaceView(view)
                 }
-                override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
+                override fun surfaceDestroyed(holder: SurfaceHolder) { subtitleDestructions++ }
             })
         }
         container.addView(video, FrameLayout.LayoutParams(-1, -1))
@@ -189,6 +206,15 @@ class LibVlcSmokeActivity : Activity() {
         container.removeView(video)
         container.addView(video, 0, FrameLayout.LayoutParams(-1, -1))
     }
+
+    fun diagnostics(): String {
+        val player = engine?.player
+        return "video=$videoCreations/$videoDestructions valid=${video.holder.surface.isValid} " +
+            "subtitles=$subtitleCreations/$subtitleDestructions valid=${subtitles.holder.surface.isValid} " +
+            "state=${player?.playbackState} play=${player?.playWhenReady} time=${player?.currentPosition}/${player?.duration} " +
+            "suppression=${player?.playbackSuppressionReason} stats=${engine?.runtimeStats()}"
+    }
+
     fun stopPlayback() { engine?.release(); engine = null }
     override fun onDestroy() { stopPlayback(); super.onDestroy() }
 }

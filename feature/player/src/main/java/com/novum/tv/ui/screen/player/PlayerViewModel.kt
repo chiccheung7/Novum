@@ -223,6 +223,7 @@ class PlayerViewModel @Inject constructor(
     private var subtitleWeightAdopted = false
     private var subtitleOffsetAdopted = false
     private var seekStepAdopted = false
+    private var mpvDecodeModeAdopted = false
 
     private fun replan(
         subtitleSwitching: Boolean = false,
@@ -630,6 +631,14 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { logger.w(TAG, "Seek step settings could not be observed", it) }
         }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.settings.map { it.mpvDecodeMode }.distinctUntilChanged().collect { mode ->
+                    mpvDecodeModeAdopted = true
+                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(mpvDecodeMode = mode)) }
+                }
+            }.onFailure { logger.w(TAG, "MPV decode settings could not be observed", it) }
+        }
         load()
     }
 
@@ -818,6 +827,7 @@ class PlayerViewModel @Inject constructor(
                             audioPassthrough = snapshot?.audioPassthrough ?: true,
                             playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
+                                mpvDecodeMode = if (mpvDecodeModeAdopted) it.playbackSettings.mpvDecodeMode else snapshot?.mpvDecodeMode ?: com.novum.tv.data.settings.MpvDecodeMode.Auto,
                             ),
                             playbackSpeed = speed,
                             seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
@@ -1201,6 +1211,7 @@ class PlayerViewModel @Inject constructor(
                     playerEngine = next.playerEngine, playbackMode = next.playbackMode,
                     maxStreamingBitrate = next.maxStreamingBitrate,
                     frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
+                    mpvDecodeMode = next.mpvDecodeMode,
                 ) }
                 settings.settings.first()
             }.getOrElse {

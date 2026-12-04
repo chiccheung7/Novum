@@ -95,6 +95,9 @@ fun PlayerScreen(
     var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
     var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
+    val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && state.playbackSettings.mpvHighQuality
+    val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) state.playbackSettings.mpvDecodeMode
+        else com.novum.tv.data.settings.MpvDecodeMode.Auto
 
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
@@ -107,7 +110,7 @@ fun PlayerScreen(
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, state.playbackSettings.mpvHighQuality, preferSoftwareVideo) {
+        effectiveEngine, mpvHighQuality, mpvDecodeMode, preferSoftwareVideo) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -148,7 +151,8 @@ fun PlayerScreen(
             options = PlayerEngineOptions(
                 passthrough = state.audioPassthrough,
                 subtitlesEnabled = state.subtitlesEnabled,
-                highQuality = state.playbackSettings.mpvHighQuality,
+                highQuality = mpvHighQuality,
+                mpvDecodeMode = mpvDecodeMode,
             ),
             createMedia3 = {
                 (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)

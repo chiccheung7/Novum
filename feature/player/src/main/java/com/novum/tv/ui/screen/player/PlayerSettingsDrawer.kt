@@ -62,6 +62,7 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
@@ -1359,6 +1360,41 @@ private fun PlaybackSettingsTab(
         consumeAtBoundary = true,
     )
     if (settings.playerEngine == PlayerEngineType.Mpv) {
+        val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
+        val decodeOptions = listOf(
+            stringResource(R.string.settings_mpv_decode_auto),
+            stringResource(R.string.settings_mpv_decode_copy),
+            stringResource(R.string.settings_mpv_decode_software),
+        )
+        val decodeFocus = remember { FocusRequester() }
+        var decodeListVisible by remember { mutableStateOf(false) }
+        var decodeFocusReturn by remember { mutableIntStateOf(0) }
+        if (!decodeListVisible && decodeFocusReturn > 0) {
+            NovumInitialFocus(decodeFocus, key = decodeFocusReturn)
+        }
+        DrawerRow(
+            label = decodeTitle,
+            value = decodeOptions[settings.mpvDecodeMode.ordinal],
+            selected = false,
+            onClick = { decodeListVisible = true },
+            focusRequester = decodeFocus,
+        )
+        if (decodeListVisible) {
+            NovumOptionListDialog(
+                title = decodeTitle,
+                options = decodeOptions,
+                selectedIndex = settings.mpvDecodeMode.ordinal,
+                onSelect = { index ->
+                    decodeListVisible = false
+                    decodeFocusReturn++
+                    onChange(settings.copy(mpvDecodeMode = MpvDecodeMode.entries[index]))
+                },
+                onDismiss = {
+                    decodeListVisible = false
+                    decodeFocusReturn++
+                },
+            )
+        }
         NovumSwitchRow(
             text = stringResource(R.string.settings_mpv_high_quality),
             checked = settings.mpvHighQuality,
@@ -1423,6 +1459,10 @@ private fun QualityTab(
         })
         InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)
         InfoLine(R.string.player_stats_runtime_codec, measured.videoCodec)
+        InfoLine(R.string.player_stats_video_output, measured.videoOutput)
+        InfoLine(R.string.player_stats_source_fps, measured.sourceFrameRate?.let {
+            stringResource(R.string.player_stats_source_fps_fmt, it)
+        })
         InfoLine(R.string.player_stats_decode_mode, when (measured.decoderMode) {
             com.novum.tv.core.player.VideoDecoderMode.Hardware -> listOfNotNull(stringResource(R.string.player_stats_hardware), measured.hardwareDecoder).joinToString(" · ")
             com.novum.tv.core.player.VideoDecoderMode.Software -> stringResource(R.string.player_stats_software)
@@ -1435,6 +1475,14 @@ private fun QualityTab(
         InfoLine(R.string.player_stats_decoder_dropped, measured.decoderDroppedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
         InfoLine(R.string.player_stats_decoded_frames, measured.decodedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
         InfoLine(R.string.player_stats_rendered_frames, measured.renderedFrames?.let { stringResource(R.string.player_stats_dropped_fmt, it) })
+        InfoLine(R.string.player_stats_cache_wait, measured.pausedForCache?.let {
+            stringResource(if (it) R.string.player_stats_cache_wait_yes else R.string.player_stats_cache_wait_no)
+        })
+        if (measured.pausedForCache == true) {
+            InfoLine(R.string.player_stats_cache_fill, measured.cacheFillPercentage?.let {
+                stringResource(R.string.player_stats_cache_fill_fmt, it)
+            })
+        }
         InfoLine(
             R.string.player_stats_buffer,
             measured.cacheAheadMs?.let { ahead ->
@@ -1442,6 +1490,11 @@ private fun QualityTab(
                     ?: stringResource(R.string.player_stats_cache_fmt, ahead / 1_000)
             } ?: unknown,
         )
+        InfoLine(R.string.player_stats_runtime_platform, stringResource(
+            R.string.player_stats_runtime_platform_fmt,
+            android.os.Build.VERSION.SDK_INT,
+            if (android.os.Process.is64Bit()) 64 else 32,
+        ))
     }
 }
 

@@ -24,13 +24,14 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
         "--no-video-title-show", "--no-sub-autodetect-file", "--no-lua",
     ))
     private val native = MediaPlayer(lib)
-    private val surfaces = LibVlcSurfaceBinding(native.vlcVout)
+    private val surfaces = LibVlcSurfaceBinding(native.vlcVout) { restoreVideoTrack() }
     private var state = Player.STATE_IDLE
     private var failure: PlaybackException? = null
     private var released = false
     private var startPosition = 0L
     private var wantedPlaying = true
     private var starting = false
+    private var videoRequested = false
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
     private val statsSampler = RuntimeStatsSampler()
@@ -55,8 +56,10 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
                         if (!wantedPlaying) native.pause()
                     }
                     MediaPlayer.Event.Paused -> state = Player.STATE_READY
-                    MediaPlayer.Event.EndReached -> state = Player.STATE_ENDED
+                    MediaPlayer.Event.EndReached -> { videoRequested = false; state = Player.STATE_ENDED }
+                    MediaPlayer.Event.Vout -> if (event.voutCount == 0) restoreVideoTrack()
                     MediaPlayer.Event.EncounteredError -> {
+                        videoRequested = false
                         state = Player.STATE_IDLE
                         failure = PlaybackException("LibVLC could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
                     }
@@ -67,6 +70,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
     }
 
     override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
+        videoRequested = false
         native.stop()
         statsSampler.reset()
         startPosition = positionMs
@@ -87,8 +91,16 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
         } finally { media.release() }
         // VLC must start demuxing even for a paused request; its first Playing event
         // restores the requested seek/paused intent before further playback.
+        videoRequested = true
         surfaces.attach()
         native.play()
+    }
+
+    /** AWindow can reattach before its old Vout=0 arrives, leaving the video track disabled. */
+    private fun restoreVideoTrack() {
+        if (!released && videoRequested && surfaces.isReady && native.videoTrack == -1) {
+            native.setVideoTrackEnabled(true)
+        }
     }
 
     override fun play(value: Boolean) {
@@ -151,6 +163,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
 
     override fun stop() {
         if (released) return
+        videoRequested = false
         starting = false
         statsSampler.reset()
         native.stop()
@@ -159,6 +172,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
     override fun release() {
         if (released) return
         released = true
+        videoRequested = false
         statsSampler.reset()
         native.setEventListener(null)
         surfaces.release()

@@ -7,12 +7,24 @@ import android.view.SurfaceView
 import org.videolan.libvlc.interfaces.IVLCVout
 
 /** Keeps the real subtitle view so VLC can wait for each surface independently. */
-internal class LibVlcSurfaceBinding(private val vout: IVLCVout) {
+internal class LibVlcSurfaceBinding(private val vout: IVLCVout, private val onReady: () -> Unit = {}) {
     private var videoSurface: Surface? = null
     private var subtitleView: SurfaceView? = null
     private var released = false
     private val handler = Handler(Looper.getMainLooper())
     private val reattach = Runnable { attach() }
+    private var ready = false
+    val isReady: Boolean get() = !released && ready && vout.areViewsAttached() &&
+        videoSurface?.isValid == true && (subtitleView == null || subtitleView?.holder?.surface?.isValid == true)
+    private val callback = object : IVLCVout.Callback {
+        override fun onSurfacesCreated(vlcVout: IVLCVout) {
+            ready = true
+            if (isReady) onReady()
+        }
+        override fun onSurfacesDestroyed(vlcVout: IVLCVout) { ready = false }
+    }
+
+    init { vout.addCallback(callback) }
 
     fun setVideoSurface(surface: Surface?) {
         if (released) return
@@ -52,6 +64,7 @@ internal class LibVlcSurfaceBinding(private val vout: IVLCVout) {
     }
 
     private fun detach() {
+        ready = false
         if (vout.areViewsAttached()) vout.detachViews()
     }
 
@@ -60,6 +73,7 @@ internal class LibVlcSurfaceBinding(private val vout: IVLCVout) {
         released = true
         handler.removeCallbacks(reattach)
         detach()
+        vout.removeCallback(callback)
         videoSurface = null
         subtitleView = null
     }

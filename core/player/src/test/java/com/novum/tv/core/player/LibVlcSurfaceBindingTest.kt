@@ -163,12 +163,34 @@ class LibVlcSurfaceBindingTest {
         }
     }
 
+    @Test fun readinessFollowsBothRealSurfaceCallbacksAndRelease() {
+        Fixture().use { fixture ->
+            assertFalse(fixture.binding.isReady)
+            fixture.binding.setSubtitleSurfaceView(fixture.subtitles)
+            fixture.binding.setVideoSurface(fixture.video)
+            assertTrue(fixture.binding.isReady)
+            assertEquals(1, fixture.readyNotifications)
+            callbacks(fixture.subtitles).forEach { it.surfaceDestroyed(fixture.subtitles.holder) }
+            assertFalse(fixture.binding.isReady)
+            fixture.binding.setSubtitleSurfaceView(fixture.subtitles)
+            assertTrue(fixture.binding.isReady)
+            assertEquals(2, fixture.readyNotifications)
+            fixture.binding.setVideoSurface(null)
+            assertFalse(fixture.binding.isReady)
+            fixture.binding.release()
+            fixture.binding.setVideoSurface(fixture.video)
+            assertFalse(fixture.binding.isReady)
+            assertEquals(2, fixture.readyNotifications)
+        }
+    }
+
     private fun callbacks(view: SurfaceView): List<SurfaceHolder.Callback> =
         shadowOf(view).fakeSurfaceHolder.callbacks.toList()
 
     private inner class Fixture : AutoCloseable {
         var created = 0
         var destroyed = 0
+        var readyNotifications = 0
         val texture = SurfaceTexture(0)
         val video = Surface(texture)
         private val subtitleTexture = SurfaceTexture(0)
@@ -178,7 +200,7 @@ class LibVlcSurfaceBindingTest {
             override fun onSurfacesCreated(vout: AWindow) { created++ }
             override fun onSurfacesDestroyed(vout: AWindow) { destroyed++ }
         })
-        val binding = LibVlcSurfaceBinding(window)
+        val binding = LibVlcSurfaceBinding(window) { readyNotifications++ }
         override fun close() {
             binding.release()
             // Baseline reproduction configures AWindow directly, outside the binding.

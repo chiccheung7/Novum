@@ -16,6 +16,7 @@ import com.novum.tv.model.DanmuSpeed
  * @param maxStreamingBitrate 服务端协商码率上限（bps）。
  * @param frameRateMatching 允许按片源帧率匹配 Surface 刷新率。
  * @param mpvHighQuality MPV 额外画质处理，默认关闭以控制低端设备负载。
+ * @param mpvDecodeMode MPV 解码路径；自动优先硬解直出，不可用时回退。
  * @param audioPassthrough 音频直通：交给电视/功放解码杜比与 DTS。
  * @param subtitleEnabledByDefault 播放时自动开启字幕。
  * @param subtitleLanguage 字幕语言（BCP-47，空串表示跟随媒体默认轨）。
@@ -54,6 +55,7 @@ data class AppSettings(
     val frameRateMatching: Boolean = true,
     /** MPV 额外画质处理会增加 GPU 负载，仅供有余量的设备手动开启。 */
     val mpvHighQuality: Boolean = false,
+    val mpvDecodeMode: MpvDecodeMode = MpvDecodeMode.Auto,
     val audioPassthrough: Boolean = true,
     val subtitleEnabledByDefault: Boolean = true,
     /** 首选字幕语言：默认简体中文；空串跟随服务器默认轨，zhdual 按轨道标题匹配。 */

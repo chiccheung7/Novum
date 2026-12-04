@@ -15,6 +15,7 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
@@ -185,6 +186,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setMpvHighQuality(enabled: Boolean) {
         update { it.copy(mpvHighQuality = enabled) }
+    }
+
+    fun setMpvDecodeMode(mode: MpvDecodeMode) {
+        update { it.copy(mpvDecodeMode = mode) }
     }
 
     /** 切换「音频直通」。 */
