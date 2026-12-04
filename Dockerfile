@@ -48,7 +48,7 @@ CMD [":app:assembleDebug"]
 # Optional native toolchain; ordinary APK builds do not need the NDK.
 FROM android-base AS ffmpeg
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential perl pkg-config yasm \
+        build-essential perl pkg-config yasm python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN sdkmanager --sdk_root="${ANDROID_HOME}" "ndk;26.3.11579264" "cmake;3.22.1"
 CMD ["ffmpeg"]

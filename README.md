@@ -131,7 +131,7 @@ Copy-Item .\docker-output\app\libs\media3-ffmpeg-decoder.aar .\app\libs\
 docker compose run --rm dev
 ```
 
-该镜像另含 NDK `26.3.11579264` 和 CMake `3.22.1`。脚本固定官方 FFmpeg `6.0.1` 归档并校验 SHA-256，按源码/工具链/配置指纹复用缓存，默认只构建两个 ARM ABI；不会因旧音频静态库存在就跳过新增视频与 swscale。AAR 不入库；校验值、可选模拟器 ABI、SDR RGBA8 输出限制、版本对齐和分发要求见 [FFmpeg 扩展说明](docs/ffmpeg.md)。固定归档不等于承诺跨宿主机逐字节相同的二进制。
+该镜像另含 NDK `26.3.11579264` 和 CMake `3.22.1`；AV1 扩展还需要 Python `3.10+`、Ninja 和 pkg-config。脚本固定官方 FFmpeg `6.0.1`、dav1d `1.5.5` 归档及 Meson `1.12.1` wheel 并校验 SHA-256，按源码/工具链/配置指纹复用缓存，默认只构建两个 ARM ABI。Dav1d 静态私有链接进 FFmpeg JNI，不增加独立 `.so`；旧的无 AV1 缓存不能冒充新库。AAR 不入库；校验值、可选模拟器 ABI、AV1 Main 8/10-bit SDR 与 EGL/RGBA 输出边界、版本对齐和分发要求见 [FFmpeg 扩展说明](docs/ffmpeg.md)。固定归档不等于承诺跨宿主机逐字节相同的二进制。
 
 ## 不使用 Docker 的本机构建
 

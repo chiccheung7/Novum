@@ -13,6 +13,14 @@ snapshot excludes the precompiled FFmpeg decoder AAR from the private
 baseline. It does not grant rights to that omitted binary.
 See docs/third-party-notices.md.
 
+The optional Media3 FFmpeg extension built from this development source also
+incorporates dav1d 1.5.5 for AV1 software decoding under the BSD 2-Clause License.
+Copyright 2018-2025, VideoLAN and dav1d authors. All rights reserved.
+The original copyright, conditions and disclaimer are retained in
+ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt and the APK asset
+licenses/DAV1D-BSD-2-Clause.txt. This notice does not change the separate
+FFmpeg, MPV, LibVLC or other third-party license scopes.
+
 This project incorporates the MIT-licensed Media3 subtitle adapter from
 peerless2012/libass-android v0.5.1, adapted locally for the project's Media3
 version. Native ASS/SSA rendering uses ass-kt 0.5.1 and libass 0.17.4 (ISC).

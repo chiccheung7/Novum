@@ -158,6 +158,8 @@ public final class FfmpegLibrary {
         return "vp8";
       case MimeTypes.VIDEO_VP9:
         return "vp9";
+      case MimeTypes.VIDEO_AV1:
+        return "libdav1d";
       case MimeTypes.VIDEO_MPEG2:
         return "mpeg2video";
       case MimeTypes.VIDEO_MP4V:

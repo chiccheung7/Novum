@@ -174,6 +174,18 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeReceive(
   }
   result = av_frame_apply_cropping(frame, 0);
   const AVPixFmtDescriptor* pixel = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
+  // Codec strings/color metadata can be absent or wrong. Enforce the AV1 contract on actual
+  // decoded pixels too; dav1d's wider profile/12-bit capability is not our display guarantee.
+  const bool av1MatrixSupported = frame->colorspace == AVCOL_SPC_UNSPECIFIED
+      || frame->colorspace == AVCOL_SPC_BT709 || frame->colorspace == AVCOL_SPC_FCC
+      || frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M
+      || frame->colorspace == AVCOL_SPC_SMPTE240M;
+  if (ctx->codec->codec_id == AV_CODEC_ID_AV1
+      && ((ctx->codec->profile != FF_PROFILE_UNKNOWN && ctx->codec->profile != FF_PROFILE_AV1_MAIN)
+          || (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUV420P10LE)
+          || !av1MatrixSupported)) {
+    av_frame_free(&frame); fail(env, "AV1 requires supported SDR matrices and Main profile 8/10-bit 4:2:0"); return -1;
+  }
   if (result < 0 || !pixel || (pixel->flags & AV_PIX_FMT_FLAG_HWACCEL) || frame->width < 1 || frame->height < 1
       || frame->width > 4096 || frame->height > 4096 || static_cast<int64_t>(frame->width) * frame->height > kMaxPixels) {
     av_frame_free(&frame); fail(env, "Unsupported decoded video frame"); return -1;

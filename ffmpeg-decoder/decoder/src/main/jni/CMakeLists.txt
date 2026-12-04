@@ -43,6 +43,13 @@ foreach(ffmpeg_lib avutil swresample swscale avcodec)
             ${ffmpeg_lib_file_path})
 endforeach()
 
+set(dav1d_binaries "${CMAKE_CURRENT_SOURCE_DIR}/dav1d-1.5.5/android-libs/${ANDROID_ABI}")
+if(NOT EXISTS "${dav1d_binaries}/.novum-build-fingerprint")
+    message(FATAL_ERROR "Missing pinned dav1d ${ANDROID_ABI}; rebuild with ffmpeg-decoder/build.sh --native-only")
+endif()
+add_library(dav1d STATIC IMPORTED)
+set_target_properties(dav1d PROPERTIES IMPORTED_LOCATION "${dav1d_binaries}/lib/libdav1d.a")
+
 # Only installed public headers. On Windows the source tree's VERSION file shadows C++ <version>.
 include_directories("${ffmpeg_binaries}/include")
 find_library(android_log_lib log)
@@ -85,6 +92,7 @@ target_link_libraries(ffmpegJNI
                       PRIVATE swresample
                       PRIVATE swscale
                       PRIVATE avcodec
+                      PRIVATE dav1d
                       PRIVATE avutil
                       PRIVATE ${android_log_lib})
 

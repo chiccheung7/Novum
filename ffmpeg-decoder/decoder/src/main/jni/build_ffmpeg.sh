@@ -19,7 +19,8 @@ COMMON_OPTIONS=(
   --extra-cflags=-fPIC --extra-ldflags=-Wl,-z,max-page-size=16384
 )
 for decoder in "${ENABLED_DECODERS[@]}"; do COMMON_OPTIONS+=("--enable-decoder=$decoder"); done
-for parser in h264 hevc mpegvideo mpeg4video vc1 vp8 vp9; do COMMON_OPTIONS+=("--enable-parser=$parser"); done
+COMMON_OPTIONS+=(--enable-libdav1d --pkg-config=pkg-config --pkg-config-flags=--static)
+for parser in h264 hevc mpegvideo mpeg4video vc1 vp8 vp9 av1; do COMMON_OPTIONS+=("--enable-parser=$parser"); done
 cd "$FFMPEG_SOURCE"
 for abi in $ABIS; do
   extra=()
@@ -32,9 +33,16 @@ for abi in $ABIS; do
   esac
   compiler="$TOOLCHAIN_PREFIX/${target}${ANDROID_API}-clang"
   [ -f "$compiler" ] || { echo "Compiler missing: $compiler" >&2; exit 1; }
+  dav1d="${NOVUM_DAV1D_ROOT:?Run ffmpeg-decoder/build.sh to prepare dav1d}/$abi"
+  [ -s "$dav1d/.novum-build-fingerprint" ] && [ -s "$dav1d/lib/libdav1d.a" ] || {
+    echo "Missing verified dav1d static library: $abi" >&2; exit 1;
+  }
+  export PKG_CONFIG_LIBDIR="$dav1d/lib/pkgconfig" PKG_CONFIG_PATH=
+  pkg-config --atleast-version=1.5.5 dav1d || { echo "dav1d pkg-config failed for $abi" >&2; exit 1; }
   fingerprint="$(
     { printf '%s\n' "${NOVUM_FFMPEG_SOURCE_SHA256:-unverified}" "$abi" "$ANDROID_API" "${COMMON_OPTIONS[*]}" "${extra[*]}";
-      cat "$NDK_PATH/source.properties"; sha256sum "$FFMPEG_SOURCE/configure" "$0"; } | sha256sum | cut -d' ' -f1
+      cat "$NDK_PATH/source.properties" "$dav1d/.novum-build-fingerprint";
+      sha256sum "$FFMPEG_SOURCE/configure" "$0" "$dav1d/lib/libdav1d.a"; } | sha256sum | cut -d' ' -f1
   )"
   stamp="android-libs/$abi/.novum-build-fingerprint"
   if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$fingerprint" ] &&

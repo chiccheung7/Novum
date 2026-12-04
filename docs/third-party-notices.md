@@ -20,6 +20,26 @@ Java/JNI 包装层来自 AndroidX Media3，适用 Apache-2.0；按当前脚本�
 
 引入或升级此类扩展时，应同步包装层与 App 的 Media3 版本，核对 FFmpeg 版本、补丁、NDK/编译配置和许可材料，并实测音频回退能力。
 
+### Dav1d AV1 软件解码（0.2.27-dev 开发分支）
+
+本分支为独立 Media3 FFmpeg 扩展引入 VideoLAN **dav1d 1.5.5**，通过 FFmpeg 自带
+`libdav1d` wrapper 静态私有链接进 `libffmpegJNI.so`。官方源码归档 SHA-256 为
+`ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e`，
+标签 commit 为 `6c7bee685677fd997a431302be4fea8ea4017606`。
+
+归档内 `COPYING` 标明 `Copyright © 2018-2025, VideoLAN and dav1d authors`，适用
+BSD-2-Clause；原文见 [LICENSE_DAV1D_BSD2.txt](../ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt)，
+同一版权、条件和免责声明随应用 `assets/licenses/DAV1D-BSD-2-Clause.txt` 保留。
+源包内个别文件保留其原始版权头，不应用本项目 Apache-2.0 覆盖它们。
+
+构建工具 Meson 固定 `1.12.1`，wheel SHA-256
+`930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02`，
+其许可为 Apache-2.0，工具不链接进运行时二进制。后续提供含 AV1 的对应源包时，应包含
+固定 dav1d/Meson 下载输入、原许可、交叉构建配置和本地修改；此前 `v0.2.26` 的 FFmpeg
+源包不含该新增依赖。精确构建、输出范围与验证边界见 [扩展说明](ffmpeg.md)。
+
+Dav1d 的 BSD 许可不替代 FFmpeg 的 LGPL 分发要求，也不改变组合 APK 中 MPV 等组件各自的许可。
+
 ## libass 原生字幕与 Media3 适配器
 
 `libass-media/` 导入并适配 `peerless2012/libass-android` 的 MIT Media3 层，固定基线为 `v0.5.1` / `504f64a325059ab5188c4c9d0eddc99c9356a23a`。适配器在本项目重新编译以严格对齐 Media3 1.11.1，不引入依赖 Media3 1.8.0 的 `ass-media:0.5.1` 二进制；原生/Kotlin 层使用 `io.github.peerless2012:ass-kt:0.5.1`。未引入 Nextlib 的 GPL-3.0 代码或二进制。

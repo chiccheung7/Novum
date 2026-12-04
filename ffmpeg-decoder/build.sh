@@ -10,7 +10,7 @@ CACHE="$HERE/../.gradle/novum-native"
 NDK_VERSION="${NDK_VERSION:-26.3.11579264}"
 ANDROID_API="${ANDROID_API:-24}"
 NOVUM_FFMPEG_ABIS="${NOVUM_FFMPEG_ABIS:-armeabi-v7a arm64-v8a}"
-ENABLED_DECODERS=(ac3 eac3 truehd dca aac mp3 flac opus vorbis h264 hevc vp8 vp9 mpeg2video mpeg4 mjpeg vc1 wmv3)
+ENABLED_DECODERS=(ac3 eac3 truehd dca aac mp3 flac opus vorbis h264 hevc vp8 vp9 mpeg2video mpeg4 mjpeg vc1 wmv3 libdav1d)
 if [ -z "${HOST_PLATFORM:-}" ]; then
   case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) HOST_PLATFORM="windows-x86_64" ;;
@@ -36,6 +36,22 @@ if [ ! -f "$FFMPEG_DIR/configure" ]; then
 fi
 export NOVUM_FFMPEG_ABIS NOVUM_FFMPEG_SOURCE="$FFMPEG_DIR"
 export NOVUM_FFMPEG_SOURCE_SHA256="$FFMPEG_SHA256"
+command -v pkg-config >/dev/null || { echo "pkg-config missing (MSYS2: pacman -S pkgconf)" >&2; exit 1; }
+if [ -z "${PYTHON:-}" ]; then
+  if command -v python3 >/dev/null; then PYTHON=python3; else PYTHON=python; fi
+fi
+command -v "$PYTHON" >/dev/null || { echo "Python 3.10+ missing" >&2; exit 1; }
+native_path() {
+  if [ "$HOST_PLATFORM" = windows-x86_64 ]; then cygpath -am "$1"; else printf '%s\n' "$1"; fi
+}
+# Meson runs as native Python on Windows, so its cross-file uses clang.exe + --target,
+# not the extensionless NDK shell compiler wrapper. Keep the dependency ABI-private.
+read -r -a DAV1D_ABIS <<< "$NOVUM_FFMPEG_ABIS"
+"$PYTHON" "$(native_path "$HERE/build_dav1d.py")" \
+  --root "$(native_path "$HERE/..")" --ndk "$(native_path "$NDK_PATH")" \
+  --host "$HOST_PLATFORM" --api "$ANDROID_API" --abis "${DAV1D_ABIS[@]}" \
+  --jobs "${NOVUM_NATIVE_JOBS:-8}"
+export NOVUM_DAV1D_ROOT="$JNI/dav1d-1.5.5/android-libs"
 bash "$JNI/build_ffmpeg.sh" "$JNI/.." "$NDK_PATH" "$HOST_PLATFORM" "$ANDROID_API" "${ENABLED_DECODERS[@]}"
 if [ "${1:-}" = "--native-only" ]; then
   echo "Native FFmpeg ready: $FFMPEG_DIR/android-libs ($NOVUM_FFMPEG_ABIS)"

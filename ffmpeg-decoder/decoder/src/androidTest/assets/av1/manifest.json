@@ -1,0 +1,637 @@
+{
+  "content_origin": "Synthetic pixels authored by this script; no third-party media input.",
+  "content_license": "CC0-1.0",
+  "input_formula": {
+    "quadrant": "(lumaX >= width/2 ? 1 : 0) + (lumaY >= height/2 ? 2 : 0)",
+    "Y8": "[40+8*n, 90+5*n, 150-3*n, 210-7*n][quadrant]",
+    "U8": "[80+2*n, 180-3*n, 110+n, 145-n][quadrant]",
+    "V8": "[180-2*n, 110+2*n, 160-2*n, 70+3*n][quadrant]",
+    "Y10": "4*Y8+(planeX+2*planeY+n)%4",
+    "Y12": "16*Y8+(planeX+2*planeY+n)%16",
+    "U10": "4*U8+(planeX+planeY+n)%4",
+    "U12": "16*U8+(planeX+planeY+n)%16",
+    "V10": "4*V8+(2*planeX+planeY+n)%4",
+    "V12": "16*V8+(2*planeX+planeY+n)%16",
+    "n": "0..7; planar YUV420 except high444; planeX/planeY are local plane coordinates"
+  },
+  "pts_us": [
+    0,
+    41666,
+    83333,
+    125000,
+    166666,
+    208333,
+    250000,
+    291666
+  ],
+  "generator": "ffmpeg-decoder/tools/generate_av1_fixtures.py",
+  "tool": {
+    "pypi_metadata_url": "https://pypi.org/pypi/imageio-ffmpeg/0.6.0/json",
+    "wheel": "imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl",
+    "wheel_sha256": "02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a",
+    "ffmpeg_sha256": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3",
+    "ffmpeg_version": "ffmpeg version 7.1-essentials_build-www.gyan.dev Copyright (c) 2000-2024 the FFmpeg developers",
+    "libaom_version": "3.10.0-110-g3817481261",
+    "reference_decoder": "libaom-av1; this encoder wheel has no libdav1d"
+  },
+  "fixtures": [
+    {
+      "name": "av1-sdr8",
+      "ivf_size": 509,
+      "ivf_sha256": "7d10d5524fa4d89ea544bdca2ff7b4dfdce4051e8768aaa808cf9a6741f86360",
+      "bits": 8,
+      "pixel_format": "yuv420p",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt709",
+      "primaries": "bt709",
+      "transfer": "bt709",
+      "chroma_location": "left",
+      "source_sha256": "a32de54824ccfd743e97a99514d51c71eca2aaf0272940adf2baa5fba835eca5",
+      "decoded_sha256": "a32de54824ccfd743e97a99514d51c71eca2aaf0272940adf2baa5fba835eca5",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 58,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "92b3aa75ea4b0e37520bd1143793c15a79714d380315798617b0a00192fa5209"
+        },
+        {
+          "offset": 114,
+          "size": 46,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "188dd8e6e1852781a15fc230ceb679bd51cfcb9438f03246d5016b7aca2d0b2a"
+        },
+        {
+          "offset": 172,
+          "size": 59,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "a5022df457aef075c0cf813d6aa84b0cd0b914dfe7f8aceccc8e82d4d60f2e77"
+        },
+        {
+          "offset": 243,
+          "size": 49,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "c3564d800601e85b0a3132811d8a6e5c956363800d837918076e5103fa161e3a"
+        },
+        {
+          "offset": 304,
+          "size": 46,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "f613035a23544574257a639d0038377a2121b1fe9971677daf74647441773427"
+        },
+        {
+          "offset": 362,
+          "size": 35,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "fe89201c4b91fd3ab44a1dee9dcf48347e7d165ddc28a0cd47c5c5b6c935cd44"
+        },
+        {
+          "offset": 409,
+          "size": 45,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "a1a9d4369603f734ab763a4361c6dc653b298e832b3ac9c7780d355f7727ede2"
+        },
+        {
+          "offset": 466,
+          "size": 43,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "c28253df0c794e9969e8a32beeb15e3b1b9491b92263057658d65f9a339be82e"
+        }
+      ],
+      "hdr_rejection_expected": false,
+      "native_profile_rejection_expected": false,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-sdr8.ivf",
+      "webm": "av1-sdr8.webm",
+      "webm_size": 856,
+      "webm_sha256": "7065d4277656a938cf69a161bfa4f971e27f0487527ffc5b63d557fcd759df65"
+    },
+    {
+      "name": "av1-sdr10",
+      "ivf_size": 3928,
+      "ivf_sha256": "3e370b94c9949dd460c6450f92fe419bf68dd58aa75d825d2b8e15e918c0effe",
+      "bits": 10,
+      "pixel_format": "yuv420p10le",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt709",
+      "primaries": "bt709",
+      "transfer": "bt709",
+      "chroma_location": "left",
+      "source_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "decoded_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 550,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "e8e679452d74436ad1f031b38c37eea641696b747549c86e02d79d0577a9b646"
+        },
+        {
+          "offset": 606,
+          "size": 564,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "36ddf1035c8487777424e9685569ad1315593701a5af1c4c072553b0c63ec14d"
+        },
+        {
+          "offset": 1182,
+          "size": 422,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "5885f4931406331fcfde30fc7992d579eefd9435ca29bb16423bd29986f90900"
+        },
+        {
+          "offset": 1616,
+          "size": 494,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "49388ebc78eda17eef78683e7908ee5c9d186a3cc51dbde7865371cd8f2ab12e"
+        },
+        {
+          "offset": 2122,
+          "size": 410,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "d90958ce9b5f400f5d7490b723503e2ee19fa006820a12d4d410c68b26cdc46a"
+        },
+        {
+          "offset": 2544,
+          "size": 422,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "22fbf7845cd0c958fc146274ac6f1d94dd236e6514de9bbfd0f3925685f64d77"
+        },
+        {
+          "offset": 2978,
+          "size": 463,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "0cc42b627ceff07a8ac7514170c01c6985194a3bd089c0cfca4f42367bfc0925"
+        },
+        {
+          "offset": 3453,
+          "size": 475,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "641c97d64947d33f67aa0ef882177fd92a167c079aeb0f6881ddcc2e125bb20b"
+        }
+      ],
+      "hdr_rejection_expected": false,
+      "native_profile_rejection_expected": false,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-sdr10.ivf"
+    },
+    {
+      "name": "av1-pq10",
+      "ivf_size": 3928,
+      "ivf_sha256": "91fc7b28eb8ddd0d6bd906199a0e984cf8c68d97bc1a5faaab8883eb4c1ec473",
+      "bits": 10,
+      "pixel_format": "yuv420p10le",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "smpte2084",
+      "chroma_location": "left",
+      "source_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "decoded_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 550,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "b3a2422bbfb2cc03163f765369d2b39a6014523b5961bf6a1adb4415814e5e60"
+        },
+        {
+          "offset": 606,
+          "size": 564,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "36ddf1035c8487777424e9685569ad1315593701a5af1c4c072553b0c63ec14d"
+        },
+        {
+          "offset": 1182,
+          "size": 422,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "5885f4931406331fcfde30fc7992d579eefd9435ca29bb16423bd29986f90900"
+        },
+        {
+          "offset": 1616,
+          "size": 494,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "49388ebc78eda17eef78683e7908ee5c9d186a3cc51dbde7865371cd8f2ab12e"
+        },
+        {
+          "offset": 2122,
+          "size": 410,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "d90958ce9b5f400f5d7490b723503e2ee19fa006820a12d4d410c68b26cdc46a"
+        },
+        {
+          "offset": 2544,
+          "size": 422,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "22fbf7845cd0c958fc146274ac6f1d94dd236e6514de9bbfd0f3925685f64d77"
+        },
+        {
+          "offset": 2978,
+          "size": 463,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "0cc42b627ceff07a8ac7514170c01c6985194a3bd089c0cfca4f42367bfc0925"
+        },
+        {
+          "offset": 3453,
+          "size": 475,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "641c97d64947d33f67aa0ef882177fd92a167c079aeb0f6881ddcc2e125bb20b"
+        }
+      ],
+      "hdr_rejection_expected": true,
+      "native_profile_rejection_expected": false,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-pq10.ivf"
+    },
+    {
+      "name": "av1-hlg10",
+      "ivf_size": 3928,
+      "ivf_sha256": "e2fbfbc035d85ce5e1c3035a1620c004369d9a6d29634b2625b9d913e3d9b06f",
+      "bits": 10,
+      "pixel_format": "yuv420p10le",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt2020nc",
+      "primaries": "bt2020",
+      "transfer": "arib-std-b67",
+      "chroma_location": "left",
+      "source_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "decoded_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 550,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "5386889acec5b3c461262e6c86505bd0cbeb8246ae1ec464aea44d930066eed3"
+        },
+        {
+          "offset": 606,
+          "size": 564,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "36ddf1035c8487777424e9685569ad1315593701a5af1c4c072553b0c63ec14d"
+        },
+        {
+          "offset": 1182,
+          "size": 422,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "5885f4931406331fcfde30fc7992d579eefd9435ca29bb16423bd29986f90900"
+        },
+        {
+          "offset": 1616,
+          "size": 494,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "49388ebc78eda17eef78683e7908ee5c9d186a3cc51dbde7865371cd8f2ab12e"
+        },
+        {
+          "offset": 2122,
+          "size": 410,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "d90958ce9b5f400f5d7490b723503e2ee19fa006820a12d4d410c68b26cdc46a"
+        },
+        {
+          "offset": 2544,
+          "size": 422,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "22fbf7845cd0c958fc146274ac6f1d94dd236e6514de9bbfd0f3925685f64d77"
+        },
+        {
+          "offset": 2978,
+          "size": 463,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "0cc42b627ceff07a8ac7514170c01c6985194a3bd089c0cfca4f42367bfc0925"
+        },
+        {
+          "offset": 3453,
+          "size": 475,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "641c97d64947d33f67aa0ef882177fd92a167c079aeb0f6881ddcc2e125bb20b"
+        }
+      ],
+      "hdr_rejection_expected": true,
+      "native_profile_rejection_expected": false,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-hlg10.ivf"
+    },
+    {
+      "name": "av1-professional12",
+      "ivf_size": 10874,
+      "ivf_sha256": "a8a14da7cda726241c1b9ac0d46219eff09971f0fe38e8113d8b8a8194920e5d",
+      "bits": 12,
+      "pixel_format": "yuv420p12le",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt709",
+      "primaries": "bt709",
+      "transfer": "bt709",
+      "chroma_location": "left",
+      "source_sha256": "81910d7f45a3a23911a996ea9b6e6b0da6fb90b5887f73f02a9aac7d185574c8",
+      "decoded_sha256": "81910d7f45a3a23911a996ea9b6e6b0da6fb90b5887f73f02a9aac7d185574c8",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 1427,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "4b681ae72e60e428557132b8de05dae1fcf915cfdc0230aaee0592cac064aeb3"
+        },
+        {
+          "offset": 1483,
+          "size": 1388,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "a2aed421323ad68e6b4df8442bbd9d7d20b0c839fb5248f3546333bfc0ed3fd8"
+        },
+        {
+          "offset": 2883,
+          "size": 1241,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "6dd5eeb25842bfb63a7cf288cb5e6e7b277368639fab53d40e6af7702bba4117"
+        },
+        {
+          "offset": 4136,
+          "size": 1486,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "3bb0eaa7c954778d12d3c75409d329231f782646fd633dd8c7ce51be6df33338"
+        },
+        {
+          "offset": 5634,
+          "size": 1202,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "31f58a77e08876fbb5ec2a95e66909fe4613830aa5731d2b11911f000b427039"
+        },
+        {
+          "offset": 6848,
+          "size": 1339,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "93599a5b07fc7ff62524c9b058c5953c258e3a5871c88e7cd6c350b7ac41bad4"
+        },
+        {
+          "offset": 8199,
+          "size": 1220,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "537f66eb7be43783301e2bfc01db3110c5cccb260650399d6367d04267351f6b"
+        },
+        {
+          "offset": 9431,
+          "size": 1443,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "c6bb3d934ae1ee813e4d090bed4d4129e46e40ba6b688184960df3215f1b7b34"
+        }
+      ],
+      "hdr_rejection_expected": false,
+      "native_profile_rejection_expected": true,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-professional12.ivf"
+    },
+    {
+      "name": "av1-high444",
+      "ivf_size": 540,
+      "ivf_sha256": "f3642211bc36381ce4dea637d75f5705d87b911248a68f3c2ea166953a141dc9",
+      "bits": 8,
+      "pixel_format": "yuv444p",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "bt709",
+      "primaries": "bt709",
+      "transfer": "bt709",
+      "chroma_location": "left",
+      "source_sha256": "b42cb695a318fc432de5e9dffa70dddc3b1ba1eafaf2ae7c2e1f442b6ab95731",
+      "decoded_sha256": "b42cb695a318fc432de5e9dffa70dddc3b1ba1eafaf2ae7c2e1f442b6ab95731",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 60,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "5341ca92a37ec8302e483f1a82d698d1265e1ef8258e7413ee3b9957ed943d68"
+        },
+        {
+          "offset": 116,
+          "size": 66,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "76cb13aa1211cab2d0cc5f7d0a247a6104faf7d64f266f24c9d738551e8f7429"
+        },
+        {
+          "offset": 194,
+          "size": 53,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "c21abb3627c63c33c536115dccfb5b852194d2f3e36cd9262b9b03ff3d1e5011"
+        },
+        {
+          "offset": 259,
+          "size": 49,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "909d7cd73177f2f9410906b49346f8baa97ea31eda94e6092f87207acda7612c"
+        },
+        {
+          "offset": 320,
+          "size": 47,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "00988bd1f8ad47eb32f3b5c2ff5cecd96be6817ebb5641107cfe8814af5ff78b"
+        },
+        {
+          "offset": 379,
+          "size": 46,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "1bdada9f20f932792161ecf5240b569754326dc7eefed4539c9e0e2156a62b11"
+        },
+        {
+          "offset": 437,
+          "size": 46,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "728f623114211d59ca547007b3ee3c60cf408c3f7dba1e2bae76faab2348279b"
+        },
+        {
+          "offset": 495,
+          "size": 45,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "5bbf65a85167faa85df1907d7fad5ed64c5941f2997669b39dd7bb7cd2ddd8ba"
+        }
+      ],
+      "hdr_rejection_expected": false,
+      "native_profile_rejection_expected": true,
+      "native_matrix_rejection_expected": false,
+      "ivf": "av1-high444.ivf"
+    },
+    {
+      "name": "av1-ycgco10",
+      "ivf_size": 3928,
+      "ivf_sha256": "a912fe90ac2ecb828ee1eaa81b67e479c0f5c2e102f83e33591654653971b7ae",
+      "bits": 10,
+      "pixel_format": "yuv420p10le",
+      "width": 64,
+      "height": 48,
+      "frame_count": 8,
+      "frame_rate": 24,
+      "color_range": "limited",
+      "colorspace": "ycgco",
+      "primaries": "bt709",
+      "transfer": "bt709",
+      "chroma_location": "left",
+      "source_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "decoded_sha256": "c5e6594ca10a448be3208f459b54250838e0a3d6fe8131871411dfcd201c01e5",
+      "pixel_round_trip_exact": true,
+      "ivf_timebase": {
+        "num": 1,
+        "den": 24
+      },
+      "packets": [
+        {
+          "offset": 44,
+          "size": 550,
+          "timestamp": 0,
+          "pts_us": 0,
+          "sha256": "0e78f096d4fefd90409c67da35cdac719f16927fe11c2ced910d57228e20d1de"
+        },
+        {
+          "offset": 606,
+          "size": 564,
+          "timestamp": 1,
+          "pts_us": 41666,
+          "sha256": "36ddf1035c8487777424e9685569ad1315593701a5af1c4c072553b0c63ec14d"
+        },
+        {
+          "offset": 1182,
+          "size": 422,
+          "timestamp": 2,
+          "pts_us": 83333,
+          "sha256": "5885f4931406331fcfde30fc7992d579eefd9435ca29bb16423bd29986f90900"
+        },
+        {
+          "offset": 1616,
+          "size": 494,
+          "timestamp": 3,
+          "pts_us": 125000,
+          "sha256": "49388ebc78eda17eef78683e7908ee5c9d186a3cc51dbde7865371cd8f2ab12e"
+        },
+        {
+          "offset": 2122,
+          "size": 410,
+          "timestamp": 4,
+          "pts_us": 166666,
+          "sha256": "d90958ce9b5f400f5d7490b723503e2ee19fa006820a12d4d410c68b26cdc46a"
+        },
+        {
+          "offset": 2544,
+          "size": 422,
+          "timestamp": 5,
+          "pts_us": 208333,
+          "sha256": "22fbf7845cd0c958fc146274ac6f1d94dd236e6514de9bbfd0f3925685f64d77"
+        },
+        {
+          "offset": 2978,
+          "size": 463,
+          "timestamp": 6,
+          "pts_us": 250000,
+          "sha256": "0cc42b627ceff07a8ac7514170c01c6985194a3bd089c0cfca4f42367bfc0925"
+        },
+        {
+          "offset": 3453,
+          "size": 475,
+          "timestamp": 7,
+          "pts_us": 291666,
+          "sha256": "641c97d64947d33f67aa0ef882177fd92a167c079aeb0f6881ddcc2e125bb20b"
+        }
+      ],
+      "hdr_rejection_expected": false,
+      "native_profile_rejection_expected": false,
+      "native_matrix_rejection_expected": true,
+      "ivf": "av1-ycgco10.ivf"
+    }
+  ]
+}

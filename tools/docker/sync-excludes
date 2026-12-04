@@ -20,3 +20,4 @@ keystore/
 docker-output/
 ffmpeg-decoder/decoder/src/main/jni/ffmpeg/
 ffmpeg-decoder/decoder/src/main/jni/ffmpeg-*/
+ffmpeg-decoder/decoder/src/main/jni/dav1d-*/

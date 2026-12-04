@@ -54,7 +54,7 @@ public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer 
     if (format.drmInitData != null || format.cryptoType != C.CRYPTO_TYPE_NONE) {
       return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM);
     }
-    if (!isSdrFormat(format) || !FfmpegLibrary.supportsFormat(mime)) {
+    if (!isSupportedVideoFormat(format) || !FfmpegLibrary.supportsFormat(mime)) {
       return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
     }
     if (format.width > 4096 || format.height > 4096
@@ -70,9 +70,14 @@ public final class ExperimentalFfmpegVideoRenderer extends DecoderVideoRenderer 
             && format.colorInfo.colorTransfer != C.COLOR_TRANSFER_ST2084
             && format.colorInfo.colorTransfer != C.COLOR_TRANSFER_HLG && format.colorInfo.hdrStaticInfo == null));
   }
+  static boolean isSupportedVideoFormat(Format format) {
+    return isSdrFormat(format) && FfmpegAv1FormatSupport.supports(format);
+  }
   @Override protected FfmpegVideoDecoder createDecoder(Format format, @Nullable CryptoConfig crypto)
       throws FfmpegDecoderException {
-    if (crypto != null || !isSdrFormat(format)) throw new FfmpegDecoderException("Clear SDR video only");
+    if (crypto != null || !isSupportedVideoFormat(format)) {
+      throw new FfmpegDecoderException("Unsupported clear SDR video format");
+    }
     TraceUtil.beginSection("createNovumFfmpegVideoDecoder");
     try {
       videoDecoder = new FfmpegVideoDecoder(format);

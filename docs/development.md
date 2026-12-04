@@ -15,15 +15,18 @@
 | Android 最低版本 | API 24 | 各模块 `minSdk` |
 | 可选 FFmpeg NDK / CMake | `26.3.11579264` / `3.22.1` | `ffmpeg-decoder/` |
 | 可选 FFmpeg 源码 | 官方 `6.0.1` 归档，固定 SHA-256 | `ffmpeg-decoder/build.sh`、[扩展说明](ffmpeg.md) |
+| AV1 静态解码依赖 | 官方 dav1d `1.5.5` 归档，固定 SHA-256 | `ffmpeg-decoder/build_dav1d.py` |
+| Dav1d 构建工具 | Python `3.10+`、Meson `1.12.1`（固定 wheel SHA-256）、Ninja、pkg-config | Ninja 可使用 SDK CMake `3.22.1` 附带版本；[扩展说明](ffmpeg.md) |
 
 不需要单独安装系统 Gradle。Wrapper 从 Gradle 官方地址下载对应发行包并校验 SHA-256；
 如所处网络无法访问官方发行站，可在本机改为可信镜像，但必须保留版本和校验值。
 
 ## 本机构建
 
-当前正式构建使用 `0.2.26` / versionCode `31`，包含 `0.2.25-dev`、`0.2.26-dev`
-阶段验证过的播放改动。源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告
-随各自 Release 固定保存；后续开发不会覆盖已经发布的附件。
+当前开发分支使用 `0.2.27-dev`，包含 AV1/dav1d 接入；版本号及 versionCode 分别以版本目录
+和 `app/build.gradle.kts` 为准。已发布的 `v0.2.26 / 31` 包含此前验证过的播放改动。
+源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告随各自 Release 固定保存；
+后续开发不会覆盖已经发布的附件。
 
 准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
 或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
@@ -162,7 +165,8 @@ cp docker-output/app/libs/media3-ffmpeg-decoder.aar app/libs/
 docker compose run --rm dev
 ```
 
-此 AAR 保持不入库。脚本固定下载官方 FFmpeg `6.0.1` 归档并核对 SHA-256，默认构建
+此 AAR 保持不入库。脚本固定下载官方 FFmpeg `6.0.1`、dav1d `1.5.5` 归档和 Meson `1.12.1`
+wheel 并核对 SHA-256，默认构建
 `armeabi-v7a` 与 `arm64-v8a`，显式参数可增加模拟器 ABI。静态库缓存按源码归档、
 NDK/API、ABI、解码器配置和脚本指纹验证；旧音频库不会跳过新增视频与 swscale 的构建。
 源码及原生缓存保留在工作卷，本机下载目录由同步规则排除。归档校验值、只编原生库的

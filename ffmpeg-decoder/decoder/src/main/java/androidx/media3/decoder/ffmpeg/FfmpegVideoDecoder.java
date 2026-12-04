@@ -237,8 +237,9 @@ public final class FfmpegVideoDecoder
   private static final class NativeCodec implements Codec {
     private long context;
     NativeCodec(Format format) throws FfmpegDecoderException {
-      if (!FfmpegLibrary.isAvailable() || format.sampleMimeType == null
-          || !ExperimentalFfmpegVideoRenderer.isSdrFormat(format)) {
+      if (format.sampleMimeType == null
+          || !ExperimentalFfmpegVideoRenderer.isSupportedVideoFormat(format)
+          || !FfmpegLibrary.isAvailable()) {
         throw new FfmpegDecoderException("FFmpeg SDR video library unavailable");
       }
       String codec = FfmpegLibrary.getCodecName(format.sampleMimeType);

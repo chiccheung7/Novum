@@ -1,0 +1,1 @@
+Synthetic AV1 fixture pixels, generated media and fixture-generation code in this directory are dedicated to the public domain under CC0-1.0 by Novum contributors. No third-party video/image/audio input is used. The downloaded encoder wheel and extracted executable are build tools with their own separate licenses, retained in encoder/.
