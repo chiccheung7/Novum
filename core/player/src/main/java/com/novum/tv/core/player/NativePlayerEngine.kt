@@ -64,6 +64,7 @@ internal interface NativeBackend {
     fun setAudioDelayMs(delayMs: Long)
     fun setSubtitleDelayMs(delayMs: Long)
     fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
+    fun setHighQuality(enabled: Boolean) = Unit
     fun snapshot(): NativeSnapshot
     fun stop()
     fun release()
@@ -121,7 +122,9 @@ internal class NativePlayerEngine(
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
     private var subtitleStyle = Triple(2, 1, 0)
+    private var highQuality = options.highQuality
     private var proxy: NativeMediaProxy? = null
+    internal fun transportSnapshot(): NativeMediaProxy.Snapshot? = proxy?.snapshot()
     private var attempt = 0L
     private fun newProxy(): NativeMediaProxy {
         val generation = attempt
@@ -245,6 +248,7 @@ internal class NativePlayerEngine(
                 it.setAudioDelayMs(audioDelayMs)
                 it.setSubtitleDelayMs(subtitleDelayMs)
                 it.setSubtitleStyle(subtitleStyle.first, subtitleStyle.second, subtitleStyle.third)
+                it.setHighQuality(highQuality)
                 holder?.surfaceFrame?.let { frame -> it.setSurfaceSize(frame.width(), frame.height()) }
             }
             val transport = proxy ?: newProxy().also { proxy = it }
@@ -337,6 +341,11 @@ internal class NativePlayerEngine(
         if (!closed && subtitleSurfaceView === view) setSubtitleSurfaceView(null)
     }
     override fun setAudioDelayMs(delayMs: Long) { if (!closed) { audioDelayMs = delayMs; backend?.setAudioDelayMs(delayMs) } }
+    override fun setHighQuality(enabled: Boolean) {
+        if (closed || highQuality == enabled) return
+        highQuality = enabled
+        backend?.setHighQuality(enabled)
+    }
     override fun setSubtitleDelayMs(delayMs: Long) { if (!closed) { subtitleDelayMs = delayMs; backend?.setSubtitleDelayMs(delayMs) } }
     override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) {
         if (closed) return

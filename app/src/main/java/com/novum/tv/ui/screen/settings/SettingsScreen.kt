@@ -554,18 +554,30 @@ private fun SectionContent(
                         onCheckedChange = viewModel::setAudioPassthrough,
                     )
                     NovumSwitchRow(
-                        text = stringResource(R.string.settings_skip_intro),
-                        checked = settings.skipIntro,
-                        onCheckedChange = viewModel::setSkipIntro,
+                        text = stringResource(R.string.settings_auto_skip_intro),
+                        checked = settings.autoSkipIntro,
+                        onCheckedChange = viewModel::setAutoSkipIntro,
                     )
-                    if (settings.skipIntro) {
-                        NovumStepperRow(
-                            label = stringResource(R.string.settings_skip_intro_seconds),
-                            value = stringResource(R.string.settings_seconds, settings.skipIntroSeconds),
-                            level = SKIP_INTRO_STEPS.indexOf(settings.skipIntroSeconds).coerceAtLeast(0),
-                            levelCount = SKIP_INTRO_STEPS.size,
-                            onLevelChange = viewModel::setSkipIntroSecondsLevel,
+                    NovumSwitchRow(
+                        text = stringResource(R.string.settings_auto_skip_outro),
+                        checked = settings.autoSkipOutro,
+                        onCheckedChange = viewModel::setAutoSkipOutro,
+                    )
+                    if (settings.autoSkipIntro) {
+                        NovumSwitchRow(
+                            text = stringResource(R.string.settings_skip_intro),
+                            checked = settings.skipIntro,
+                            onCheckedChange = viewModel::setSkipIntro,
                         )
+                        if (settings.skipIntro) {
+                            NovumStepperRow(
+                                label = stringResource(R.string.settings_skip_intro_seconds),
+                                value = stringResource(R.string.settings_seconds, settings.skipIntroSeconds),
+                                level = SKIP_INTRO_STEPS.indexOf(settings.skipIntroSeconds).coerceAtLeast(0),
+                                levelCount = SKIP_INTRO_STEPS.size,
+                                onLevelChange = viewModel::setSkipIntroSecondsLevel,
+                            )
+                        }
                     }
                     NovumStepperRow(
                         label = stringResource(R.string.settings_seek_step),

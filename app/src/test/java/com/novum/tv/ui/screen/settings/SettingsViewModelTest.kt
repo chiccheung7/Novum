@@ -260,13 +260,31 @@ class SettingsViewModelTest {
         viewModel.uiState.test {
             awaitSuccess()
             viewModel.setSkipIntro(true)
-            assertEquals(listOf("自动跳过片头：已开启"), toast.texts)
+            assertEquals(listOf("未标记时跳过固定片头：已开启"), toast.texts)
             toast.reset()
             assertTrue(awaitSuccess().data.skipIntro)
             viewModel.setSkipIntroSecondsLevel(3)
             assertEquals(120, awaitSuccess().data.skipIntroSeconds)
             viewModel.setSkipIntroSecondsLevel(0)
             assertEquals(30, awaitSuccess().data.skipIntroSeconds)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun markerSkipSwitchesUpdateIndependentlyWithoutErasingTheEngineOrFixedIntroPreference() = runTest {
+        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, skipIntro = true, skipIntroSeconds = 120)
+        val repository = FakeSettingsRepository(initial)
+        val (viewModel, _) = viewModel(repository)
+
+        viewModel.uiState.test {
+            awaitSuccess()
+            viewModel.setAutoSkipIntro(false)
+            assertEquals(initial.copy(autoSkipIntro = false), awaitSuccess().data)
+            viewModel.setAutoSkipOutro(false)
+            assertEquals(initial.copy(autoSkipIntro = false, autoSkipOutro = false), awaitSuccess().data)
+            viewModel.setAutoSkipIntro(true)
+            assertEquals(initial.copy(autoSkipOutro = false), awaitSuccess().data)
             cancelAndIgnoreRemainingEvents()
         }
     }

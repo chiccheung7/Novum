@@ -22,6 +22,18 @@ class PlayerAutoNextTest {
     }
 
     @Test
+    fun anOutroBeforeOrAtTheIntroCannotSkipTheMainFeature() {
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 50_000L, introEndMs = 80_000L))
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 80_000L, introEndMs = 80_000L))
+        assertEquals(1_100_000L, computeAutoNextSwitchAt(1_200_000L, 1_100_000L, introEndMs = 80_000L))
+    }
+
+    @Test
+    fun disablingMarkerSkippingKeepsNormalEndOfEpisodeAutoplay() {
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 1_100_000L, autoSkipOutro = false))
+    }
+
+    @Test
     fun unknownDurationDisablesAutoNext() {
         assertNull(computeAutoNextSwitchAt(0L))
         assertNull(computeAutoNextSwitchAt(-1L))

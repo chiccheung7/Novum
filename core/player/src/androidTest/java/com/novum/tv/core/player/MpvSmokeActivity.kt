@@ -50,7 +50,7 @@ class MpvSmokeActivity : Activity() {
         })
     }
 
-    fun start(fixture: ByteArray, mode: MpvDecodeMode) {
+    fun start(fixture: ByteArray, mode: MpvDecodeMode, highQuality: Boolean = false) {
         check(engine == null) { "Release the previous engine before changing decode mode" }
         val sources = DataSource.Factory {
             val source = ByteArrayDataSource(fixture)
@@ -70,7 +70,7 @@ class MpvSmokeActivity : Activity() {
             }
         }
         engine = PlayerEngineFactory.create(PlayerEngineType.Mpv, this, sources,
-            PlayerEngineOptions(passthrough = false, mpvDecodeMode = mode)) {
+            PlayerEngineOptions(passthrough = false, mpvDecodeMode = mode, highQuality = highQuality)) {
             error("The MPV factory must not construct ExoPlayer")
         }
         engine!!.player.setVideoSurfaceView(video)

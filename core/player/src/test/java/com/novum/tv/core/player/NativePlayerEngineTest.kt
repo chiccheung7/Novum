@@ -177,6 +177,32 @@ class NativePlayerEngineTest {
         PlayerEngineType.LibVlc, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions(),
     ) { backend }
 
+    @Test fun qualityToggleKeepsMediaTimelineAndPausedIntentWithoutRecreatingBackend() {
+        val backend = FakeBackend()
+        var creations = 0
+        val engine = NativePlayerEngine(PlayerEngineType.Mpv, context,
+            { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions()) { creations++; backend }
+        try {
+            engine.setHighQuality(true) // Before prepare: the latest preference must survive deferred construction.
+            val item = MediaItem.fromUri("https://fixture.invalid/quality.mp4")
+            engine.setMediaItem(item, 42_000)
+            engine.playWhenReady = false
+            engine.prepare()
+            assertEquals(listOf(true), backend.qualities)
+            engine.setHighQuality(false)
+            engine.setHighQuality(false)
+            assertEquals(listOf(true, false), backend.qualities)
+            assertEquals(1, creations)
+            assertEquals(1, backend.loads)
+            assertSame(item, backend.item)
+            assertEquals(42_000, backend.time)
+            assertFalse(backend.playing)
+            assertFalse(backend.released)
+        } finally { engine.release() }
+        engine.setHighQuality(true)
+        assertEquals(listOf(true, false), backend.qualities)
+    }
+
     private class FakeBackend : NativeBackend {
         override var changed: () -> Unit = {}
         var current = NativeSnapshot()
@@ -188,8 +214,10 @@ class NativePlayerEngineTest {
         var snapshotCount = 0
         var subtitleView: SurfaceView? = null
         val selected = mutableListOf<Pair<Int, String?>>()
+        val qualities = mutableListOf<Boolean>()
+        var loads = 0
         override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
-            this.item = item; time = positionMs; playing = play
+            this.item = item; time = positionMs; playing = play; loads++
         }
         override fun play(value: Boolean) { playing = value }
         override fun seek(positionMs: Long) { time = positionMs }
@@ -200,6 +228,7 @@ class NativePlayerEngineTest {
         override fun selectTrack(type: Int, id: String?) { selected += type to id }
         override fun setAudioDelayMs(delayMs: Long) = Unit
         override fun setSubtitleDelayMs(delayMs: Long) = Unit
+        override fun setHighQuality(enabled: Boolean) { qualities += enabled }
         override fun snapshot(): NativeSnapshot { snapshotCount++; return current }
         override fun stop() { playing = false }
         override fun release() { released = true }

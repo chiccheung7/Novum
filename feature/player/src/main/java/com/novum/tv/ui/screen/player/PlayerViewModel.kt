@@ -230,6 +230,7 @@ class PlayerViewModel @Inject constructor(
     private var seekStepAdopted = false
     private var mpvDecodeModeAdopted = false
     private var parallelBufferingAdopted = false
+    private var markerSkipSettingsAdopted = false
 
     private fun replan(
         subtitleSwitching: Boolean = false,
@@ -650,6 +651,14 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { logger.w(TAG, "Parallel buffer settings could not be observed", it) }
         }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.settings.map { it.autoSkipIntro to it.autoSkipOutro }.distinctUntilChanged().collect { (intro, outro) ->
+                    markerSkipSettingsAdopted = true
+                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(autoSkipIntro = intro, autoSkipOutro = outro)) }
+                }
+            }.onFailure { logger.w(TAG, "Marker skip settings could not be observed", it) }
+        }
         load()
     }
 
@@ -684,15 +693,17 @@ class PlayerViewModel @Inject constructor(
                 markerOwner,
             )
             val markers = markerScope?.let { runCatchingSuspend { playbackPrefs.getMarkers(it) }.getOrNull() }
-            // 从头看且开启片头跳过时，直接起播在片头之后；续播位置优先，避免覆盖用户进度
+            // 标记优先于旧版固定时长；显式重载位置不被片头规则覆盖。
+            val markedIntro = markers?.introEndMs?.takeIf {
+                it > 0L && (detail?.runtimeMinutes?.let { runtime -> it < runtime * 60_000L } ?: true)
+            }
             val startMs = startOverrideMs
                 ?: routeStartMs
-                ?: if (snapshot?.skipIntro == true && resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS) {
-                    markers?.introEndMs?.takeIf {
-                        it > 0L && (detail?.runtimeMinutes?.let { runtime -> it < runtime * 60_000L } ?: true)
-                    } ?: snapshot.skipIntroSeconds * 1000L
-                } else {
-                    resumeMs
+                ?: when {
+                    snapshot?.autoSkipIntro != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
+                    snapshot?.autoSkipIntro != false && markers?.introEndMs == null && snapshot?.skipIntro == true &&
+                        resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS -> snapshot.skipIntroSeconds * 1000L
+                    else -> resumeMs
                 }
             // 倍速只在首次取计划时采纳设置快照；重取计划沿用内存当前档（见 speedAdopted）
             val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot?.playbackSpeed ?: 1f
@@ -847,6 +858,8 @@ class PlayerViewModel @Inject constructor(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
                                 mpvDecodeMode = if (mpvDecodeModeAdopted) it.playbackSettings.mpvDecodeMode else snapshot?.mpvDecodeMode ?: com.novum.tv.data.settings.MpvDecodeMode.Auto,
+                                autoSkipIntro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipIntro else snapshot?.autoSkipIntro ?: true,
+                                autoSkipOutro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipOutro else snapshot?.autoSkipOutro ?: true,
                             ),
                             playbackSpeed = speed,
                             seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
@@ -1232,6 +1245,8 @@ class PlayerViewModel @Inject constructor(
                     frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
                     mpvDecodeMode = next.mpvDecodeMode,
                     parallelBuffering = next.parallelBuffering,
+                    autoSkipIntro = next.autoSkipIntro,
+                    autoSkipOutro = next.autoSkipOutro,
                 ) }
                 settings.settings.first()
             }.getOrElse {

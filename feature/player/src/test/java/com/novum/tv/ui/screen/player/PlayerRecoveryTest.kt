@@ -7,6 +7,25 @@ import org.junit.Test
 
 class PlayerRecoveryTest {
     @Test
+    fun nativeWorkerFailuresDoNotSpendStreamOrTranscodeRecoveryBudgets() {
+        for (method in PlayMethod.entries) {
+            for (transcodeRequested in listOf(false, true)) {
+                val plan = plan(method).copy(
+                    fallbackUrl = "http://media/fallback",
+                    fallbackMethod = PlayMethod.Transcode,
+                )
+                assertEquals(PlaybackRecoveryAction.ShowBackendUnavailable, resolvePlaybackRecovery(
+                    plan, fallbackUsed = false, transcodeRequested = transcodeRequested,
+                    nativeBackendUnavailable = true,
+                ))
+            }
+        }
+        // Availability handling must not change what a later real decoding failure can try.
+        assertEquals(PlaybackRecoveryAction.RequestTranscode,
+            resolvePlaybackRecovery(plan(PlayMethod.DirectPlay), false, false))
+    }
+
+    @Test
     fun directPlaybackWithoutFallbackRequestsTranscodeOnce() {
         listOf(PlayMethod.DirectPlay, PlayMethod.DirectStream).forEach { method ->
             val plan = plan(method)

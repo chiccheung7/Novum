@@ -12,6 +12,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -51,7 +52,6 @@ import com.novum.tv.data.remote.emby.addEmbySessionAuthentication
 import com.novum.tv.data.remote.emby.PlanMediaUrlReuse
 import com.novum.tv.data.remote.emby.addPlanMediaUrlReuse
 import com.novum.tv.feature.player.BuildConfig
-import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.common.userMessage
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -92,10 +92,14 @@ fun PlayerScreen(
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
     val continuity = remember(viewModel) { PlaybackContinuity() }
     val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
+    val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
     var sessionEngineOverride by remember(viewModel) { mutableStateOf<PlayerEngineType?>(null) }
     val localEnginesTried = remember(viewModel) { mutableSetOf<PlayerEngineType>() }
     var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
     var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
+    // Only a deliberate retry after a final failure gets a fresh player. Automatic
+    // network recovery retains its per-player retry budget.
+    var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
     val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && state.playbackSettings.mpvHighQuality
     val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) state.playbackSettings.mpvDecodeMode
@@ -113,7 +117,8 @@ fun PlayerScreen(
     val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, mpvHighQuality, mpvDecodeMode, preferSoftwareVideo, state.playbackSettings.parallelBuffering) {
+        effectiveEngine, mpvDecodeMode, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
+        failureRetryGeneration) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -156,7 +161,9 @@ fun PlayerScreen(
             audioDelayMs = { audioDelayMs },
         )
         val subtitles = if (effectiveEngine == PlayerEngineType.Media3) LibassSession.createIfAvailable() else null
-        continuity.prepareReplacement(trackContinuity::capture)
+        continuity.prepareReplacement { previous ->
+            if (previous.activePlaybackPlan() != null) trackContinuity.capture(previous)
+        }
         val engine = PlayerEngineFactory.create(
             type = effectiveEngine,
             context = context,
@@ -184,6 +191,9 @@ fun PlayerScreen(
     }
     val engine = playback.first
     val player = engine.player
+    LaunchedEffect(engine, mpvHighQuality) {
+        engine.setHighQuality(mpvHighQuality)
+    }
     LaunchedEffect(engine, state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel) {
         engine.setSubtitleStyle(state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel)
     }
@@ -328,6 +338,7 @@ fun PlayerScreen(
     LaunchedEffect(player, failed) {
         if (failed) {
             checkpoints.capture(player)
+            if (player.activePlaybackPlan() != null) continuity.prepareReplacement(trackContinuity::capture)
             player.stopFailedPlayback()
         }
     }
@@ -428,27 +439,37 @@ fun PlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
             )
 
-            is UiState.Error -> NovumStateView(
-                state = planState,
+            is UiState.Error -> PlaybackFailureDialog(
+                title = stringResource(R.string.player_error_title),
+                message = planState.error.userMessage(),
                 onRetry = {
                     val checkpoint = checkpoints.latest
                     if (checkpoint == null) viewModel.load()
                     else viewModel.retryPlayback(checkpoint.positionMs, checkpoint.plan, showLoading = true)
+                    failureRetryGeneration++
                 },
-                modifier = Modifier.align(Alignment.Center),
+                onReturn = {
+                    reportStopped(false)
+                    onBack()
+                },
             )
 
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
+                    markerSkipState = markerSkipState,
                     engine = engine,
                     playbackSettings = state.playbackSettings.copy(playerEngine = effectiveEngine),
                     onPlaybackSettingsChanged = { settings ->
-                        sessionEngineOverride = null
-                        localEnginesTried.clear()
-                        preferSoftwareVideo = false
-                        softwareVideoTried = false
-                        viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
+                        playbackSettingsChange(state.playbackSettings, effectiveEngine, settings)?.let { change ->
+                            if (change.engineChanged) {
+                                sessionEngineOverride = settings.playerEngine
+                                localEnginesTried.clear()
+                                preferSoftwareVideo = false
+                                softwareVideoTried = false
+                            }
+                            viewModel.setPlaybackSettings(change.persisted, player.mediaPositionMs(), player.activePlaybackPlan())
+                        }
                     },
                     onTryLocalEngine = {
                         val failure = player.playerError
@@ -470,6 +491,15 @@ fun PlayerScreen(
                         } else false
                     },
                     onRequestLocalDirect = { position -> viewModel.retryLocalDirect(position, player.activePlaybackPlan()) },
+                    onUseMedia3 = {
+                        // The failure checkpoint captured continuity before the old
+                        // native player cleared its media item. Reuse that handoff
+                        // without fetching a new plan or changing global settings.
+                        preferSoftwareVideo = false
+                        softwareVideoTried = false
+                        localEnginesTried.clear()
+                        sessionEngineOverride = PlayerEngineType.Media3
+                    },
                     audioDelayMs = audioDelayMs,
                     onAudioDelayChanged = { audioDelayMs = it },
                     subtitleDelayMs = subtitleDelayMs,
@@ -534,11 +564,28 @@ fun PlayerScreen(
                         reportStopped(false)
                         onBack()
                     },
+                    onPlaybackCompleted = {
+                        reportStopped(true)
+                        onBack()
+                    },
                     onMethodChanged = viewModel::onMethodChanged,
                     onRequestTranscode = viewModel::retryWithTranscode,
                     onRetryPlayback = { position, active -> viewModel.retryPlayback(position, active) },
+                    onRetryFailedPlayback = { position, active ->
+                        viewModel.retryPlayback(position, active, showLoading = true)
+                        failureRetryGeneration++
+                    },
                     playbackAttempt = state.playbackAttempt,
-                    onPlaybackFailed = checkpoints::save,
+                    onPlaybackFailed = { checkpoint ->
+                        checkpoints.save(checkpoint)
+                        continuity.prepareReplacement(trackContinuity::capture)
+                    },
+                    onNativeBackendFailed = { checkpoint ->
+                        checkpoints.save(checkpoint)
+                        // stopFailedPlayback clears the item immediately after
+                        // this callback; capture time, pause intent and tracks now.
+                        continuity.prepareReplacement(trackContinuity::capture)
+                    },
                     audioPassthrough = state.audioPassthrough,
                     passthroughCapable = state.offloadCapable,
                     onSetPassthrough = { enabled ->
@@ -568,6 +615,25 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+/** A session recovery override must survive unrelated edits without becoming a global preference. */
+internal data class PlaybackSettingsChange(
+    val persisted: com.novum.tv.data.settings.AppSettings,
+    val engineChanged: Boolean,
+)
+
+internal fun playbackSettingsChange(
+    saved: com.novum.tv.data.settings.AppSettings,
+    effectiveEngine: PlayerEngineType,
+    next: com.novum.tv.data.settings.AppSettings,
+): PlaybackSettingsChange? {
+    if (next == saved.copy(playerEngine = effectiveEngine)) return null
+    val engineChanged = next.playerEngine != effectiveEngine
+    return PlaybackSettingsChange(
+        persisted = if (engineChanged) next else next.copy(playerEngine = saved.playerEngine),
+        engineChanged = engineChanged,
+    )
 }
 
 /** 字幕日志标签。 */

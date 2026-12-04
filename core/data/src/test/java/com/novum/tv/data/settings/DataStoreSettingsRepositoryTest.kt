@@ -68,6 +68,8 @@ class DataStoreSettingsRepositoryTest {
         assertTrue(settings.parallelBuffering)
         assertFalse(settings.mpvHighQuality)
         assertEquals(MpvDecodeMode.Auto, settings.mpvDecodeMode)
+        assertTrue(settings.autoSkipIntro)
+        assertTrue(settings.autoSkipOutro)
     }
 
     @Test
@@ -136,6 +138,24 @@ class DataStoreSettingsRepositoryTest {
         }
         val reopened = createRepository().settings.first()
         assertFalse(reopened.parallelBuffering)
+        assertEquals(4, reopened.subtitleSize)
+    }
+
+    @Test
+    fun markerSkipSwitchesPersistIndependentlyAcrossClosingAndReopeningTheSettingsFile() = runTest {
+        val writerJob = SupervisorJob()
+        try {
+            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
+            repository.update { it.copy(autoSkipIntro = false) }
+            assertTrue(repository.settings.first().autoSkipOutro)
+            repository.update { it.copy(autoSkipOutro = false, subtitleSize = 4) }
+            repository.update { it.copy(autoSkipIntro = true) }
+        } finally {
+            writerJob.cancelAndJoin()
+        }
+        val reopened = createRepository().settings.first()
+        assertTrue(reopened.autoSkipIntro)
+        assertFalse(reopened.autoSkipOutro)
         assertEquals(4, reopened.subtitleSize)
     }
 

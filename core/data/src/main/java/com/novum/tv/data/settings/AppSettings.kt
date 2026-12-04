@@ -25,8 +25,10 @@ import com.novum.tv.model.DanmuSpeed
  * @param subtitleOffsetLevel 字幕高度档位：0 居中，1/2 上移，3/4 下移。
  * @param audioLanguage 音轨语言偏好（空串表示自动选最高规格）。
  * @param failedVideoCodecs 播放失败回写的视频编码列表（逗号分隔，协商时排除）。
- * @param skipIntro 是否自动跳过片头。
+ * @param skipIntro 未标记片头时使用旧版固定片头时长（仍受 [autoSkipIntro] 总开关控制）。
  * @param skipIntroSeconds 片头长度（秒），设置页档位 30 / 60 / 90 / 120。
+ * @param autoSkipIntro 自动跳到当前剧集或影片已标记的片头位置。
+ * @param autoSkipOutro 自动跳过当前剧集或影片已标记的片尾。
  * @param seekStepSeconds 快进快退单次步长（秒）；长按加速为该值的三倍。
  * @param pinnedLineUrl 手动锁定的线路地址；空串表示未锁定，由测速选择线路。
  *   切线只影响媒体流域名，API 鉴权域保持不变。
@@ -71,6 +73,9 @@ data class AppSettings(
     val versionStrategy: String = "",
     val skipIntro: Boolean = false,
     val skipIntroSeconds: Int = 90,
+    /** 自动应用剧集共享或影片单独保存的片头、片尾标记。 */
+    val autoSkipIntro: Boolean = true,
+    val autoSkipOutro: Boolean = true,
     val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
     /** 播放失败回写的视频编码列表（逗号分隔），DeviceProfile 协商时排除。 */
     val failedVideoCodecs: String = "",

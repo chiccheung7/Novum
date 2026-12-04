@@ -5,10 +5,21 @@ package com.novum.tv.ui.screen.player
  *
  * 时长未知或短于预留片尾时长时，不启用自动连播窗口。
  */
-internal fun computeAutoNextSwitchAt(durationMs: Long, outroStartMs: Long? = null): Long? {
+internal fun computeAutoNextSwitchAt(
+    durationMs: Long,
+    outroStartMs: Long? = null,
+    autoSkipOutro: Boolean = true,
+    introEndMs: Long? = null,
+): Long? {
     if (durationMs <= 0L) return null
-    outroStartMs?.takeIf { it > 0L && it < durationMs }?.let { return it }
+    if (autoSkipOutro) validatedOutroStartMs(durationMs, introEndMs, outroStartMs)?.let { return it }
     return (durationMs - AUTO_NEXT_FALLBACK_TAIL_MS).takeIf { it > 0L }
+}
+
+/** Both ending-seek and next-episode paths must reject an outro inside the intro. */
+internal fun validatedOutroStartMs(durationMs: Long, introEndMs: Long?, outroStartMs: Long?): Long? {
+    val intro = introEndMs?.takeIf { it > 0L && it < durationMs }
+    return outroStartMs?.takeIf { it > 0L && it < durationMs && (intro == null || it > intro) }
 }
 
 /** 自动连播倒计时长度（10 秒）。 */

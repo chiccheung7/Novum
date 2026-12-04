@@ -2,6 +2,7 @@ package com.novum.tv.core.player
 
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /** The pinned MPV JNI owns one process-wide handle, so generations share one worker. */
 internal object MpvNativeCalls {
+    val diagnostics = NativeCallDiagnostics()
     val worker = ThreadPoolExecutor(
         1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(32),
         { work -> Thread(work, "Novum-mpv-calls").apply { isDaemon = true } },
@@ -31,6 +33,7 @@ internal class SerialNativeBackend(
     private val worker: ThreadPoolExecutor = MpvNativeCalls.worker,
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val callTimeoutMs: Long = 5_000,
+    private val diagnostics: NativeCallDiagnostics = NativeCallDiagnostics(),
     private val create: (dispatchEvent: (() -> Unit) -> Unit) -> NativeBackend,
 ) : NativeBackend {
     @Volatile override var changed: () -> Unit = {}
@@ -38,14 +41,18 @@ internal class SerialNativeBackend(
     @Volatile private var failed = false
     @Volatile private var cached = NativeSnapshot()
     private val lock = Any()
-    private data class Call(val key: String?, val action: () -> Unit)
+    private data class Call(val operation: NativeCallOperation, val key: String?, val action: () -> Unit)
+    private class ActiveCall(val operation: NativeCallOperation, val started: Long) {
+        @Volatile var finished = false
+    }
+    private val diagnosticOwner = Any()
     private val pending = ArrayDeque<Call>()
     private var scheduled = false
     private var running = false
     private var samplePending = false
     private var requestedSampleAt: Long? = null
     private var waitingSince: Long? = null
-    private var activeSince: Long? = null
+    private var activeCall: ActiveCall? = null
     private var mediaRevision = 0L
     // Access only from worker. No lock is held while calling any delegate/JNI method.
     private var delegate: NativeBackend? = null
@@ -57,32 +64,43 @@ internal class SerialNativeBackend(
             mediaRevision++
             cached = NativeSnapshot(positionMs = positionMs, state = Player.STATE_BUFFERING)
         }
-        enqueue("load") { backend().load(item, route, positionMs, play) }
+        enqueue(NativeCallOperation.Load, "load") { backend().load(item, route, positionMs, play) }
     }
-    override fun play(value: Boolean) = enqueue("play") { backend().play(value) }
-    override fun seek(positionMs: Long) = enqueue("seek") { backend().seek(positionMs) }
-    override fun setSpeed(speed: Float) = enqueue("speed") { backend().setSpeed(speed) }
-    override fun setVolume(volume: Float) = enqueue("volume") { backend().setVolume(volume) }
+    override fun play(value: Boolean) = enqueue(NativeCallOperation.Play, "play") { backend().play(value) }
+    override fun seek(positionMs: Long) = enqueue(NativeCallOperation.Seek, "seek") { backend().seek(positionMs) }
+    override fun setSpeed(speed: Float) = enqueue(NativeCallOperation.Speed, "speed") { backend().setSpeed(speed) }
+    override fun setVolume(volume: Float) = enqueue(NativeCallOperation.Volume, "volume") { backend().setVolume(volume) }
     // A destroyed/recreated SurfaceHolder may reuse the same Surface Java identity. Keep
     // detach then attach ordering; coalescing those calls can preserve a dead native binding.
-    override fun setVideoSurface(surface: Surface?) = enqueue(null) {
+    override fun setVideoSurface(surface: Surface?) = enqueue(NativeCallOperation.Surface, null) {
         backend().setVideoSurface(surface?.takeIf { it.isValid })
     }
-    override fun setSurfaceSize(width: Int, height: Int) = enqueue("surface-size") { backend().setSurfaceSize(width, height) }
-    override fun selectTrack(type: Int, id: String?) = enqueue("track-$type") { backend().selectTrack(type, id) }
-    override fun setAudioDelayMs(delayMs: Long) = enqueue("audio-delay") { backend().setAudioDelayMs(delayMs) }
-    override fun setSubtitleDelayMs(delayMs: Long) = enqueue("subtitle-delay") { backend().setSubtitleDelayMs(delayMs) }
-    override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = enqueue("subtitle-style") {
+    override fun setSurfaceSize(width: Int, height: Int) = enqueue(NativeCallOperation.SurfaceSize, "surface-size") { backend().setSurfaceSize(width, height) }
+    override fun selectTrack(type: Int, id: String?) = enqueue(NativeCallOperation.Track, "track-$type") { backend().selectTrack(type, id) }
+    override fun setAudioDelayMs(delayMs: Long) = enqueue(NativeCallOperation.AudioDelay, "audio-delay") { backend().setAudioDelayMs(delayMs) }
+    override fun setSubtitleDelayMs(delayMs: Long) = enqueue(NativeCallOperation.SubtitleDelay, "subtitle-delay") { backend().setSubtitleDelayMs(delayMs) }
+    override fun setHighQuality(enabled: Boolean) = enqueue(NativeCallOperation.Quality, "quality") { backend().setHighQuality(enabled) }
+    override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = enqueue(NativeCallOperation.SubtitleStyle, "subtitle-style") {
         backend().setSubtitleStyle(sizeLevel, weightLevel, offsetLevel)
     }
 
     override fun snapshot(): NativeSnapshot {
         if (closed) return NativeSnapshot()
-        val stalled = synchronized(lock) {
-            val started = activeSince ?: waitingSince
-            !failed && started != null && now() - started >= callTimeoutMs
+        val timeout = synchronized(lock) {
+            val active = activeCall
+            val started = if (active != null) active.started.takeUnless { active.finished } else waitingSince
+            if (!failed && started != null && now() - started >= callTimeoutMs && active?.finished != true) {
+                val label = diagnostics.label(diagnosticOwner, waiting = active == null)
+                    ?: active?.operation?.label
+                unavailableFailure(NativeBackendUnavailableException.Reason.Timeout, operation = label)
+                    .takeIf { failLocked(it) }
+            } else null
         }
-        if (stalled) fail(PlaybackException("MPV native operation timed out", null, PlaybackException.ERROR_CODE_DECODING_FAILED))
+        if (timeout != null) {
+            val reason = timeout.cause as NativeBackendUnavailableException
+            Log.w("NovumMpvWorker", "Native timeout operation=${reason.operation}")
+            changed()
+        }
         requestSample(force = false)
         return cached
     }
@@ -93,7 +111,7 @@ internal class SerialNativeBackend(
             mediaRevision++
             cached = NativeSnapshot(positionMs = cached.positionMs)
         }
-        enqueue("load") { delegate?.stop() }
+        enqueue(NativeCallOperation.Stop, "load") { delegate?.stop() }
     }
 
     override fun release() {
@@ -115,22 +133,23 @@ internal class SerialNativeBackend(
         }
     }
 
-    private fun backend(): NativeBackend = delegate ?: create { event -> enqueue(null, event) }.also { native ->
+    private fun backend(): NativeBackend = delegate ?: diagnostics.step(NativeCallStep.Create) { create { event -> enqueue(NativeCallOperation.Event, null, event) } }.also { native ->
         delegate = native
         // Construction itself may have been blocked while UI retired this generation.
         check(!closed && !failed) { "MPV generation has retired" }
         native.changed = { requestSample(force = true) }
     }
 
-    private fun enqueue(key: String?, action: () -> Unit) {
+    private fun enqueue(operation: NativeCallOperation, key: String?, action: () -> Unit) {
         synchronized(lock) {
             if (closed || failed) return
             if (key != null) pending.removeAll { it.key == key }
             if (pending.size >= 32) {
-                failLocked(PlaybackException("MPV command queue is full", null, PlaybackException.ERROR_CODE_DECODING_FAILED))
+                failLocked(unavailableFailure(NativeBackendUnavailableException.Reason.QueueFull,
+                    operation = operation.label))
                 return
             }
-            pending.addLast(Call(key, action))
+            pending.addLast(Call(operation, key, action))
             scheduleLocked()
         }
     }
@@ -155,7 +174,8 @@ internal class SerialNativeBackend(
         catch (error: java.util.concurrent.RejectedExecutionException) {
             scheduled = false
             waitingSince = null
-            failLocked(PlaybackException("MPV worker is unavailable", error, PlaybackException.ERROR_CODE_DECODING_FAILED))
+            failLocked(unavailableFailure(NativeBackendUnavailableException.Reason.WorkerUnavailable, error,
+                operation = pending.peekFirst()?.operation?.label))
         }
     }
 
@@ -168,16 +188,28 @@ internal class SerialNativeBackend(
                     if (closed || failed) null
                     else pending.pollFirst() ?: if (samplePending) {
                         samplePending = false
-                        Call(null) { sample() }
+                        Call(NativeCallOperation.Snapshot, null) { sample() }
                     } else null
                 } ?: return
-                synchronized(lock) { activeSince = now() }
+                val active = ActiveCall(call.operation, now())
+                val token = synchronized(lock) {
+                    activeCall = active
+                    diagnostics.begin(diagnosticOwner, call.operation)
+                }
                 try { call.action() }
                 catch (error: LinkageError) {
                     fail(PlaybackException("The selected native engine is unavailable for this ABI", error, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
                 } catch (error: Exception) {
                     fail(PlaybackException("MPV native operation failed", error, PlaybackException.ERROR_CODE_DECODING_FAILED))
-                } finally { synchronized(lock) { activeSince = null } }
+                } finally {
+                    // Publish completion before contending for the UI lock. A watchdog that
+                    // wins that lock must not time out an operation that has already returned.
+                    active.finished = true
+                    synchronized(lock) {
+                        if (activeCall === active) activeCall = null
+                        diagnostics.end(token)
+                    }
+                }
             }
         } finally {
             val retire = synchronized(lock) {
@@ -197,7 +229,9 @@ internal class SerialNativeBackend(
                 // This also handles release while construction/sampling was blocked. UI never
                 // joins this worker, and a new MPV construction cannot overtake destruction.
                 retire.changed = {}
-                runCatching { retire.release() }
+                val token = diagnostics.begin(diagnosticOwner, NativeCallOperation.Release)
+                try { runCatching { retire.release() } }
+                finally { diagnostics.end(token) }
                 delegate = null
                 synchronized(lock) { running = false }
             }
@@ -217,6 +251,15 @@ internal class SerialNativeBackend(
     private fun fail(error: PlaybackException) {
         val notify = synchronized(lock) { failLocked(error) }
         if (notify) changed()
+    }
+
+    private fun unavailableFailure(
+        reason: NativeBackendUnavailableException.Reason,
+        cause: Throwable? = null,
+        operation: String? = null,
+    ): PlaybackException {
+        val unavailable = NativeBackendUnavailableException(reason, cause, operation)
+        return PlaybackException(unavailable.message, unavailable, PlaybackException.ERROR_CODE_TIMEOUT)
     }
 
     private fun failLocked(error: PlaybackException): Boolean {

@@ -13,11 +13,13 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -85,10 +87,17 @@ class SerialNativeBackendTest {
         val entered = CountDownLatch(1)
         val unblock = CountDownLatch(1)
         val clock = AtomicLong(10)
+        val diagnostics = NativeCallDiagnostics()
         val native = FakeBackend().apply {
-            read = { entered.countDown(); assertTrue(unblock.await(5, TimeUnit.SECONDS)); NativeSnapshot(positionMs = 9_999) }
+            read = {
+                diagnostics.step(NativeCallStep.Position) {
+                    entered.countDown()
+                    assertTrue(unblock.await(5, TimeUnit.SECONDS))
+                    NativeSnapshot(positionMs = 9_999)
+                }
+            }
         }
-        val serial = SerialNativeBackend(worker, now = clock::get) { native }
+        val serial = SerialNativeBackend(worker, now = clock::get, diagnostics = diagnostics) { native }
         try {
             serial.load(item(), { it }, 123, true)
             idle(worker)
@@ -98,13 +107,72 @@ class SerialNativeBackendTest {
             withoutWaitingForNative {
                 val failure = serial.snapshot()
                 assertEquals(Player.STATE_IDLE, failure.state)
-                assertEquals(PlaybackException.ERROR_CODE_DECODING_FAILED, failure.failure?.errorCode)
+                assertEquals(PlaybackException.ERROR_CODE_TIMEOUT, failure.failure?.errorCode)
+                assertEquals(NativeBackendUnavailableException.Reason.Timeout,
+                    (failure.failure?.cause as? NativeBackendUnavailableException)?.reason)
+                assertEquals("snapshot/get:time-pos",
+                    (failure.failure?.cause as? NativeBackendUnavailableException)?.operation)
+                assertEquals(123L, failure.positionMs)
                 assertEquals(EngineRuntimeStats.EMPTY, failure.runtimeStats)
+                repeat(100) { serial.snapshot() }
+                assertEquals(1, ShadowLog.getLogsForTag("NovumMpvWorker").size)
                 serial.release()
             }
         } finally { serial.release(); unblock.countDown() }
         idle(worker)
         assertEquals(1, native.releases.get())
+    }
+
+    @Test fun operationCompletingWhileWatchdogChecksCannotBeTimedOutOrMislabelNextCall() = withWorker { worker ->
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val checkEntered = CountDownLatch(1)
+        val finishCheck = CountDownLatch(1)
+        val nativeThread = AtomicReference<Thread>()
+        val clock = AtomicLong(10)
+        val native = FakeBackend().apply {
+            onPlay = {
+                nativeThread.set(Thread.currentThread())
+                entered.countDown()
+                assertTrue(unblock.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val serial = SerialNativeBackend(worker, now = {
+            if (Thread.currentThread().name == "test-mpv-watchdog") {
+                checkEntered.countDown()
+                assertTrue(finishCheck.await(5, TimeUnit.SECONDS))
+                5_011
+            } else clock.get()
+        }) { native }
+        val watchdog = Executors.newSingleThreadExecutor { Thread(it, "test-mpv-watchdog") }
+        try {
+            serial.load(item(), { it }, 123, true)
+            idle(worker)
+            serial.play(true)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val sample = watchdog.submit<NativeSnapshot> { serial.snapshot() }
+            assertTrue(checkEntered.await(2, TimeUnit.SECONDS))
+            // The watchdog owns the serial lock while its clock read is suspended.
+            // Let the native call finish and publish finished=true before its finally
+            // waits for that lock. The watchdog must recheck this completion marker.
+            unblock.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (nativeThread.get().state != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.yield()
+            assertEquals(Thread.State.BLOCKED, nativeThread.get().state)
+            finishCheck.countDown()
+            assertNull(sample.get(2, TimeUnit.SECONDS).failure)
+            idle(worker)
+            serial.seek(456)
+            idle(worker)
+            assertNull(serial.snapshot().failure)
+            assertTrue(ShadowLog.getLogsForTag("NovumMpvWorker").isEmpty())
+        } finally {
+            finishCheck.countDown()
+            unblock.countDown()
+            serial.release()
+            watchdog.shutdownNow()
+        }
+        idle(worker)
     }
 
     @Test fun replacementConstructionCannotOvertakeOldNativeRelease() = withWorker { worker ->
@@ -132,6 +200,29 @@ class SerialNativeBackendTest {
         idle(worker)
         assertEquals(1, oldNative.releases.get())
         assertEquals(1, newNative.releases.get())
+    }
+
+    @Test fun blockedConstructorTimeoutIsLabelledAsCreateRatherThanTheQueuedLoad() = withWorker { worker ->
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val clock = AtomicLong(10)
+        val native = FakeBackend()
+        val serial = SerialNativeBackend(worker, now = clock::get) {
+            entered.countDown()
+            assertTrue(unblock.await(5, TimeUnit.SECONDS))
+            native
+        }
+        try {
+            serial.load(item(), { it }, 123, true)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            clock.addAndGet(5_001)
+            val failure = serial.snapshot().failure
+            assertEquals(PlaybackException.ERROR_CODE_TIMEOUT, failure?.errorCode)
+            assertEquals("load/create", (failure?.cause as? NativeBackendUnavailableException)?.operation)
+        } finally { serial.release(); unblock.countDown() }
+        idle(worker)
+        assertEquals(0, native.loads.get())
+        assertEquals(1, native.releases.get())
     }
 
     @Test fun repeatedUnstartedSessionsDoNotAccumulateBehindStuckNativeHandle() = withWorker { worker ->
@@ -178,7 +269,11 @@ class SerialNativeBackendTest {
             next.load(item(), { it }, 0, true)
             clock.addAndGet(5_001)
             withoutWaitingForNative {
-                assertEquals(PlaybackException.ERROR_CODE_DECODING_FAILED, next.snapshot().failure?.errorCode)
+                val failure = next.snapshot().failure
+                assertEquals(PlaybackException.ERROR_CODE_TIMEOUT, failure?.errorCode)
+                assertEquals(NativeBackendUnavailableException.Reason.Timeout,
+                    (failure?.cause as? NativeBackendUnavailableException)?.reason)
+                assertEquals("waiting-worker", (failure?.cause as? NativeBackendUnavailableException)?.operation)
                 assertEquals(0, worker.queue.size)
             }
         } finally { old.release(); next.release(); unblock.countDown() }
@@ -240,6 +335,53 @@ class SerialNativeBackendTest {
             idle(worker)
             assertEquals(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, serial.snapshot().failure?.errorCode)
         } finally { serial.release() }
+    }
+
+    @Test fun unavailableWorkerReportsTypedAvailabilityFailureWithoutConstructingNative() = withWorker { worker ->
+        worker.shutdown()
+        val creations = AtomicInteger()
+        val serial = SerialNativeBackend(worker, now = { 1 }) { creations.incrementAndGet(); FakeBackend() }
+        try {
+            withoutWaitingForNative { serial.load(item(), { it }, 12_345, false) }
+            val failure = serial.snapshot()
+            assertEquals(PlaybackException.ERROR_CODE_TIMEOUT, failure.failure?.errorCode)
+            val cause = failure.failure?.cause as? NativeBackendUnavailableException
+            assertEquals(NativeBackendUnavailableException.Reason.WorkerUnavailable, cause?.reason)
+            assertEquals("load", cause?.operation)
+            assertTrue(cause?.cause is java.util.concurrent.RejectedExecutionException)
+            assertEquals(12_345L, failure.positionMs)
+            assertEquals(0, creations.get())
+        } finally { serial.release() }
+    }
+
+    @Test fun fullCommandQueueFailsAsUnavailableAndNeverRunsDiscardedCommands() = withWorker { worker ->
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val native = FakeBackend()
+        val serial = SerialNativeBackend(worker, now = { 1 }) {
+            entered.countDown()
+            assertTrue(unblock.await(5, TimeUnit.SECONDS))
+            native
+        }
+        try {
+            serial.load(item(), { it }, 12_345, false)
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            withoutWaitingForNative {
+                // Surface lifecycle calls intentionally retain ordering instead of coalescing.
+                repeat(33) { serial.setVideoSurface(null) }
+                val failure = serial.snapshot()
+                assertEquals(PlaybackException.ERROR_CODE_TIMEOUT, failure.failure?.errorCode)
+                assertEquals(NativeBackendUnavailableException.Reason.QueueFull,
+                    (failure.failure?.cause as? NativeBackendUnavailableException)?.reason)
+                assertEquals("surface", (failure.failure?.cause as? NativeBackendUnavailableException)?.operation)
+                assertEquals(12_345L, failure.positionMs)
+                serial.release()
+            }
+        } finally { serial.release(); unblock.countDown() }
+        idle(worker)
+        assertEquals(0, native.loads.get())
+        assertTrue(native.surfaces.isEmpty())
+        assertEquals(1, native.releases.get())
     }
 
     @Test fun uiPollingDoesNotCreateFeedbackLoopOfSynchronousSamples() = withWorker { worker ->
@@ -312,9 +454,10 @@ class SerialNativeBackendTest {
         var read: () -> NativeSnapshot = { NativeSnapshot(state = Player.STATE_READY) }
         var onRelease: () -> Unit = {}
         var onLoad: () -> Unit = {}
+        var onPlay: () -> Unit = {}
         private fun call() { threads += Thread.currentThread().name }
         override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) { call(); loads.incrementAndGet(); onLoad() }
-        override fun play(value: Boolean) = call()
+        override fun play(value: Boolean) { call(); onPlay() }
         override fun seek(positionMs: Long) = call()
         override fun setSpeed(speed: Float) = call()
         override fun setVolume(volume: Float) = call()

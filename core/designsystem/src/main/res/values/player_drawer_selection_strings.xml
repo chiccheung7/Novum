@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="player_marker_intro_action">标记片头</string>
+    <string name="player_marker_outro_action">标记片尾</string>
+    <string name="player_marker_reset_action">重置</string>
+    <string name="player_marker_intro_reset_description">重置片头标记</string>
+    <string name="player_marker_outro_reset_description">重置片尾标记</string>
+</resources>

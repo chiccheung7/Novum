@@ -3,10 +3,20 @@ package com.novum.tv.core.player
 import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import java.net.URL
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,6 +73,140 @@ class NativeMediaProxyTest {
             assertEquals(4, requests.single().length)
             assertTrue(failures.isEmpty())
         }
+    }
+
+    @Test fun closeRevokesRoutesAndTerminatesTheActualListenerAndWorkers() {
+        val opens = AtomicInteger()
+        val proxy = NativeMediaProxy({
+            opens.incrementAndGet()
+            MemorySource("0123456789".toByteArray(), CopyOnWriteArrayList())
+        }) { fail("A closed transport cannot report a late upstream error") }
+        val uri = Uri.parse("https://emby.invalid/movie.mp4?api_key=secret")
+        val local = proxy.route(uri).toString()
+        proxy.close()
+        proxy.close()
+        awaitRetired(proxy)
+        assertThrows(IOException::class.java) { proxy.route(uri) }
+        val connection = URL(local).openConnection() as HttpURLConnection
+        connection.connectTimeout = 1_000
+        connection.readTimeout = 1_000
+        try {
+            val status = runCatching { connection.responseCode }.getOrNull()
+            assertFalse("An old opaque route must not return protected media", status != null && status in 200..399)
+        } finally { connection.disconnect() }
+        assertEquals(0, opens.get())
+    }
+
+    @Test fun aSourceFactoryReturningAfterCloseCannotOpenANewUpstreamRequest() {
+        val enteredFactory = CountDownLatch(1)
+        val finishFactory = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val sourceClosed = CountDownLatch(1)
+        val errors = CopyOnWriteArrayList<IOException>()
+        val delegate = MemorySource("0123456789".toByteArray(), CopyOnWriteArrayList())
+        val proxy = NativeMediaProxy({
+            enteredFactory.countDown()
+            awaitUninterruptibly(finishFactory)
+            object : DataSource by delegate {
+                override fun open(dataSpec: DataSpec): Long {
+                    opens.incrementAndGet()
+                    return delegate.open(dataSpec)
+                }
+                override fun close() {
+                    delegate.close()
+                    sourceClosed.countDown()
+                }
+            }
+        }, errors::add)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val uri = proxy.route(Uri.parse("https://emby.invalid/movie.mp4"))
+            val request = worker.submit { requestUntilClosed(uri) }
+            assertTrue("The request must reach DataSource construction", enteredFactory.await(2, TimeUnit.SECONDS))
+            proxy.close()
+            finishFactory.countDown()
+            assertTrue("A late-created source must still be closed", sourceClosed.await(2, TimeUnit.SECONDS))
+            request.get(2, TimeUnit.SECONDS)
+            awaitRetired(proxy)
+            assertEquals("Release must not start an upstream request from a retired factory", 0, opens.get())
+            assertTrue("Retirement must suppress stale network errors", errors.isEmpty())
+        } finally {
+            finishFactory.countDown()
+            proxy.close()
+            worker.shutdownNow()
+        }
+    }
+
+    @Test fun closeCancelsAnActiveReadAndRetiresItsClientAndSource() {
+        val reading = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val closed = AtomicBoolean()
+        val errors = CopyOnWriteArrayList<IOException>()
+        val delegate = MemorySource("0123456789".toByteArray(), CopyOnWriteArrayList())
+        val proxy = NativeMediaProxy({
+            object : DataSource by delegate {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    reading.countDown()
+                    awaitUninterruptibly(cancelled)
+                    throw IOException("Read cancelled by release")
+                }
+                override fun close() {
+                    if (closed.compareAndSet(false, true)) cancelled.countDown()
+                    delegate.close()
+                }
+            }
+        }, errors::add)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val uri = proxy.route(Uri.parse("https://emby.invalid/movie.mp4"))
+            val request = worker.submit { requestUntilClosed(uri) }
+            assertTrue("A real HTTP client must reach the blocked upstream read", reading.await(2, TimeUnit.SECONDS))
+            proxy.close()
+            request.get(2, TimeUnit.SECONDS)
+            awaitRetired(proxy)
+            assertTrue(closed.get())
+            assertTrue("Cancelled reads must not surface as playback failures", errors.isEmpty())
+        } finally {
+            proxy.close()
+            cancelled.countDown()
+            worker.shutdownNow()
+        }
+    }
+
+    private fun requestUntilClosed(uri: Uri) {
+        try {
+            Socket().use { socket ->
+                socket.soTimeout = 2_000
+                socket.connect(InetSocketAddress("127.0.0.1", uri.port), 1_000)
+                socket.getOutputStream().write(("GET ${URI(uri.toString()).rawPath} HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                while (socket.getInputStream().read() != -1) Unit
+            }
+        } catch (_: IOException) {
+            // Release closes both the listening socket and every connected native client.
+        }
+    }
+
+    private fun awaitRetired(proxy: NativeMediaProxy) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        var state = proxy.snapshot()
+        while ((!state.acceptorTerminated || !state.workersTerminated) && System.nanoTime() < deadline) {
+            Thread.sleep(5)
+            state = proxy.snapshot()
+        }
+        assertTrue(state.toString(), state.closed && state.listenerClosed && state.acceptorTerminated && state.workersTerminated)
+        assertEquals(0, state.activeClients)
+        assertEquals(0, state.activeSources)
+        assertEquals(0, state.activeRoutes)
+    }
+
+    private fun awaitUninterruptibly(latch: CountDownLatch) {
+        var interrupted = false
+        try {
+            while (true) {
+                try { latch.await(); return } catch (_: InterruptedException) { interrupted = true }
+            }
+        } finally { if (interrupted) Thread.currentThread().interrupt() }
     }
 
     private class MemorySource(private val bytes: ByteArray, private val requests: MutableList<DataSpec>) : BaseDataSource(false) {

@@ -15,7 +15,8 @@ import `is`.xyz.mpv.MPVLib
 
 /** Controls never enter synchronous MPV JNI, even while a decoder/driver is stalled. */
 internal class MpvBackend(context: Context, options: PlayerEngineOptions) : NativeBackend by SerialNativeBackend(
-    create = { dispatch -> SynchronousMpvBackend(context, options, dispatch) },
+    diagnostics = MpvNativeCalls.diagnostics,
+    create = { dispatch -> SynchronousMpvBackend(context, options, dispatch, MpvNativeCalls.diagnostics) },
 )
 
 /** Uses the fixed upstream JNI ABI; every entry point runs on the shared MPV worker. */
@@ -24,6 +25,7 @@ private class SynchronousMpvBackend(
     context: Context,
     private val options: PlayerEngineOptions,
     private val dispatchEvent: (() -> Unit) -> Unit,
+    private val diagnostics: NativeCallDiagnostics,
 ) : NativeBackend, MPVLib.EventObserver {
     override var changed: () -> Unit = {}
     @Volatile private var released = false
@@ -39,6 +41,7 @@ private class SynchronousMpvBackend(
     @Volatile private var subtitles = emptyList<MediaItem.SubtitleConfiguration>()
     private var surface: Surface? = null
     @Volatile private var fileLoaded = false
+    private var highQuality = options.highQuality
     private val statsSampler = RuntimeStatsSampler()
 
     init {
@@ -46,10 +49,10 @@ private class SynchronousMpvBackend(
         // instance before constructing its replacement; its later release becomes a no-op.
         synchronized(ownerLock) {
             owner?.release()
-            MPVLib.create(context)
+            diagnostics.step(NativeCallStep.Create) { MPVLib.create(context) }
             try {
                 fun option(name: String, value: String) {
-                    check(MPVLib.setOptionString(name, value) >= 0) { "Unsupported MPV option: $name" }
+                    check(diagnostics.step(NativeCallStep.Option) { MPVLib.setOptionString(name, value) } >= 0) { "Unsupported MPV option: $name" }
                 }
                 option("config", "no")
                 // Upstream JNI requests all=v logs by default. Production diagnostics use
@@ -79,16 +82,16 @@ private class SynchronousMpvBackend(
                 option("interpolation", "no")
                 option("audio-spdif", if (options.passthrough) "ac3,eac3,dts,dts-hd,truehd" else "")
                 option("sub-visibility", if (options.subtitlesEnabled) "yes" else "no")
-                MPVLib.init()
-                MPVLib.setPropertyString("force-window", "no")
-                MPVLib.setPropertyString("vo", "null")
+                diagnostics.step(NativeCallStep.Init) { MPVLib.init() }
+                diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "no") }
+                diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "null") }
                 MPVLib.addObserver(this)
                 MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                 MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                 MPVLib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                 owner = this
             } catch (error: Throwable) {
-                MPVLib.destroy()
+                diagnostics.step(NativeCallStep.Destroy) { MPVLib.destroy() }
                 throw error
             }
         }
@@ -109,11 +112,13 @@ private class SynchronousMpvBackend(
         subtitles = config.subtitleConfigurations
         tracks = emptyList()
         tracksDirty = true
-        MPVLib.setPropertyBoolean("pause", !play)
-        MPVLib.command(arrayOf("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}"))
+        diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !play) }
+        diagnostics.step(NativeCallStep.LoadFile) {
+            MPVLib.command(arrayOf("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}"))
+        }
     }
 
-    override fun play(value: Boolean) { wantedPlaying = value; if (!released) MPVLib.setPropertyBoolean("pause", !value) }
+    override fun play(value: Boolean) { wantedPlaying = value; if (!released) diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !value) } }
     override fun seek(positionMs: Long) {
         startPosition = positionMs
         if (!released) MPVLib.command(arrayOf("seek", (positionMs / 1_000.0).toString(), "absolute+exact"))
@@ -123,15 +128,15 @@ private class SynchronousMpvBackend(
     override fun setVideoSurface(surface: Surface?) {
         if (released || this.surface === surface) return
         if (this.surface != null) {
-            MPVLib.setPropertyString("vo", "null")
-            MPVLib.setPropertyString("force-window", "no")
-            MPVLib.detachSurface()
+            diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "null") }
+            diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "no") }
+            diagnostics.step(NativeCallStep.DetachSurface) { MPVLib.detachSurface() }
         }
         this.surface = surface
         if (surface != null && surface.isValid) {
-            MPVLib.attachSurface(surface)
-            MPVLib.setPropertyString("force-window", "yes")
-            MPVLib.setPropertyString("vo", "gpu")
+            diagnostics.step(NativeCallStep.AttachSurface) { MPVLib.attachSurface(surface) }
+            diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "yes") }
+            diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "gpu") }
         }
     }
     override fun setSurfaceSize(width: Int, height: Int) {
@@ -139,6 +144,16 @@ private class SynchronousMpvBackend(
     }
     override fun setAudioDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("audio-delay", delayMs / 1_000.0) }
     override fun setSubtitleDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("sub-delay", delayMs / 1_000.0) }
+    override fun setHighQuality(enabled: Boolean) {
+        if (released || highQuality == enabled) return
+        diagnostics.step(NativeCallStep.Scale) {
+            MPVLib.setPropertyString("scale", if (enabled) "ewa_lanczossharp" else "bilinear")
+        }
+        diagnostics.step(NativeCallStep.Downscale) {
+            MPVLib.setPropertyString("dscale", if (enabled) "mitchell" else "bilinear")
+        }
+        highQuality = enabled
+    }
     override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) {
         if (released) return
         val scale = when (sizeLevel) { 1 -> 0.8; 3 -> 1.25; 4 -> 1.5; else -> 1.0 }
@@ -163,40 +178,40 @@ private class SynchronousMpvBackend(
         if (released) return NativeSnapshot()
         if (tracksDirty) {
             tracksDirty = false
-            val count = (MPVLib.getPropertyInt("track-list/count") ?: 0).coerceIn(0, 256)
+            val count = (diagnostics.step(NativeCallStep.TrackCount) { MPVLib.getPropertyInt("track-list/count") } ?: 0).coerceIn(0, 256)
             tracks = (0 until count).mapNotNull { index ->
                 val path = "track-list/$index"
-                val type = when (MPVLib.getPropertyString("$path/type")) {
+                val type = when (diagnostics.step(NativeCallStep.TrackType) { MPVLib.getPropertyString("$path/type") }) {
                     "audio" -> C.TRACK_TYPE_AUDIO
                     "sub" -> C.TRACK_TYPE_TEXT
                     else -> return@mapNotNull null
                 }
-                val id = MPVLib.getPropertyInt("$path/id") ?: return@mapNotNull null
+                val id = diagnostics.step(NativeCallStep.TrackId) { MPVLib.getPropertyInt("$path/id") } ?: return@mapNotNull null
                 NativeTrack("${if (type == C.TRACK_TYPE_AUDIO) "audio" else "text"}:$id", type,
-                    MPVLib.getPropertyString("$path/title"), MPVLib.getPropertyString("$path/lang"),
-                    if (type == C.TRACK_TYPE_AUDIO) MimeTypes.AUDIO_RAW else subtitleMime(MPVLib.getPropertyString("$path/codec")),
-                    if (type == C.TRACK_TYPE_AUDIO) MPVLib.getPropertyInt("$path/demux-channel-count") ?: -1 else -1,
-                    MPVLib.getPropertyBoolean("$path/selected") == true)
+                    diagnostics.step(NativeCallStep.TrackTitle) { MPVLib.getPropertyString("$path/title") }, diagnostics.step(NativeCallStep.TrackLanguage) { MPVLib.getPropertyString("$path/lang") },
+                    if (type == C.TRACK_TYPE_AUDIO) MimeTypes.AUDIO_RAW else subtitleMime(diagnostics.step(NativeCallStep.TrackCodec) { MPVLib.getPropertyString("$path/codec") }),
+                    if (type == C.TRACK_TYPE_AUDIO) diagnostics.step(NativeCallStep.TrackChannels) { MPVLib.getPropertyInt("$path/demux-channel-count") } ?: -1 else -1,
+                    diagnostics.step(NativeCallStep.TrackSelected) { MPVLib.getPropertyBoolean("$path/selected") } == true)
             }
         }
-        val width = MPVLib.getPropertyInt("dwidth") ?: 0
-        val height = MPVLib.getPropertyInt("dheight") ?: 0
-        val position = MPVLib.getPropertyDouble("time-pos")?.times(1_000)?.toLong() ?: startPosition
-        val duration = MPVLib.getPropertyDouble("duration")?.times(1_000)?.toLong() ?: 0
-        val cached = MPVLib.getPropertyDouble("demuxer-cache-time")?.times(1_000)?.toLong() ?: position
+        val width = diagnostics.step(NativeCallStep.Width) { MPVLib.getPropertyInt("dwidth") } ?: 0
+        val height = diagnostics.step(NativeCallStep.Height) { MPVLib.getPropertyInt("dheight") } ?: 0
+        val position = diagnostics.step(NativeCallStep.Position) { MPVLib.getPropertyDouble("time-pos") }?.times(1_000)?.toLong() ?: startPosition
+        val duration = diagnostics.step(NativeCallStep.Duration) { MPVLib.getPropertyDouble("duration") }?.times(1_000)?.toLong() ?: 0
+        val cached = diagnostics.step(NativeCallStep.CacheTime) { MPVLib.getPropertyDouble("demuxer-cache-time") }?.times(1_000)?.toLong() ?: position
         val stats = if (!fileLoaded || stopping || state == Player.STATE_IDLE) EngineRuntimeStats.EMPTY else statsSampler.sample(SystemClock.elapsedRealtime()) {
             val hasVideo = width > 0 && height > 0
             mpvRuntimeStats(
-                codec = if (hasVideo) MPVLib.getPropertyString("video-format") else null,
-                decoder = if (hasVideo) MPVLib.getPropertyString("video-codec") else null,
-                hwdec = if (hasVideo) MPVLib.getPropertyString("hwdec-current") else null,
-                outputDrops = if (hasVideo) MPVLib.getPropertyInt("frame-drop-count") else null,
-                decoderDrops = if (hasVideo) MPVLib.getPropertyInt("decoder-frame-drop-count") else null,
-                cacheSeconds = MPVLib.getPropertyDouble("demuxer-cache-duration"),
-                videoOutput = if (hasVideo) MPVLib.getPropertyString("current-vo") else null,
-                sourceFrameRate = if (hasVideo) MPVLib.getPropertyDouble("container-fps") else null,
-                pausedForCache = MPVLib.getPropertyBoolean("paused-for-cache"),
-                cacheFillPercentage = MPVLib.getPropertyInt("cache-buffering-state"),
+                codec = if (hasVideo) diagnostics.step(NativeCallStep.VideoFormat) { MPVLib.getPropertyString("video-format") } else null,
+                decoder = if (hasVideo) diagnostics.step(NativeCallStep.VideoCodec) { MPVLib.getPropertyString("video-codec") } else null,
+                hwdec = if (hasVideo) diagnostics.step(NativeCallStep.Hwdec) { MPVLib.getPropertyString("hwdec-current") } else null,
+                outputDrops = if (hasVideo) diagnostics.step(NativeCallStep.OutputDrops) { MPVLib.getPropertyInt("frame-drop-count") } else null,
+                decoderDrops = if (hasVideo) diagnostics.step(NativeCallStep.DecoderDrops) { MPVLib.getPropertyInt("decoder-frame-drop-count") } else null,
+                cacheSeconds = diagnostics.step(NativeCallStep.CacheDuration) { MPVLib.getPropertyDouble("demuxer-cache-duration") },
+                videoOutput = if (hasVideo) diagnostics.step(NativeCallStep.VideoOutput) { MPVLib.getPropertyString("current-vo") } else null,
+                sourceFrameRate = if (hasVideo) diagnostics.step(NativeCallStep.SourceFps) { MPVLib.getPropertyDouble("container-fps") } else null,
+                pausedForCache = diagnostics.step(NativeCallStep.PausedForCache) { MPVLib.getPropertyBoolean("paused-for-cache") },
+                cacheFillPercentage = diagnostics.step(NativeCallStep.CacheFill) { MPVLib.getPropertyInt("cache-buffering-state") },
             )
         }
         return NativeSnapshot(position.coerceAtLeast(0), duration.coerceAtLeast(0), cached.coerceAtLeast(position), state,
@@ -220,7 +235,7 @@ private class SynchronousMpvBackend(
                         if (index == 0 && options.subtitlesEnabled) "select" else "auto",
                         subtitle.label.orEmpty(), subtitle.language.orEmpty()))
                 }
-                MPVLib.setPropertyBoolean("pause", !wantedPlaying)
+                diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !wantedPlaying) }
                 tracksDirty = true
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> { state = Player.STATE_READY; tracksDirty = true }
@@ -273,12 +288,12 @@ private class SynchronousMpvBackend(
             if (surface != null) {
                 // Async retirement can discard a queued surfaceDestroyed command. Stop VO
                 // before deleting JNI's global surface reference in that case as well.
-                MPVLib.setPropertyString("vo", "null")
-                MPVLib.setPropertyString("force-window", "no")
-                MPVLib.detachSurface()
+                diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "null") }
+                diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "no") }
+                diagnostics.step(NativeCallStep.DetachSurface) { MPVLib.detachSurface() }
             }
             surface = null
-            MPVLib.destroy()
+            diagnostics.step(NativeCallStep.Destroy) { MPVLib.destroy() }
             if (owner === this) owner = null
         }
     }

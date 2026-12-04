@@ -27,6 +27,7 @@ internal class NativeMediaProxy(
     private val factory: DataSource.Factory,
     private val onError: (IOException) -> Unit,
 ) : Closeable {
+    private val lifecycleLock = Any()
     private val closed = AtomicBoolean()
     private val sources = ConcurrentHashMap<String, Uri>()
     private val paths = ConcurrentHashMap<String, String>()
@@ -40,32 +41,53 @@ internal class NativeMediaProxy(
         while (!closed.get()) {
             try {
                 val client = server.accept().apply { soTimeout = 20_000 }
-                if (!client.inetAddress.isLoopbackAddress || clients.size >= 8) {
+                val accepted = synchronized(lifecycleLock) {
+                    if (closed.get() || !client.inetAddress.isLoopbackAddress || clients.size >= 8) false
+                    else { clients += client; true }
+                }
+                if (!accepted) {
                     client.close()
                 } else {
-                    clients += client
                     try { workers.execute { serve(client) } }
                     catch (_: RejectedExecutionException) { clients -= client; client.close() }
                 }
-            } catch (_: IOException) { if (closed.get()) break }
+            } catch (_: IOException) { if (closed.get() || server.isClosed) break }
         }
     }, "Novum-native-accept").apply { isDaemon = true; start() }
 
-    fun route(uri: Uri): Uri {
+    fun route(uri: Uri): Uri = synchronized(lifecycleLock) {
+        if (closed.get()) throw IOException("The native media transport is closed")
         require(uri.scheme in setOf("http", "https")) { "Native playback requires an HTTP(S) source" }
         val path = paths.getOrPut(uri.toString()) {
             val extension = uri.lastPathSegment?.substringAfterLast('.', "")
                 ?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }?.let { ".$it" }.orEmpty()
             "/${UUID.randomUUID()}$extension".also { sources[it] = uri }
         }
-        return Uri.parse("http://127.0.0.1:${server.localPort}$path")
+        Uri.parse("http://127.0.0.1:${server.localPort}$path")
     }
+
+    /** Scalar lifecycle evidence; no original URL or opaque route is exposed. */
+    internal fun snapshot(): Snapshot = synchronized(lifecycleLock) {
+        Snapshot(closed.get(), server.isClosed, !acceptor.isAlive, workers.isTerminated,
+            clients.size, activeSources.size, sources.size)
+    }
+
+    internal data class Snapshot(
+        val closed: Boolean,
+        val listenerClosed: Boolean,
+        val acceptorTerminated: Boolean,
+        val workersTerminated: Boolean,
+        val activeClients: Int,
+        val activeSources: Int,
+        val activeRoutes: Int,
+    )
 
     private fun serve(client: Socket) {
         var source: DataSource? = null
         var headersSent = false
         var upstreamReadFailed = false
         try {
+            if (closed.get()) return
             client.use { socket ->
                 val input = socket.getInputStream().buffered()
                 val request = readHttpLine(input)?.split(' ') ?: return
@@ -93,8 +115,14 @@ internal class NativeMediaProxy(
                 if (request[0] == "HEAD") spec.setHttpMethod(DataSpec.HTTP_METHOD_HEAD)
                 val opened = factory.createDataSource()
                 source = opened
-                activeSources += opened
+                val registered = synchronized(lifecycleLock) {
+                    if (closed.get()) false else { activeSources += opened; true }
+                }
+                // A factory can return after release has already closed the old worker's
+                // client. Never open a fresh authenticated upstream request in that case.
+                if (!registered || closed.get()) return
                 val length = opened.open(spec.build())
+                if (closed.get()) return
                 val response = opened.responseHeaders
                 fun header(name: String): String? = response.entries.firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
                 val type = header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
@@ -170,13 +198,16 @@ internal class NativeMediaProxy(
     }
 
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        runCatching { server.close() }
-        clients.forEach { runCatching { it.close() } }
-        activeSources.forEach { runCatching { it.close() } }
+        val retiring = synchronized(lifecycleLock) {
+            if (!closed.compareAndSet(false, true)) return
+            runCatching { server.close() }
+            sources.clear()
+            paths.clear()
+            clients.toList() to activeSources.toList()
+        }
+        retiring.first.forEach { client -> runCatching { client.close() }; clients -= client }
+        retiring.second.forEach { runCatching { it.close() } }
         workers.shutdownNow()
-        sources.clear()
-        paths.clear()
     }
 
     private fun respond(socket: Socket, status: String) {

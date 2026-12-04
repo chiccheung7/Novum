@@ -40,4 +40,8 @@
     <string name="player_try_vlc">已切换 LibVLC 尝试本地解码</string>
     <string name="player_try_ffmpeg_video">正在使用 FFmpeg 视频软解重试</string>
     <string name="player_native_subtitle_style_unavailable">当前内核使用原生字幕样式；切换 Media3 或 MPV 可调节字号和高度</string>
+    <string name="player_native_backend_unavailable_title">播放内核暂无法响应</string>
+    <string name="player_native_backend_timeout_hint">播放内核响应超时，重试将使用 Media3 继续播放</string>
+    <string name="player_native_backend_unavailable_hint">播放内核暂无法响应，重试将使用 Media3 继续播放</string>
+    <string name="player_failure_return">返回</string>
 </resources>

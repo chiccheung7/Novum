@@ -1,11 +1,13 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -46,6 +49,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
@@ -79,7 +83,6 @@ import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumAdjustmentRow
 import com.novum.tv.ui.component.NovumInitialFocus
-import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
@@ -113,6 +116,8 @@ internal enum class DrawerTab(
     Quality(R.string.player_drawer_quality),
     Playback(R.string.player_drawer_playback),
 }
+
+private enum class PlaybackSelection { Engine, Mode, MpvDecode }
 
 /**
  * 一条可切换的轨道选项。
@@ -253,6 +258,7 @@ internal fun PlayerSettingsDrawer(
     playbackSettings: AppSettings? = null,
     onPlaybackSettingsChanged: (AppSettings) -> Unit = {},
     onSeekStepSecondsChanged: (Int) -> Unit = {},
+    onClose: () -> Unit = {},
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -280,6 +286,15 @@ internal fun PlayerSettingsDrawer(
         }
         // 内容区独立滚动：标题与 tab 固定在上方，翻到列表底部也能直接切 tab
         val contentScroll = rememberScrollState()
+        var expandedSelection by remember { mutableStateOf<PlaybackSelection?>(null) }
+        var selectionFocusReturn by remember { mutableStateOf<PlaybackSelection?>(null) }
+        fun expandSelection(selection: PlaybackSelection?) {
+            selectionFocusReturn = expandedSelection.takeIf { selection == null }
+            expandedSelection = selection
+        }
+        BackHandler(enabled = visible) {
+            if (expandedSelection != null) expandSelection(null) else onClose()
+        }
         val focusManager = LocalFocusManager.current
         val drawerScope = rememberCoroutineScope()
         // AnimatedVisibility can finish its enter transition after the first frame. Keep
@@ -289,6 +304,8 @@ internal fun PlayerSettingsDrawer(
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
         LaunchedEffect(currentTab) {
             contentScroll.scrollTo(0)
+            expandedSelection = null
+            selectionFocusReturn = null
         }
         LaunchedEffect(versions.size) {
             if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
@@ -332,6 +349,12 @@ internal fun PlayerSettingsDrawer(
                 .focusGroup()
                 // 上下键：焦点优先、翻页兜底（只读页没有可聚焦行，靠这条才翻得动）
                 .onPreviewKeyEvent { event ->
+                    if (event.key == Key.Back) {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                            if (expandedSelection != null) expandSelection(null) else onClose()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.DirectionDown -> verticalKey(FocusDirection.Down)
@@ -485,7 +508,15 @@ internal fun PlayerSettingsDrawer(
                         )
 
                         DrawerTab.Playback -> playbackSettings?.let {
-                            PlaybackSettingsTab(it, onPlaybackSettingsChanged, onSeekStepSecondsChanged, ::onAdjustFocus)
+                            PlaybackSettingsTab(
+                                settings = it,
+                                onChange = onPlaybackSettingsChanged,
+                                onSeekStepSecondsChanged = onSeekStepSecondsChanged,
+                                onAdjustFocus = ::onAdjustFocus,
+                                expandedSelection = expandedSelection,
+                                selectionFocusReturn = selectionFocusReturn,
+                                onExpandSelection = ::expandSelection,
+                            )
                             PlaybackMarkerRows(
                                 introEndMs = introEndMs,
                                 outroStartMs = outroStartMs,
@@ -493,6 +524,7 @@ internal fun PlayerSettingsDrawer(
                                 onSetOutroStartMarker = onSetOutroStartMarker,
                                 onClearIntroEndMarker = onClearIntroEndMarker,
                                 onClearOutroStartMarker = onClearOutroStartMarker,
+                                onAdjustFocus = ::onAdjustFocus,
                             )
                         }
                     }
@@ -668,33 +700,72 @@ private fun PlaybackMarkerRows(
     onSetOutroStartMarker: () -> Unit,
     onClearIntroEndMarker: () -> Unit,
     onClearOutroStartMarker: () -> Unit,
+    onAdjustFocus: (Boolean) -> Unit,
 ) {
-    DrawerRow(
-        label = stringResource(R.string.player_marker_intro_end),
-        value = introEndMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
-        selected = introEndMs != null,
-        onClick = onSetIntroEndMarker,
+    PlaybackMarkerRow(
+        label = stringResource(R.string.player_marker_intro_action),
+        resetDescription = stringResource(R.string.player_marker_intro_reset_description),
+        positionMs = introEndMs,
+        onSet = onSetIntroEndMarker,
+        onClear = onClearIntroEndMarker,
+        onAdjustFocus = onAdjustFocus,
     )
-    DrawerRow(
-        label = stringResource(R.string.player_marker_clear_intro),
-        value = null,
-        selected = false,
-        onClick = onClearIntroEndMarker,
-        enabled = introEndMs != null,
+    PlaybackMarkerRow(
+        label = stringResource(R.string.player_marker_outro_action),
+        resetDescription = stringResource(R.string.player_marker_outro_reset_description),
+        positionMs = outroStartMs,
+        onSet = onSetOutroStartMarker,
+        onClear = onClearOutroStartMarker,
+        onAdjustFocus = onAdjustFocus,
     )
-    DrawerRow(
-        label = stringResource(R.string.player_marker_outro_start),
-        value = outroStartMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
-        selected = outroStartMs != null,
-        onClick = onSetOutroStartMarker,
-    )
-    DrawerRow(
-        label = stringResource(R.string.player_marker_clear_outro),
-        value = null,
-        selected = false,
-        onClick = onClearOutroStartMarker,
-        enabled = outroStartMs != null,
-    )
+}
+
+/** Keep each marker and its reset action on the same remote-navigable line. */
+@Composable
+private fun PlaybackMarkerRow(
+    label: String,
+    resetDescription: String,
+    positionMs: Long?,
+    onSet: () -> Unit,
+    onClear: () -> Unit,
+    onAdjustFocus: (Boolean) -> Unit,
+) {
+    val bringIntoView = remember { BringIntoViewRequester() }
+    val scope = rememberCoroutineScope()
+    val markerFocus = remember { FocusRequester() }
+    var resetRevision by remember { mutableIntStateOf(0) }
+    if (resetRevision > 0) NovumInitialFocus(markerFocus, key = resetRevision)
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .bringIntoViewRequester(bringIntoView)
+            .onFocusChanged {
+                onAdjustFocus(it.hasFocus)
+                if (it.hasFocus) scope.launch { bringIntoView.bringIntoView() }
+            }
+            .focusGroup(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        NovumOptionRow(
+            text = label,
+            value = positionMs?.let(::formatTime) ?: stringResource(R.string.player_marker_unset),
+            selected = positionMs != null,
+            onClick = onSet,
+            modifier = Modifier.weight(1f),
+            focusRequester = markerFocus,
+        )
+        NovumOptionRow(
+            text = stringResource(R.string.player_marker_reset_action),
+            selected = false,
+            onClick = {
+                onClear()
+                resetRevision++
+            },
+            enabled = positionMs != null,
+            modifier = Modifier.width(112.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f))
+                .semantics { contentDescription = resetDescription },
+        )
+    }
 }
 
 /** 集名前缀：`第1集` / `S01E01` / `EP01` 及其后的分隔符；简介页标题只留纯集名。 */
@@ -1265,6 +1336,9 @@ private fun PlaybackSettingsTab(
     onChange: (AppSettings) -> Unit,
     onSeekStepSecondsChanged: (Int) -> Unit,
     onAdjustFocus: (Boolean) -> Unit,
+    expandedSelection: PlaybackSelection?,
+    selectionFocusReturn: PlaybackSelection?,
+    onExpandSelection: (PlaybackSelection?) -> Unit,
 ) {
     val seekLevel = SEEK_STEP_STEPS.indexOfFirst { it >= settings.seekStepSeconds }
         .let { if (it >= 0) it else SEEK_STEP_STEPS.lastIndex }
@@ -1288,51 +1362,39 @@ private fun PlaybackSettingsTab(
         stringResource(R.string.settings_player_engine_vlc),
         stringResource(R.string.settings_player_engine_mpv),
     )
-    val engineFocus = remember { FocusRequester() }
-    var engineListVisible by remember { mutableStateOf(false) }
-    var engineFocusReturn by remember { mutableIntStateOf(0) }
-    if (!engineListVisible && engineFocusReturn > 0) {
-        NovumInitialFocus(engineFocus, key = engineFocusReturn)
-    }
-    DrawerRow(
+    DrawerSelectionList(
         label = engineTitle,
-        value = engineOptions[settings.playerEngine.ordinal],
-        selected = false,
-        onClick = { engineListVisible = true },
-        focusRequester = engineFocus,
-    )
-    if (engineListVisible) {
-        NovumOptionListDialog(
-            title = engineTitle,
-            options = engineOptions,
-            selectedIndex = settings.playerEngine.ordinal,
-            onSelect = { index ->
-                engineListVisible = false
-                engineFocusReturn++
+        options = engineOptions,
+        selectedIndex = settings.playerEngine.ordinal,
+        expanded = expandedSelection == PlaybackSelection.Engine,
+        restoreFocus = selectionFocusReturn == PlaybackSelection.Engine,
+        onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.Engine else null) },
+        onSelect = { index ->
+            if (index != settings.playerEngine.ordinal) {
                 onChange(settings.copy(playerEngine = PlayerEngineType.entries[index]))
-            },
-            onDismiss = {
-                engineListVisible = false
-                engineFocusReturn++
-            },
-        )
-    }
-    val modeLabel = stringResource(when (settings.playbackMode) {
-        PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
-        PlaybackMode.Auto -> R.string.settings_playback_mode_auto
-        PlaybackMode.ForceTranscode -> R.string.settings_playback_mode_force
-    })
-    DrawerRow(
-        label = stringResource(R.string.settings_playback_mode),
-        value = modeLabel,
-        selected = false,
-        onClick = {
-            val mode = PlaybackMode.entries[(settings.playbackMode.ordinal + 1) % PlaybackMode.entries.size]
-            onChange(settings.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode))
+            }
         },
-        segmentCount = PlaybackMode.entries.size,
-        segmentLevel = settings.playbackMode.ordinal,
-        onAdjustFocus = onAdjustFocus,
+    )
+    val modeOptions = PlaybackMode.entries.map { mode ->
+        stringResource(when (mode) {
+            PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
+            PlaybackMode.Auto -> R.string.settings_playback_mode_auto
+            PlaybackMode.ForceTranscode -> R.string.settings_playback_mode_force
+        })
+    }
+    DrawerSelectionList(
+        label = stringResource(R.string.settings_playback_mode),
+        options = modeOptions,
+        selectedIndex = settings.playbackMode.ordinal,
+        expanded = expandedSelection == PlaybackSelection.Mode,
+        restoreFocus = selectionFocusReturn == PlaybackSelection.Mode,
+        onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.Mode else null) },
+        onSelect = { index ->
+            val mode = PlaybackMode.entries[index]
+            if (mode != settings.playbackMode) {
+                onChange(settings.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode))
+            }
+        },
     )
     val bitrateLevel = STREAMING_BITRATE_STEPS.indexOfFirst { it >= settings.maxStreamingBitrate }
         .let { if (it >= 0) it else STREAMING_BITRATE_STEPS.lastIndex }
@@ -1362,6 +1424,18 @@ private fun PlaybackSettingsTab(
         onCheckedChange = { onChange(settings.copy(parallelBuffering = it)) },
         consumeAtBoundary = true,
     )
+    NovumSwitchRow(
+        text = stringResource(R.string.settings_auto_skip_intro),
+        checked = settings.autoSkipIntro,
+        onCheckedChange = { onChange(settings.copy(autoSkipIntro = it)) },
+        consumeAtBoundary = true,
+    )
+    NovumSwitchRow(
+        text = stringResource(R.string.settings_auto_skip_outro),
+        checked = settings.autoSkipOutro,
+        onCheckedChange = { onChange(settings.copy(autoSkipOutro = it)) },
+        consumeAtBoundary = true,
+    )
     if (settings.playerEngine == PlayerEngineType.Mpv) {
         val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
         val decodeOptions = listOf(
@@ -1369,41 +1443,75 @@ private fun PlaybackSettingsTab(
             stringResource(R.string.settings_mpv_decode_copy),
             stringResource(R.string.settings_mpv_decode_software),
         )
-        val decodeFocus = remember { FocusRequester() }
-        var decodeListVisible by remember { mutableStateOf(false) }
-        var decodeFocusReturn by remember { mutableIntStateOf(0) }
-        if (!decodeListVisible && decodeFocusReturn > 0) {
-            NovumInitialFocus(decodeFocus, key = decodeFocusReturn)
-        }
-        DrawerRow(
+        DrawerSelectionList(
             label = decodeTitle,
-            value = decodeOptions[settings.mpvDecodeMode.ordinal],
-            selected = false,
-            onClick = { decodeListVisible = true },
-            focusRequester = decodeFocus,
-        )
-        if (decodeListVisible) {
-            NovumOptionListDialog(
-                title = decodeTitle,
-                options = decodeOptions,
-                selectedIndex = settings.mpvDecodeMode.ordinal,
-                onSelect = { index ->
-                    decodeListVisible = false
-                    decodeFocusReturn++
+            options = decodeOptions,
+            selectedIndex = settings.mpvDecodeMode.ordinal,
+            expanded = expandedSelection == PlaybackSelection.MpvDecode,
+            restoreFocus = selectionFocusReturn == PlaybackSelection.MpvDecode,
+            onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvDecode else null) },
+            onSelect = { index ->
+                if (index != settings.mpvDecodeMode.ordinal) {
                     onChange(settings.copy(mpvDecodeMode = MpvDecodeMode.entries[index]))
-                },
-                onDismiss = {
-                    decodeListVisible = false
-                    decodeFocusReturn++
-                },
-            )
-        }
+                }
+            },
+        )
         NovumSwitchRow(
             text = stringResource(R.string.settings_mpv_high_quality),
             checked = settings.mpvHighQuality,
             onCheckedChange = { onChange(settings.copy(mpvHighQuality = it)) },
             consumeAtBoundary = true,
         )
+    }
+}
+
+/** An inline listbox shares the drawer's scrolling and focus boundary. */
+@Composable
+private fun DrawerSelectionList(
+    label: String,
+    options: List<String>,
+    selectedIndex: Int,
+    expanded: Boolean,
+    restoreFocus: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onSelect: (Int) -> Unit,
+) {
+    val rowFocus = remember { FocusRequester() }
+    val optionFocus = remember(options.size) { List(options.size) { FocusRequester() } }
+    if (expanded) {
+        NovumInitialFocus(optionFocus[selectedIndex], key = label)
+    } else if (restoreFocus) {
+        NovumInitialFocus(rowFocus, key = label)
+    }
+    DrawerRow(
+        label = label,
+        value = options[selectedIndex],
+        selected = false,
+        onClick = { onExpandedChange(!expanded) },
+        focusRequester = rowFocus,
+    )
+    if (expanded) {
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .border(1.dp, NovumPalette.Border, NovumShapes.Card)
+                .padding(8.dp)
+                .semantics { contentDescription = label }
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            options.forEachIndexed { index, option ->
+                DrawerRow(
+                    label = option,
+                    value = null,
+                    selected = selectedIndex == index,
+                    onClick = {
+                        onExpandedChange(false)
+                        onSelect(index)
+                    },
+                    focusRequester = optionFocus[index],
+                )
+            }
+        }
     }
 }
 

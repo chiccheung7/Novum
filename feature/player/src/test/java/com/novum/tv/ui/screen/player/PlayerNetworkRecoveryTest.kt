@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.player.NativeBackendUnavailableException
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import java.lang.reflect.Proxy
@@ -13,6 +14,7 @@ import java.net.SocketTimeoutException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +25,23 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class PlayerNetworkRecoveryTest {
+    @Test
+    fun nativeAvailabilityClassificationUsesTypedCausesAndDoesNotInferFromMessagesOrTimeoutCodes() {
+        for (reason in NativeBackendUnavailableException.Reason.entries) {
+            val unavailable = NativeBackendUnavailableException(reason)
+            val wrapped = PlaybackException("outer player failure", IllegalStateException("wrapper", unavailable),
+                PlaybackException.ERROR_CODE_TIMEOUT)
+            assertSame(unavailable, playbackNativeBackendUnavailable(wrapped))
+            assertNull(playbackNetworkError(wrapped))
+        }
+        val ordinaryTimeout = PlaybackException("MPV native operation timed out", null,
+            PlaybackException.ERROR_CODE_TIMEOUT)
+        val decoder = PlaybackException("MPV native operation timed out", null,
+            PlaybackException.ERROR_CODE_DECODING_FAILED)
+        assertNull(playbackNativeBackendUnavailable(ordinaryTimeout))
+        assertNull(playbackNativeBackendUnavailable(decoder))
+    }
+
     @Test
     fun engineReplacementKeepsActualFallbackStreamAndAbsoluteTimeline() {
         val originalRequest = plan()

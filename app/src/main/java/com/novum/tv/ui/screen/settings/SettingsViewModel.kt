@@ -222,10 +222,18 @@ class SettingsViewModel @Inject constructor(
         toastPref(R.string.settings_subtitle_default, enabled)
     }
 
-    /** 切换「自动跳过片头」；播放页据此把起播位置挪到片头之后。 */
+    /** 未标记片头时，是否使用固定时长作为自动跳过片头的后备规则。 */
     fun setSkipIntro(enabled: Boolean) {
         update { it.copy(skipIntro = enabled) }
         toastPref(R.string.settings_skip_intro, enabled)
+    }
+
+    fun setAutoSkipIntro(enabled: Boolean) {
+        update { it.copy(autoSkipIntro = enabled) }
+    }
+
+    fun setAutoSkipOutro(enabled: Boolean) {
+        update { it.copy(autoSkipOutro = enabled) }
     }
 
     /** 自动连播开关：默认开启，片尾倒计时 10 秒，任意键取消。 */

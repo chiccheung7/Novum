@@ -12,9 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +30,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -33,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -44,6 +50,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -62,6 +70,7 @@ import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.audioOutputLabel
 import com.novum.tv.core.player.buildMediaItem
 import com.novum.tv.core.player.LibassSession
+import com.novum.tv.core.player.NativeBackendUnavailableException
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
@@ -78,6 +87,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
+import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.theme.NovumDimens
@@ -173,13 +184,14 @@ internal fun PlayerStage(
     /** 优先视频质量策略（「每次询问」时抽屉换集先弹版本层）。 */
     versionStrategy: String = "",
     onExit: () -> Unit,
+    onPlaybackCompleted: () -> Unit = onExit,
     onMethodChanged: (PlayMethod) -> Unit,
     onRequestTranscode: (Long) -> Unit,
     audioPassthrough: Boolean,
     /** 设备是否具备压缩音频直通能力（信息面板判定音频输出路径用）。 */
     passthroughCapable: Boolean = false,
     onSetPassthrough: (Boolean) -> Unit,
-    onRetryNextLine: (Long) -> Unit,
+    onRetryNextLine: (Long) -> Unit = {},
     initialSpeed: Float = 1f,
     onSpeedChanged: (Float) -> Unit = {},
     /** 带宽估计（bps）：缓冲时展示网速。 */
@@ -203,16 +215,21 @@ internal fun PlayerStage(
     onSubtitleSwitchFailed: (PlaybackPlan) -> Boolean = { false },
     onRebuildServerStream: (Long) -> Unit = {},
     onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
+    onRetryFailedPlayback: (Long, PlaybackPlan) -> Unit = onRetryPlayback,
     playbackAttempt: Int = 0,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
+    onNativeBackendFailed: (PlaybackCheckpoint) -> Unit = onPlaybackFailed,
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
     onPlaybackSettingsChanged: (com.novum.tv.data.settings.AppSettings) -> Unit = {},
     onTryLocalEngine: (Long) -> Boolean = { false },
+    onUseMedia3: (Long) -> Unit = {},
     onRequestLocalDirect: (Long) -> Unit = {},
+    markerSkipState: PlayerMarkerAutoSkip? = null,
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
     var buffering by remember { mutableStateOf(false) }
+    var playbackState by remember(player) { mutableIntStateOf(player.playbackState) }
     var subtitleCues by remember(player) { mutableStateOf<List<Cue>>(emptyList()) }
     val libassSession = remember(player) { (player as? ExoPlayer)?.let(LibassSession::forPlayer) }
     var assSelected by remember(player) { mutableStateOf(LibassSession.isAssSelected(player.currentTracks)) }
@@ -280,18 +297,26 @@ internal fun PlayerStage(
     val subtitlePlanLive by rememberUpdatedState(activePlan)
 
     // 兜底状态：一旦切过转码就不再切回，避免在两个地址之间反复横跳
-    var fallbackUsed by remember(plan.url) { mutableStateOf(false) }
-    var transcodeRequested by remember(plan.url) { mutableStateOf(false) }
-    var playbackFailed by remember(plan, playbackAttempt) { mutableStateOf(false) }
-    var failedPositionMs by remember(plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
+    var fallbackUsed by remember(player, plan.url) { mutableStateOf(false) }
+    var transcodeRequested by remember(player, plan.url) { mutableStateOf(false) }
+    var playbackFailed by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
+    var failedPositionMs by remember(player, plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
+    var failedPlan by remember(player, plan, playbackAttempt) { mutableStateOf(plan) }
     var recoveryPending by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
-    var playerErrorTick by remember { mutableIntStateOf(0) }
-    var failedMediaItem by remember { mutableStateOf<androidx.media3.common.MediaItem?>(null) }
+    var playerErrorTick by remember(player) { mutableIntStateOf(0) }
+    // Retried items can be structurally equal while identifying different attempts.
+    // The queued-error guard below deliberately compares their identities.
+    var failedMediaItem by remember(player) {
+        mutableStateOf<androidx.media3.common.MediaItem?>(null, referentialEqualityPolicy())
+    }
     // Signed URLs change during refresh. The one automatic network retry belongs
     // to this player session, not to a URL or a newly returned plan.
     var networkRetryUsed by remember(player) { mutableStateOf(false) }
     var failedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
     var displayedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
+    var failedNativeBackendError by remember(player) { mutableStateOf<NativeBackendUnavailableException?>(null) }
+    var displayedNativeBackendError by remember(player) { mutableStateOf<NativeBackendUnavailableException?>(null) }
+    val livePlayer by rememberUpdatedState(player)
 
     // 播放时钟：只在这里写入，读取点下沉到进度条，避免整页每 500ms 重组
     val position = remember { mutableLongStateOf(plan.startPositionMs) }
@@ -322,9 +347,14 @@ internal fun PlayerStage(
     // 采集闭包经 rememberUpdatedState 取最新参数（LaunchedEffect(plan.url) 不随参数重启）
     val autoNextEnabledLive by rememberUpdatedState(autoPlayNext)
     val nextEpisodeIdLive by rememberUpdatedState(nextEpisodeId)
+    val introEndMsLive by rememberUpdatedState(introEndMs)
     val outroStartMsLive by rememberUpdatedState(outroStartMs)
+    val autoSkipIntroLive by rememberUpdatedState(playbackSettings?.autoSkipIntro != false)
+    val autoSkipOutroLive by rememberUpdatedState(playbackSettings?.autoSkipOutro != false)
+    val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
+    val playbackCompletedLive by rememberUpdatedState(onPlaybackCompleted)
     // 字幕延迟在抽屉里实时变化，listener 只随 player 注册，必须读最新值
     val subtitleDelayLive by rememberUpdatedState(subtitleDelayMs)
     var nextEpisodeDismissed by remember { mutableStateOf(false) }
@@ -377,17 +407,51 @@ internal fun PlayerStage(
      *
      * @param positionMs 切换瞬间的播放位置。
      */
-    fun switchToFallback(positionMs: Long, networkError: NovumError? = null) {
+    fun switchToFallback(
+        positionMs: Long,
+        networkError: NovumError? = null,
+        nativeBackendError: NativeBackendUnavailableException? = null,
+    ) {
         if (recoveryPending || playbackFailed) return
-        if (onSubtitleSwitchFailed(player.activePlaybackPlan() ?: plan)) return
+        fun showFailure() {
+            displayedNetworkError = networkError
+            displayedNativeBackendError = nativeBackendError
+            failedPositionMs = positionMs
+            failedPlan = player.activePlaybackPlan() ?: activePlan
+            player.activePlaybackPlan()?.let { failed ->
+                val checkpoint = PlaybackCheckpoint(failed, positionMs, player.mediaDurationMs())
+                if (nativeBackendError != null) onNativeBackendFailed(checkpoint)
+                else onPlaybackFailed(checkpoint)
+            }
+            // Save intent/tracks before clearing the item. A late READY event must
+            // never restart the failed stream behind its error overlay.
+            player.stopFailedPlayback()
+            playbackFailed = true
+            controlsVisible = false
+            drawerVisible = false
+            confirmExit = false
+            speedPickerVisible = false
+            versionPickEpisode = null
+        }
+        // A stalled native worker says nothing about the selected subtitle, codec
+        // or server. Handle it before those paths can spend their recovery budget.
         val current = player.activePlaybackPlan() ?: activePlan
+        val recoveryAction = resolvePlaybackRecovery(
+            current, false, transcodeRequested, networkError, networkRetryUsed,
+            nativeBackendUnavailable = nativeBackendError != null,
+        )
+        if (recoveryAction == PlaybackRecoveryAction.ShowBackendUnavailable) {
+            showFailure()
+            return
+        }
+        if (onSubtitleSwitchFailed(player.activePlaybackPlan() ?: plan)) return
         val preferServer = ((current.videoSpec?.width ?: 0) > 1920 || (current.videoSpec?.height ?: 0) > 1080) &&
             current.effectivePlaybackMode != com.novum.tv.data.settings.PlaybackMode.LocalDirect
         if (networkError == null && current.method != PlayMethod.Transcode && !preferServer && onTryLocalEngine(positionMs)) {
             recoveryPending = true
             return
         }
-        when (resolvePlaybackRecovery(current, false, transcodeRequested, networkError, networkRetryUsed)) {
+        when (recoveryAction) {
             PlaybackRecoveryAction.RequestLocalDirect -> {
                 recoveryPending = true
                 onRequestLocalDirect(positionMs)
@@ -403,18 +467,7 @@ internal fun PlayerStage(
                 onRequestTranscode(positionMs)
             }
 
-            PlaybackRecoveryAction.ShowFailure -> {
-                displayedNetworkError = networkError
-                failedPositionMs = positionMs
-                player.activePlaybackPlan()?.let { failed ->
-                    onPlaybackFailed(PlaybackCheckpoint(failed, positionMs, player.mediaDurationMs()))
-                }
-                // Remove both the buffered stream and the media item so a late
-                // READY callback cannot bring audio back behind the error overlay.
-                player.stopFailedPlayback()
-                playbackFailed = true
-                controlsVisible = false
-            }
+            PlaybackRecoveryAction.ShowFailure, PlaybackRecoveryAction.ShowBackendUnavailable -> showFailure()
 
             PlaybackRecoveryAction.UseFallback -> {
                 fallbackUsed = true
@@ -442,7 +495,6 @@ internal fun PlayerStage(
 
     // 自动退出回调用 rememberUpdatedState 兜底：listener 闭包捕获首帧实例，
     // onExit 若随重组变化会调到旧实现
-    val exitCallback by rememberUpdatedState(onExit)
     DisposableEffect(player) {
         val listener = object : PlaybackUiListener(
             onPlaying = { playing ->
@@ -462,23 +514,8 @@ internal fun PlayerStage(
                 subtitleLabel = currentSubtitleLabel(player)
             }
 
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
-                    val nextId = nextEpisodeIdLive
-                    // 片尾切换点贴近结尾时，位置轮询可能还没采到切换点就 ENDED；
-                    // 自动连播条件仍成立则在这里换集，否则走既有退出上报链路。
-                    if (!autoNextFired && autoNextEnabledLive && !autoNextCancelled &&
-                        !playbackFailedLive && nextId != null
-                    ) {
-                        autoNextFired = true
-                        autoNextSecondsLeft.intValue = 0
-                        // 自然播完/片尾换集：本集已看完
-                        openEpisodeLive(nextId, null, true)
-                    } else if (!autoNextFired) {
-                        exitCallback()
-                    }
-                    // autoNextFired 为 true 时换集已发起，不能再把新页 Pop 掉
-                }
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
             }
 
             override fun onPositionDiscontinuity(
@@ -541,9 +578,10 @@ internal fun PlayerStage(
                 cueHandler.post {
                     // A same-plan/same-URL refresh still creates a new MediaItem.
                     // Do not replay a queued error from the replaced attempt.
-                    if (eventItem != null && eventItem === player.currentMediaItem) {
+                    if (livePlayer === player && eventItem != null && eventItem === player.currentMediaItem) {
                         failedMediaItem = eventItem
                         failedNetworkError = playbackNetworkError(error)
+                        failedNativeBackendError = playbackNativeBackendUnavailable(error)
                         playerErrorTick++
                     }
                 }
@@ -573,9 +611,9 @@ internal fun PlayerStage(
     }
 
     // 播放器报错即尝试兜底
-    LaunchedEffect(playerErrorTick) {
-        if (playerErrorTick > 0 && failedMediaItem === player.currentMediaItem) {
-            switchToFallback(player.mediaPositionMs(), failedNetworkError)
+    LaunchedEffect(player, playerErrorTick) {
+        if (livePlayer === player && playerErrorTick > 0 && failedMediaItem === player.currentMediaItem) {
+            switchToFallback(player.mediaPositionMs(), failedNetworkError, failedNativeBackendError)
         }
     }
 
@@ -597,6 +635,24 @@ internal fun PlayerStage(
             liveStats.bufferedAheadSeconds = (liveStats.runtime.cacheAheadMs ?: 0L) / 1_000L
             liveStats.displayMode = displayModeText()
             liveStats.displayMatchStatus = displayMatchStatus()
+            if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
+                !drawerVisible && !playbackFailedLive
+            ) {
+                val action = markerAutoSkip.nextAction(
+                    position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
+                    autoSkipIntroLive, autoSkipOutroLive,
+                )
+                when (action) {
+                    is MarkerSkipAction.Intro -> player.seekToMediaPosition(action.targetPositionMs) { onRebuildServerStream(it) }
+                    is MarkerSkipAction.Outro -> if (!autoNextEnabledLive || nextEpisodeIdLive == null) {
+                        // A non-seekable server stream must not request a new stream
+                        // at its end. Finish through the normal progress-report path.
+                        autoNextFired = true
+                        playbackCompletedLive()
+                    }
+                    null -> Unit
+                }
+            }
             // 音频输出路径（信息面板实时展示）：当前音轨编码 + 直通开关 + 设备能力
             liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
                 codec = format.sampleMimeType ?: format.codecs,
@@ -613,15 +669,43 @@ internal fun PlayerStage(
     // 自动连播触发：位置越过切换点即换集。snapshotFlow 订阅位置/时长
     // 状态驱动——暂停即冻结（不偷跑），快进跳出窗口即退场；回调经
     // rememberUpdatedState 读最新值，闭包不持旧参数
-    LaunchedEffect(plan.url) {
-        snapshotFlow { position.longValue to duration.longValue }
-            .collect { (pos, dur) ->
-                if (autoNextFired || !autoNextEnabledLive || autoNextCancelled || playbackFailedLive) {
+    LaunchedEffect(player, plan.url) {
+        snapshotFlow {
+            AutoNextPlaybackSample(
+                positionMs = position.longValue,
+                durationMs = duration.longValue,
+                canAdvance = playWhenReady && !buffering &&
+                    playbackState in setOf(Player.STATE_READY, Player.STATE_ENDED) &&
+                    !drawerVisible && !playbackFailedLive,
+                ended = playbackState == Player.STATE_ENDED,
+                enabled = autoNextEnabledLive,
+                cancelled = autoNextFired || autoNextCancelled && playbackState != Player.STATE_ENDED,
+                nextEpisodeId = nextEpisodeIdLive,
+                introEndMs = introEndMsLive,
+                outroStartMs = outroStartMsLive,
+                autoSkipOutro = autoSkipOutroLive,
+            )
+        }.collect { sample ->
+                if (!sample.canAdvance || sample.cancelled) {
                     autoNextSecondsLeft.intValue = 0
                     return@collect
                 }
-                val nextId = nextEpisodeIdLive
-                val switchAt = computeAutoNextSwitchAt(dur, outroStartMsLive)
+                val pos = sample.positionMs
+                val nextId = sample.nextEpisodeId
+                if (sample.ended) {
+                    autoNextFired = true
+                    autoNextSecondsLeft.intValue = 0
+                    if (sample.enabled && !autoNextCancelled && nextId != null) openEpisodeLive(nextId, null, true)
+                    else playbackCompletedLive()
+                    return@collect
+                }
+                if (!sample.enabled) {
+                    autoNextSecondsLeft.intValue = 0
+                    return@collect
+                }
+                val switchAt = computeAutoNextSwitchAt(
+                    sample.durationMs, sample.outroStartMs, sample.autoSkipOutro, sample.introEndMs,
+                )
                 if (nextId == null || switchAt == null) {
                     autoNextSecondsLeft.intValue = 0
                     return@collect
@@ -669,7 +753,7 @@ internal fun PlayerStage(
 
     // 焦点跟随显隐：显示时落到当前项，隐藏时把焦点收回根节点（避免停在看不见的按钮上）。
     // 确认框关闭后也要靠这里把焦点交还给控制条，否则焦点会停在已被移除的按钮上。
-    LaunchedEffect(controlsVisible, focusedItem, confirmExit) {
+    LaunchedEffect(player, controlsVisible, focusedItem, confirmExit, playbackFailed) {
         // 抽屉打开期间焦点由抽屉自管（tab 芯片），这里绝不接管——否则自动隐藏
         // 计时一到就会把焦点从抽屉拽到根节点（「弹出后焦点被抢走」）
         if (drawerVisible) return@LaunchedEffect
@@ -833,6 +917,10 @@ internal fun PlayerStage(
     // 同步调用会静默失败、焦点落到根节点失去高亮）——只改状态
     // 由 backFocusTick 副作用等一帧后落焦点（见下方 LaunchedEffect）。
     fun handleBackKey(): Boolean {
+        if (playbackFailed) {
+            onExit()
+            return true
+        }
         if (autoNextSecondsLeft.intValue > 0) autoNextCancelled = true
         when {
             drawerVisible -> {
@@ -860,8 +948,8 @@ internal fun PlayerStage(
     }
     // Gesture/system Back can bypass Compose's key pipeline. Independent Dialog
     // windows keep their own dismissal behavior and must close before this layer.
-    val dialogVisible = confirmExit || speedPickerVisible || versionPickEpisode != null
-    BackHandler(enabled = !dialogVisible) { handleBackKey() }
+    val dialogVisible = playbackFailed || confirmExit || speedPickerVisible || versionPickEpisode != null
+    BackHandler(enabled = !dialogVisible && !drawerVisible) { handleBackKey() }
 
     Box(
         modifier = Modifier
@@ -870,10 +958,14 @@ internal fun PlayerStage(
             .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.key == Key.Back && !dialogVisible) {
+                    if (drawerVisible) return@onPreviewKeyEvent false
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) handleBackKey()
                     return@onPreviewKeyEvent true
                 }
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // The failure dialog owns all input; no playback/menu actions can
+                // be triggered behind it even by an explicitly routed key event.
+                if (playbackFailed) return@onPreviewKeyEvent true
 
                 // 自动连播倒计时：任意键取消且键照常生效——放在管线
                 // 最前，返回键也先取消再走确认退出（倒计时不会在确认框在场时悄悄触发）
@@ -1169,6 +1261,7 @@ internal fun PlayerStage(
         NovumNoScrollDeadZone {
             PlayerSettingsDrawer(
                 visible = drawerVisible,
+                onClose = { handleBackKey() },
                 playbackSettings = playbackSettings,
                 onPlaybackSettingsChanged = onPlaybackSettingsChanged,
                 onSeekStepSecondsChanged = onSeekStepSecondsChanged,
@@ -1303,47 +1396,99 @@ internal fun PlayerStage(
         }
 
         if (playbackFailed) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(NovumPalette.Scrim.copy(alpha = 0.82f)),
-                contentAlignment = Alignment.Center,
+            PlaybackFailureDialog(
+                title = stringResource(if (displayedNativeBackendError != null)
+                    R.string.player_native_backend_unavailable_title else R.string.player_error_title),
+                message = when (displayedNativeBackendError?.reason) {
+                    NativeBackendUnavailableException.Reason.Timeout -> stringResource(R.string.player_native_backend_timeout_hint)
+                    null -> displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint)
+                    else -> stringResource(R.string.player_native_backend_unavailable_hint)
+                },
+                onRetry = {
+                    if (displayedNativeBackendError != null) onUseMedia3(failedPositionMs)
+                    else onRetryFailedPlayback(failedPositionMs, failedPlan)
+                },
+                onReturn = onExit,
+            )
+        }
+    }
+}
+
+/** A separate window keeps every remote key and focus target out of the playback controls. */
+@Composable
+internal fun PlaybackFailureDialog(
+    title: String,
+    message: String,
+    onRetry: () -> Unit,
+    onReturn: () -> Unit,
+) {
+    val retryRequester = remember { FocusRequester() }
+    val returnRequester = remember { FocusRequester() }
+    Dialog(
+        onDismissRequest = onReturn,
+        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
+    ) {
+        NovumInitialFocus(retryRequester)
+        Box(
+            modifier = Modifier.fillMaxSize().background(NovumPalette.Scrim.copy(alpha = 0.82f)).padding(24.dp)
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.Back) false
+                    else {
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onReturn()
+                        true
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 560.dp).novumGlassPanel(NovumShapes.Large).padding(32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = stringResource(R.string.player_error_title),
-                        style = NovumType.Section,
-                        color = NovumPalette.Paper,
-                    )
-                    Text(
-                        text = displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint),
-                        style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    Spacer(modifier = Modifier.height(20.dp))
-                    val retryFocus = remember { FocusRequester() }
-                    LaunchedEffect(plan.url) {
-                        withFrameNanos { }
-                        runCatching { retryFocus.requestFocus() }
-                    }
+                Text(title, style = NovumType.Section, color = NovumPalette.Paper)
+                Text(message, style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                ) {
                     NovumButton(
-                        onClick = {
-                            playbackFailed = false
-                            onRetryNextLine(failedPositionMs)
+                        onClick = onRetry,
+                        modifier = Modifier.weight(1f).focusRequester(retryRequester).focusProperties {
+                            left = retryRequester
+                            right = returnRequester
+                            up = retryRequester
+                            down = retryRequester
                         },
-                        modifier = Modifier.focusRequester(retryFocus),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.player_retry_next_line),
-                            style = NovumType.ButtonLg,
-                        )
-                    }
+                        centerContent = true,
+                    ) { Text(stringResource(R.string.state_retry), style = NovumType.ButtonLg) }
+                    NovumButton(
+                        onClick = onReturn,
+                        modifier = Modifier.weight(1f).focusRequester(returnRequester).focusProperties {
+                            left = retryRequester
+                            right = returnRequester
+                            up = returnRequester
+                            down = returnRequester
+                        },
+                        centerContent = true,
+                    ) { Text(stringResource(R.string.player_failure_return), style = NovumType.ButtonLg) }
                 }
             }
         }
     }
 }
+
+/** Every control that can suspend an automatic episode transition participates in observation. */
+private data class AutoNextPlaybackSample(
+    val positionMs: Long,
+    val durationMs: Long,
+    val canAdvance: Boolean,
+    val ended: Boolean,
+    val enabled: Boolean,
+    val cancelled: Boolean,
+    val nextEpisodeId: String?,
+    val introEndMs: Long?,
+    val outroStartMs: Long?,
+    val autoSkipOutro: Boolean,
+)
 
 /** Playback intent can change while the player stays in BUFFERING; synchronize after each event batch. */
 internal open class PlaybackUiListener(

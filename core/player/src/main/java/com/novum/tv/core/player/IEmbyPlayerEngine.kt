@@ -21,6 +21,8 @@ interface IEmbyPlayerEngine {
     fun setAudioDelayMs(delayMs: Long) = Unit
     fun setSubtitleDelayMs(delayMs: Long) = Unit
     fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
+    /** Apply scaling preferences without replacing the media/decoder or Surface. */
+    fun setHighQuality(enabled: Boolean) = Unit
     fun release()
 }
 

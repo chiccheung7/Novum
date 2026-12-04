@@ -272,7 +272,7 @@
     <string name="settings_group_playback">播放与续播</string>
     <string name="settings_prefer_direct">优先直连播放</string>
     <string name="settings_audio_passthrough">音频直通（杜比 / DTS）</string>
-    <string name="settings_skip_intro">自动跳过片头</string>
+    <string name="settings_skip_intro">未标记时跳过固定片头</string>
     <string name="settings_skip_intro_seconds">片头时长</string>
     <string name="settings_seek_step">快进 / 快退步长</string>
     <string name="settings_seconds">%1$d 秒</string>

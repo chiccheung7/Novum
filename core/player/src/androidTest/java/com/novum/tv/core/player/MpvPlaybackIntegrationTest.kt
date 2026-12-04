@@ -21,6 +21,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import org.junit.Assert.*
@@ -49,7 +50,11 @@ class MpvPlaybackIntegrationTest {
     fun softwareRendersSeeksRecreatesSurfaceAndReleasesBeforeAuto() =
         exerciseLifecycle(MpvDecodeMode.Software, MpvDecodeMode.Auto)
 
-    private fun exerciseLifecycle(mode: MpvDecodeMode, nextMode: MpvDecodeMode) {
+    @Test(timeout = 90_000)
+    fun highQualityRendersSeeksAndReplacesWithStandardQuality() =
+        exerciseLifecycle(MpvDecodeMode.Auto, MpvDecodeMode.Auto, highQuality = true)
+
+    private fun exerciseLifecycle(mode: MpvDecodeMode, nextMode: MpvDecodeMode, highQuality: Boolean = false) {
         val bytes = instrumentation.context.assets.open("mpv/h264-color-seek.mp4").use { it.readBytes() }
         assertTrue("Packaged H.264 fixture must be present", bytes.isNotEmpty())
         var activity: MpvSmokeActivity? = null
@@ -59,20 +64,33 @@ class MpvPlaybackIntegrationTest {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             ) as MpvSmokeActivity
             activity = host
-            onMain { host.start(bytes, mode) }
+            onMain { host.start(bytes, mode, highQuality) }
             awaitFrame(host, Color.GREEN)
             await(host, "MPV must expose the 30-second H.264 timeline") {
                 it.playbackState == Player.STATE_READY && it.duration in 29_000L..31_000L
             }
             val firstPath = verifyNativeTransportAndDecoder(host, mode)
-            val initialTime = onMain { checkNotNull(MPVLib.getPropertyDouble("time-pos")) }
-            await(host, "Native MPV clock must advance, not only the Media3 adapter estimate") {
+            if (highQuality) {
+                assertEquals("ewa_lanczossharp", onNative { MPVLib.getPropertyString("scale") })
+                val original = onMain { host.engine }
+                val opens = host.openedSources.get()
+                onMain { host.engine!!.setHighQuality(false) }
+                assertEquals("bilinear", onNative { MPVLib.getPropertyString("scale") })
+                awaitFrame(host, Color.GREEN)
+                onMain { host.engine!!.setHighQuality(true) }
+                assertEquals("ewa_lanczossharp", onNative { MPVLib.getPropertyString("scale") })
+                awaitFrame(host, Color.GREEN)
+                assertSame("Quality changes must retain the decoder owner", original, onMain { host.engine })
+                assertEquals("Quality changes must not reopen the protected source", opens, host.openedSources.get())
+            }
+            val initialTime = onNative { checkNotNull(MPVLib.getPropertyDouble("time-pos")) }
+            awaitNative(host, "Native MPV clock must advance, not only the Media3 adapter estimate") {
                 (MPVLib.getPropertyDouble("time-pos") ?: 0.0) > initialTime + 0.2
             }
 
             onMain { host.engine!!.player.pause(); host.engine!!.player.seekTo(12_000) }
             awaitFrame(host, Color.RED)
-            await(host, "Paused native seek must reach the red segment at 12 seconds") {
+            awaitNative(host, "Paused native seek must reach the red segment at 12 seconds") {
                 MPVLib.getPropertyBoolean("pause") == true &&
                     abs((MPVLib.getPropertyDouble("time-pos") ?: -1.0) * 1_000 - 12_000) < 1_000
             }
@@ -83,30 +101,35 @@ class MpvPlaybackIntegrationTest {
             // A different color after handover proves the replacement surface receives new frames.
             onMain { host.engine!!.player.seekTo(22_000); host.engine!!.player.play() }
             awaitFrame(host, Color.BLUE)
-            await(host, "Native MPV playback must resume after seek and surface handover") {
+            awaitNative(host, "Native MPV playback must resume after seek and surface handover") {
                 MPVLib.getPropertyBoolean("pause") == false &&
                     (MPVLib.getPropertyDouble("time-pos") ?: 0.0) >= 22.1
             }
             verifyNativeTransportAndDecoder(host, mode)
 
             val openedBeforeRelease = host.openedSources.get()
-            onMain {
+            val firstRetired = onMain {
                 val retired = checkNotNull(host.engine)
                 host.stopPlayback()
                 assertNull(host.engine)
                 assertEquals("Released MPV engine must clear diagnostics", EngineRuntimeStats.EMPTY, retired.runtimeStats())
                 retired.release() // A late second release must not double-destroy the singleton JNI handle.
+                retired as NativePlayerEngine
             }
             awaitClosedSources(host)
-            assertProxyReleased(firstPath)
+            assertProxyReleased(firstPath, firstRetired)
             onMain { host.start(bytes, nextMode) }
             awaitFrame(host, Color.GREEN)
             val secondPath = verifyNativeTransportAndDecoder(host, nextMode)
             assertNotEquals("Replacement engine must own a new opaque proxy route", firstPath, secondPath)
             assertTrue("Replacement MPV must reopen through the protected DataSource", host.openedSources.get() > openedBeforeRelease)
-            onMain { host.stopPlayback() }
+            val secondRetired = onMain {
+                val retired = checkNotNull(host.engine) as NativePlayerEngine
+                host.stopPlayback()
+                retired
+            }
             awaitClosedSources(host)
-            assertProxyReleased(secondPath)
+            assertProxyReleased(secondPath, secondRetired)
         } finally {
             onMain { activity?.let { it.stopPlayback(); it.finish() } }
         }
@@ -116,12 +139,16 @@ class MpvPlaybackIntegrationTest {
         await(host, "MPV adapter must publish the decoded H.264 video dimensions") {
             it.playbackState == Player.STATE_READY && it.videoSize.width == 160 && it.videoSize.height == 90
         }
-        return onMain {
+        onMain {
             val engine = checkNotNull(host.engine)
             assertEquals(PlayerEngineType.Mpv, engine.type)
             assertNull("Factory-created native MPV must report no playback error", engine.player.playerError)
             assertEquals(160, engine.player.videoSize.width)
             assertEquals(90, engine.player.videoSize.height)
+        }
+        // Production serializes every JNI call. Tests must use that same worker;
+        // probing JNI on the main looper can itself hang the UI on a slow driver.
+        return onNative {
             assertTrue("Packaged libmpv must answer a native property", !MPVLib.getPropertyString("mpv-version").isNullOrBlank())
             assertEquals("h264", MPVLib.getPropertyString("video-format"))
             val path = checkNotNull(MPVLib.getPropertyString("path"))
@@ -199,6 +226,19 @@ class MpvPlaybackIntegrationTest {
         fail(description)
     }
 
+    private fun awaitNative(host: MpvSmokeActivity, description: String, ready: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 12_000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            onMain { host.engine?.player?.playerError?.let { throw AssertionError(description, it) } }
+            if (onNative(ready)) return
+            SystemClock.sleep(50)
+        }
+        fail(description)
+    }
+
+    private fun <T> onNative(block: () -> T): T =
+        MpvNativeCalls.worker.submit(Callable(block)).get(6, TimeUnit.SECONDS)
+
     private fun awaitClosedSources(host: MpvSmokeActivity) {
         val deadline = SystemClock.elapsedRealtime() + 3_000
         while (host.closedSources.get() != host.openedSources.get() && SystemClock.elapsedRealtime() < deadline) {
@@ -207,15 +247,35 @@ class MpvPlaybackIntegrationTest {
         assertEquals("Release must close every opened protected DataSource", host.openedSources.get(), host.closedSources.get())
     }
 
-    private fun assertProxyReleased(path: String) {
-        val port = URI(path).port
+    private fun assertProxyReleased(path: String, retired: NativePlayerEngine) {
+        // A completed TCP handshake does not identify the old listener: Android's blocked
+        // accept may still be unwinding, or another socket may already own its ephemeral
+        // port. Verify this exact transport's lifecycle and that its old route serves no bytes.
+        val deadline = SystemClock.elapsedRealtime() + 3_000
+        var state = checkNotNull(onMain { retired.transportSnapshot() })
+        while ((!state.acceptorTerminated || !state.workersTerminated) && SystemClock.elapsedRealtime() < deadline) {
+            SystemClock.sleep(20)
+            state = checkNotNull(onMain { retired.transportSnapshot() })
+        }
+        assertTrue("Release must close this exact proxy listener: $state", state.closed && state.listenerClosed)
+        assertTrue("Release must terminate the old accept loop: $state", state.acceptorTerminated)
+        assertTrue("Release must terminate the protected transport workers: $state", state.workersTerminated)
+        assertEquals("Release must close all native client sockets", 0, state.activeClients)
+        assertEquals("Release must retire all upstream sources", 0, state.activeSources)
+        assertEquals("Release must revoke every opaque route", 0, state.activeRoutes)
+        val uri = URI(path)
         try {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress("127.0.0.1", port), 1_000)
-                fail("Release must close the protected proxy listener")
+                socket.soTimeout = 1_000
+                socket.connect(InetSocketAddress("127.0.0.1", uri.port), 1_000)
+                socket.getOutputStream().write(("GET ${uri.rawPath} HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\nRange: bytes=0-0\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+                val status = socket.getInputStream().bufferedReader(Charsets.US_ASCII).readLine()
+                    ?.split(' ')?.getOrNull(1)?.toIntOrNull()
+                assertFalse("The retired opaque route must never return media or a redirect", status != null && status in 200..399)
             }
         } catch (_: IOException) {
-            // The retired proxy's listening socket must be gone before its replacement starts.
+            // Refused/reset/EOF is the expected behavior of a revoked local route.
         }
     }
 

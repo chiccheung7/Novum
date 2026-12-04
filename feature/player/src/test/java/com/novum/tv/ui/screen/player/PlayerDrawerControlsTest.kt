@@ -30,6 +30,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -80,6 +81,7 @@ class PlayerDrawerControlsTest {
     private val introEnd = mutableStateOf<Long?>(null)
     private val outroStart = mutableStateOf<Long?>(null)
     private var playbackChanges = 0
+    private var drawerCloses = 0
     private var adjusting = false
 
     @Test
@@ -137,10 +139,10 @@ class PlayerDrawerControlsTest {
         showDrawer(DrawerTab.Playback)
         composeRule.onAllNodesWithText("跳到目标位置", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.player_drawer_markers)).assertCountEquals(0)
-        val setIntro = composeRule.activity.getString(R.string.player_marker_intro_end)
-        val setOutro = composeRule.activity.getString(R.string.player_marker_outro_start)
-        val clearIntro = composeRule.activity.getString(R.string.player_marker_clear_intro)
-        val clearOutro = composeRule.activity.getString(R.string.player_marker_clear_outro)
+        val setIntro = composeRule.activity.getString(R.string.player_marker_intro_action)
+        val setOutro = composeRule.activity.getString(R.string.player_marker_outro_action)
+        val clearIntro = composeRule.activity.getString(R.string.player_marker_intro_reset_description)
+        val clearOutro = composeRule.activity.getString(R.string.player_marker_outro_reset_description)
         focus(setIntro)
         press(setIntro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         target(setIntro).assertIsSelected()
@@ -148,12 +150,22 @@ class PlayerDrawerControlsTest {
         press(setOutro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         target(setOutro).assertIsSelected()
         composeRule.runOnIdle { assertEquals(80_000L, introEnd.value); assertEquals(1_200_000L, outroStart.value) }
-        focus(clearIntro)
+        assertEquals(target(setIntro).fetchSemanticsNode().boundsInRoot.top, target(clearIntro).fetchSemanticsNode().boundsInRoot.top, 0.01f)
+        assertEquals(target(setOutro).fetchSemanticsNode().boundsInRoot.top, target(clearOutro).fetchSemanticsNode().boundsInRoot.top, 0.01f)
+        focus(setIntro)
+        press(setIntro, NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        target(clearIntro).assertIsFocused()
         press(clearIntro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        target(setIntro).assertIsNotSelected()
-        focus(clearOutro)
+        target(setIntro).assertIsNotSelected().assertIsFocused()
+        target(clearIntro).assertIsNotEnabled()
+        focus(setOutro)
+        press(setOutro, NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        target(clearOutro).assertIsFocused()
         press(clearOutro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        target(setOutro).assertIsNotSelected()
+        target(setOutro).assertIsNotSelected().assertIsFocused()
+        target(clearOutro).assertIsNotEnabled()
+        composeRule.onAllNodesWithText("设为片头结束").assertCountEquals(0)
+        composeRule.onAllNodesWithText("设为片尾开始").assertCountEquals(0)
         savePreview("drawer-markers.png")
     }
 
@@ -175,7 +187,12 @@ class PlayerDrawerControlsTest {
         target("播放内核").assertIsFocused()
         focus("播放模式")
         press("播放模式", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        modeOption(PlaybackMode.LocalDirect).assertIsFocused().assertIsSelected()
+        pressModeOption(PlaybackMode.LocalDirect, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressModeOption(PlaybackMode.Auto, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertEquals(PlaybackMode.Auto, playbackSettings.value.playbackMode) }
+        target("播放模式").assertIsFocused()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
         focus("最大直连码率")
         press("最大直连码率", NativeKeyEvent.KEYCODE_DPAD_LEFT)
         composeRule.runOnIdle { assertEquals(80_000_000L, playbackSettings.value.maxStreamingBitrate) }
@@ -189,6 +206,7 @@ class PlayerDrawerControlsTest {
         focus("播放内核")
         target("播放内核").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        composeRule.onNode(isDialog()).assertDoesNotExist()
         engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
         engineOption(PlayerEngineType.Media3).assertIsNotSelected()
         engineOption(PlayerEngineType.Mpv).assertIsNotSelected()
@@ -223,6 +241,78 @@ class PlayerDrawerControlsTest {
     }
 
     @Test
+    fun selectingTheCurrentEngineOrModeDoesNotReloadPlayback() {
+        showDrawer(DrawerTab.Playback)
+        focus("播放内核")
+        press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
+        pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_ENTER)
+        target("播放内核").assertIsFocused()
+        focus("播放模式")
+        press("播放模式", NativeKeyEvent.KEYCODE_ENTER)
+        pressModeOption(PlaybackMode.LocalDirect, NativeKeyEvent.KEYCODE_ENTER)
+        target("播放模式").assertIsFocused()
+        composeRule.runOnIdle { assertEquals(0, playbackChanges) }
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun modeListNavigationWaitsForConfirmationAndBackCancelsInline() {
+        playbackSettings.value = playbackSettings.value.copy(playbackMode = PlaybackMode.Auto)
+        showDrawer(DrawerTab.Playback)
+        focus("播放模式")
+        press("播放模式", NativeKeyEvent.KEYCODE_ENTER)
+        modeOption(PlaybackMode.Auto).assertIsSelected().assertIsFocused()
+        pressModeOption(PlaybackMode.Auto, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        modeOption(PlaybackMode.ForceTranscode).assertIsFocused().assertIsNotSelected()
+        composeRule.runOnIdle {
+            assertEquals(PlaybackMode.Auto, playbackSettings.value.playbackMode)
+            assertEquals(0, playbackChanges)
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        target("播放模式").assertIsFocused()
+        modeOption(PlaybackMode.ForceTranscode).assertDoesNotExist()
+        press("播放模式", NativeKeyEvent.KEYCODE_ENTER)
+        pressModeOption(PlaybackMode.Auto, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressModeOption(PlaybackMode.ForceTranscode, NativeKeyEvent.KEYCODE_ENTER)
+        composeRule.runOnIdle {
+            assertEquals(PlaybackMode.ForceTranscode, playbackSettings.value.playbackMode)
+            assertEquals(false, playbackSettings.value.preferDirect)
+            assertEquals(1, playbackChanges)
+        }
+        target("播放模式").assertIsFocused()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun automaticMarkerSkipSwitchesUseTheSharedSettingsSnapshot() {
+        playbackSettings.value = playbackSettings.value.copy(autoSkipIntro = true, autoSkipOutro = false)
+        showDrawer(DrawerTab.Playback)
+        val intro = composeRule.activity.getString(R.string.settings_auto_skip_intro)
+        val outro = composeRule.activity.getString(R.string.settings_auto_skip_outro)
+        focus(intro)
+        press(intro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle {
+            assertEquals(false, playbackSettings.value.autoSkipIntro)
+            assertEquals(false, playbackSettings.value.autoSkipOutro)
+        }
+        focus(outro)
+        press(outro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle {
+            assertEquals(false, playbackSettings.value.autoSkipIntro)
+            assertEquals(true, playbackSettings.value.autoSkipOutro)
+            playbackSettings.value = playbackSettings.value.copy(autoSkipIntro = true)
+        }
+        focus(intro)
+        press(intro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle {
+            assertEquals(false, playbackSettings.value.autoSkipIntro)
+            assertEquals(true, playbackSettings.value.autoSkipOutro)
+            assertEquals(PlayerEngineType.Media3, playbackSettings.value.playerEngine)
+        }
+    }
+
+    @Test
     fun backCancelsEngineSelectionAndRestoresTheScrollableEngineRow() {
         playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.LibVlc)
         showDrawer(DrawerTab.Playback)
@@ -230,18 +320,19 @@ class PlayerDrawerControlsTest {
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
         engineOption(PlayerEngineType.Mpv).assertIsFocused()
-        composeRule.runOnIdle {
-            requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed()
-        }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target("播放内核").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle {
             assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
             assertEquals(0, playbackChanges)
+            assertEquals(0, drawerCloses)
         }
         press("播放内核", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         target("播放模式").assertIsFocused()
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.runOnIdle { assertEquals(1, drawerCloses) }
     }
 
     @Test
@@ -251,8 +342,9 @@ class PlayerDrawerControlsTest {
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected().assertIsDisplayed()
-        engineOption(PlayerEngineType.Media3).assertIsDisplayed()
-        engineOption(PlayerEngineType.LibVlc).assertIsDisplayed()
+        engineOption(PlayerEngineType.Media3).assertExists()
+        engineOption(PlayerEngineType.LibVlc).assertExists()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
         savePreview("drawer-engine-list-large-font.png")
     }
 
@@ -321,9 +413,7 @@ class PlayerDrawerControlsTest {
         press(title, NativeKeyEvent.KEYCODE_ENTER)
         pressDecodeOption(MpvDecodeMode.Copy, NativeKeyEvent.KEYCODE_DPAD_DOWN)
         decodeOption(MpvDecodeMode.Software).assertIsFocused()
-        composeRule.runOnIdle {
-            requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed()
-        }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target(title).assertIsFocused().assertIsDisplayed()
@@ -486,6 +576,7 @@ class PlayerDrawerControlsTest {
                             visible = true,
                             initialTab = tab,
                             onTabsFocusChanged = {},
+                            onClose = { drawerCloses++ },
                             onAdjustFocusChanged = { adjusting = it },
                             modifier = Modifier.align(Alignment.CenterEnd),
                             audioTracks = audioOptions ?: if (withAudioTracks) {
@@ -565,7 +656,7 @@ class PlayerDrawerControlsTest {
         ))
     }
 
-    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "播放模式", "最大直连码率", "快进 / 快退步长")) {
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "最大直连码率", "快进 / 快退步长", "重置片头标记", "重置片尾标记", "自动跳过片头", "自动跳过片尾")) {
         composeRule.onNodeWithContentDescription(text)
     } else {
         composeRule.onNodeWithText(text)
@@ -576,7 +667,7 @@ class PlayerDrawerControlsTest {
             PlayerEngineType.Media3 -> com.novum.tv.core.designsystem.R.string.settings_player_engine_media3
             PlayerEngineType.LibVlc -> com.novum.tv.core.designsystem.R.string.settings_player_engine_vlc
             PlayerEngineType.Mpv -> com.novum.tv.core.designsystem.R.string.settings_player_engine_mpv
-        })) and hasAnyAncestor(isDialog()),
+        })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_player_engine))),
     )
 
     private fun pressEngineOption(engine: PlayerEngineType, key: Int) {
@@ -594,8 +685,26 @@ class PlayerDrawerControlsTest {
             MpvDecodeMode.Auto -> R.string.settings_mpv_decode_auto
             MpvDecodeMode.Copy -> R.string.settings_mpv_decode_copy
             MpvDecodeMode.Software -> R.string.settings_mpv_decode_software
-        })) and hasAnyAncestor(isDialog()),
+        })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_mpv_decode_mode))),
     )
+
+    private fun modeOption(mode: PlaybackMode) = composeRule.onNode(
+        hasText(composeRule.activity.getString(when (mode) {
+            PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
+            PlaybackMode.Auto -> R.string.settings_playback_mode_auto
+            PlaybackMode.ForceTranscode -> R.string.settings_playback_mode_force
+        })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_playback_mode))),
+    )
+
+    private fun pressModeOption(mode: PlaybackMode, key: Int) {
+        modeOption(mode).performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
+        )
+        modeOption(mode).performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, key, 0)),
+        )
+        composeRule.waitForIdle()
+    }
 
     private fun pressDecodeOption(mode: MpvDecodeMode, key: Int) {
         decodeOption(mode).performKeyPress(
