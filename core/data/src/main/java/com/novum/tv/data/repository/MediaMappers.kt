@@ -329,9 +329,7 @@ private fun formatBitrate(bps: Long): String = when {
         backdropUrl = BackdropImageTags.firstOrNull()?.let {
             EmbyImages.backdrop(server = server, itemId = itemId, tag = it)
         },
-        logoUrl = ImageTags["Logo"]?.let { tag ->
-            EmbyImages.logo(server = server, itemId = itemId, tag = tag)
-        },
+        logoUrl = clearLogoUrl(server, itemId),
         videoFormats = detailBadges.videoFormats,
         videoCodec = detailBadges.videoCodec,
         resolution = detailBadges.resolution,
@@ -589,14 +587,22 @@ internal fun ItemDto.toHomeEntry(server: String, strings: MediaStrings): HomeEnt
         resolution = badges.resolution,
         audioProfile = badges.audioProfile,
         audioFormat = badges.audioFormat,
-        // ClearLogo 是「有则更好」的资源：没有就返回 null，由界面回落到文本标题。
-        // 分集条目通常没有 Logo 图，回退到所属剧集的 Logo。
-        logoUrl = ImageTags["Logo"]?.let { tag ->
-            EmbyImages.logo(server = server, itemId = id, tag = tag)
-        } ?: SeriesId?.takeIf { Type == "Episode" }?.let { seriesId ->
-            EmbyImages.logo(server = server, itemId = seriesId, tag = null)
-        },
+        logoUrl = clearLogoUrl(server, id),
     )
+}
+
+/** 详情和首页共用 Logo 来源，保留 Emby 指定的祖先 id 与图片缓存版本。 */
+private fun ItemDto.clearLogoUrl(server: String, itemId: String): String? {
+    ImageTags["Logo"]?.takeIf { it.isNotBlank() }?.let { tag ->
+        return EmbyImages.logo(server = server, itemId = itemId, tag = tag)
+    }
+    ParentLogoItemId?.takeIf { it.isNotBlank() }?.let { parentId ->
+        return EmbyImages.logo(server = server, itemId = parentId, tag = ParentLogoImageTag)
+    }
+    // 部分分集响应不带祖先图片元数据；与首页既有行为一致，尝试所属剧集的 Logo。
+    return SeriesId?.takeIf { Type == "Episode" && it.isNotBlank() }?.let { seriesId ->
+        EmbyImages.logo(server = server, itemId = seriesId, tag = null)
+    }
 }
 
 /** `ImageTags` 里的头像键名。 */

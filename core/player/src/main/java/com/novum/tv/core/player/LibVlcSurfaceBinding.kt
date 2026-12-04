@@ -7,7 +7,12 @@ import android.view.SurfaceView
 import org.videolan.libvlc.interfaces.IVLCVout
 
 /** Keeps the real subtitle view so VLC can wait for each surface independently. */
-internal class LibVlcSurfaceBinding(private val vout: IVLCVout, private val onReady: () -> Unit = {}) {
+internal class LibVlcSurfaceBinding(
+    private val vout: IVLCVout,
+    private val canAttach: () -> Boolean = { true },
+    private val onDestroyed: () -> Unit = {},
+    private val onReady: () -> Unit = {},
+) {
     private var videoSurface: Surface? = null
     private var subtitleView: SurfaceView? = null
     private var released = false
@@ -21,7 +26,10 @@ internal class LibVlcSurfaceBinding(private val vout: IVLCVout, private val onRe
             ready = true
             if (isReady) onReady()
         }
-        override fun onSurfacesDestroyed(vlcVout: IVLCVout) { ready = false }
+        override fun onSurfacesDestroyed(vlcVout: IVLCVout) {
+            ready = false
+            onDestroyed()
+        }
     }
 
     init { vout.addCallback(callback) }
@@ -53,7 +61,7 @@ internal class LibVlcSurfaceBinding(private val vout: IVLCVout, private val onRe
 
     fun attach() {
         handler.removeCallbacks(reattach)
-        if (released || vout.areViewsAttached()) return
+        if (released || vout.areViewsAttached() || !canAttach()) return
         val video = videoSurface?.takeIf { it.isValid } ?: return
         vout.setVideoSurface(video, null)
         // In AWindow 3.7.8 two raw Surface helpers both report ready before attachment.

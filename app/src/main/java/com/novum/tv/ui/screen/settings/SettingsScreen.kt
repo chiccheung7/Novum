@@ -531,6 +531,11 @@ private fun SectionContent(
                         checked = settings.frameRateMatching,
                         onCheckedChange = viewModel::setFrameRateMatching,
                     )
+                    NovumSwitchRow(
+                        text = stringResource(R.string.settings_parallel_buffering),
+                        checked = settings.parallelBuffering,
+                        onCheckedChange = viewModel::setParallelBuffering,
+                    )
                     if (settings.playerEngine == PlayerEngineType.Mpv) {
                         SettingRow(
                             label = stringResource(R.string.settings_mpv_decode_mode),

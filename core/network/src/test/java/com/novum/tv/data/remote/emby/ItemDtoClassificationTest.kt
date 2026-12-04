@@ -24,4 +24,13 @@ class ItemDtoClassificationTest {
         assertTrue(item.Genres.isEmpty())
         assertTrue(item.Tags.isEmpty())
     }
+
+    @Test
+    fun inheritedClearLogoMetadataIsDecoded() {
+        val item = Json.decodeFromString(ItemDto.serializer(),
+            """{"Id":"episode","ParentLogoItemId":"show","ParentLogoImageTag":"logo-version"}""")
+
+        assertEquals("show", item.ParentLogoItemId)
+        assertEquals("logo-version", item.ParentLogoImageTag)
+    }
 }

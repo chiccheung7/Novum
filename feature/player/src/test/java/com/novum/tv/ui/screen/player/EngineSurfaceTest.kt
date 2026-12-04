@@ -14,6 +14,14 @@ class EngineSurfaceTest {
         }
     }
 
+    @Test fun matchingUsesPlaybackCadenceAndRejectsInvalidSpeed() {
+        assertEquals(47.952f, matchingFrameRate(true, 23.976f, 2f))
+        assertEquals(0f, matchingFrameRate(false, 23.976f, 2f))
+        listOf(Float.NaN, Float.POSITIVE_INFINITY, 0f, -1f, 20f).forEach {
+            assertEquals(0f, matchingFrameRate(true, 24f, it))
+        }
+    }
+
     @Test fun filmAndTelevisionRatesKeepTheirExactCadence() {
         listOf(23.976f, 24f, 25f, 29.97f, 50f, 59.94f, 60f).forEach {
             assertEquals(it, matchingFrameRate(true, it))

@@ -104,9 +104,6 @@ internal enum class DrawerTab(
     /** 当前集简介（独立一页，不与选集挤在一起）。 */
     Overview(R.string.player_drawer_overview),
 
-    /** 按当前作品记忆片头结束、片尾开始位置。 */
-    Markers(R.string.player_drawer_markers),
-
     Subtitle(R.string.player_drawer_subtitle),
 
     /** 弹幕（UHDNOW 原生能力；开关/渲染参数/匹配与手动搜索）。 */
@@ -152,8 +149,9 @@ internal data class TrackOption(
  * tab 在场时组合，常态下零重组成本。
  */
 internal class PlayerLiveStats {
-    /** 当前显示模式（物理分辨率 @ 刷新率；null = 拿不到 Display）。 */
+    /** 系统公开 API 报告的显示模式，不等同于对物理面板时序的独立测量。 */
     var displayMode by mutableStateOf<String?>(null)
+    var displayMatchStatus by mutableStateOf<DisplayMatchStatus?>(null)
 
     /** 解码画面宽（onVideoSizeChanged；0 = 未上报）。 */
     var videoWidth by mutableIntStateOf(0)
@@ -441,15 +439,6 @@ internal fun PlayerSettingsDrawer(
                             overview = overview,
                         )
 
-                        DrawerTab.Markers -> PlaybackMarkersTab(
-                            introEndMs = introEndMs,
-                            outroStartMs = outroStartMs,
-                            onSetIntroEndMarker = onSetIntroEndMarker,
-                            onSetOutroStartMarker = onSetOutroStartMarker,
-                            onClearIntroEndMarker = onClearIntroEndMarker,
-                            onClearOutroStartMarker = onClearOutroStartMarker,
-                        )
-
                         DrawerTab.Subtitle -> SubtitleTab(
                             plan = plan,
                             libassActive = libassActive,
@@ -497,6 +486,14 @@ internal fun PlayerSettingsDrawer(
 
                         DrawerTab.Playback -> playbackSettings?.let {
                             PlaybackSettingsTab(it, onPlaybackSettingsChanged, onSeekStepSecondsChanged, ::onAdjustFocus)
+                            PlaybackMarkerRows(
+                                introEndMs = introEndMs,
+                                outroStartMs = outroStartMs,
+                                onSetIntroEndMarker = onSetIntroEndMarker,
+                                onSetOutroStartMarker = onSetOutroStartMarker,
+                                onClearIntroEndMarker = onClearIntroEndMarker,
+                                onClearOutroStartMarker = onClearOutroStartMarker,
+                            )
                         }
                     }
                 }
@@ -662,9 +659,9 @@ private fun OverviewTab(
     )
 }
 
-/** Save the current position as this episode/work's opening and ending boundaries. */
+/** Save the current position as the series/film's opening and ending boundaries. */
 @Composable
-private fun PlaybackMarkersTab(
+private fun PlaybackMarkerRows(
     introEndMs: Long?,
     outroStartMs: Long?,
     onSetIntroEndMarker: () -> Unit,
@@ -1359,6 +1356,12 @@ private fun PlaybackSettingsTab(
         onCheckedChange = { onChange(settings.copy(frameRateMatching = it)) },
         consumeAtBoundary = true,
     )
+    NovumSwitchRow(
+        text = stringResource(R.string.settings_parallel_buffering),
+        checked = settings.parallelBuffering,
+        onCheckedChange = { onChange(settings.copy(parallelBuffering = it)) },
+        consumeAtBoundary = true,
+    )
     if (settings.playerEngine == PlayerEngineType.Mpv) {
         val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
         val decodeOptions = listOf(
@@ -1428,7 +1431,10 @@ private fun QualityTab(
         ?.takeIf { it.videoWidth > 0 && it.videoHeight > 0 }
         ?.let { "${it.videoWidth}×${it.videoHeight}" }
     InfoLine(R.string.player_stats_video_size, liveSize ?: spec?.resolution)
-    liveStats?.displayMode?.let { InfoLine(R.string.player_stats_display_mode, it) }
+    liveStats?.displayMode?.let { InfoLine(R.string.player_stats_reported_display_mode, it) }
+    liveStats?.displayMatchStatus?.let {
+        InfoLine(R.string.player_stats_frame_rate_match, displayMatchStatusText(it))
+    }
     InfoLine(
         R.string.player_info_video,
         listOfNotNull(
@@ -1496,6 +1502,24 @@ private fun QualityTab(
             if (android.os.Process.is64Bit()) 64 else 32,
         ))
     }
+}
+
+@Composable
+private fun displayMatchStatusText(status: DisplayMatchStatus): String = when (status.state) {
+    DisplayMatchState.Disabled -> stringResource(R.string.player_stats_frame_rate_match_disabled)
+    DisplayMatchState.SourceUnknown -> stringResource(R.string.player_stats_frame_rate_match_unknown)
+    DisplayMatchState.NoCompatibleMode -> stringResource(R.string.player_stats_frame_rate_match_unavailable)
+    DisplayMatchState.RequestPending -> status.requestedMode?.let { target ->
+        stringResource(
+            R.string.player_stats_frame_rate_match_pending,
+            target.refreshRate,
+            status.reportedMode.refreshRate,
+        )
+    } ?: stringResource(R.string.player_stats_frame_rate_match_unavailable)
+    DisplayMatchState.ReportedAtTarget -> stringResource(
+        R.string.player_stats_frame_rate_match_reported,
+        status.reportedMode.refreshRate,
+    )
 }
 
 /**

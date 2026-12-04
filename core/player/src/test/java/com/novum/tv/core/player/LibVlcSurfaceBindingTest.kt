@@ -184,6 +184,46 @@ class LibVlcSurfaceBindingTest {
         }
     }
 
+    @Test fun replacementWaitsUntilThePreviousNativeOutputHasRetired() {
+        Fixture().use { fixture ->
+            fixture.binding.setSubtitleSurfaceView(fixture.subtitles)
+            fixture.binding.setVideoSurface(fixture.video)
+            assertTrue(fixture.binding.isReady)
+            fixture.waitForRetirementOnDestroy = true
+            fixture.binding.setVideoSurface(null)
+            assertFalse(fixture.window.areViewsAttached())
+            fixture.binding.setVideoSurface(fixture.video)
+            fixture.binding.attach()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse("A valid Java surface must not bypass native vout retirement", fixture.window.areViewsAttached())
+            assertFalse(fixture.binding.isReady)
+            assertEquals(1, fixture.created)
+
+            fixture.allowAttach = true
+            fixture.binding.attach()
+            assertTrue(fixture.binding.isReady)
+            assertEquals(2, fixture.created)
+            assertEquals(1, callbacks(fixture.subtitles).size)
+        }
+    }
+
+    @Test fun releaseWhileWaitingForNativeRetirementDoesNotPublishSurfacesLater() {
+        Fixture().use { fixture ->
+            fixture.binding.setSubtitleSurfaceView(fixture.subtitles)
+            fixture.binding.setVideoSurface(fixture.video)
+            fixture.waitForRetirementOnDestroy = true
+            fixture.binding.setVideoSurface(null)
+            fixture.binding.setVideoSurface(fixture.video)
+            fixture.binding.release()
+            fixture.allowAttach = true
+            fixture.binding.attach()
+            assertFalse(fixture.window.areViewsAttached())
+            assertFalse(fixture.binding.isReady)
+            assertEquals(1, fixture.created)
+            assertTrue(callbacks(fixture.subtitles).isEmpty())
+        }
+    }
+
     private fun callbacks(view: SurfaceView): List<SurfaceHolder.Callback> =
         shadowOf(view).fakeSurfaceHolder.callbacks.toList()
 
@@ -191,6 +231,8 @@ class LibVlcSurfaceBindingTest {
         var created = 0
         var destroyed = 0
         var readyNotifications = 0
+        var allowAttach = true
+        var waitForRetirementOnDestroy = false
         val texture = SurfaceTexture(0)
         val video = Surface(texture)
         private val subtitleTexture = SurfaceTexture(0)
@@ -200,7 +242,12 @@ class LibVlcSurfaceBindingTest {
             override fun onSurfacesCreated(vout: AWindow) { created++ }
             override fun onSurfacesDestroyed(vout: AWindow) { destroyed++ }
         })
-        val binding = LibVlcSurfaceBinding(window) { readyNotifications++ }
+        val binding = LibVlcSurfaceBinding(
+            window,
+            canAttach = { allowAttach },
+            onDestroyed = { if (waitForRetirementOnDestroy) allowAttach = false },
+            onReady = { readyNotifications++ },
+        )
         override fun close() {
             binding.release()
             // Baseline reproduction configures AWindow directly, outside the binding.

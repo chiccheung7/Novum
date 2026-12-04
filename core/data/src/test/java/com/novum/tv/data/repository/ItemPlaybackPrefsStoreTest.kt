@@ -42,6 +42,75 @@ class ItemPlaybackPrefsStoreTest {
     )
 
     @Test
+    fun seriesMarkersAreSharedAcrossEpisodesAndSurviveReopeningWithoutSharingTracks() = runTest {
+        val store = newStore()
+        store.update("episode-a", mediaSourceId = "version-a", audioTrack = ItemPlaybackPrefsStore.TrackRef("English"))
+        store.update("episode-b", mediaSourceId = "version-b")
+        val episodeA = checkNotNull(store.markerScope("episode-a", "series-1"))
+        val episodeB = checkNotNull(store.markerScope("episode-b", "series-1"))
+        store.updateMarker(episodeA, 82_500L, intro = true)
+        store.updateMarker(episodeB, 1_230_000L, intro = false)
+
+        val reopened = newStore()
+        val markers = reopened.getMarkers(checkNotNull(reopened.markerScope("episode-c-season-2", "series-1")))
+        assertEquals(ItemPlaybackPrefsStore.PlaybackMarkers(82_500L, 1_230_000L), markers)
+        assertEquals("version-a", reopened.get("episode-a")?.mediaSourceId)
+        assertEquals("English", reopened.get("episode-a")?.audioTrack?.label)
+        assertEquals("version-b", reopened.get("episode-b")?.mediaSourceId)
+        assertNull(reopened.get("episode-b")?.audioTrack)
+        assertNull(reopened.getMarkers(checkNotNull(reopened.markerScope("episode-other", "series-2"))))
+        assertNull(reopened.getMarkers(checkNotNull(reopened.markerScope("series-1", null))))
+    }
+
+    @Test
+    fun legacyEpisodeMarkersMigrateOnceAndClearedSeriesMarkersCannotBeResurrected() = runTest {
+        val store = newStore()
+        store.update("episode-a", introEndMs = 80_000L, outroStartMs = 1_200_000L)
+        store.update("episode-b", introEndMs = 90_000L, outroStartMs = 1_300_000L)
+        val a = checkNotNull(store.markerScope("episode-a", "series"))
+        val b = checkNotNull(store.markerScope("episode-b", "series"))
+        assertEquals(ItemPlaybackPrefsStore.PlaybackMarkers(80_000L, 1_200_000L), store.getMarkers(a))
+        assertEquals(store.getMarkers(a), store.getMarkers(b))
+        store.updateMarker(a, null, intro = true)
+        assertEquals(ItemPlaybackPrefsStore.PlaybackMarkers(null, 1_200_000L), store.getMarkers(b))
+        store.updateMarker(a, null, intro = false)
+
+        val reopened = newStore()
+        assertEquals(ItemPlaybackPrefsStore.PlaybackMarkers(), reopened.getMarkers(checkNotNull(reopened.markerScope("episode-b", "series"))))
+        assertEquals(90_000L, reopened.get("episode-b")?.introEndMs) // Legacy data is preserved, not adopted again.
+    }
+
+    @Test
+    fun missingSeriesMetadataCanLaterPromoteTheItemMarkerWithoutLosingTheOtherBoundary() = runTest {
+        val store = newStore()
+        val item = checkNotNull(store.markerScope("episode", null))
+        store.updateMarker(item, 75_000L, intro = true)
+        val series = checkNotNull(store.markerScope("episode", "series"))
+        store.updateMarker(series, 1_250_000L, intro = false)
+        assertEquals(ItemPlaybackPrefsStore.PlaybackMarkers(75_000L, 1_250_000L), store.getMarkers(series))
+        assertEquals(store.getMarkers(series), store.getMarkers(checkNotNull(store.markerScope("other-episode", "series"))))
+    }
+
+    @Test
+    fun markerScopeCapturesTheAccountBeforeAnAsynchronousSaveAndNoSessionCannotMakeAScope() = runTest {
+        val original = session("https://one.example", "fixture-user")
+        val holder = SessionHolder().apply { update(original) }
+        val store = scopedStore(holder)
+        val owner = store.markerOwner()
+        holder.update(session("https://two.example", "fixture-user"))
+        val queuedOldScope = checkNotNull(store.markerScope("episode", "series", owner))
+        store.updateMarker(queuedOldScope, 65_000L, intro = true)
+        val newScope = checkNotNull(store.markerScope("episode", "series"))
+        assertNull(store.getMarkers(newScope))
+        holder.update(original)
+        assertEquals(65_000L, store.getMarkers(checkNotNull(store.markerScope("other", "series")))?.introEndMs)
+        holder.update(null)
+        assertNull(store.markerOwner())
+        assertNull(store.markerScope("episode", "series"))
+        assertEquals(65_000L, store.getMarkers(queuedOldScope)?.introEndMs)
+    }
+
+    @Test
     fun openingAndEndingMarkersPersistPerItemWithoutOverwritingOtherPreferences() = runTest {
         val store = newStore()
         store.update("episode-a", mediaSourceId = "source-a", introEndMs = 82_500L, outroStartMs = 1_230_000L)

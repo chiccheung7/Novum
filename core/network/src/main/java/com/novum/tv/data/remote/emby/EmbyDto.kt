@@ -85,6 +85,9 @@ data class ItemDto(
     val Genres: List<String> = emptyList(),
     val ImageTags: Map<String, String> = emptyMap(),
     val BackdropImageTags: List<String> = emptyList(),
+    /** 当前条目没有 Logo 时，Emby 返回带有 Logo 的祖先条目及其图片版本号。 */
+    val ParentLogoItemId: String? = null,
+    val ParentLogoImageTag: String? = null,
     val SeriesId: String? = null,
     /** 分集所属季 id；比 `ParentIndexNumber` 更可靠（部分网关不下发季序号）。 */
     val SeasonId: String? = null,

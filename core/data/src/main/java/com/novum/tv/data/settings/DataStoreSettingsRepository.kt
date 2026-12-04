@@ -45,6 +45,7 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.PlayerEngine] = next.playerEngine.name
             preferences[SettingsKeys.MaxStreamingBitrate] = next.maxStreamingBitrate
             preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
+            preferences[SettingsKeys.ParallelBuffering] = next.parallelBuffering
             preferences[SettingsKeys.MpvHighQuality] = next.mpvHighQuality
             preferences[SettingsKeys.MpvDecodeMode] = next.mpvDecodeMode.name
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough
@@ -90,6 +91,7 @@ private object SettingsKeys {
     val PlayerEngine = stringPreferencesKey("player_engine")
     val MaxStreamingBitrate = longPreferencesKey("max_streaming_bitrate")
     val FrameRateMatching = booleanPreferencesKey("frame_rate_matching")
+    val ParallelBuffering = booleanPreferencesKey("parallel_buffering")
     val MpvHighQuality = booleanPreferencesKey("mpv_high_quality")
     val MpvDecodeMode = stringPreferencesKey("mpv_decode_mode")
     val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
@@ -138,6 +140,7 @@ private fun Preferences.toAppSettings(): AppSettings {
             ?: defaults.playerEngine,
         maxStreamingBitrate = this[SettingsKeys.MaxStreamingBitrate] ?: defaults.maxStreamingBitrate,
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
+        parallelBuffering = this[SettingsKeys.ParallelBuffering] ?: defaults.parallelBuffering,
         mpvHighQuality = this[SettingsKeys.MpvHighQuality] ?: defaults.mpvHighQuality,
         mpvDecodeMode = MpvDecodeMode.entries.firstOrNull { it.name == this[SettingsKeys.MpvDecodeMode] }
             ?: defaults.mpvDecodeMode,

@@ -13,9 +13,18 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import `is`.xyz.mpv.MPVLib
 
-/** Uses the upstream mpv-android JNI ABI and a fixed, SHA-256 verified native release. */
+/** Controls never enter synchronous MPV JNI, even while a decoder/driver is stalled. */
+internal class MpvBackend(context: Context, options: PlayerEngineOptions) : NativeBackend by SerialNativeBackend(
+    create = { dispatch -> SynchronousMpvBackend(context, options, dispatch) },
+)
+
+/** Uses the fixed upstream JNI ABI; every entry point runs on the shared MPV worker. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class MpvBackend(context: Context, private val options: PlayerEngineOptions) : NativeBackend, MPVLib.EventObserver {
+private class SynchronousMpvBackend(
+    context: Context,
+    private val options: PlayerEngineOptions,
+    private val dispatchEvent: (() -> Unit) -> Unit,
+) : NativeBackend, MPVLib.EventObserver {
     override var changed: () -> Unit = {}
     @Volatile private var released = false
     @Volatile private var state = Player.STATE_IDLE
@@ -43,8 +52,14 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
                     check(MPVLib.setOptionString(name, value) >= 0) { "Unsupported MPV option: $name" }
                 }
                 option("config", "no")
+                // Upstream JNI requests all=v logs by default. Production diagnostics use
+                // scalar properties; avoid verbose per-frame logcat/JNI traffic on TV CPUs.
+                option("msg-level", "all=warn")
                 option("idle", "yes")
                 option("keep-open", "yes")
+                // The fixed mpv-android release also starts from its mobile "fast" profile.
+                // Explicit user scaling/HQ preferences below still take precedence.
+                option("profile", "fast")
                 option("vo", "gpu")
                 option("gpu-context", "android")
                 option("opengl-es", "yes")
@@ -188,7 +203,11 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
             if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure, stats)
     }
 
-    override fun event(eventId: Int) {
+    override fun event(eventId: Int) = dispatchEvent {
+        handleEvent(eventId)
+    }
+
+    private fun handleEvent(eventId: Int) {
         if (released) return
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { started = true; state = Player.STATE_BUFFERING }
@@ -215,11 +234,19 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
         }
         changed()
     }
-    override fun eventProperty(property: String) { if (property == "track-list") tracksDirty = true; changed() }
-    override fun eventProperty(property: String, value: Long) = changed()
-    override fun eventProperty(property: String, value: String) = changed()
-    override fun eventProperty(property: String, value: Double) = changed()
-    override fun eventProperty(property: String, value: Boolean) {
+    // MPVLib invokes observers under its own lock on event_thread. Never call synchronous
+    // JNI while holding that lock, or make destroy wait for a callback that waits for core.
+    override fun eventProperty(property: String) = dispatchEvent {
+        if (!released) { if (property == "track-list") tracksDirty = true; changed() }
+    }
+    override fun eventProperty(property: String, value: Long) = dispatchEvent { if (!released) changed() }
+    override fun eventProperty(property: String, value: String) = dispatchEvent { if (!released) changed() }
+    override fun eventProperty(property: String, value: Double) = dispatchEvent { if (!released) changed() }
+    override fun eventProperty(property: String, value: Boolean) = dispatchEvent {
+        if (!released) handleBooleanProperty(property, value)
+    }
+
+    private fun handleBooleanProperty(property: String, value: Boolean) {
         when (property) {
             "paused-for-cache" -> if (started) state = if (value) Player.STATE_BUFFERING else Player.STATE_READY
             "eof-reached" -> if (value && started && !stopping) state = Player.STATE_ENDED
@@ -243,7 +270,13 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
             statsSampler.reset()
             changed = {}
             MPVLib.removeObserver(this)
-            if (surface != null) MPVLib.detachSurface()
+            if (surface != null) {
+                // Async retirement can discard a queued surfaceDestroyed command. Stop VO
+                // before deleting JNI's global surface reference in that case as well.
+                MPVLib.setPropertyString("vo", "null")
+                MPVLib.setPropertyString("force-window", "no")
+                MPVLib.detachSurface()
+            }
             surface = null
             MPVLib.destroy()
             if (owner === this) owner = null
@@ -252,6 +285,6 @@ internal class MpvBackend(context: Context, private val options: PlayerEngineOpt
 
     companion object {
         private val ownerLock = Any()
-        private var owner: MpvBackend? = null
+        private var owner: SynchronousMpvBackend? = null
     }
 }

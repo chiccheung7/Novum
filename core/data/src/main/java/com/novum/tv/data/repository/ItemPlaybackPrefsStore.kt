@@ -79,6 +79,70 @@ class ItemPlaybackPrefsStore(
     private var cacheIsAuthoritative = false
     private var cacheNeedsPersistence = false
 
+    /** Capture before launching asynchronous work, so an old player cannot write to a new account. */
+    class MarkerOwner internal constructor(internal val namespace: String?)
+
+    class MarkerScope internal constructor(
+        internal val legacyItemKey: String,
+        internal val itemMarkerKey: String,
+        internal val key: String,
+        internal val id: String,
+    )
+
+    data class PlaybackMarkers(val introEndMs: Long? = null, val outroStartMs: Long? = null)
+
+    fun markerOwner(): MarkerOwner? {
+        val provider = namespaceProvider ?: return MarkerOwner(null)
+        return provider()?.takeIf { it.isNotBlank() }?.let(::MarkerOwner)
+    }
+
+    /** Episodes share their series record; films and episodes without a series keep an item record. */
+    fun markerScope(itemId: String, seriesId: String?, owner: MarkerOwner? = markerOwner()): MarkerScope? {
+        owner ?: return null
+        val series = seriesId?.takeIf { it.isNotBlank() }
+        val id = series ?: itemId
+        val account = owner.namespace?.let { "${it.length}:$it" } ?: "local"
+        val legacyKey = owner.namespace?.let { "v2:$it:$itemId" } ?: itemId
+        val key = "v3:markers:$account:${if (series != null) "series" else "item"}:${id.length}:$id"
+        val itemKey = "v3:markers:$account:item:${itemId.length}:$itemId"
+        return MarkerScope(legacyKey, itemKey, key, id)
+    }
+
+    /**
+     * Migrate only the current item's old markers, and only before this scope has a record.
+     * An explicitly cleared record remains present, preventing another episode's old marker
+     * from restoring a value that the user already removed from the whole series.
+     */
+    suspend fun getMarkers(scope: MarkerScope): PlaybackMarkers? = mutex.withLock {
+        val map = loadLocked() ?: return@withLock null
+        val stored = map[scope.key]
+        if (stored != null) return@withLock PlaybackMarkers(stored.introEndMs, stored.outroStartMs)
+        val legacy = map[scope.itemMarkerKey] ?: map[scope.legacyItemKey]
+            ?.takeIf { it.introEndMs != null || it.outroStartMs != null }
+            ?: return@withLock null
+        val migrated = ItemPrefs(itemId = scope.id, introEndMs = legacy.introEndMs, outroStartMs = legacy.outroStartMs)
+        map[scope.key] = migrated
+        cacheNeedsPersistence = true
+        persistLocked(map)
+        PlaybackMarkers(migrated.introEndMs, migrated.outroStartMs)
+    }
+
+    /** Merge one marker atomically; subtitle, audio and version preferences remain item scoped. */
+    suspend fun updateMarker(scope: MarkerScope, positionMs: Long?, intro: Boolean) {
+        mutex.withLock {
+            val map = loadLocked() ?: return@withLock
+            val old = map[scope.key] ?: (map[scope.itemMarkerKey] ?: map[scope.legacyItemKey])?.let {
+                ItemPrefs(itemId = scope.id, introEndMs = it.introEndMs, outroStartMs = it.outroStartMs)
+            } ?: ItemPrefs(itemId = scope.id)
+            val value = positionMs?.coerceAtLeast(0L)
+            val next = if (intro) old.copy(introEndMs = value) else old.copy(outroStartMs = value)
+            if (map[scope.key] == next && cacheIsAuthoritative && !cacheNeedsPersistence) return@withLock
+            map[scope.key] = next
+            cacheNeedsPersistence = true
+            persistLocked(map)
+        }
+    }
+
     /** 读取某条目的记忆偏好；无记录（或读盘失败）返回 null。 */
     suspend fun get(itemId: String): ItemPrefs? {
         val key = storageKey(itemId) ?: return null

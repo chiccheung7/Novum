@@ -188,6 +188,10 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(mpvHighQuality = enabled) }
     }
 
+    fun setParallelBuffering(enabled: Boolean) {
+        update { it.copy(parallelBuffering = enabled) }
+    }
+
     fun setMpvDecodeMode(mode: MpvDecodeMode) {
         update { it.copy(mpvDecodeMode = mode) }
     }

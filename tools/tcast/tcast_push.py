@@ -3,7 +3,7 @@
 # 协议逆向自 aerial-tv / Tigris 项目，针对 tcl_mt5879_cn / mt9653 平台（与本项目电视一致）。
 # 原理：adb reverse 把电视的 127.0.0.1:8765 映射到本机 -> 本机起 HTTP 服务喂 APK ->
 #       通过 TCP 6553 的 T-Cast 私有协议下发 INSTALL 指令 -> 电视弹「同意」-> 系统身份静默安装
-#       （绕过 PackageInstaller 的 INSTALL_FAILED_VERIFICATION_FAILURE）。
+#       使用电视自带的安装确认入口，保留应用数据及系统校验设置。
 
 import socket, struct, hashlib, sys, time, threading, subprocess, http.server, re, os
 from pathlib import Path
@@ -13,6 +13,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 TV_IP      = sys.argv[1] if len(sys.argv) > 1 else "192.168.5.25"
+TV_SERIAL  = os.environ.get("TV_SERIAL", f"{TV_IP}:5555")
 APK        = sys.argv[2] if len(sys.argv) > 2 else str(
     Path(__file__).resolve().parents[2] / f"app/build/outputs/apk/release/app-{os.environ.get('TV_ABI', 'arm64-v8a')}-release.apk")
 PACKAGE    = os.environ.get("TV_PKG", "com.novum.tv")
@@ -20,7 +21,7 @@ PACKAGE    = os.environ.get("TV_PKG", "com.novum.tv")
 LABEL      = os.environ.get("TV_LABEL", "Novum")
 VERSION    = "1"
 PORT       = 6553
-SERVE_PORT = 8765
+SERVE_PORT = int(os.environ.get("TV_SERVE_PORT", "8765"))
 ADB        = os.environ.get("ADB_PATH", r"D:/Novum-sdk/platform-tools/adb.exe")
 
 if not os.path.exists(APK):
@@ -31,7 +32,7 @@ size_mb = max(1, int(os.path.getsize(APK) / 1024 / 1024))
 def adb_run(args, timeout=30):
     # 弹窗 XML 含非 GBK 字节，GBK 控制台下 text=True 解码会崩——强制 utf-8 + 容错
     return subprocess.run(
-        [ADB, *args], capture_output=True, text=True,
+        [ADB, *([] if args[0] in ("connect", "devices") else ["-s", TV_SERIAL]), *args], capture_output=True, text=True,
         encoding="utf-8", errors="replace", timeout=timeout,
     )
 
@@ -47,7 +48,7 @@ def ensure_reverse():
     for _ in range(4):
         adb_run(["connect", f"{TV_IP}:5555"])
         dev = adb_run(["devices"]).stdout
-        if f"{TV_IP}:5555\tdevice" in dev:
+        if f"{TV_SERIAL}\tdevice" in dev:
             rr = adb_run(["reverse", f"tcp:{SERVE_PORT}", f"tcp:{SERVE_PORT}"])
             if rr.returncode == 0:
                 print(f"[*] adb reverse 已建立 (TV {TV_IP}:{SERVE_PORT} -> 本机)", flush=True)
@@ -61,14 +62,19 @@ def ensure_reverse():
 class _H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         try:
-            data = open(APK, "rb").read()
+            source = open(APK, "rb")
         except Exception as e:
             self.send_error(500, str(e)); return
-        self.send_response(200)
-        self.send_header("Content-Type", "application/vnd.android.package-archive")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        with source:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Length", str(os.fstat(source.fileno()).st_size))
+            self.end_headers()
+            try:
+                while chunk := source.read(1024 * 1024):
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
     def log_message(self, *a): pass
 
 _httpd = http.server.HTTPServer(("0.0.0.0", SERVE_PORT), _H)
@@ -123,7 +129,7 @@ def main():
 
     buf = b""
     last_beat = time.time()
-    deadline = time.time() + 220
+    deadline = time.time() + int(os.environ.get("TV_INSTALL_TIMEOUT", "360"))
     tapped = False
     try:
         while time.time() < deadline:

@@ -47,6 +47,8 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:data"))
     implementation(libs.media3.exoplayer)
+    implementation(libs.media3.datasource.okhttp)
+    implementation(libs.okhttp)
     implementation(libs.androidx.core.ktx)
     implementation("org.videolan.android:libvlc-all:3.7.8")
     api(libs.kotlinx.coroutines.android)

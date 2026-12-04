@@ -185,8 +185,10 @@ internal fun PlayerStage(
     /** 带宽估计（bps）：缓冲时展示网速。 */
     bandwidthEstimate: () -> Long = { 0L },
     networkSample: (() -> NetworkTransferSample)? = null,
-    /** 当前显示模式文本（画质 tab 实时分区；null = 拿不到 Display）。 */
+    /** 系统报告的显示模式文本（null = 拿不到 Display）。 */
     displayModeText: () -> String? = { null },
+    /** 应用刷新率请求与系统反馈；不代表对面板实际时序的测量。 */
+    displayMatchStatus: () -> DisplayMatchStatus? = { null },
     /** 自动连播（设置，默认开）：片尾窗口倒计时 10 秒归零换集。 */
     autoPlayNext: Boolean = true,
     /** 弹幕会话（配置/加载状态/数据/偏移/搜索流程）。 */
@@ -589,11 +591,12 @@ internal fun PlayerStage(
             val sample = networkSampleLive?.invoke()
             bandwidthBps.longValue = sample?.receivedBitsPerSecond ?: bandwidthEstimateLive()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthBps.longValue)
-            // 实时状态（画质 tab）：显示模式切换异步生效，500ms 轮询正好捕捉落地
+            // 显示模式请求异步处理，轮询公开 API 的反馈，不能据此推定面板实际时序。
             liveStats.engineType = engine?.type
             liveStats.runtime = engine?.runtimeStats() ?: com.novum.tv.core.player.EngineRuntimeStats.EMPTY
             liveStats.bufferedAheadSeconds = (liveStats.runtime.cacheAheadMs ?: 0L) / 1_000L
             liveStats.displayMode = displayModeText()
+            liveStats.displayMatchStatus = displayMatchStatus()
             // 音频输出路径（信息面板实时展示）：当前音轨编码 + 直通开关 + 设备能力
             liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
                 codec = format.sampleMimeType ?: format.codecs,
@@ -1003,6 +1006,7 @@ internal fun PlayerStage(
                 player = player,
                 frameRateMatching = playbackSettings?.frameRateMatching != false,
                 frameRate = activePlan.videoSpec?.frameRate,
+                playbackSpeed = speed,
                 modifier = surfaceModifier,
             )
             if (engine?.type == com.novum.tv.data.settings.PlayerEngineType.LibVlc) {

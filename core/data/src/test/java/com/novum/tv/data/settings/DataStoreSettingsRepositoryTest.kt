@@ -65,6 +65,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(PlayerEngineType.Media3, settings.playerEngine)
         assertEquals(140_000_000L, settings.maxStreamingBitrate)
         assertTrue(settings.frameRateMatching)
+        assertTrue(settings.parallelBuffering)
         assertFalse(settings.mpvHighQuality)
         assertEquals(MpvDecodeMode.Auto, settings.mpvDecodeMode)
     }
@@ -78,6 +79,7 @@ class DataStoreSettingsRepositoryTest {
             playerEngine = PlayerEngineType.Mpv,
             maxStreamingBitrate = 20_000_000L,
             frameRateMatching = false,
+            parallelBuffering = false,
             mpvHighQuality = true,
             mpvDecodeMode = MpvDecodeMode.Copy,
         ) }
@@ -88,6 +90,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(PlayerEngineType.Mpv, saved.playerEngine)
         assertEquals(20_000_000L, saved.maxStreamingBitrate)
         assertFalse(saved.frameRateMatching)
+        assertFalse(saved.parallelBuffering)
         assertTrue(saved.mpvHighQuality)
         assertEquals(MpvDecodeMode.Copy, saved.mpvDecodeMode)
     }
@@ -119,6 +122,21 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(MpvDecodeMode.Software, reopened.mpvDecodeMode)
         assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
         assertEquals(30, reopened.seekStepSeconds)
+    }
+
+    @Test
+    fun parallelBufferingSurvivesClosingAndReopeningTheSettingsFile() = runTest {
+        val writerJob = SupervisorJob()
+        try {
+            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
+            repository.update { it.copy(parallelBuffering = false) }
+            repository.update { it.copy(subtitleSize = 4) }
+        } finally {
+            writerJob.cancelAndJoin()
+        }
+        val reopened = createRepository().settings.first()
+        assertFalse(reopened.parallelBuffering)
+        assertEquals(4, reopened.subtitleSize)
     }
 
     @Test

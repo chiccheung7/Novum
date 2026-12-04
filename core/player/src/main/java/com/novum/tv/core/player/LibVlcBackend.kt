@@ -1,8 +1,10 @@
 package com.novum.tv.core.player
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import android.view.SurfaceView
 import androidx.media3.common.C
@@ -19,12 +21,29 @@ import org.videolan.libvlc.interfaces.IMedia
 /** VLC uses its own demuxers and decoders; no ExoPlayer instance is created for this engine. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class LibVlcBackend(context: Context, private val options: PlayerEngineOptions) : NativeBackend {
+    private val debugSurfaceLogging = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val lib = LibVLC(context, arrayListOf(
         "--avcodec-hw=any", "--network-caching=1500", "--file-caching=1000",
         "--no-video-title-show", "--no-sub-autodetect-file", "--no-lua",
     ))
     private val native = MediaPlayer(lib)
-    private val surfaces = LibVlcSurfaceBinding(native.vlcVout) { restoreVideoTrack() }
+    // AWindow's Java surfaces can be ready while the old native vout still owns its
+    // ANativeWindow. Wait for that output's Vout=0 before publishing replacement
+    // surfaces; enabling the track earlier can keep rendering into an abandoned queue.
+    private var voutCount = 0
+    private var waitingForVoutRetirement = false
+    private val surfaces = LibVlcSurfaceBinding(
+        native.vlcVout,
+        canAttach = { !waitingForVoutRetirement },
+        onDestroyed = {
+            surfaceLog("destroyed")
+            if (!released && videoRequested && voutCount > 0) {
+                waitingForVoutRetirement = true
+                native.setVideoTrackEnabled(false)
+            }
+        },
+        onReady = { restoreVideoTrack() },
+    )
     private var state = Player.STATE_IDLE
     private var failure: PlaybackException? = null
     private var released = false
@@ -57,7 +76,15 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
                     }
                     MediaPlayer.Event.Paused -> state = Player.STATE_READY
                     MediaPlayer.Event.EndReached -> { videoRequested = false; state = Player.STATE_ENDED }
-                    MediaPlayer.Event.Vout -> if (event.voutCount == 0) restoreVideoTrack()
+                    MediaPlayer.Event.Vout -> {
+                        surfaceLog("Vout=${event.voutCount}")
+                        voutCount = event.voutCount
+                        if (voutCount == 0) {
+                            waitingForVoutRetirement = false
+                            surfaces.attach()
+                            restoreVideoTrack()
+                        }
+                    }
                     MediaPlayer.Event.EncounteredError -> {
                         videoRequested = false
                         state = Player.STATE_IDLE
@@ -71,6 +98,8 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
 
     override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
         videoRequested = false
+        waitingForVoutRetirement = false
+        voutCount = 0
         native.stop()
         statsSampler.reset()
         startPosition = positionMs
@@ -98,6 +127,7 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
 
     /** AWindow can reattach before its old Vout=0 arrives, leaving the video track disabled. */
     private fun restoreVideoTrack() {
+        surfaceLog("restore")
         if (!released && videoRequested && surfaces.isReady && native.videoTrack == -1) {
             native.setVideoTrackEnabled(true)
         }
@@ -112,9 +142,11 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
     override fun setVolume(volume: Float) { native.setVolume((volume.coerceIn(0f, 1f) * 100).toInt()) }
 
     override fun setVideoSurface(surface: Surface?) {
+        surfaceLog("videoSurface=${surface?.isValid} identity=${surface?.let(System::identityHashCode)}")
         if (!released) surfaces.setVideoSurface(surface)
     }
     override fun setSubtitleSurfaceView(view: SurfaceView?) {
+        surfaceLog("subtitleView=${view?.holder?.surface?.isValid} identity=${view?.holder?.surface?.let(System::identityHashCode)}")
         if (!released) surfaces.setSubtitleSurfaceView(view)
     }
     override fun setSurfaceSize(width: Int, height: Int) {
@@ -164,6 +196,8 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
     override fun stop() {
         if (released) return
         videoRequested = false
+        waitingForVoutRetirement = false
+        voutCount = 0
         starting = false
         statsSampler.reset()
         native.stop()
@@ -178,6 +212,13 @@ internal class LibVlcBackend(context: Context, private val options: PlayerEngine
         surfaces.release()
         native.release()
         lib.release()
+    }
+
+    private fun surfaceLog(action: String) {
+        if (debugSurfaceLogging && !released) Log.d("NovumVlcSurface",
+            "$action count=$voutCount waiting=$waitingForVoutRetirement requested=$videoRequested " +
+                "track=${native.videoTrack} tracks=${native.videoTracks?.joinToString { it.id.toString() }} " +
+                "ready=${surfaces.isReady} time=${native.time}")
     }
 }
 

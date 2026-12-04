@@ -53,6 +53,8 @@ data class AppSettings(
     /** 协商码率上限，单位 bps；本地直连模式不据此触发服务端转码。 */
     val maxStreamingBitrate: Long = 140_000_000L,
     val frameRateMatching: Boolean = true,
+    /** 支持稳定字节范围的直连文件使用至多三个连接预取；不满足条件自动单路。 */
+    val parallelBuffering: Boolean = true,
     /** MPV 额外画质处理会增加 GPU 负载，仅供有余量的设备手动开启。 */
     val mpvHighQuality: Boolean = false,
     val mpvDecodeMode: MpvDecodeMode = MpvDecodeMode.Auto,

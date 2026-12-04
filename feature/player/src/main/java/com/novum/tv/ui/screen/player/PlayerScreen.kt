@@ -30,11 +30,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.novum.tv.core.player.PlayerEngineFactory
+import com.novum.tv.core.player.CancelableOkHttpDataSourceFactory
+import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.PlayerEngineOptions
 import com.novum.tv.core.player.memoryAwareLoadControl
 import com.novum.tv.data.settings.PlayerEngineType
@@ -53,6 +54,7 @@ import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.common.userMessage
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import okhttp3.OkHttpClient
@@ -108,9 +110,10 @@ fun PlayerScreen(
     val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }
     val networkSpeed = remember { NetworkSpeedMeter() }
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
+    val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, mpvHighQuality, mpvDecodeMode, preferSoftwareVideo) {
+        effectiveEngine, mpvHighQuality, mpvDecodeMode, preferSoftwareVideo, state.playbackSettings.parallelBuffering) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
@@ -129,7 +132,17 @@ fun PlayerScreen(
             .addCleartextOriginGuard(viewModel.sessionHolder)
             .addPlanMediaUrlReuse(mediaRoute)
             .build()
-        val dataSourceFactory = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(okHttp))
+        val httpFactory = ParallelRangeDataSource.Factory(
+            upstreamFactory = CancelableOkHttpDataSourceFactory(okHttp),
+            enabled = state.playbackSettings.parallelBuffering,
+            shouldParallelize = { uri ->
+                val active = activeBufferPlan.get()
+                active?.accountNamespace != null &&
+                    active.accountNamespace == viewModel.sessionHolder.capture().playbackPrefsNamespace() &&
+                    canParallelBuffer(active, uri.toString())
+            },
+        )
+        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
             .setTransferListener(networkSpeed)
         val builder = ExoPlayer.Builder(context)
             .setLoadControl(memoryAwareLoadControl(context))
@@ -184,6 +197,7 @@ fun PlayerScreen(
         }
         onDispose {
             mediaRoute.clear()
+            activeBufferPlan.set(null)
             removeObserver()
         }
     }
@@ -229,6 +243,7 @@ fun PlayerScreen(
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 networkSpeed.reset()
                 val activePlan = mediaItem?.localConfiguration?.tag as? com.novum.tv.model.PlaybackPlan
+                activeBufferPlan.set(activePlan)
                 if (activePlan != null && activePlan.accountNamespace != null &&
                     activePlan.accountNamespace == viewModel.sessionHolder.capture().playbackPrefsNamespace()
                 ) mediaRoute.activate(activePlan, activePlan.url) else mediaRoute.clear()
@@ -304,11 +319,6 @@ fun PlayerScreen(
     LaunchedEffect(plan) {
         if (plan?.transcodeFallback == true) {
             android.widget.Toast.makeText(context, transcodeFallbackNotice, android.widget.Toast.LENGTH_LONG).show()
-            if (effectiveEngine == PlayerEngineType.Media3 && PlayerEngineType.LibVlc !in localEnginesTried) {
-                localEnginesTried += PlayerEngineType.Media3
-                localEnginesTried += PlayerEngineType.LibVlc
-                sessionEngineOverride = PlayerEngineType.LibVlc
-            }
         }
         if (plan?.dolbyVisionWarning == true) {
             android.widget.Toast.makeText(context, unsupportedDvNotice, android.widget.Toast.LENGTH_LONG).show()
@@ -323,7 +333,7 @@ fun PlayerScreen(
     }
 
     // 显示模式切换：起播黑场期按片源规格把窗口指到能 1:1
-    // 容纳片源的显示模式（4K 片源不再被 1080p 输出封顶），播放会话离场还原。
+    // 容纳片源并匹配帧率的公开显示模式，播放会话离场还原。
     // 本副作用必须排在 prepare 之前——同一黑场期完成切换，首帧即目标模式
     val activity = context.findActivity()
     // 本次会话的显示模式句柄：离场还原只对「最新一代会话」生效——换集替换导航时
@@ -334,10 +344,14 @@ fun PlayerScreen(
             activity?.let { DisplayModeSwitcher.endSession(it, displaySession) }
         }
     }
-    LaunchedEffect(plan, activity) {
+    LaunchedEffect(plan, activity, state.playbackSettings.frameRateMatching, state.playbackSpeed) {
         if (plan == null || activity == null) return@LaunchedEffect
         val spec = plan.videoSpec
-        displaySession = DisplayModeSwitcher.beginSession(activity, spec?.width, spec?.height, spec?.frameRate)
+        displaySession = DisplayModeSwitcher.beginSession(
+            activity, spec?.width, spec?.height,
+            matchingFrameRate(true, spec?.frameRate, state.playbackSpeed).takeIf { it > 0f },
+            frameRateMatching = state.playbackSettings.frameRateMatching,
+        )
     }
 
     LaunchedEffect(player, plan, subtitlesEnabled, state.playbackAttempt) {
@@ -349,6 +363,7 @@ fun PlayerScreen(
             }
             val targetPlan = continuity.playbackPlan(plan)
             val startPosition = continuity.startPosition(targetPlan)
+            activeBufferPlan.set(targetPlan)
             player.preparePlayback(targetPlan, subtitlesEnabled, startPosition)
             viewModel.onStarted(startPosition)
         }
@@ -537,6 +552,7 @@ fun PlayerScreen(
                     bandwidthEstimate = networkSpeed::sampleBitsPerSecond,
                     networkSample = networkSpeed::sample,
                     displayModeText = { activity?.let(DisplayModeSwitcher::currentModeText) },
+                    displayMatchStatus = { activity?.let(DisplayModeSwitcher::currentMatchStatus) },
                     autoPlayNext = state.autoPlayNext,
                     danmu = state.danmu,
                     danmuActions = rememberDanmuActions(viewModel),

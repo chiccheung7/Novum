@@ -63,12 +63,12 @@ object EmbyImages {
     /**
      * 透明底标题图（ClearLogo）。
      *
-     * 不是每部影片都有：调用方必须先判断 `ImageTags["Logo"]` 是否存在，
-     * 缺失时回落到文本标题，不能假设一定拿得到。
+     * 不是每部影片都有：优先使用自身 `ImageTags["Logo"]`，继承图片则使用
+     * `ParentLogoItemId` 与 `ParentLogoImageTag` 指定的祖先。没有可用图片时回落文本标题。
      *
      * @param server 服务器地址。
-     * @param itemId 条目 id。
-     * @param tag `ImageTags["Logo"]`。
+     * @param itemId 拥有 Logo 的条目或祖先 id。
+     * @param tag 自身或祖先的图片版本号；兼容无版本号的请求时可为空。
      * @param maxHeight 目标高度，默认 240，供大屏显示使用。
      */
     fun logo(

@@ -74,9 +74,9 @@ data class PlayerUiState(
     val subtitleWeight: Int = 1,
     /** 字幕抬升档位（0=默认居中 1/2 往高 3/4 往低（五档双向，二次））。 */
     val subtitleOffsetLevel: Int = 0,
-    /** 本条目记忆的片头结束位置（毫秒）。 */
+    /** 剧集共享（电影按条目）记忆的片头结束位置（毫秒）。 */
     val introEndMs: Long? = null,
-    /** 本条目记忆的片尾开始位置（毫秒）。 */
+    /** 剧集共享（电影按条目）记忆的片尾开始位置（毫秒）。 */
     val outroStartMs: Long? = null,
     /** 音频直通开关当前值（抽屉里展示与切换）。 */
     val audioPassthrough: Boolean = true,
@@ -156,6 +156,11 @@ class PlayerViewModel @Inject constructor(
     /** 指定版本（详情页版本选择带入）。 */
     private val routeMediaSourceId: String? = savedStateHandle.toRoute<PlayerRoute>().mediaSourceId
 
+    private val markerOwner = playbackPrefs.markerOwner()
+    private var markerScope: ItemPlaybackPrefsStore.MarkerScope? = null
+    /** A delayed plan response must not replace a marker changed while the request was pending. */
+    private var markerRevision = 0L
+
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
@@ -224,6 +229,7 @@ class PlayerViewModel @Inject constructor(
     private var subtitleOffsetAdopted = false
     private var seekStepAdopted = false
     private var mpvDecodeModeAdopted = false
+    private var parallelBufferingAdopted = false
 
     private fun replan(
         subtitleSwitching: Boolean = false,
@@ -312,26 +318,23 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 将当前位置记为片头结束点；传 null 清除本条目标记。 */
-    fun setIntroEndMarker(positionMs: Long?) = updateItemMarker(positionMs, intro = true)
+    /** 将当前位置记为片头结束点；剧集各集共用，传 null 清除。 */
+    fun setIntroEndMarker(positionMs: Long?) = updatePlaybackMarker(positionMs, intro = true)
 
-    /** 将当前位置记为片尾开始点；传 null 清除本条目标记。 */
-    fun setOutroStartMarker(positionMs: Long?) = updateItemMarker(positionMs, intro = false)
+    /** 将当前位置记为片尾开始点；剧集各集共用，传 null 清除。 */
+    fun setOutroStartMarker(positionMs: Long?) = updatePlaybackMarker(positionMs, intro = false)
 
-    private fun updateItemMarker(positionMs: Long?, intro: Boolean) {
+    private fun updatePlaybackMarker(positionMs: Long?, intro: Boolean) {
+        val scope = markerScope ?: return
         val value = positionMs?.coerceAtLeast(0L)
+        markerRevision++
         _state.update {
             if (intro) it.copy(introEndMs = value) else it.copy(outroStartMs = value)
         }
-        viewModelScope.launch {
+        // Finish an ordered save even when the user immediately moves to the next episode.
+        appScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatchingSuspend {
-                playbackPrefs.update(
-                    itemId = itemId,
-                    introEndMs = if (intro) value else null,
-                    outroStartMs = if (intro) null else value,
-                    clearIntroEndMs = intro && value == null,
-                    clearOutroStartMs = !intro && value == null,
-                )
+                playbackPrefs.updateMarker(scope, value, intro)
             }.onFailure { logger.w(TAG, "片头片尾标记写入失败", it) }
         }
     }
@@ -639,6 +642,14 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { logger.w(TAG, "MPV decode settings could not be observed", it) }
         }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.settings.map { it.parallelBuffering }.distinctUntilChanged().collect { enabled ->
+                    parallelBufferingAdopted = true
+                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(parallelBuffering = enabled)) }
+                }
+            }.onFailure { logger.w(TAG, "Parallel buffer settings could not be observed", it) }
+        }
         load()
     }
 
@@ -666,11 +677,18 @@ class PlayerViewModel @Inject constructor(
             // 条目级手动记忆：上次手动选过的版本/字幕/音轨
             // 优先于语言偏好与画质策略；读取失败静默（记忆只是增强，不阻塞播放）
             var remembered = runCatchingSuspend { playbackPrefs.get(itemId) }.getOrNull()
+            val loadedMarkerRevision = markerRevision
+            markerScope = playbackPrefs.markerScope(
+                itemId,
+                detail?.takeIf { it.type == "Episode" }?.seriesId,
+                markerOwner,
+            )
+            val markers = markerScope?.let { runCatchingSuspend { playbackPrefs.getMarkers(it) }.getOrNull() }
             // 从头看且开启片头跳过时，直接起播在片头之后；续播位置优先，避免覆盖用户进度
             val startMs = startOverrideMs
                 ?: routeStartMs
                 ?: if (snapshot?.skipIntro == true && resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS) {
-                    remembered?.introEndMs?.takeIf {
+                    markers?.introEndMs?.takeIf {
                         it > 0L && (detail?.runtimeMinutes?.let { runtime -> it < runtime * 60_000L } ?: true)
                     } ?: snapshot.skipIntroSeconds * 1000L
                 } else {
@@ -822,11 +840,12 @@ class PlayerViewModel @Inject constructor(
                             subtitleSize = subtitleSize,
                             subtitleWeight = subtitleWeight,
                             subtitleOffsetLevel = subtitleOffsetLevel,
-                            introEndMs = remembered?.introEndMs,
-                            outroStartMs = remembered?.outroStartMs,
+                            introEndMs = if (loadedMarkerRevision == markerRevision) markers?.introEndMs else it.introEndMs,
+                            outroStartMs = if (loadedMarkerRevision == markerRevision) markers?.outroStartMs else it.outroStartMs,
                             audioPassthrough = snapshot?.audioPassthrough ?: true,
                             playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
+                                parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
                                 mpvDecodeMode = if (mpvDecodeModeAdopted) it.playbackSettings.mpvDecodeMode else snapshot?.mpvDecodeMode ?: com.novum.tv.data.settings.MpvDecodeMode.Auto,
                             ),
                             playbackSpeed = speed,
@@ -1212,6 +1231,7 @@ class PlayerViewModel @Inject constructor(
                     maxStreamingBitrate = next.maxStreamingBitrate,
                     frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
                     mpvDecodeMode = next.mpvDecodeMode,
+                    parallelBuffering = next.parallelBuffering,
                 ) }
                 settings.settings.first()
             }.getOrElse {

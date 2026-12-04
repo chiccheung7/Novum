@@ -77,8 +77,38 @@ class PlayerDrawerControlsTest {
     private val subtitleWeight = mutableStateOf(1)
     private val danmu = mutableStateOf(DanmuSession(config = DanmuConfig(enabled = true)))
     private val playbackSettings = mutableStateOf(AppSettings())
+    private val introEnd = mutableStateOf<Long?>(null)
+    private val outroStart = mutableStateOf<Long?>(null)
     private var playbackChanges = 0
     private var adjusting = false
+
+    @Test
+    fun informationShowsTheSystemReportSeparatelyFromTheRequestedRefreshRate() {
+        val target = ModeCandidate(1, 1920, 1080, 50f)
+        val reported = ModeCandidate(2, 1920, 1080, 60f)
+        val stats = PlayerLiveStats().apply {
+            displayMode = modeText(reported.width, reported.height, reported.refreshRate)
+            displayMatchStatus = displayMatchStatus(true, 25f, target, reported)
+        }
+        showDrawer(DrawerTab.Quality, liveStats = stats)
+        composeRule.onNodeWithText("系统报告显示模式").assertIsDisplayed()
+        composeRule.onNodeWithText("1920×1080 @ 60.00 Hz").assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(
+            R.string.player_stats_frame_rate_match_pending, 50f, 60f,
+        )).assertIsDisplayed()
+        composeRule.onAllNodesWithText(composeRule.activity.getString(
+            R.string.player_stats_frame_rate_match_reported, 50f,
+        )).assertCountEquals(0)
+
+        composeRule.runOnIdle {
+            stats.displayMode = modeText(target.width, target.height, target.refreshRate)
+            stats.displayMatchStatus = displayMatchStatus(true, 25f, target, target)
+        }
+        composeRule.onNodeWithText("1920×1080 @ 50.00 Hz").assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(
+            R.string.player_stats_frame_rate_match_reported, 50f,
+        )).assertIsDisplayed()
+    }
 
     @Test
     fun seekStepChangesWithRemoteAndKeepsItsFocusWithoutChangingThePlaybackEngine() {
@@ -103,11 +133,27 @@ class PlayerDrawerControlsTest {
     }
 
     @Test
-    fun openingAndEndingMarkersKeepTheirActionsWithoutTheInstructionLine() {
-        showDrawer(DrawerTab.Markers)
+    fun openingAndEndingMarkersCanBeSetAndClearedInsidePlaybackWithoutASeparateTab() {
+        showDrawer(DrawerTab.Playback)
         composeRule.onAllNodesWithText("跳到目标位置", substring = true).assertCountEquals(0)
-        composeRule.onNodeWithText(composeRule.activity.getString(com.novum.tv.core.designsystem.R.string.player_marker_intro_end)).assertExists()
-        composeRule.onNodeWithText(composeRule.activity.getString(com.novum.tv.core.designsystem.R.string.player_marker_outro_start)).assertExists()
+        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.player_drawer_markers)).assertCountEquals(0)
+        val setIntro = composeRule.activity.getString(R.string.player_marker_intro_end)
+        val setOutro = composeRule.activity.getString(R.string.player_marker_outro_start)
+        val clearIntro = composeRule.activity.getString(R.string.player_marker_clear_intro)
+        val clearOutro = composeRule.activity.getString(R.string.player_marker_clear_outro)
+        focus(setIntro)
+        press(setIntro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        target(setIntro).assertIsSelected()
+        focus(setOutro)
+        press(setOutro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        target(setOutro).assertIsSelected()
+        composeRule.runOnIdle { assertEquals(80_000L, introEnd.value); assertEquals(1_200_000L, outroStart.value) }
+        focus(clearIntro)
+        press(clearIntro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        target(setIntro).assertIsNotSelected()
+        focus(clearOutro)
+        press(clearOutro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        target(setOutro).assertIsNotSelected()
         savePreview("drawer-markers.png")
     }
 
@@ -422,6 +468,7 @@ class PlayerDrawerControlsTest {
         withSubtitles: Boolean = true,
         withAudioTracks: Boolean = true,
         audioOptions: List<TrackOption>? = null,
+        liveStats: PlayerLiveStats? = null,
     ) {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.enableEdgeToEdge()
@@ -457,9 +504,16 @@ class PlayerDrawerControlsTest {
                                 durationMs = null, startPositionMs = 0,
                             ),
                             subtitle = "", audioLabel = "", subtitleLabel = "",
+                            liveStats = liveStats,
                             playbackSettings = playbackSettings.value.takeIf { tab == DrawerTab.Playback },
                             onPlaybackSettingsChanged = { playbackChanges++; playbackSettings.value = it },
                             onSeekStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = it) },
+                            introEndMs = introEnd.value,
+                            outroStartMs = outroStart.value,
+                            onSetIntroEndMarker = { introEnd.value = 80_000L },
+                            onSetOutroStartMarker = { outroStart.value = 1_200_000L },
+                            onClearIntroEndMarker = { introEnd.value = null },
+                            onClearOutroStartMarker = { outroStart.value = null },
                             episodes = listOf(
                                 Episode("ep-1", "第一集", 1, 1, true, 0L, 45, null, overview = null),
                                 Episode("ep-2", "第二集", 1, 2, false, 0L, 45, null, overview = null),
