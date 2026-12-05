@@ -52,4 +52,4 @@ MPV 的 FFmpeg 与本扩展主版本不同，不能混用头文件、库或帧�
 
 包装层保留 Apache-2.0 版权声明；FFmpeg 静态库按实际 configure 结果和
 [LGPL 原件](../ffmpeg-decoder/LICENSE_FFMPEG_LGPLv2.1.txt) 分发。
-这不替代 MPV、VLC、libass 等依赖各自的许可要求；见 [第三方声明](third-party-notices.md)。
+这不替代 MPV、libass 等依赖各自的许可要求；见 [第三方声明](third-party-notices.md)。

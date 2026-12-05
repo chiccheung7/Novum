@@ -3,10 +3,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:usesCleartextTraffic="true">
         <activity
-            android:name="com.novum.tv.core.player.LibVlcSmokeActivity"
-            android:exported="false"
-            android:theme="@android:style/Theme.Material.NoActionBar" />
-        <activity
             android:name="com.novum.tv.core.player.MpvSmokeActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />

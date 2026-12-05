@@ -210,7 +210,7 @@ class PlayerViewModelPlanReloadTest {
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
 
-        listOf(PlayerEngineType.LibVlc, PlayerEngineType.Mpv, PlayerEngineType.Media3).forEach { engine ->
+        listOf(PlayerEngineType.Mpv, PlayerEngineType.Media3).forEach { engine ->
             val next = vm.state.value.playbackSettings.copy(playerEngine = engine)
             vm.setPlaybackSettings(next, 126_789L, active)
             advanceUntilIdle()

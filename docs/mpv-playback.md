@@ -1,8 +1,8 @@
 # MPV 解码与卡顿排查
 
-Novum 使用固定的 [mpv-android 2026-09-17](https://github.com/mpv-android/mpv-android/releases/tag/2026-09-17) 原生库。
-上游应用版本为 `fdf74f6830c47dbaa8a22ac79726e8303f1db5af`，内含 mpv 版本为
-`0b7ed670f7c353dd3dd4f8ae0fc788a181a15aa6`。本说明对应 Novum `0.2.29-dev`（versionCode `35`）的开发实现；正式发布的 `0.2.28`（versionCode `34`）验证结果在下文单独标明。不能直接套用其他版本的默认值。
+当前 `0.2.29-dev`（versionCode `35`）开发分支正在评估 mpvRx 使用的 **mpvlibAndroid FongMi 1.1.9**，固定 AAR、桥接 producer 和完整四库来源见 [整合记录](mpvrx-integration.md)。已接入配套 JNI，保留现有 GPU 策略；Direct MediaCodec 尚未实现，不能把更新依赖当作性能改善。
+
+下文 `fa2f64e` 及更早候选使用 [mpv-android 2026-09-17](https://github.com/mpv-android/mpv-android/releases/tag/2026-09-17)：上游应用为 `fdf74f6830c47dbaa8a22ac79726e8303f1db5af`，mpv 为 `0b7ed670f7c353dd3dd4f8ae0fc788a181a15aa6`。这些历史失败、通过记录及固定手册引用均保留原归属，不自动覆盖新库。正式发布基线仍为 `0.2.28`（versionCode `34`）。
 
 ## 解码选择
 
@@ -12,7 +12,7 @@ Novum 使用固定的 [mpv-android 2026-09-17](https://github.com/mpv-android/mp
 | 兼容 | `mediacodec-copy` | 保留旧解码路径，供自动模式黑屏、花屏或颜色异常时切换 |
 | 软件 | `no` | 禁用硬件解码，供格式兼容和故障对照；高分辨率媒体可能无法实时播放 |
 
-设备定向兼容范围只认 `Build.MODEL=tcl_mt5879_cn` 且 `Build.BOARD=tcl_mt5879_cn_db` 同时精确匹配。历史候选 `4c61d04` 仅在自动+增强时使用有效 Copy，关闭增强后回到原自动策略；其后标准直出恢复也出现超时，故完整运行验收未通过。后续未构建候选已实现同一精确设备的自动全时映射为有效 Copy，用户保存值仍为自动；全量测试与 Release lint 已通过，构建及实机验收尚待完成。其他型号、近似前后缀以及仅共享 `mt9952` 硬件标识的设备不命中，显式兼容或软件选择保持原样。
+设备定向兼容范围只认 `Build.MODEL=tcl_mt5879_cn` 且 `Build.BOARD=tcl_mt5879_cn_db` 同时精确匹配。历史候选 `4c61d04` 仅在自动+增强时使用有效 Copy，关闭增强后回到原自动策略；其后标准直出恢复也出现超时，故完整运行验收未通过。`fa2f64e` 已实现同一精确设备的自动全时映射为有效 Copy，用户保存值仍为自动；全量测试、构建和安装核验已完成，但 fresh 实机仍在 `event` 超时，完整运行验收未通过。其他型号、近似前后缀以及仅共享 `mt9952` 硬件标识的设备不命中，显式兼容或软件选择保持原样。
 
 自动与兼容模式都允许 mpv 在硬件初始化或解码失败后回退到软件。选中的设置不能证明硬件解码已生效，须看播放中的 `hwdec-current`。
 
@@ -54,12 +54,12 @@ MPV 诊断在文件载入后最多每 500 ms 采样一次；停止、换片与�
 
 `0.2.29-dev` 的播放抽屉将内核与转码方式改为原位展开的列表选择，选中后收回列表；不再打开独立选择弹层。切内核复用当前实际计划、位置和轨道，替换播放器实例；切转码方式向服务器重新协商当前实际版本，保留绝对进度，按新策略处理服务端字幕。重复选中当前值不重载。单元回归能验证计划请求与状态更新，电视上实际切换后持续播放仍需复测。
 
-画质增强通过同一个串行 worker 在当前 MPV 实例上更新 `scale` / `dscale`，开启时为分离式 `lanczos` / `mitchell`，关闭时恢复 `bilinear`。初始化与运行时更新共用 `MpvPlaybackPolicy.scaling`。原 polar EWA 配置在这台电视的本地测试中可出首帧，随后原生核心无响应；新配置保留实际增强缩放并避开该路径。一般路径的增强切换不销毁解码器或重新打开受保护媒体源。历史候选 `4c61d04` 的精确设备 Auto 例外曾因增强开关而在 Auto 与 Copy 间重建，状态交接虽已观察，关闭增强后的直出恢复仍失败。后续未构建候选已让该设备的 Auto 始终采用 Copy，增强开关只更新同一 Copy 实例的缩放，不再因此返回直出；全量测试与 Release lint 已通过，构建和实机连续播放仍待核验。兼容绕过仍有拷贝与 GPU 缩放成本，不代表零拷贝挂起根因或真实 4K 流畅度已解决。
+画质增强通过同一个串行 worker 在当前 MPV 实例上更新 `scale` / `dscale`，开启时为分离式 `lanczos` / `mitchell`，关闭时恢复 `bilinear`。初始化与运行时更新共用 `MpvPlaybackPolicy.scaling`。原 polar EWA 配置在这台电视的本地测试中可出首帧，随后原生核心无响应；新配置保留实际增强缩放并避开该路径。一般路径的增强切换不销毁解码器或重新打开受保护媒体源。历史候选 `4c61d04` 的精确设备 Auto 例外曾因增强开关而在 Auto 与 Copy 间重建，状态交接虽已观察，关闭增强后的直出恢复仍失败。`fa2f64e` 的实现让该设备的 Auto 始终采用 Copy，增强开关只更新同一 Copy 实例缩放，不再因此返回直出；但该包 fresh、HQ 关闭的实机尝试仍失败，尚未完成真实片源的 HQ 切换及持续播放验收。兼容绕过仍有拷贝与 GPU 缩放成本，不代表零拷贝挂起根因或真实 4K 流畅度已解决。
 
-跨内核原生回归还发现 LibVLC 3.7.8 的 Surface 重建竞态：AWindow 先关闭视频轨，
+历史跨内核原生回归还发现 LibVLC 3.7.8 的 Surface 重建竞态：AWindow 先关闭视频轨，
 快速重新绑定时旧输出数量尚未归零，晚到的 `Vout=0` 又不会恢复视频轨，导致有效 Surface 一直无帧。
 现等待旧 native Vout 退休后再绑定新 Surface，由实际 Surface 就绪回调与 `Vout=0` 共同触发幂等恢复；仅媒体仍活动、绑定就绪且视频轨关闭时启用。
-停止、结束与释放均禁止恢复，不重启媒体，也不修改音轨或字幕选择。
+停止、结束与释放均禁止恢复，不重启媒体，也不修改音轨或字幕选择。该段仅记录旧版本处理；本轮已按用户要求移除 LibVLC、其依赖和入口，旧内核偏好回退为 Media3。
 
 ## 主线程阻塞修复
 
@@ -130,20 +130,38 @@ PID 32726 的限定日志确认旧 codec 停止/释放、新 codec 初始化/启
 
 另在旧候选 `4c61d04` 上进行同片源 Media3 短期对照（PID 3532），实际解码器为 `OMX.MS.HEVC.Decoder`，观察到硬解画面与进度从 45:24 推进到 47:38，之后画面仍变化，最终主动暂停。一份累计样本为 dropped 40、rendered 6094，不能从单点计算持续帧率。限定日志未检出应用 FATAL/native signal、Novum ANR、`PROTOCOL_ERROR`、原生超时或 `error_code`；这只是此窗口内的对照，不证明长期稳定，也不能证明后续 MPV/HTTP 恢复候选已生效。
 
-后续未构建候选已实现两项独立调整：同一精确 MODEL+BOARD 的 Auto 无论 HQ 开关均采用有效 Copy，保留全局 Auto 和其他设备行为，增强开关只更新同一 Copy 实例缩放；播放专用 `Http2RecoveryDataSource` 对符合条件的 HTTP/2 `PROTOCOL_ERROR` 提供一次 HTTP/1.1 恢复。它们都不在 `4c61d04` 中，也没有修复零拷贝路径本体。协议恢复的最终定向回归 53 项通过，全量测试与 Release lint 也已通过，构建与实机验收仍待完成，不能把前一候选的测试结果转记为新候选通过。
+`fa2f64e` 实现两项独立调整：同一精确 MODEL+BOARD 的 Auto 无论 HQ 开关均采用有效 Copy，保留全局 Auto 和其他设备行为，增强开关只更新同一 Copy 实例缩放；播放专用 `Http2RecoveryDataSource` 对符合条件的 HTTP/2 `PROTOCOL_ERROR` 提供一次 HTTP/1.1 恢复。它们都不在 `4c61d04` 中，也没有修复零拷贝路径本体。该候选最终定向回归 53 项、全量测试与 Release lint 均通过，已构建并安装核对；fresh 标准尝试仍失败，具体见下文，不能用自动化通过代替实机运行通过。
 
 此次暂停截图中的丢帧 0 不作为流畅证明；前述 Copy 输出丢帧增长、长时间音画同步和并行缓冲吞吐 A/B 仍未完成验收。本轮另行检查的《知否》S01E03 片头、片尾均未设置，无需清理该集测试标记；这不等于完成整剧标记或重启记忆验收，也不表示已恢复全部测试偏好，偏好恢复仍待单独处理。截图与限定日志索引见 [电视验证记录](tv-playback-validation.md)。
 
-## 播放专用 HTTP/2 恢复：测试已通过，待构建与实机验证
+## `fa2f64e` 的播放专用 HTTP/2 恢复
 
-后续候选的 `Http2RecoveryDataSource` 默认先使用受保护播放客户端的正常协议协商，不全局强制 HTTP/1.1。仅当无请求体的 HTTP(S) GET 遭遇 HTTP/2 `StreamResetException(PROTOCOL_ERROR)` 时，每次逻辑请求最多恢复一次，使用同一受保护客户端派生的 HTTP/1.1 路径；第二次失败直接终止。原有鉴权、TLS 与请求头优先级保留，不改变应用其他网络客户端。HTTP 401/403、TLS 异常、普通超时及取消不触发这项自动恢复。
+`fa2f64e` 的 `Http2RecoveryDataSource` 默认先使用受保护播放客户端的正常协议协商，不全局强制 HTTP/1.1。仅当无请求体的 HTTP(S) GET 遭遇 HTTP/2 `StreamResetException(PROTOCOL_ERROR)` 时，每次逻辑请求最多恢复一次，使用同一受保护客户端派生的 HTTP/1.1 路径；第二次失败直接终止。原有鉴权、TLS 与请求头优先级保留，不改变应用其他网络客户端。HTTP 401/403、TLS 异常、普通超时及取消不触发这项自动恢复。
 
 已向解复用器交付部分字节时，仅对可验证的有限媒体实体续传：要求强 ETag、identity 编码和一致的 URI、总长及字节区间，按已交付位置续开并携带 `If-Match`，验证新响应与原实体相同；缺失或不一致时终止，不拼接不同媒体。若尚未交付字节但已公开响应头，重开后的响应形态和校验器也必须保持一致。它不是未知长度直播、压缩响应或不可信实体的通用断点续传。
 
 恢复沿用 close/代次隔离，已取消或退休的请求不会因恢复而重新启用。`open` 自身的跳过读取、打开后的响应采样以及普通 `read` 都可能与 close 竞争；现分别跟踪在途 open/read 的代次，仅将已退休工作的运行时异常归一为中断，活动请求的真实运行时错误仍抛出。close 同时覆盖两类在途工作，避免其取消后的清理竞态异常漏入播放流程，不把取消当作协议恢复理由。失败恢复的 HTTP 响应码、URI、响应头保留供调用方读取，避免将 401/403 显示成旧 200 或丢失为不可用状态。
 
-最终定向回归 53 项通过：22 项协议/取消/metadata 合同、5 项本地真实 TLS 集成、20 项 Range 和 6 项代理回归，失败、错误和跳过均为 0，耗时 18 秒。日志为 `.gradle/mpv-validation/http2-recovery-open-cancellation-tests.log`。
+`fa2f64e` 最终定向回归 53 项通过：22 项协议/取消/metadata 合同、5 项本地真实 TLS 集成、20 项 Range 和 6 项代理回归，失败、错误和跳过均为 0，耗时 18 秒。日志为 `.gradle/mpv-validation/http2-recovery-open-cancellation-tests.log`。
 
-后续未构建候选已另行完成全模块 `testDebugUnitTest lintRelease`：1461 项测试、176 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 报告无 Error/Fatal。最终日志为 `http2-recovery-final-full-checks.log`，耗时 1 分 37 秒，709 项任务中 51 项执行、658 项 up-to-date。
+候选 `fa2f64e` 已完成全模块 `testDebugUnitTest lintRelease`：1461 项测试、176 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 报告无 Error/Fatal。最终日志为 `http2-recovery-final-full-checks.log`，耗时 1 分 37 秒，709 项任务中 51 项执行、658 项 up-to-date。
 
-全量自动化通过不等于签名构建或电视真实 HTTP/2 重置恢复已经通过。Auto 全时 Copy 的实机持续播放、协议恢复后的字节完整性与退出行为，以及吞吐对照仍待新候选验证；两项调整不能共同充当原生挂起根因或提速证明。
+全量自动化与包门禁通过不等于真实片源协议恢复或持续性能验收通过。该包 fresh 初始失败时未观察到 HTTP/2 重置或协议恢复，不能用它证明恢复策略的实机效果；吞吐对照仍未完成。
+
+## `fa2f64e`：fresh Auto/HQ 关闭仍发生 event 超时
+
+`fa2f64e` 已完成干净 app Release 构建（1 分 50 秒）、双 ABI 签名/16K zipalign/LibVLC 136 类 JNI 门禁，并通过 GitHub API 同步精确源码提交 `fa2f64e7726ef23e24b20359f9abeee43f5d7be8`，没有创建正式 tag 或 Release。TCast 安装后电视 ARMv7 APK 的 SHA256 为 `5331a13205ed131f24a87a32e5c4ff3aefb2186fa4f70733c3507d22a769ffbb`，与本地包一致；以下是该包的实机失败记录。
+
+fresh 进程 PID 5114 先将全局内核从 Media3 切到 MPV，保留 Auto、关闭 HQ，在同一《信号》S01E01 真实 4K 片源续播 51:28。19:33:39.121 实际 `OMX.MS.HEVC.Decoder` 以 3840×2160 启动，19:33:42.171 日志出现 ByteBuffer/image-data、10 bit 输出；这些强烈支持回拷路径，但未捕获直接的 `hwdec-current` 值，不能把设置或输出形式冒充实际属性采样。19:33:44.640 发生原生 `operation=event` 超时，错误码 1003，故 `fa2f64e` 完整运行验收仍失败。
+
+该 PID 的限定初始失败日志没有 StreamReset、协议恢复日志、TLS 异常、应用 FATAL/native signal 或 Novum ANR。它没有证明真实 HTTP/2→HTTP/1.1 恢复已成功，也不能把此次原生超时归因网络或 GPU；粗粒度 `event` 标签尚不能指出内部哪次调用阻塞。
+
+随后点击重试，在同一 PID 5114 成功切到 Media3；实际解码器为 `OMX.MS.HEVC.Decoder` 硬解，韩语 `ko` 与简中 SRT 一并恢复。这证明本次同进程重试可用，不保证长期稳定、全部旧原生资源已释放或 MPV 已恢复，更不是吞吐提速结论。
+
+截图与限定日志索引见 [电视验证记录](tv-playback-validation.md)。
+
+## 下一候选：只细化事件诊断，自动化已通过
+
+下一候选只细化事件阶段诊断：为 FILE_LOADED、sub-add、END_FILE、eof 增加固定阶段标签，并记录字幕总数/序号，以区分粗粒度 `event` 内的等待位置。不改变超时阈值或原生命令行为；这些计数和标签没有证明字幕是根因，也没有修复性或性能结论。本轮诊断变更已取得下列独立自动化结果；它仍未构建或实机验证，不沿用 `fa2f64e` 的 1461 项报告。
+
+该诊断候选独立定向 19 项通过（Diagnostics 4 项、Serial 15 项），0 失败/错误/跳过，18 秒，日志为 `mpv-event-subtitle-diagnostics-tests.log`。随后完整 `testDebugUnitTest lintRelease`：1463 项测试、176 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 无 Error/Fatal。最终日志为 `mpv-event-diagnostics-full-checks.log`，耗时 2 分 10 秒，709 项任务中 64 项执行、19 项来自缓存、626 项 up-to-date。该结果仅验证诊断与既有自动化合同；构建、固定标签在真实等待中的定位效果及电视实机仍待验证，不构成字幕根因或 MPV 修复证明。

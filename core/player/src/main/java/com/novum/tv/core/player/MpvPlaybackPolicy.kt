@@ -2,7 +2,7 @@ package com.novum.tv.core.player
 
 import com.novum.tv.data.settings.MpvDecodeMode
 
-/** Matches the Android hardware paths supported by the pinned mpv-android 2026-09-17 build. */
+/** GPU decoder policy retained while evaluating the pinned FongMi mpvlibAndroid 1.1.9 runtime. */
 internal object MpvPlaybackPolicy {
     // Upstream MPVView uses this list; keep unsupported/experimental codecs out of auto probing.
     const val HWDEC_CODECS = "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1"

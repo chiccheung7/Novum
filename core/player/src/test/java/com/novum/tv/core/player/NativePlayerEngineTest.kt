@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Looper
 import android.view.Surface
-import android.view.SurfaceView
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -88,7 +87,7 @@ class NativePlayerEngineTest {
         assertTrue(backend.released)
     }
 
-    @Test fun clearMediaItemsStopsTheNativeStreamAndSurfaceCallsAfterReleaseAreSafe() {
+    @Test fun clearMediaItemsStopsTheNativeStreamAndControlsAfterReleaseAreSafe() {
         val backend = FakeBackend()
         val engine = engine(backend)
         engine.setMediaItem(MediaItem.fromUri("https://emby.invalid/video.ts"))
@@ -97,7 +96,6 @@ class NativePlayerEngineTest {
         assertNull(engine.currentMediaItem)
         assertEquals(Player.STATE_IDLE, engine.playbackState)
         engine.release()
-        engine.setSubtitleSurfaceView(null)
         engine.setAudioDelayMs(0)
         engine.setSubtitleDelayMs(0)
         assertTrue(backend.released)
@@ -152,29 +150,8 @@ class NativePlayerEngineTest {
         } finally { engine.release() }
     }
 
-    @Test fun subtitleViewIsPreservedAcrossPrepareAndStaleViewsCannotClearReplacement() {
-        val backend = FakeBackend()
-        val engine = engine(backend)
-        val first = SurfaceView(context)
-        val replacement = SurfaceView(context)
-        try {
-            engine.setSubtitleSurfaceView(first)
-            engine.setMediaItem(MediaItem.fromUri("https://example.invalid/video"))
-            engine.prepare()
-            assertSame(first, backend.subtitleView)
-            engine.setSubtitleSurfaceView(replacement)
-            engine.clearSubtitleSurfaceView(first)
-            assertSame(replacement, backend.subtitleView)
-            engine.clearSubtitleSurfaceView(replacement)
-            assertNull(backend.subtitleView)
-        } finally { engine.release() }
-        engine.setSubtitleSurfaceView(first)
-        engine.clearSubtitleSurfaceView(first)
-        assertNull(backend.subtitleView)
-    }
-
     private fun engine(backend: FakeBackend) = NativePlayerEngine(
-        PlayerEngineType.LibVlc, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions(),
+        PlayerEngineType.Mpv, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions(),
     ) { backend }
 
     @Test fun qualityToggleKeepsMediaTimelineAndPausedIntentWithoutRecreatingBackend() {
@@ -212,7 +189,6 @@ class NativePlayerEngineTest {
         var rate = 1f
         var released = false
         var snapshotCount = 0
-        var subtitleView: SurfaceView? = null
         val selected = mutableListOf<Pair<Int, String?>>()
         val qualities = mutableListOf<Boolean>()
         var loads = 0
@@ -224,7 +200,6 @@ class NativePlayerEngineTest {
         override fun setSpeed(speed: Float) { this.rate = speed }
         override fun setVolume(volume: Float) = Unit
         override fun setVideoSurface(surface: Surface?) = Unit
-        override fun setSubtitleSurfaceView(view: SurfaceView?) { subtitleView = view }
         override fun selectTrack(type: Int, id: String?) { selected += type to id }
         override fun setAudioDelayMs(delayMs: Long) = Unit
         override fun setSubtitleDelayMs(delayMs: Long) = Unit

@@ -5,6 +5,40 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NativeCallDiagnosticsTest {
+    @Test fun playbackEventStepsExposeOnlyFixedLabelsAndRestoreTheEnclosingEvent() {
+        val trace = NativeCallDiagnostics()
+        val owner = Any()
+        val token = trace.begin(owner, NativeCallOperation.Event)
+        trace.step(NativeCallStep.FileLoaded) {
+            assertEquals("event/file-loaded", trace.label(owner, waiting = false))
+            trace.step(NativeCallStep.SubtitleAdd) {
+                assertEquals("event/command:sub-add", trace.label(owner, waiting = false))
+                assertEquals("waiting-worker/event/command:sub-add", trace.label(Any(), waiting = true))
+            }
+            assertEquals("event/file-loaded", trace.label(owner, waiting = false))
+        }
+        assertEquals("event", trace.label(owner, waiting = false))
+        trace.step(NativeCallStep.EndFile) {
+            assertEquals("event/end-file", trace.label(owner, waiting = false))
+            runCatching {
+                trace.step(NativeCallStep.Eof) {
+                    assertEquals("event/get:eof-reached", trace.label(owner, waiting = false))
+                    error("fixture eof read failure")
+                }
+            }
+            assertEquals("event/end-file", trace.label(owner, waiting = false))
+        }
+        assertEquals("event", trace.label(owner, waiting = false))
+        trace.end(token)
+        assertNull(trace.label(owner, waiting = false))
+    }
+
+    @Test fun newEventStepLabelsAreStableEnumsAndDoNotContainMediaArguments() {
+        assertEquals(listOf("file-loaded", "end-file", "command:sub-add", "get:eof-reached"),
+            listOf(NativeCallStep.FileLoaded, NativeCallStep.EndFile, NativeCallStep.SubtitleAdd, NativeCallStep.Eof).map { it.label })
+        assertEquals(NativeCallStep.entries.size, NativeCallStep.entries.map { it.label }.distinct().size)
+    }
+
     @Test fun fixedNestedStepsRestoreOperationAfterCompletionAndExceptions() {
         val trace = NativeCallDiagnostics()
         val owner = Any()

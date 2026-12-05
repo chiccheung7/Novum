@@ -59,7 +59,6 @@ internal interface NativeBackend {
     fun setVolume(volume: Float)
     fun setVideoSurface(surface: Surface?)
     fun setSurfaceSize(width: Int, height: Int) = Unit
-    fun setSubtitleSurfaceView(view: SurfaceView?) = Unit
     fun selectTrack(type: Int, id: String?)
     fun setAudioDelayMs(delayMs: Long)
     fun setSubtitleDelayMs(delayMs: Long)
@@ -118,7 +117,6 @@ internal class NativePlayerEngine(
     private var videoOutput: Any? = null
     private val transportFactory = dataSourceFactory
     private var backend: NativeBackend? = null
-    private var subtitleSurfaceView: SurfaceView? = null
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
     private var subtitleStyle = Triple(2, 1, 0)
@@ -244,7 +242,6 @@ internal class NativePlayerEngine(
                 }
                 it.setVideoSurface(holder?.surface?.takeIf { surface -> surface.isValid }
                     ?: (videoOutput as? Surface)?.takeIf { surface -> surface.isValid })
-                it.setSubtitleSurfaceView(subtitleSurfaceView)
                 it.setAudioDelayMs(audioDelayMs)
                 it.setSubtitleDelayMs(subtitleDelayMs)
                 it.setSubtitleStyle(subtitleStyle.first, subtitleStyle.second, subtitleStyle.third)
@@ -334,12 +331,6 @@ internal class NativePlayerEngine(
         backend?.setVideoSurface(null)
     }
 
-    override fun setSubtitleSurfaceView(view: SurfaceView?) {
-        if (!closed) { subtitleSurfaceView = view; backend?.setSubtitleSurfaceView(view) }
-    }
-    override fun clearSubtitleSurfaceView(view: SurfaceView) {
-        if (!closed && subtitleSurfaceView === view) setSubtitleSurfaceView(null)
-    }
     override fun setAudioDelayMs(delayMs: Long) { if (!closed) { audioDelayMs = delayMs; backend?.setAudioDelayMs(delayMs) } }
     override fun setHighQuality(enabled: Boolean) {
         if (closed || highQuality == enabled) return
@@ -371,7 +362,6 @@ internal class NativePlayerEngine(
         abandonAudioFocus()
         backend?.changed = {}
         try { detachSurface(); backend?.release() } finally {
-            subtitleSurfaceView = null
             proxy?.close()
         }
         return done()

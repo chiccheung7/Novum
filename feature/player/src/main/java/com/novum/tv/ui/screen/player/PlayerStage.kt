@@ -1097,9 +1097,6 @@ internal fun PlayerStage(
                 playbackSpeed = speed,
                 modifier = surfaceModifier,
             )
-            if (engine?.type == com.novum.tv.data.settings.PlayerEngineType.LibVlc) {
-                NativeSubtitleSurface(engine, surfaceModifier)
-            }
         }
 
         // 弹幕层：视频之上、字幕与控制层之下（默认上半屏，不与字幕抢位）

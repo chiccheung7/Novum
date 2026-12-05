@@ -9,8 +9,12 @@ enum class PlaybackMode {
 
 enum class PlayerEngineType {
     Media3,
-    LibVlc,
-    Mpv,
+    Mpv;
+
+    companion object {
+        /** Persisted names are stable; removed LibVlc and unknown names safely use Media3. */
+        fun fromStoredName(value: String?): PlayerEngineType = entries.firstOrNull { it.name == value } ?: Media3
+    }
 }
 
 /** Persist names, not ordinals. Auto tries direct MediaCodec output before copy-back. */

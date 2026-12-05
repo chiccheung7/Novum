@@ -22,6 +22,7 @@ internal enum class NativeCallStep(val label: String) {
     Hwdec("get:hwdec-current"), OutputDrops("get:frame-drop-count"), DecoderDrops("get:decoder-frame-drop-count"),
     CacheDuration("get:demuxer-cache-duration"), VideoOutput("get:current-vo"), SourceFps("get:container-fps"),
     PausedForCache("get:paused-for-cache"), CacheFill("get:cache-buffering-state"),
+    FileLoaded("file-loaded"), EndFile("end-file"), SubtitleAdd("command:sub-add"), Eof("get:eof-reached"),
 }
 
 /** One trace per native worker, readable without entering JNI or acquiring a native lock. */

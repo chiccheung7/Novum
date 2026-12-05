@@ -195,7 +195,7 @@ FFmpeg 指纹同时纳入该 ABI 的 dav1d 指纹和静态库哈希，因此不�
 
 CMake 将 JNI、EGL 输出源码及 avcodec/avutil/swresample/swscale/dav1d 静态库合入
 唯一的 `libffmpegJNI.so`，使用静态 C++ runtime，
-并隐藏归档导出符号。JNI 只通过 Java/C 接口交换数据，避免向 VLC/MPV 传递 C++ 对象。
+并隐藏归档导出符号。JNI 只通过 Java/C 接口交换数据，避免向 MPV 传递 C++ 对象。
 本开发分支不另外打包 `libdav1d.so`，也不向其它内核共享本扩展的 dav1d/FFmpeg 对象。
 JNI 共享库链接显式使用 16 KB 最大页大小；仍需核对最终 APK 内 ELF 和 ZIP 对齐。
 

@@ -1,7 +1,6 @@
 package com.novum.tv.core.player
 
 import android.content.Context
-import android.view.SurfaceView
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -16,8 +15,6 @@ interface IEmbyPlayerEngine {
     val supportsSubtitleStyle: Boolean get() = true
     /** Cached/scalar diagnostics; unavailable measurements stay null. */
     fun runtimeStats(): EngineRuntimeStats = EngineRuntimeStats.EMPTY
-    fun setSubtitleSurfaceView(view: SurfaceView?) = Unit
-    fun clearSubtitleSurfaceView(view: SurfaceView) = setSubtitleSurfaceView(null)
     fun setAudioDelayMs(delayMs: Long) = Unit
     fun setSubtitleDelayMs(delayMs: Long) = Unit
     fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
@@ -43,9 +40,6 @@ object PlayerEngineFactory {
         createMedia3: () -> ExoPlayer,
     ): IEmbyPlayerEngine = when (type) {
         PlayerEngineType.Media3 -> Media3PlayerEngine(createMedia3())
-        PlayerEngineType.LibVlc -> NativePlayerEngine(
-            type, context.applicationContext, dataSourceFactory, options,
-        ) { LibVlcBackend(context.applicationContext, options) }
         PlayerEngineType.Mpv -> NativePlayerEngine(
             type, context.applicationContext, dataSourceFactory, options,
         ) { MpvBackend(context.applicationContext, options) }

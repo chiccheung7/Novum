@@ -176,12 +176,6 @@ class PlayerDrawerControlsTest {
         press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
         engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsSelected()
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.runOnIdle { assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine) }
-        target("播放内核").assertIsFocused()
-        press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
         pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle { assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine) }
         target("播放内核").assertIsFocused()
@@ -201,23 +195,21 @@ class PlayerDrawerControlsTest {
 
     @Test
     fun engineListOpensAtTheCurrentChoiceAndRemoteNavigationDoesNotChangeIt() {
-        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.LibVlc)
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
         showDrawer(DrawerTab.Playback)
         focus("播放内核")
         target("播放内核").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         composeRule.onNode(isDialog()).assertDoesNotExist()
-        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
         engineOption(PlayerEngineType.Media3).assertIsNotSelected()
-        engineOption(PlayerEngineType.Mpv).assertIsNotSelected()
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_UP)
+        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_UP)
         engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsNotSelected()
-        engineOption(PlayerEngineType.LibVlc).assertIsSelected()
+        engineOption(PlayerEngineType.Mpv).assertIsSelected()
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsNotSelected()
+        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(0, playbackChanges)
         }
     }
@@ -228,15 +220,15 @@ class PlayerDrawerControlsTest {
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_ENTER)
+        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_ENTER)
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(1, playbackChanges)
         }
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target("播放内核").assertIsFocused().assertIsDisplayed()
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
-        engineOption(PlayerEngineType.LibVlc).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
         engineOption(PlayerEngineType.Media3).assertIsNotSelected()
     }
 
@@ -314,18 +306,18 @@ class PlayerDrawerControlsTest {
 
     @Test
     fun backCancelsEngineSelectionAndRestoresTheScrollableEngineRow() {
-        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.LibVlc)
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
         showDrawer(DrawerTab.Playback)
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
-        pressEngineOption(PlayerEngineType.LibVlc, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        engineOption(PlayerEngineType.Mpv).assertIsFocused()
+        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_UP)
+        engineOption(PlayerEngineType.Media3).assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target("播放内核").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.LibVlc, playbackSettings.value.playerEngine)
+            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(0, playbackChanges)
             assertEquals(0, drawerCloses)
         }
@@ -343,7 +335,7 @@ class PlayerDrawerControlsTest {
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected().assertIsDisplayed()
         engineOption(PlayerEngineType.Media3).assertExists()
-        engineOption(PlayerEngineType.LibVlc).assertExists()
+        composeRule.onAllNodesWithText("LibVLC").assertCountEquals(0)
         composeRule.onNode(isDialog()).assertDoesNotExist()
         savePreview("drawer-engine-list-large-font.png")
     }
@@ -665,7 +657,6 @@ class PlayerDrawerControlsTest {
     private fun engineOption(engine: PlayerEngineType) = composeRule.onNode(
         hasText(composeRule.activity.getString(when (engine) {
             PlayerEngineType.Media3 -> com.novum.tv.core.designsystem.R.string.settings_player_engine_media3
-            PlayerEngineType.LibVlc -> com.novum.tv.core.designsystem.R.string.settings_player_engine_vlc
             PlayerEngineType.Mpv -> com.novum.tv.core.designsystem.R.string.settings_player_engine_mpv
         })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_player_engine))),
     )

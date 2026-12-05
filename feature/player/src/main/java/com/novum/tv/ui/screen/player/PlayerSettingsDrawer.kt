@@ -1357,21 +1357,23 @@ private fun PlaybackSettingsTab(
         onAdjustFocus = onAdjustFocus,
     )
     val engineTitle = stringResource(R.string.settings_player_engine)
-    val engineOptions = listOf(
-        stringResource(R.string.settings_player_engine_media3),
-        stringResource(R.string.settings_player_engine_vlc),
-        stringResource(R.string.settings_player_engine_mpv),
-    )
+    val engines = listOf(PlayerEngineType.Media3, PlayerEngineType.Mpv)
+    val engineOptions = engines.map { engine ->
+        stringResource(when (engine) {
+            PlayerEngineType.Media3 -> R.string.settings_player_engine_media3
+            PlayerEngineType.Mpv -> R.string.settings_player_engine_mpv
+        })
+    }
     DrawerSelectionList(
         label = engineTitle,
         options = engineOptions,
-        selectedIndex = settings.playerEngine.ordinal,
+        selectedIndex = engines.indexOf(settings.playerEngine),
         expanded = expandedSelection == PlaybackSelection.Engine,
         restoreFocus = selectionFocusReturn == PlaybackSelection.Engine,
         onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.Engine else null) },
         onSelect = { index ->
-            if (index != settings.playerEngine.ordinal) {
-                onChange(settings.copy(playerEngine = PlayerEngineType.entries[index]))
+            engines.getOrNull(index)?.let { engine ->
+                if (engine != settings.playerEngine) onChange(settings.copy(playerEngine = engine))
             }
         },
     )
@@ -1568,7 +1570,6 @@ private fun QualityTab(
         InfoLine(R.string.player_stats_engine, when (stats.engineType) {
             PlayerEngineType.Media3 -> "Media3"
             PlayerEngineType.Mpv -> "MPV"
-            PlayerEngineType.LibVlc -> "LibVLC"
             null -> unknown
         })
         InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)

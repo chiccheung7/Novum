@@ -47,7 +47,7 @@ Linux / macOS：
 
 主工程不要求安装 NDK 或重建 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
 可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
-实际兼容能力还取决于设备及所选 VLC/MPV 内核。需要 Media3 本地软解时按下文重建扩展；
+实际兼容能力还取决于设备及所选 Media3/MPV 内核。需要 Media3 本地软解时按下文重建扩展；
 本扩展的视频输出是 SDR EGL/YUV（8-bit）及 RGBA8 回退，不应当作 HDR/DV 软件输出支持。
 
 ## 用 Docker 快速准备另一台机器

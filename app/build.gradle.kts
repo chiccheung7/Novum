@@ -91,12 +91,8 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // Each engine keeps its own JNI bridge. This resolves packaging duplicates only;
-            // it is not a substitute for compatible native ABIs (see docs/playback-engines.md).
-            pickFirsts += listOf(
-                "**/libc++_shared.so", "**/libavcodec.so", "**/libavformat.so",
-                "**/libavutil.so", "**/libswresample.so", "**/libswscale.so",
-            )
+            // The pinned MPV cohort is the sole libc++ owner; ass-kt is filtered before
+            // packaging. Duplicate native runtimes must fail rather than pick arbitrarily.
             // Compose / DataStore 依赖的预编译 .so 无对应符号表，显式保留以避免打包期 strip 告警
             keepDebugSymbols += "**/libandroidx.graphics.path.so"
             keepDebugSymbols += "**/libdatastore_shared_counter.so"

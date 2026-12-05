@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -12,6 +13,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import `is`.xyz.mpv.MPVLib
+import `is`.xyz.mpv.MPVNode
 
 /** Controls never enter synchronous MPV JNI, even while a decoder/driver is stalled. */
 internal class MpvBackend(context: Context, options: PlayerEngineOptions) : NativeBackend by SerialNativeBackend(
@@ -49,7 +51,9 @@ private class SynchronousMpvBackend(
         // instance before constructing its replacement; its later release becomes a no-op.
         synchronized(ownerLock) {
             owner?.release()
-            diagnostics.step(NativeCallStep.Create) { MPVLib.create(context) }
+            diagnostics.step(NativeCallStep.Create) {
+                createMpvCoreAfterShutdown { MPVLib.create(context) }
+            }
             try {
                 fun option(name: String, value: String) {
                     check(diagnostics.step(NativeCallStep.Option) { MPVLib.setOptionString(name, value) } >= 0) { "Unsupported MPV option: $name" }
@@ -60,7 +64,7 @@ private class SynchronousMpvBackend(
                 option("msg-level", "all=warn")
                 option("idle", "yes")
                 option("keep-open", "yes")
-                // The fixed mpv-android release also starts from its mobile "fast" profile.
+                // Retain the mobile "fast" baseline while comparing the new native runtime.
                 // Explicit user scaling/HQ preferences below still take precedence.
                 option("profile", "fast")
                 option("vo", "gpu")
@@ -115,14 +119,14 @@ private class SynchronousMpvBackend(
         tracksDirty = true
         diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !play) }
         diagnostics.step(NativeCallStep.LoadFile) {
-            MPVLib.command(arrayOf("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}"))
+            command("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}")
         }
     }
 
     override fun play(value: Boolean) { wantedPlaying = value; if (!released) diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !value) } }
     override fun seek(positionMs: Long) {
         startPosition = positionMs
-        if (!released) MPVLib.command(arrayOf("seek", (positionMs / 1_000.0).toString(), "absolute+exact"))
+        if (!released) command("seek", (positionMs / 1_000.0).toString(), "absolute+exact")
     }
     override fun setSpeed(speed: Float) { if (!released) MPVLib.setPropertyDouble("speed", speed.toDouble()) }
     override fun setVolume(volume: Float) { if (!released) MPVLib.setPropertyDouble("volume", volume.coerceIn(0f, 1f) * 100.0) }
@@ -220,7 +224,7 @@ private class SynchronousMpvBackend(
             if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure, stats)
     }
 
-    override fun event(eventId: Int) = dispatchEvent {
+    override fun event(eventId: Int, data: MPVNode) = dispatchEvent {
         handleEvent(eventId)
     }
 
@@ -228,37 +232,45 @@ private class SynchronousMpvBackend(
         if (released) return
         when (eventId) {
             MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { started = true; state = Player.STATE_BUFFERING }
-            MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+            MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> diagnostics.step(NativeCallStep.FileLoaded) {
                 fileLoaded = true
                 state = Player.STATE_READY
-                subtitles.forEachIndexed { index, subtitle ->
+                val externalSubtitles = subtitles
+                Log.i("NovumMpvWorker", "MPV file-loaded external-subtitles=${externalSubtitles.size}")
+                externalSubtitles.forEachIndexed { index, subtitle ->
+                    Log.i("NovumMpvWorker", "MPV external-subtitle index=${index + 1} total=${externalSubtitles.size}")
                     val local = routeSubtitle?.invoke(subtitle.uri) ?: return@forEachIndexed
-                    MPVLib.command(arrayOf("sub-add", local.toString(),
-                        if (index == 0 && options.subtitlesEnabled) "select" else "auto",
-                        subtitle.label.orEmpty(), subtitle.language.orEmpty()))
+                    diagnostics.step(NativeCallStep.SubtitleAdd) {
+                        command("sub-add", local.toString(),
+                            if (index == 0 && options.subtitlesEnabled) "select" else "auto",
+                            subtitle.label.orEmpty(), subtitle.language.orEmpty())
+                    }
                 }
                 diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !wantedPlaying) }
                 tracksDirty = true
             }
             MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> { state = Player.STATE_READY; tracksDirty = true }
-            MPVLib.MpvEvent.MPV_EVENT_END_FILE -> if (started && !stopping && state != Player.STATE_ENDED) {
-                if (MPVLib.getPropertyBoolean("eof-reached") == true) state = Player.STATE_ENDED
-                else {
-                    failure = PlaybackException("MPV could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
-                    state = Player.STATE_IDLE
+            MPVLib.MpvEvent.MPV_EVENT_END_FILE -> diagnostics.step(NativeCallStep.EndFile) {
+                if (started && !stopping && state != Player.STATE_ENDED) {
+                    if (diagnostics.step(NativeCallStep.Eof) { MPVLib.getPropertyBoolean("eof-reached") } == true) state = Player.STATE_ENDED
+                    else {
+                        failure = PlaybackException("MPV could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
+                        state = Player.STATE_IDLE
+                    }
                 }
             }
         }
         changed()
     }
-    // MPVLib invokes observers under its own lock on event_thread. Never call synchronous
-    // JNI while holding that lock, or make destroy wait for a callback that waits for core.
+    // Native callbacks only queue work. Never enter synchronous JNI on event_thread,
+    // including with the new node callback ABI or during asynchronous core shutdown.
     override fun eventProperty(property: String) = dispatchEvent {
         if (!released) { if (property == "track-list") tracksDirty = true; changed() }
     }
     override fun eventProperty(property: String, value: Long) = dispatchEvent { if (!released) changed() }
     override fun eventProperty(property: String, value: String) = dispatchEvent { if (!released) changed() }
     override fun eventProperty(property: String, value: Double) = dispatchEvent { if (!released) changed() }
+    override fun eventProperty(property: String, value: MPVNode) = dispatchEvent { if (!released) changed() }
     override fun eventProperty(property: String, value: Boolean) = dispatchEvent {
         if (!released) handleBooleanProperty(property, value)
     }
@@ -276,7 +288,7 @@ private class SynchronousMpvBackend(
         started = false
         fileLoaded = false
         statsSampler.reset()
-        MPVLib.command(arrayOf("stop"))
+        command("stop")
         state = Player.STATE_IDLE
     }
     override fun release() {
@@ -298,6 +310,13 @@ private class SynchronousMpvBackend(
             diagnostics.step(NativeCallStep.Destroy) { MPVLib.destroy() }
             if (owner === this) owner = null
         }
+    }
+
+    private fun command(vararg arguments: String) {
+        // FongMi command() remains synchronous. Preserve the current command/event failure
+        // contract, especially optional subtitles, while changing only the native cohort.
+        // A future async adapter must check enqueueCommand's result AND its reply callback.
+        MPVLib.command(*arguments)
     }
 
     companion object {

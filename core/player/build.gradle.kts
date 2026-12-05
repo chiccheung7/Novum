@@ -30,9 +30,8 @@ android {
             isIncludeAndroidResources = true
         }
     }
-    // Native-engine instrumentation packages the same runtimes together as :app.
-    // Match :app's C++ runtime duplicate resolution for its standalone test APK.
-    packaging.jniLibs.pickFirsts += "**/libc++_shared.so"
+    // FongMi owns the sole shared C++ runtime. The ass-kt dependency is filtered
+    // at its source; fail duplicate native packaging instead of choosing a runtime.
 }
 
 kotlin {
@@ -52,7 +51,6 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.okhttp)
     implementation(libs.androidx.core.ktx)
-    implementation("org.videolan.android:libvlc-all:3.7.8")
     api(libs.kotlinx.coroutines.android)
 }
 
@@ -61,10 +59,16 @@ dependencies {
 
 
 
-/** The upstream project distributes JNI together with its APK, not as a Maven AAR. */
+/** Extract one audited FongMi AAR cohort; managed bridge sources use its exact producer. */
 abstract class PrepareMpvNative : DefaultTask() {
     @get:Input
-    abstract val artifacts: MapProperty<String, String>
+    abstract val artifactName: Property<String>
+
+    @get:Input
+    abstract val expectedSha256: Property<String>
+
+    @get:Input
+    abstract val abis: ListProperty<String>
 
     @get:Input
     abstract val offline: Property<Boolean>
@@ -77,42 +81,48 @@ abstract class PrepareMpvNative : DefaultTask() {
 
     @TaskAction
     fun prepare() {
-        val target = nativeDirectory.get().asFile.apply { mkdirs() }
+        val target = nativeDirectory.get().asFile
         val cache = downloadDirectory.get().asFile.apply { mkdirs() }
-        artifacts.get().forEach { (abi, expected) ->
-            val name = "app-default-$abi-release.apk"
-            val apk = cache.resolve(name)
-            fun checksum(file: File): String = MessageDigest.getInstance("SHA-256").let { digest ->
-                file.inputStream().use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) { val read = input.read(buffer); if (read < 0) break; digest.update(buffer, 0, read) }
-                }
-                digest.digest().joinToString("") { "%02x".format(it) }
+        val name = artifactName.get()
+        val artifact = cache.resolve(name)
+        fun checksum(file: File): String = MessageDigest.getInstance("SHA-256").let { digest ->
+            file.inputStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) { val read = input.read(buffer); if (read < 0) break; digest.update(buffer, 0, read) }
             }
-            if (!apk.exists() || checksum(apk) != expected) {
-                check(!offline.get()) { "Offline MPV artifact missing or unverified: $name" }
-                val pending = cache.resolve("$name.part")
-                val assetId = mapOf("arm64-v8a" to 570479097L, "armeabi-v7a" to 570479343L, "x86_64" to 570480980L).getValue(abi)
-                val url = "https://api.github.com/repos/mpv-android/mpv-android/releases/assets/$assetId?download=1"
-                val connection = URI(url).toURL().openConnection() as HttpURLConnection
-                connection.connectTimeout = 30_000
-                connection.readTimeout = 60_000
-                connection.setRequestProperty("User-Agent", "Novum-native-build")
-                connection.setRequestProperty("Accept", "application/octet-stream")
-                try {
-                    connection.inputStream.use { input -> pending.outputStream().use(input::copyTo) }
-                    check(checksum(pending) == expected) { "Unreviewed MPV artifact SHA-256: $name" }
-                    pending.copyTo(apk, overwrite = true)
-                } finally { connection.disconnect(); pending.delete() }
-            }
-            ZipFile(apk).use { zip ->
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        if (!artifact.exists() || checksum(artifact) != expectedSha256.get()) {
+            check(!offline.get()) { "Offline MPV artifact missing or unverified: $name" }
+            val pending = cache.resolve("$name.part")
+            val url = "https://github.com/Riteshp2001/mpvlibAndroid/releases/download/v1.1.9/$name"
+            val connection = URI(url).toURL().openConnection() as HttpURLConnection
+            connection.connectTimeout = 30_000
+            connection.readTimeout = 60_000
+            connection.setRequestProperty("User-Agent", "Novum-native-build")
+            try {
+                connection.inputStream.use { input -> pending.outputStream().use(input::copyTo) }
+                check(checksum(pending) == expectedSha256.get()) { "Unreviewed MPV artifact SHA-256: $name" }
+                pending.copyTo(artifact, overwrite = true)
+            } finally { connection.disconnect(); pending.delete() }
+        }
+        ZipFile(artifact).use { zip ->
+            val entriesByAbi = abis.get().associateWith { abi ->
                 val entries = zip.entries().asSequence().filter { entry ->
-                    entry.name.startsWith("lib/$abi/") && entry.name.endsWith(".so") &&
-                        entry.name.removePrefix("lib/$abi/").matches(Regex("[A-Za-z0-9_+.-]+\\.so"))
+                    entry.name.startsWith("jni/$abi/") && entry.name.endsWith(".so") &&
+                        entry.name.removePrefix("jni/$abi/").matches(Regex("[A-Za-z0-9_+.-]+\\.so"))
                 }.toList()
-                check(entries.any { it.name.endsWith("/libmpv.so") } && entries.any { it.name.endsWith("/libplayer.so") }) {
-                    "MPV artifact does not contain the expected JNI pair for $abi"
+                check(entries.map { it.name.substringAfterLast('/') }.toSet() ==
+                    setOf("libmpv.so", "libplayer.so", "libffmpeg.so", "libc++_shared.so")) {
+                    "MPV artifact does not contain the complete audited FongMi cohort for $abi"
                 }
+                entries
+            }
+            // This task owns its versioned generated directory. Remove stale ABIs/libraries
+            // before extraction so changing emulator inclusion cannot retain an old cohort.
+            check(!target.exists() || target.deleteRecursively()) { "Cannot clean generated MPV runtime" }
+            check(target.mkdirs() || target.isDirectory) { "Cannot create generated MPV runtime" }
+            entriesByAbi.forEach { (abi, entries) ->
                 entries.forEach { entry ->
                     val output = target.resolve("$abi/${entry.name.substringAfterLast('/')}")
                     output.parentFile.mkdirs()
@@ -125,16 +135,15 @@ abstract class PrepareMpvNative : DefaultTask() {
 
 val prepareMpvNative = tasks.register<PrepareMpvNative>("prepareMpvNative") {
     offline.set(gradle.startParameter.isOffline)
-    artifacts.set(linkedMapOf(
-        "arm64-v8a" to "0b0e0a534dd6b8d2b117f06952e0600064ad97702e48bff02543e3e32107803d",
-        "armeabi-v7a" to "30c63f5528530f56cdece5d6466c749976f01bdcd8c8e67ae76e70a54b7243aa",
-    ).apply {
+    artifactName.set("mpvlib-fongmi-1.1.9.aar")
+    expectedSha256.set("53d7a08481576b9796f9b99bbd98da157eed2b8d31aedce80b14ac24113302f2")
+    abis.set(mutableListOf("arm64-v8a", "armeabi-v7a").apply {
         if (providers.gradleProperty("novumMpvIncludeEmulator").orNull == "true") {
-            put("x86_64", "347cef5d0c2fe76ec95e19685597ad5d208e5309cc0642d51ae656b125ce1d07")
+            add("x86_64")
         }
     })
-    nativeDirectory.set(layout.buildDirectory.dir("generated/mpv-jni"))
-    downloadDirectory.set(rootProject.layout.projectDirectory.dir(".gradle/novum-native/mpv-2026-09-17"))
+    nativeDirectory.set(layout.buildDirectory.dir("generated/mpv-fongmi-1.1.9-jni"))
+    downloadDirectory.set(rootProject.layout.projectDirectory.dir(".gradle/novum-native/mpvlib-fongmi-1.1.9"))
 }
 androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(prepareMpvNative) { it.nativeDirectory }

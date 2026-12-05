@@ -304,7 +304,6 @@ private val QUALITY_OPTIONS = listOf(
 
 private val ENGINE_OPTIONS = listOf(
     PrefOption(PlayerEngineType.Media3.name, R.string.settings_player_engine_media3),
-    PrefOption(PlayerEngineType.LibVlc.name, R.string.settings_player_engine_vlc),
     PrefOption(PlayerEngineType.Mpv.name, R.string.settings_player_engine_mpv),
 )
 
@@ -408,7 +407,7 @@ private fun SectionContent(
                         LangPrefKind.Subtitle -> viewModel.setSubtitleLanguage(value)
                         LangPrefKind.Audio -> viewModel.setAudioLanguage(value)
                         LangPrefKind.Quality -> viewModel.setVersionStrategy(value)
-                        LangPrefKind.Engine -> viewModel.setPlayerEngine(PlayerEngineType.valueOf(value))
+                        LangPrefKind.Engine -> viewModel.setPlayerEngine(PlayerEngineType.fromStoredName(value))
                         LangPrefKind.Mode -> viewModel.setPlaybackMode(PlaybackMode.valueOf(value))
                         LangPrefKind.MpvDecode -> viewModel.setMpvDecodeMode(MpvDecodeMode.valueOf(value))
                     }

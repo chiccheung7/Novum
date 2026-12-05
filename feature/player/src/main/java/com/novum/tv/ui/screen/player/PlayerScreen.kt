@@ -88,7 +88,6 @@ fun PlayerScreen(
     val context = LocalContext.current
     val transcodeFallbackNotice = stringResource(R.string.player_transcode_unavailable_local)
     val unsupportedDvNotice = stringResource(R.string.player_dv5_unsupported)
-    val localEngineNotice = stringResource(R.string.player_try_vlc)
     val ffmpegVideoNotice = stringResource(R.string.player_try_ffmpeg_video)
     val lifecycleOwner = LocalLifecycleOwner.current
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
@@ -96,7 +95,6 @@ fun PlayerScreen(
     val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
     val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
     var sessionEngineOverride by remember(viewModel) { mutableStateOf<PlayerEngineType?>(null) }
-    val localEnginesTried = remember(viewModel) { mutableSetOf<PlayerEngineType>() }
     var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
     var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
     // Only a deliberate retry after a final failure gets a fresh player. Automatic
@@ -473,7 +471,6 @@ fun PlayerScreen(
                         playbackSettingsChange(state.playbackSettings, effectiveEngine, settings)?.let { change ->
                             if (change.engineChanged) {
                                 sessionEngineOverride = settings.playerEngine
-                                localEnginesTried.clear()
                                 preferSoftwareVideo = false
                                 softwareVideoTried = false
                             }
@@ -491,12 +488,6 @@ fun PlayerScreen(
                             preferSoftwareVideo = true
                             android.widget.Toast.makeText(context, ffmpegVideoNotice, android.widget.Toast.LENGTH_SHORT).show()
                             true
-                        } else if (effectiveEngine == PlayerEngineType.Media3 && PlayerEngineType.LibVlc !in localEnginesTried) {
-                            localEnginesTried += PlayerEngineType.Media3
-                            localEnginesTried += PlayerEngineType.LibVlc
-                            sessionEngineOverride = PlayerEngineType.LibVlc
-                            android.widget.Toast.makeText(context, localEngineNotice, android.widget.Toast.LENGTH_SHORT).show()
-                            true
                         } else false
                     },
                     onRequestLocalDirect = { position -> viewModel.retryLocalDirect(position, player.activePlaybackPlan()) },
@@ -506,7 +497,6 @@ fun PlayerScreen(
                         // without fetching a new plan or changing global settings.
                         preferSoftwareVideo = false
                         softwareVideoTried = false
-                        localEnginesTried.clear()
                         sessionEngineOverride = PlayerEngineType.Media3
                     },
                     audioDelayMs = audioDelayMs,

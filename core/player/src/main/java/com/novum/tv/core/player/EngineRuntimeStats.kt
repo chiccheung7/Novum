@@ -67,10 +67,6 @@ internal fun mpvRuntimeStats(
     )
 }
 
-internal fun vlcRuntimeStats(decoded: Int?, displayed: Int?, lost: Int?): EngineRuntimeStats = EngineRuntimeStats(
-    decodedFrames = decoded.nonNegativeLong(), renderedFrames = displayed.nonNegativeLong(), droppedFrames = lost.nonNegativeLong(),
-)
-
 /** Native event callbacks may be frequent; sample diagnostics at most twice per second. */
 internal class RuntimeStatsSampler(private val intervalMs: Long = 500L) {
     private var sampledAt: Long? = null

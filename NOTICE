@@ -19,7 +19,7 @@ Copyright 2018-2025, VideoLAN and dav1d authors. All rights reserved.
 The original copyright, conditions and disclaimer are retained in
 ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt and the APK asset
 licenses/DAV1D-BSD-2-Clause.txt. This notice does not change the separate
-FFmpeg, MPV, LibVLC or other third-party license scopes.
+FFmpeg, MPV or other third-party license scopes.
 
 This project incorporates the MIT-licensed Media3 subtitle adapter from
 peerless2012/libass-android v0.5.1, adapted locally for the project's Media3
@@ -27,9 +27,11 @@ version. Native ASS/SSA rendering uses ass-kt 0.5.1 and libass 0.17.4 (ISC).
 No Nextlib GPL-3.0 implementation is incorporated.
 
 The native shared library also incorporates FriBidi (LGPL 2.1 or later),
-FreeType (FTL), HarfBuzz, Fontconfig, Expat, libunibreak and dlg. The Android
-C++ runtime retains its LLVM and historical licenses. All original license
-texts are retained under docs/licenses and packaged with the application.
+FreeType (FTL), HarfBuzz, Fontconfig, Expat, libunibreak and dlg. These libass
+dependency license texts, including the LLVM and historical runtime texts from
+the libass source bundle, are retained under docs/licenses and packaged with
+the application. The shared C++ runtime now comes from the paired MPV cohort;
+the older texts do not establish the newer runtime's complete provenance.
 The MIT wrapper does not remove the native LGPL obligations. See
 docs/libass.md for pinned source material and shared-library rebuilding.
 
@@ -37,8 +39,18 @@ Portions of this software are copyright 1996-2024 The FreeType Project
 (www.freetype.org). All rights reserved.
 
 The optional engine selected at runtime does not change which libraries are packaged.
-This build incorporates mpv-android's MPVLib JNI wrapper from tag 2026-09-17
-under GPL-3.0-or-later, and the corresponding upstream libmpv/native dependencies.
-It also packages VideoLAN libvlc-all 3.7.8 under its upstream component licenses.
-See docs/playback-engines.md and docs/third-party-notices.md for pinned provenance,
-artifact verification, corresponding-source preparation and distribution boundaries.
+This development build incorporates the MPVLib/MPVNode bridge adapted from
+Riteshp2001/mpvlibAndroid Fongmi 1.1.9, producer commit
+7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e, under MIT.
+Copyright (c) 2016 Ilya Zhuravlev
+Copyright (c) 2016 sfan5 <sfan5@live.de>
+The bridge license is retained in docs/licenses/mpvlibAndroid-MIT.txt.
+Its paired native artifact is mpvlib-fongmi-1.1.9.aar, SHA-256
+53d7a08481576b9796f9b99bbd98da157eed2b8d31aedce80b14ac24113302f2.
+The MIT bridge license does not cover the entire native bundle. The producer's
+FFmpeg recipe enables GPL and version3; libmpv and all bundled dependencies
+retain their own licenses. Complete resolved native source and license materials
+remain to be collected before distribution. A pinned artifact hash is not a
+substitute for corresponding source or a complete license inventory.
+See docs/mpvrx-integration.md and docs/third-party-notices.md for provenance,
+artifact verification, source gaps and distribution boundaries.

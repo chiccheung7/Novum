@@ -210,7 +210,7 @@ class DataStoreSettingsRepositoryTest {
         val writerScope = CoroutineScope(coroutineContext + writerJob)
         try {
             val repository = writerScope.createRepository()
-            repository.update { it.copy(seekStepSeconds = 15, playerEngine = PlayerEngineType.LibVlc) }
+            repository.update { it.copy(seekStepSeconds = 15, playerEngine = PlayerEngineType.Mpv) }
             repository.update { it.copy(audioPassthrough = false) }
         } finally {
             writerJob.cancelAndJoin()
@@ -218,8 +218,42 @@ class DataStoreSettingsRepositoryTest {
 
         val reopened = createRepository().settings.first()
         assertEquals(15, reopened.seekStepSeconds)
-        assertEquals(PlayerEngineType.LibVlc, reopened.playerEngine)
+        assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
         assertFalse(reopened.audioPassthrough)
+    }
+
+    @Test
+    fun removedOrUnknownEngineNamesFallBackAndAreRewrittenWithoutChangingOtherSettings() = runTest {
+        val dataStore = createDataStore()
+        for (legacyName in listOf("LibVlc", "FutureEngine")) {
+            dataStore.edit {
+                it[stringPreferencesKey("player_engine")] = legacyName
+                it[stringPreferencesKey("playback_mode")] = PlaybackMode.ForceTranscode.name
+                it[intPreferencesKey("seek_step_seconds")] = 30
+                it[stringPreferencesKey("mpv_decode_mode")] = MpvDecodeMode.Copy.name
+                it[booleanPreferencesKey("audio_passthrough")] = false
+            }
+            val repository = DataStoreSettingsRepository(dataStore)
+            val before = repository.settings.first()
+            assertEquals(PlayerEngineType.Media3, before.playerEngine)
+            assertEquals(PlaybackMode.ForceTranscode, before.playbackMode)
+            assertEquals(MpvDecodeMode.Copy, before.mpvDecodeMode)
+            assertEquals(30, before.seekStepSeconds)
+            assertFalse(before.audioPassthrough)
+            repository.update { it.copy(subtitleSize = 3) }
+            assertEquals(before.copy(subtitleSize = 3), repository.settings.first())
+            assertEquals(PlayerEngineType.Media3.name, dataStore.data.first()[stringPreferencesKey("player_engine")])
+        }
+    }
+
+    @Test
+    fun engineNamesRemainExplicitAndOnlySupportedChoicesAreExposed() {
+        assertEquals(listOf("Media3", "Mpv"), PlayerEngineType.entries.map { it.name })
+        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName(null))
+        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("LibVlc"))
+        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("unknown"))
+        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("Media3"))
+        assertEquals(PlayerEngineType.Mpv, PlayerEngineType.fromStoredName("Mpv"))
     }
 
     @Test

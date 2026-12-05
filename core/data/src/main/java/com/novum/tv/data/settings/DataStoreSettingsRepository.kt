@@ -140,8 +140,7 @@ private fun Preferences.toAppSettings(): AppSettings {
             ?: if (this[SettingsKeys.PlaybackMode] == null && this[SettingsKeys.PreferDirect] == false) {
                 PlaybackMode.Auto
             } else defaults.playbackMode,
-        playerEngine = PlayerEngineType.entries.firstOrNull { it.name == this[SettingsKeys.PlayerEngine] }
-            ?: defaults.playerEngine,
+        playerEngine = PlayerEngineType.fromStoredName(this[SettingsKeys.PlayerEngine]),
         maxStreamingBitrate = this[SettingsKeys.MaxStreamingBitrate] ?: defaults.maxStreamingBitrate,
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
         parallelBuffering = this[SettingsKeys.ParallelBuffering] ?: defaults.parallelBuffering,

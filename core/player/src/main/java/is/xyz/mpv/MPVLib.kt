@@ -1,11 +1,19 @@
-// From mpv-android tag 2026-09-17, app/src/main/java/is/xyz/mpv/MPVLib.kt (GPL-3.0-or-later).
+// From mpvlibAndroid FongMi 1.1.9 producer 7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e (MIT bridge).
+// Paired with the SHA-256-pinned native cohort in core/player/build.gradle.kts.
 package `is`.xyz.mpv
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.Surface
-
-// Wrapper for native library
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import java.nio.ByteBuffer
+import java.util.concurrent.ConcurrentHashMap
 
 @Suppress("unused")
 object MPVLib {
@@ -16,115 +24,247 @@ object MPVLib {
         }
     }
 
+    interface Stream {
+        fun read(buffer: ByteBuffer): Int
+        fun seek(position: Long): Long
+        fun size(): Long
+        fun cancel()
+        fun close()
+    }
+
+    private val streams = ConcurrentHashMap<String, () -> Stream>()
+
+    fun registerStream(uri: String, factory: () -> Stream) { streams[uri] = factory }
+    fun unregisterStream(uri: String) { streams.remove(uri) }
+
+    @JvmStatic
+    fun openStream(uri: String): Stream? = streams[uri]?.invoke()
+
     external fun create(appctx: Context)
     external fun init()
-    external fun destroy()
+    private external fun destroyNative(): Int
     external fun attachSurface(surface: Surface)
+    external fun replaceSurface(surface: Surface)
     external fun detachSurface()
+    external fun attachOsdSurface(surface: Surface)
+    external fun replaceOsdSurface(surface: Surface)
+    external fun detachOsdSurface()
 
-    external fun command(cmd: Array<out String>)
+    fun destroy() {
+        val result = destroyNative()
+        check(result >= 0) { "mpv shutdown failed: $result" }
+        if (result == 0) {
+            clearManagedState()
+        }
+    }
+
+    external fun command(vararg cmd: String)
+    external fun commandResult(cmd: Array<out String>): Int
+    external fun commandNode(vararg cmd: String): MPVNode?
+    external fun enqueueCommand(requestId: Long, cmd: Array<out String>): Int
+    external fun enqueueCommandLongResult(requestId: Long, resultKey: String, cmd: Array<out String>): Int
 
     external fun setOptionString(name: String, value: String): Int
 
     external fun grabThumbnail(dimension: Int): Bitmap?
+    external fun grabThumbnailFast(path: String, position: Double = 0.0, dimension: Int, useHwDec: Boolean = true): Bitmap?
+    external fun setThumbnailJavaVM(appctx: Context)
+    external fun clearThumbnailCache()
 
     external fun getPropertyInt(property: String): Int?
-    external fun setPropertyInt(property: String, value: Int)
+    external fun setPropertyInt(property: String, value: Int): Int
     external fun getPropertyDouble(property: String): Double?
-    external fun setPropertyDouble(property: String, value: Double)
+    external fun setPropertyDouble(property: String, value: Double): Int
     external fun getPropertyBoolean(property: String): Boolean?
-    external fun setPropertyBoolean(property: String, value: Boolean)
+    external fun setPropertyBoolean(property: String, value: Boolean): Int
     external fun getPropertyString(property: String): String?
     external fun setPropertyString(property: String, value: String)
+    external fun getPropertyByteArray(property: String): ByteArray?
+    external fun getPropertyNode(property: String): MPVNode?
+    external fun setPropertyNode(property: String, node: MPVNode)
 
-    external fun observeProperty(property: String, format: Int)
+    @JvmStatic
+    fun getPropertyFloat(property: String) = getPropertyDouble(property)?.toFloat()
+    @JvmStatic
+    fun setPropertyFloat(property: String, value: Float) = setPropertyDouble(property, value.toDouble())
+    @JvmStatic
+    fun getPropertyLong(property: String) = getPropertyInt(property)?.toLong()
+    @JvmStatic
+    fun setPropertyLong(property: String, value: Long) = setPropertyInt(property, value.toInt())
 
-    private val observers = mutableListOf<EventObserver>()
+    external fun supportsAudioPcm(): Boolean
+    external fun setAudioPcmCapture(enabled: Boolean): Int
+    external fun readAudioPcm(buffer: java.nio.ByteBuffer, frame: LongArray): Int
+
+    external fun observeProperty(property: String, format: Int): Int
+
+    private val observers: MutableList<EventObserver> = ArrayList()
+
+    private val eventFlow =
+        MutableSharedFlow<Int>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val eventPropertyFlow =
+        MutableSharedFlow<String>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    data class Property<T>(
+        val type: Int,
+        val getProperty: (String) -> T?,
+        val flow: MutableSharedFlow<Pair<String, T>> =
+            MutableSharedFlow(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST),
+        val map: MutableMap<String, StateFlow<T?>> = ConcurrentHashMap(),
+    ) {
+        operator fun get(property: String): StateFlow<T?> {
+            return map.getOrPut(property) {
+                observeProperty(property, type)
+                MutableStateFlow(getProperty(property))
+            }
+        }
+
+        operator fun set(property: String, value: T) {
+            when (type) {
+                MpvFormat.MPV_FORMAT_INT64 -> setPropertyInt(property, value as Int)
+                MpvFormat.MPV_FORMAT_FLAG -> setPropertyBoolean(property, value as Boolean)
+                MpvFormat.MPV_FORMAT_STRING -> setPropertyString(property, value as String)
+                MpvFormat.MPV_FORMAT_DOUBLE -> setPropertyDouble(property, value as Double)
+                MpvFormat.MPV_FORMAT_NODE,
+                MpvFormat.MPV_FORMAT_NODE_ARRAY,
+                MpvFormat.MPV_FORMAT_NODE_MAP -> setPropertyNode(property, value as MPVNode)
+                else -> throw IllegalArgumentException("Unsupported property type")
+            }
+        }
+
+        fun emit(property: String, value: T) {
+            @Suppress("UNCHECKED_CAST")
+            (map[property] as? MutableStateFlow<T?>)?.value = value
+            flow.tryEmit(Pair(property, value))
+        }
+    }
+
+    val propInt = Property(MpvFormat.MPV_FORMAT_INT64, ::getPropertyInt)
+    val propBoolean = Property(MpvFormat.MPV_FORMAT_FLAG, ::getPropertyBoolean)
+    val propString = Property(MpvFormat.MPV_FORMAT_STRING, ::getPropertyString)
+    val propDouble = Property(MpvFormat.MPV_FORMAT_DOUBLE, ::getPropertyDouble)
+    val propNode = Property(MpvFormat.MPV_FORMAT_NODE, ::getPropertyNode)
+
+    val propLong = Property(MpvFormat.MPV_FORMAT_INT64, { getPropertyInt(it)?.toLong() })
+    val propFloat = Property(MpvFormat.MPV_FORMAT_DOUBLE, { getPropertyDouble(it)?.toFloat() })
+
+    fun eventFlow(property: String): Flow<Unit> {
+        observeProperty(property, MpvFormat.MPV_FORMAT_NONE)
+        return eventPropertyFlow.filter { it == property }.map { }
+    }
+
+    fun eventFlow(eventId: Int): Flow<Unit> {
+        return eventFlow.filter { it == eventId }.map { }
+    }
 
     @JvmStatic
     fun addObserver(o: EventObserver) {
-        synchronized(observers) {
-            observers.add(o)
-        }
+        synchronized(observers) { observers.add(o) }
     }
 
     @JvmStatic
     fun removeObserver(o: EventObserver) {
-        synchronized(observers) {
-            observers.remove(o)
-        }
+        synchronized(observers) { observers.remove(o) }
     }
+
+    private fun eventObserverSnapshot(): List<EventObserver> =
+        synchronized(observers) { observers.toList() }
+
+    private fun logObserverSnapshot(): List<LogObserver> =
+        synchronized(log_observers) { log_observers.toList() }
 
     @JvmStatic
     fun eventProperty(property: String, value: Long) {
-        synchronized(observers) {
-            for (o in observers)
-                o.eventProperty(property, value)
-        }
+        for (o in eventObserverSnapshot()) o.eventProperty(property, value)
+        propLong.emit(property, value)
+        propInt.emit(property, value.toInt())
     }
 
     @JvmStatic
     fun eventProperty(property: String, value: Boolean) {
-        synchronized(observers) {
-            for (o in observers)
-                o.eventProperty(property, value)
-        }
+        for (o in eventObserverSnapshot()) o.eventProperty(property, value)
+        propBoolean.emit(property, value)
     }
 
     @JvmStatic
     fun eventProperty(property: String, value: Double) {
-        synchronized(observers) {
-            for (o in observers)
-                o.eventProperty(property, value)
-        }
+        for (o in eventObserverSnapshot()) o.eventProperty(property, value)
+        propDouble.emit(property, value)
+        propFloat.emit(property, value.toFloat())
     }
 
     @JvmStatic
     fun eventProperty(property: String, value: String) {
-        synchronized(observers) {
-            for (o in observers)
-                o.eventProperty(property, value)
-        }
+        for (o in eventObserverSnapshot()) o.eventProperty(property, value)
+        propString.emit(property, value)
+    }
+
+    @JvmStatic
+    fun eventProperty(property: String, value: MPVNode) {
+        for (o in eventObserverSnapshot()) o.eventProperty(property, value)
+        propNode.emit(property, value)
     }
 
     @JvmStatic
     fun eventProperty(property: String) {
-        synchronized(observers) {
-            for (o in observers)
-                o.eventProperty(property)
+        for (o in eventObserverSnapshot()) o.eventProperty(property)
+        eventPropertyFlow.tryEmit(property)
+    }
+
+    @JvmStatic
+    fun event(eventId: Int, data: MPVNode) {
+        try {
+            for (o in eventObserverSnapshot()) o.event(eventId, data)
+            eventFlow.tryEmit(eventId)
+        } finally {
+            if (eventId == MpvEvent.MPV_EVENT_SHUTDOWN) clearManagedState()
         }
     }
 
     @JvmStatic
-    fun event(eventId: Int) {
-        synchronized(observers) {
-            for (o in observers)
-                o.event(eventId)
-        }
+    fun eventCommandReply(requestId: Long, error: Int) {
+        eventCommandReply(requestId, error, 0)
     }
 
-    private val log_observers = mutableListOf<LogObserver>()
+    @JvmStatic
+    fun eventCommandReply(requestId: Long, error: Int, result: Long) {
+        for (o in eventObserverSnapshot()) o.eventCommandReply(requestId, error, result)
+    }
+
+    @JvmStatic
+    fun eventEndFile(reason: Int, error: Int, errorString: String?) {
+        for (o in eventObserverSnapshot()) o.eventEndFile(reason, error, errorString)
+    }
+
+    private val log_observers: MutableList<LogObserver> = ArrayList()
+    val logFlow =
+        MutableSharedFlow<Triple<String, Int, String>>(
+            extraBufferCapacity = 64,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
 
     @JvmStatic
     fun addLogObserver(o: LogObserver) {
-        synchronized(log_observers) {
-            log_observers.add(o)
-        }
+        synchronized(log_observers) { log_observers.add(o) }
     }
 
     @JvmStatic
     fun removeLogObserver(o: LogObserver) {
-        synchronized(log_observers) {
-            log_observers.remove(o)
+        synchronized(log_observers) { log_observers.remove(o) }
+    }
+
+    private fun clearManagedState() {
+        listOf(propInt, propBoolean, propDouble, propString, propFloat, propLong, propNode).forEach {
+            it.map.clear()
         }
+        synchronized(observers) { observers.clear() }
+        synchronized(log_observers) { log_observers.clear() }
     }
 
     @JvmStatic
     fun logMessage(prefix: String, level: Int, text: String) {
-        synchronized(log_observers) {
-            for (o in log_observers)
-                o.logMessage(prefix, level, text)
-        }
+        for (o in logObserverSnapshot()) o.logMessage(prefix, level, text)
+        logFlow.tryEmit(Triple(prefix, level, text))
     }
 
     interface EventObserver {
@@ -133,7 +273,13 @@ object MPVLib {
         fun eventProperty(property: String, value: Boolean)
         fun eventProperty(property: String, value: String)
         fun eventProperty(property: String, value: Double)
-        fun event(eventId: Int)
+        fun eventProperty(property: String, value: MPVNode)
+        fun event(eventId: Int, data: MPVNode)
+        fun eventCommandReply(requestId: Long, error: Int) {}
+        fun eventCommandReply(requestId: Long, error: Int, result: Long) {
+            eventCommandReply(requestId, error)
+        }
+        fun eventEndFile(reason: Int, error: Int, errorString: String?) {}
     }
 
     interface LogObserver {
@@ -163,8 +309,10 @@ object MPVLib {
         const val MPV_EVENT_START_FILE: Int = 6
         const val MPV_EVENT_END_FILE: Int = 7
         const val MPV_EVENT_FILE_LOADED: Int = 8
+
         @Deprecated("")
         const val MPV_EVENT_IDLE: Int = 11
+
         @Deprecated("")
         const val MPV_EVENT_TICK: Int = 14
         const val MPV_EVENT_CLIENT_MESSAGE: Int = 16
@@ -175,6 +323,38 @@ object MPVLib {
         const val MPV_EVENT_PROPERTY_CHANGE: Int = 22
         const val MPV_EVENT_QUEUE_OVERFLOW: Int = 24
         const val MPV_EVENT_HOOK: Int = 25
+    }
+
+    object MpvEndFileReason {
+        const val MPV_END_FILE_REASON_EOF: Int = 0
+        const val MPV_END_FILE_REASON_STOP: Int = 2
+        const val MPV_END_FILE_REASON_QUIT: Int = 3
+        const val MPV_END_FILE_REASON_ERROR: Int = 4
+        const val MPV_END_FILE_REASON_REDIRECT: Int = 5
+    }
+
+    object MpvError {
+        const val MPV_ERROR_SUCCESS: Int = 0
+        const val MPV_ERROR_EVENT_QUEUE_FULL: Int = -1
+        const val MPV_ERROR_NOMEM: Int = -2
+        const val MPV_ERROR_UNINITIALIZED: Int = -3
+        const val MPV_ERROR_INVALID_PARAMETER: Int = -4
+        const val MPV_ERROR_OPTION_NOT_FOUND: Int = -5
+        const val MPV_ERROR_OPTION_FORMAT: Int = -6
+        const val MPV_ERROR_OPTION_ERROR: Int = -7
+        const val MPV_ERROR_PROPERTY_NOT_FOUND: Int = -8
+        const val MPV_ERROR_PROPERTY_FORMAT: Int = -9
+        const val MPV_ERROR_PROPERTY_UNAVAILABLE: Int = -10
+        const val MPV_ERROR_PROPERTY_ERROR: Int = -11
+        const val MPV_ERROR_COMMAND: Int = -12
+        const val MPV_ERROR_LOADING_FAILED: Int = -13
+        const val MPV_ERROR_AO_INIT_FAILED: Int = -14
+        const val MPV_ERROR_VO_INIT_FAILED: Int = -15
+        const val MPV_ERROR_NOTHING_TO_PLAY: Int = -16
+        const val MPV_ERROR_UNKNOWN_FORMAT: Int = -17
+        const val MPV_ERROR_UNSUPPORTED: Int = -18
+        const val MPV_ERROR_NOT_IMPLEMENTED: Int = -19
+        const val MPV_ERROR_GENERIC: Int = -20
     }
 
     object MpvLogLevel {

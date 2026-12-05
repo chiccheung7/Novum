@@ -273,9 +273,9 @@ class PlayerNativeBackendFailureUiTest {
         assertEquals(PlayerEngineType.Mpv, qualityEdit.persisted.playerEngine)
         assertEquals(true, qualityEdit.persisted.mpvHighQuality)
         val engineEdit = playbackSettingsChange(saved, PlayerEngineType.Media3,
-            shown.copy(playerEngine = PlayerEngineType.LibVlc))!!
+            shown.copy(playerEngine = PlayerEngineType.Mpv))!!
         assertEquals(true, engineEdit.engineChanged)
-        assertEquals(PlayerEngineType.LibVlc, engineEdit.persisted.playerEngine)
+        assertEquals(PlayerEngineType.Mpv, engineEdit.persisted.playerEngine)
     }
 
     @Test

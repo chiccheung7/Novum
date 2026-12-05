@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import android.graphics.PixelFormat
 import android.os.Build
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -12,7 +11,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.novum.tv.core.player.IEmbyPlayerEngine
 
 internal fun matchingFrameRate(enabled: Boolean, frameRate: Float?, playbackSpeed: Float = 1f): Float {
     val source = frameRate?.takeIf { enabled && it.isFinite() && it in 1f..240f } ?: return 0f
@@ -89,33 +87,5 @@ private fun matchRate(surface: Surface?, rate: Float) {
                 surface.setFrameRate(rate, compatibility)
             }
         }
-    }
-}
-
-/** LibVLC renders bitmap/ASS subtitles on its own transparent hardware layer. */
-@Composable
-internal fun NativeSubtitleSurface(engine: IEmbyPlayerEngine, modifier: Modifier = Modifier) {
-    key(engine) {
-        AndroidView(
-            factory = { context ->
-                SurfaceView(context).apply {
-                    isFocusable = false
-                    setZOrderMediaOverlay(true)
-                    holder.setFormat(PixelFormat.TRANSLUCENT)
-                    val view = this
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) { engine.setSubtitleSurfaceView(view) }
-                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                            engine.setSubtitleSurfaceView(view)
-                        }
-                        // AWindow handles destruction. Keep the view identity so its next
-                        // created callback can reattach both outputs together.
-                        override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
-                    })
-                }
-            },
-            onRelease = { view -> engine.clearSubtitleSurfaceView(view) },
-            modifier = modifier,
-        )
     }
 }

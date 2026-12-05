@@ -8,7 +8,6 @@ import org.junit.Test
 class EngineRuntimeStatsTest {
     @Test fun absentMeasurementsRemainUnavailable() {
         assertEquals(EngineRuntimeStats.EMPTY, mpv())
-        assertEquals(EngineRuntimeStats.EMPTY, vlcRuntimeStats(null, null, null))
         assertNull(safeRuntimeIdentifier(null))
         assertNull(safeDecoderIdentifier(null))
         assertNull((null as Long?).nonNegative())
@@ -21,10 +20,6 @@ class EngineRuntimeStatsTest {
         assertEquals(0L, mpv.droppedFrames)
         assertEquals(0L, mpv.decoderDroppedFrames)
         assertEquals(0L, mpv.cacheAheadMs)
-        val vlc = vlcRuntimeStats(decoded = 0, displayed = 0, lost = 0)
-        assertEquals(0L, vlc.decodedFrames)
-        assertEquals(0L, vlc.renderedFrames)
-        assertEquals(0L, vlc.droppedFrames)
         assertEquals(0L, 0L.nonNegative())
         assertEquals(0L, 0.nonNegativeLong())
     }
@@ -97,21 +92,6 @@ class EngineRuntimeStatsTest {
             assertNull("Unexpected mode for $hardware", stats.decoderMode)
             assertNull("Unexpected hardware decoder for $hardware", stats.hardwareDecoder)
         }
-    }
-
-    @Test fun vlcKeepsItsMeasuredCountersWithoutInventingDecoderOrCacheData() {
-        val stats = vlcRuntimeStats(decoded = 120, displayed = 110, lost = 4)
-        assertEquals(120L, stats.decodedFrames)
-        assertEquals(110L, stats.renderedFrames)
-        assertEquals(4L, stats.droppedFrames)
-        assertNull(stats.decoderDroppedFrames)
-        assertNull(stats.decoderName)
-        assertNull(stats.videoCodec)
-        assertNull(stats.decoderMode)
-        assertNull(stats.hardwareDecoder)
-        assertNull(stats.cacheAheadMs)
-        assertNull(stats.bufferedPercentage)
-        assertEquals(EngineRuntimeStats.EMPTY, vlcRuntimeStats(decoded = -1, displayed = -2, lost = -3))
     }
 
     @Test fun mpvReportsCacheWaitAndContainerRateWithoutInventingRenderFps() {
