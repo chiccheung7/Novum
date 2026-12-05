@@ -32,7 +32,7 @@ Surface 重建还有独立问题：视频时钟和解码计数继续增长时，
 
 `0.2.28` 发布基线的主模块 1340 项测试、166 套件、11 模块全部通过，失败、错误和跳过均为 0；11 份 Release lint 报告均无 Error/Fatal。
 
-`0.2.29-dev` 完整运行 `testDebugUnitTest lintRelease` 后，当前 1407 项测试、172 套件、11 模块通过，失败、错误和跳过均为 0；11 份 Release lint 报告无 Error/Fatal。证据为 `player-029-all-tests-lint-final.log` 与 `player-029-verification-summary.json`。其中包含失败弹窗焦点、同 URL 再次失败、重试、实际切换播放方式及片头片尾自动跳过的回归。
+`0.2.29-dev` 早期快照 `7c4d7d5` 完整运行 `testDebugUnitTest lintRelease` 后，1407 项测试、172 套件、11 模块通过，失败、错误和跳过均为 0；11 份 Release lint 报告无 Error/Fatal。证据为 `player-029-all-tests-lint-final.log` 与 `player-029-verification-summary.json`。其中包含失败弹窗焦点、同 URL 再次失败、重试、实际切换播放方式及片头片尾自动跳过的回归；后续候选的测试数分别记录，不把这份报告视为最新候选的验证。
 
 ## MPV：已确认主线程阻塞，尚未证明 4K 连续播放性能
 
@@ -44,7 +44,7 @@ Surface 重建还有独立问题：视频时钟和解码计数继续增长时，
 
 ### `0.2.29-dev`：运行时画质增强及错误恢复
 
-画质增强切换改为在现有 MPV 实例的串行 worker 上更新缩放属性，不再通过销毁、重建播放器应用开关。原生超时、队列满及 worker 不可用使用专门错误类型，不再按片源解码失败进入字幕或转码兜底。最终失败弹窗使用独立模态焦点，只提供“重试”“返回”；返回键直接离开播放页。原生内核不可用时，重试提示并使用本会话的 Media3 恢复，保留全局内核选择。真实电视上旧 native 调用若持续占用硬件资源，该恢复能否立即播放仍未验收。
+一般路径的画质增强切换在现有 MPV 实例的串行 worker 上更新缩放属性，不通过销毁、重建播放器应用开关；`4c61d04` 的精确设备 Auto 兼容例外会切换有效解码模式并重建，实机结果单列于下文。原生超时、队列满及 worker 不可用使用专门错误类型，不再按片源解码失败进入字幕或转码兜底。最终失败弹窗使用独立模态焦点，只提供“重试”“返回”；返回键直接离开播放页。原生内核不可用时，重试提示并使用本会话的 Media3 恢复，保留全局内核选择。真实电视上旧 native 调用若持续占用硬件资源，该恢复能否立即播放仍未验收。
 
 每次超时的 `NovumMpvWorker` 日志只输出一次固定操作标签，例 `snapshot/get:time-pos`、`load/create`、`waiting-worker/release/destroy`。日志不包含媒体 URL、参数或属性值，便于区分阻塞发生在采样、构造还是旧代销毁；它不能直接定位驱动根因。
 
@@ -107,6 +107,8 @@ Media3 真实播放仍频繁等待网络缓冲，画面间歇推进不能当作�
 
 存储与 ViewModel 回归已经覆盖共享、重启、清除、账号切换及迟到计划；抽屉操作回归通过。改版后的电视实际标记、换集及重启记忆仍待核验。ClearLogo 已在真实播放控制栏显示，不能以详情页海报或仅单元测试代替该项证据。
 
+本轮另行检查《知否知否应是绿肥红瘦》S01E03，片头、片尾均显示未设置，证据为 `tv-029-cleanup-zf-marker.png`，因此无需清理该集测试标记。这只证明检查时的标记状态，不代表已经验证整剧设置、跨集跳过或重启记忆；也不能据此声明测试偏好已恢复，偏好恢复仍待单独处理。
+
 ## 本地证据索引
 
 以下文件位于被忽略的 `.gradle/mpv-validation/`，只用于本机调试，不随源码提交或直接对外发布。原始日志可能含服务器信息，发布前必须另行脱敏。
@@ -139,15 +141,57 @@ Media3 真实播放仍频繁等待网络缓冲，画面间歇推进不能当作�
 
 后续 UI 修改将网络/页面加载失败与播放失败统一为季选择同款独立模态 Dialog，初始聚焦重试，Back 及返回按钮只导航一次；非重试错误保留禁用重试并聚焦返回。长消息可滚动，标题和按钮保持可达。线路列表已去掉自动行，实际自动结果在去重、展示排序之前解析；没有结果时只聚焦可用行，不虚构“当前”。
 
-统一弹层 7 项、状态视图 10 项、按钮契约 5 项、已有播放失败 5 项均通过；各页面返回接线及全量测试通过。最新 `testDebugUnitTest lintRelease` 总计 1426 项、173 套件、11 模块，0 失败/错误/跳过；11 份 lint 报告无 Error/Fatal。`3d025dd` 新包已通过 TCast 安装，并核对电视 APK SHA256 与本地 v7 产物一致。电视真实网络失败已显示紧凑弹层，初始聚焦重试、方向键没有漏到底层；右键移到返回后按一次 Back 即回电视桌面。线路列表不再有自动行，移到其他线路后 Back 取消，再打开仍聚焦原实际线路。
+`3d025dd` 的统一弹层 7 项、状态视图 10 项、按钮契约 5 项、已有播放失败 5 项均通过；各页面返回接线及全量测试通过。该候选的 `testDebugUnitTest lintRelease` 总计 1426 项、173 套件、11 模块，0 失败/错误/跳过；11 份 lint 报告无 Error/Fatal。`3d025dd` 新包已通过 TCast 安装，并核对电视 APK SHA256 与本地 v7 产物一致。电视首页真实网络失败已显示紧凑弹层，初始聚焦重试、方向键没有漏到底层；右键移到返回后按一次 Back 即回电视桌面。线路列表不再有自动行，移到其他线路后 Back 取消，再打开仍聚焦原实际线路。这些是 `3d025dd` 的首页弹层与线路选择证据，不替代后续候选的播放稳定性验证。
 
 本轮本地证据：`tv-029-real-mpv-hq-timeout.log`、`tv-029-real-mpv-hq-menu.png`、`tv-029-retry-media3-info.png`、`tv-029-retry-media3-info-engine.png`、`error-navigation-targeted-tests.log`、`error-dialog-route-all-tests-lint.log`。原始日志仍保留在忽略目录，不上传。
 
 
 4K Main10 受控独立进程对照进一步定位了兼容边界：Auto 标准通过 5.560 秒，Auto 增强在首帧与规格验证后 native 时钟探测超时，8.746 秒失败；两项实际均为 `mediacodec`。Copy 标准与增强分别 11.211、7.038 秒通过，实际均为 `mediacodec-copy`。完整条件、固定资产哈希与解释见 [MPV 排查说明](mpv-playback.md)。最初外置 fixture 因电视存储拒绝导致 0.059 秒准备失败，未进入解码，不计为 native 失败；改为测试 APK 自包含资产后才取得以上结果。
 
-因此新增精确 MODEL 与 BOARD 的 Auto+增强→有效 Copy 兼容策略，标准 Auto 不变，用户保存值不变。播放页面以有效模式作为真实播放器 key，运行时 HQ 开关沿已有绝对进度、暂停与轨道交接链重建。策略及已有状态/轨道/失败/抽屉回归共 65 项通过；候选新包运行时迁移仍待实机验证。原始四项 characterization APK 与素材不改，避免用新策略掩盖旧路径的失败证据。
+`4c61d04` 当时新增精确 MODEL 与 BOARD 的 Auto+增强→有效 Copy 兼容策略，标准 Auto 不变，用户保存值不变。播放页面以有效模式作为真实播放器 key，运行时 HQ 开关沿已有绝对进度、暂停与轨道交接链重建。策略及已有状态/轨道/失败/抽屉回归共 65 项通过；该候选的后续实机状态交接及恢复标准直出后的失败见下节。原始四项 characterization APK 与素材不改，避免用新策略掩盖旧路径的失败证据。
 
-新增本地证据：`tv-029-4k-auto-standard-assets.log`、`tv-029-4k-autoEnhanced-assets.log`、`tv-029-4k-copyStandard-assets.log`、`tv-029-4k-copyEnhanced-assets.log`、`tv-029-network-modal-return-focus.png`、`tv-029-network-modal-back-result.png`、`tv-029-new-line-focus-moved.png`、`tv-029-new-line-focus-restored.png`。
+受控 4K 对照的本地证据：`tv-029-4k-auto-standard-assets.log`、`tv-029-4k-autoEnhanced-assets.log`、`tv-029-4k-copyStandard-assets.log`、`tv-029-4k-copyEnhanced-assets.log`。`3d025dd` 首页弹层与线路选择的截图为 `tv-029-network-modal-return-focus.png`、`tv-029-network-modal-back-result.png`、`tv-029-new-line-focus-moved.png`、`tv-029-new-line-focus-restored.png`，保留原候选归属。
 
-兼容候选最新全模块 `testDebugUnitTest lintRelease`：1434 项、174 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 无 Error/Fatal。日志为 `mpv-device-compatibility-all-tests-lint.log`。
+`4c61d04` 兼容候选全模块 `testDebugUnitTest lintRelease`：1434 项、174 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 无 Error/Fatal。日志为 `mpv-device-compatibility-all-tests-lint.log`。该候选产物及其验证记录保持独立归档，不用后续候选覆盖。
+
+### `4c61d04`：状态交接已观察，标准直出恢复后未通过
+
+该候选 ARMv7 release 开发包已通过 TCast 安装；电视 APK SHA256 为 `677cdcb659271d9bd90d66c908f166b13f0abf18b4275d5daaa3f45a81ed47d3`，与本地产物匹配。测试进程 PID 为 32726。兼容条件只认 `Build.MODEL=tcl_mt5879_cn` 与 `Build.BOARD=tcl_mt5879_cn_db` 同时精确匹配；实测 `Build.HARDWARE=mt9952` 不用于扩大匹配范围。
+
+| 操作与状态 | 实际硬解与可观察结果 |
+| --- | --- |
+| Auto、关闭增强，播放后于 45:04 暂停 | 实际 `mediacodec`；记录韩语 `ko` 音轨和简中 SRT 字幕 |
+| 暂停时开启增强 | 仍为 45:04 暂停、相同画面；音轨和字幕保留，实际变为 `mediacodec-copy` |
+| 主动恢复播放，再主动暂停 | 画面变化，进度从 45:04 推进到 45:17；未把这段主动播放误算为恢复位置偏移 |
+| 暂停时关闭增强 | 仍为 45:17 暂停、相同画面；`ko` 与简中 SRT 保留，实际恢复 `mediacodec` |
+| 再恢复 HQ 关闭的标准 Auto 播放 | 随后发生 HTTP/2 传输错误及 codec 重开，最终原生 `snapshot/get:dwidth` 超时，显示错误弹层；完整运行验收未通过 |
+
+全局解码选择保持 Auto。暂停状态下本轮已能取得实际硬解统计；不能仅根据抽屉选择项推定生效。日志另有旧 codec 停止/释放、新 codec 初始化和 `start err:0`，关闭增强后的实例记录到首视频输出，证明实际重建，并非只改变开关文案或旧实例缩放参数。初始化过程中存在中间实例的停止/释放，不简化为一次创建完成。
+
+早期三份限定日志截至 18:15:00 未检出 MPV 原生超时，但已有 18:12:23.068 的受保护媒体请求错误。后续 `tv-029-4c-standard-resumed.log` 新增 18:20:41.094 的同类错误，均为 `ERROR_CODE_IO_UNSPECIFIED(2000)`，release mapping 还原 cause 为 `HttpDataSourceException` → HTTP/2 `StreamResetException(PROTOCOL_ERROR)`。截图修改时间显示：第一次在 HQ 开启后恢复播放截图 18:12:15.692 之后、再次暂停截图 18:13:02.536 之前；第二次在 HQ 关闭后恢复截图 18:20:37.528 之后。两次均先报错、后停止 codec，不能归为 HQ 开关瞬间的正常退出，也不能从现有日志断言重置由哪一方发起。
+
+18:20:41.401 codec 停止，18:20:44.041 重新初始化并成功启动，18:20:46.411 记录首视频输出；18:20:55.468 随后 `snapshot/get:dwidth` 超时，报 `ERROR_CODE_TIMEOUT(1003)`。测试者没有手动点击重试、没有切到 Media3，出现的是恢复标准直出后的实际错误弹层。这一新失败推翻“精确设备只在增强时回拷即可完成闭环”的结论。所检查的 PID 32726 限定日志没有 Java FATAL、native fatal signal、Novum ANR、TLS 异常或 HTTP 401/403；未见这些错误不能抹去已记录的 HTTP/2 错误和 MPV 超时。时间先后也不等于已证明两类错误的因果，更不能据此归因于纯芯片性能不足或并行缓冲。
+
+取消过滤的只读检查显示，整个代理退休时先置 `closed` 再取消源，错误回调还检查播放器的 `closed` 和媒体 attempt 代次；已退休实例有双层过滤。当前异常码为 `PROTOCOL_ERROR`，不是 `CANCEL`。现有日志可以确认错误被仍活动的播放器代次接收，但没有逐请求标识，尚不能证明对应 socket 是当前正在使用的读请求，或排除同代理中已被 native 放弃的旧请求；未据此确认取消过滤代码缺陷。
+
+当前只保留切换时进度、暂停、轨道曾正确交接，以及 HQ 开启回拷曾短时恢复出图的观察，不将 `4c61d04` 记为完整运行验收通过。后续候选已实现同一精确型号+板型的 Auto 全时有效 Copy，以及播放专用的受限 HTTP/2→HTTP/1.1 恢复；它们的实现和定向回归进展见下节，全量测试与 Release lint 已通过，但构建和实机验收尚未完成。暂停截图中的丢帧 0 不构成性能证据；此前 Copy 呈现丢帧增长、长期音画同步及同条件并行缓冲开关吞吐 A/B 继续保留为未验收。本轮《知否》S01E03 的两项标记均未设置，无需清理；测试偏好恢复仍待单独核验。
+
+标准直出超时后另行验证了新失败弹层：方向键可将焦点移到“返回”，按一次 Back 回到《信号》详情，没有触发底层退出播放确认。该项是错误交互的功能证据，不将它作为播放稳定通过的依据。
+
+本地截图：`tv-029-4c-actual-paused.png`、`tv-029-4c-hq-on-paused-position.png`、`tv-029-4c-hq-on-tracks.png`、`tv-029-4c-hq-on-hwdec.png`、`tv-029-4c-hq-on-resume-first.png`、`tv-029-4c-hq-on-after-resume-paused.png`、`tv-029-4c-hq-off-paused-position.png`、`tv-029-4c-hq-off-tracks.png`、`tv-029-4c-hq-off-hwdec.png`、`tv-029-4c-standard-resume.png`、`tv-029-4c-standard-after-resume.png`、`tv-029-4c-failure-return-focused.png`、`tv-029-4c-failure-back-stable.png`。限定日志：`tv-029-4c-auto-before-hq.log`、`tv-029-4c-hq-on-verified.log`、`tv-029-4c-hq-off-verified.log`、`tv-029-4c-standard-resumed.log`。均位于忽略目录 `.gradle/mpv-validation/`；原始日志不随文档发布。
+
+### `4c61d04` 的 Media3 短期对照
+
+另在旧候选 `4c61d04` 上进行同片源 Media3 短期对照（PID 3532），实际解码器为 `OMX.MS.HEVC.Decoder`，观察到硬解画面与进度从 45:24 推进到 47:38，之后画面仍变化，最终主动暂停。一份累计样本为 dropped 40、rendered 6094，不能从单点计算持续帧率。限定日志未检出应用 FATAL/native signal、Novum ANR、`PROTOCOL_ERROR`、原生超时或 `error_code`；这只是此窗口内的对照，不证明长期稳定，也不能证明后续 MPV/HTTP 恢复候选已生效。
+
+本地证据为 `tv-029-4c-media3-baseline-start.png`、`tv-029-4c-media3-baseline-later.png`、`tv-029-4c-media3-baseline-decoder.png`、`tv-029-4c-media3-baseline-drops.png`、`tv-029-4c-media3-baseline-end.png`、`tv-029-4c-media3-baseline-paused.png` 与 `tv-029-4c-media3-baseline.log`，仍仅保留在忽略的本地证据目录。
+
+### 后续未构建候选：全时 Copy 与播放协议恢复
+
+精确设备的 Auto 全时有效 Copy 已实现，保存的全局选择仍为 Auto；HQ 开关只更新同一 Copy 实例的缩放，不再导致有效解码模式切回直出。其他设备、近似型号/板型及显式 Copy/Software 选择不变。该调整没有修复零拷贝路径本体，全量测试与 Release lint 已通过，尚待构建和同片源实机验证。
+
+播放专用 `Http2RecoveryDataSource` 已实现：默认保留受保护 HTTP/2 协商，仅对一次逻辑 GET 中的 `PROTOCOL_ERROR` 提供一次 HTTP/1.1 恢复；部分续传必须验证强 ETag、同 URI/总长、Range 和 identity 编码，并携带 `If-Match`。HTTP 401/403、TLS、普通超时和取消均不触发该恢复，失败响应 metadata 与取消/代次隔离合同保留。新取消修订同时跟踪 open/read 在途代次，覆盖 open 内部读取和响应采样与 close 的竞态；只有退休工作的运行时异常按中断处理，活动请求的真实运行时错误仍抛出。具体边界见 [MPV 排查说明](mpv-playback.md)。
+
+最终定向回归 53 项通过：22 项合同、5 项本地真实 TLS 集成、20 项 Range、6 项代理回归，0 失败/错误/跳过，18 秒，证据为 `http2-recovery-open-cancellation-tests.log`；该定向范围不包含 Release 构建或实机恢复。上述改动不属于 `4c61d04`，不覆盖其失败事实、产物或归档；两类错误的因果关系、持续 4K 表现和网络吞吐仍未确定。
+
+后续未构建候选已另行完成全模块 `testDebugUnitTest lintRelease`：1461 项测试、176 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 报告无 Error/Fatal。最终日志为 `http2-recovery-final-full-checks.log`，耗时 1 分 37 秒，709 项任务中 51 项执行、658 项 up-to-date。新候选尚待签名构建和实机验收，`4c61d04` 的 1434 项历史报告保持原归属。

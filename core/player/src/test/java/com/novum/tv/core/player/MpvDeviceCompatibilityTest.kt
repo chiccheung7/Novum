@@ -6,24 +6,23 @@ import org.junit.Test
 
 class MpvDeviceCompatibilityTest {
     @Test
-    fun enhancedAutoUsesCopyOnlyForTheVerifiedModelAndBoard() {
-        assertEquals(MpvDecodeMode.Copy, resolve(MpvDecodeMode.Auto, highQuality = true))
-        assertEquals("mediacodec-copy", MpvPlaybackPolicy.hwdec(resolve(MpvDecodeMode.Auto, true), 30))
+    fun autoUsesCopyOnlyForTheVerifiedModelAndBoard() {
+        assertEquals(MpvDecodeMode.Copy, resolve(MpvDecodeMode.Auto))
+        assertEquals("mediacodec-copy", MpvPlaybackPolicy.hwdec(resolve(MpvDecodeMode.Auto), 30))
     }
 
     @Test
-    fun standardAutoRetainsTheExistingZeroCopyThenCopyFallbackPath() {
-        val effective = resolve(MpvDecodeMode.Auto, highQuality = false)
-        assertEquals(MpvDecodeMode.Auto, effective)
-        assertEquals("mediacodec,mediacodec-copy", MpvPlaybackPolicy.hwdec(effective, 30))
+    fun verifiedAutoKeepsCopyAcrossAndroidApiLevels() {
+        val effective = resolve(MpvDecodeMode.Auto)
+        for (sdkInt in listOf(25, 26, 30, 35)) {
+            assertEquals("mediacodec-copy", MpvPlaybackPolicy.hwdec(effective, sdkInt))
+        }
     }
 
     @Test
     fun explicitCopyAndSoftwareChoicesRemainUnchanged() {
         for (requested in listOf(MpvDecodeMode.Copy, MpvDecodeMode.Software)) {
-            for (highQuality in listOf(false, true)) {
-                assertEquals(requested, resolve(requested, highQuality))
-            }
+            assertEquals(requested, resolve(requested))
         }
     }
 
@@ -35,7 +34,7 @@ class MpvDeviceCompatibilityTest {
             "tcl_mt5879_cn" to "other_board",
             "other_model" to "tcl_mt5879_cn_db",
         )) {
-            assertEquals(MpvDecodeMode.Auto, resolve(MpvDecodeMode.Auto, true, model, board))
+            assertEquals(MpvDecodeMode.Auto, resolve(MpvDecodeMode.Auto, model, board))
         }
     }
 
@@ -50,7 +49,7 @@ class MpvDeviceCompatibilityTest {
             "TCL_MT5879_CN" to "tcl_mt5879_cn_db",
             "tcl_mt5879_cn " to "tcl_mt5879_cn_db",
         )) {
-            assertEquals(MpvDecodeMode.Auto, resolve(MpvDecodeMode.Auto, true, model, board))
+            assertEquals(MpvDecodeMode.Auto, resolve(MpvDecodeMode.Auto, model, board))
         }
     }
 
@@ -64,36 +63,38 @@ class MpvDeviceCompatibilityTest {
             "" to "",
         )) {
             for (requested in MpvDecodeMode.entries) {
-                for (highQuality in listOf(false, true)) {
-                    assertEquals(requested, resolve(requested, highQuality, model, board))
-                }
+                assertEquals(requested, resolve(requested, model, board))
             }
         }
     }
 
     @Test
-    fun qualityToggleChangesEffectiveDecoderWhileTheRequestedModeRemainsAuto() {
+    fun qualityToggleChangesScalingWithoutReturningToZeroCopy() {
         val requested = MpvDecodeMode.Auto
+        val configurations = listOf(false, true, false, true).map {
+            resolve(requested) to MpvPlaybackPolicy.scaling(it)
+        }
         assertEquals(
-            listOf(MpvDecodeMode.Auto, MpvDecodeMode.Copy, MpvDecodeMode.Auto, MpvDecodeMode.Copy),
-            listOf(false, true, false, true).map { resolve(requested, it) },
+            List(4) { MpvDecodeMode.Copy },
+            configurations.map { it.first },
         )
+        assertEquals(listOf("bilinear", "lanczos", "bilinear", "lanczos"), configurations.map { it.second.upscale })
+        assertEquals(listOf("bilinear", "mitchell", "bilinear", "mitchell"), configurations.map { it.second.downscale })
         assertEquals(MpvDecodeMode.Auto, requested)
     }
 
     @Test
-    fun unrecognizedDevicesRetainAllModesAcrossQualityChanges() {
+    fun unrecognizedDevicesRetainAllModesAndAutoZeroCopyPreference() {
         for (requested in MpvDecodeMode.entries) {
-            for (highQuality in listOf(false, true)) {
-                assertEquals(requested, resolve(requested, highQuality, "generic_tv", "generic_board"))
-            }
+            assertEquals(requested, resolve(requested, "generic_tv", "generic_board"))
         }
+        val effective = resolve(MpvDecodeMode.Auto, "generic_tv", "generic_board")
+        assertEquals("mediacodec,mediacodec-copy", MpvPlaybackPolicy.hwdec(effective, 30))
     }
 
     private fun resolve(
         requested: MpvDecodeMode,
-        highQuality: Boolean,
         model: String = "tcl_mt5879_cn",
         board: String = "tcl_mt5879_cn_db",
-    ): MpvDecodeMode = MpvDeviceCompatibility.effectiveDecodeMode(requested, highQuality, model, board)
+    ): MpvDecodeMode = MpvDeviceCompatibility.effectiveDecodeMode(requested, model, board)
 }

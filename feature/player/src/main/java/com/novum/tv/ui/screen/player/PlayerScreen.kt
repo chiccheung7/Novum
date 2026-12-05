@@ -36,7 +36,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.novum.tv.core.player.PlayerEngineFactory
-import com.novum.tv.core.player.CancelableOkHttpDataSourceFactory
+import com.novum.tv.core.player.Http2RecoveryDataSource
 import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.PlayerEngineOptions
 import com.novum.tv.core.player.memoryAwareLoadControl
@@ -104,12 +104,11 @@ fun PlayerScreen(
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
     val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && state.playbackSettings.mpvHighQuality
-    // Keep the requested mode in settings/UI. A compatibility-induced effective-mode change
-    // belongs in the player key below so HQ switches replace the decoder through continuity.
+    // Keep the requested mode in settings/UI. The verified TCL device stays on compatible
+    // copy-back in Auto, so HQ changes update scaling without re-entering zero-copy.
     val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) {
         MpvDeviceCompatibility.effectiveDecodeMode(
             requested = state.playbackSettings.mpvDecodeMode,
-            highQuality = mpvHighQuality,
             model = Build.MODEL,
             board = Build.BOARD,
         )
@@ -148,7 +147,7 @@ fun PlayerScreen(
             .addPlanMediaUrlReuse(mediaRoute)
             .build()
         val httpFactory = ParallelRangeDataSource.Factory(
-            upstreamFactory = CancelableOkHttpDataSourceFactory(okHttp),
+            upstreamFactory = Http2RecoveryDataSource.Factory(okHttp),
             enabled = state.playbackSettings.parallelBuffering,
             shouldParallelize = { uri ->
                 val active = activeBufferPlan.get()

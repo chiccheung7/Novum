@@ -409,7 +409,6 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
     }
 
     private data class Metadata(val uri: Uri, val etag: String, val total: Long, val headers: Map<String, List<String>>)
-    private data class Range(val start: Long, val end: Long, val total: Long)
     private class UnsupportedProbe : IOException("Parallel ranges unavailable")
     private class RepresentationChanged : IOException("Media representation changed during range read")
     private class RangeUnavailable : IOException("Server stopped serving byte ranges")
@@ -426,10 +425,8 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
         val expectedEnd = minOf(range.total - 1, position + length - 1)
         if (range.start != position || range.end != expectedEnd ||
             source.header("Content-Length")?.toLongOrNull() != range.end - range.start + 1) invalid()
-        val etag = source.header("ETag")?.takeIf { it.length <= 512 && STRONG_ETAG.matches(it) } ?: invalid()
-        val type = source.header("Content-Type").orEmpty().substringBefore(';').lowercase()
-        if (!(type.startsWith("video/") || type.startsWith("audio/") || type in setOf("application/octet-stream", "application/x-matroska")) ||
-            type.contains("mpegurl") || type.contains("dash")) invalid()
+        val etag = source.header("ETag")?.takeIf(::isStrongMediaEtag) ?: invalid()
+        if (!isMediaFileType(source.header("Content-Type").orEmpty())) invalid()
         val uri = source.uri ?: invalid()
         if (identity != null && (uri != identity.uri || etag != identity.etag || range.total != identity.total)) invalid()
         return Metadata(uri, etag, range.total, source.responseHeaders)
@@ -441,17 +438,9 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
     companion object {
         private const val CHUNK_BYTES = 1_048_576
         private const val PARALLELISM = 3
-        private val STRONG_ETAG = Regex("\"[!#-~\\u0080-\\u00ff]*\"")
-        private fun HttpDataSource.header(name: String): String? = responseHeaders.entries
-            .firstOrNull { it.key.equals(name, true) }?.value?.singleOrNull()
-        private fun HttpDataSource.identityEncoding(): Boolean = header("Content-Encoding").let { it == null || it.equals("identity", true) }
-        private fun parseRange(value: String): Range? {
-            val match = Regex("bytes (\\d+)-(\\d+)/(\\d+)", RegexOption.IGNORE_CASE).matchEntire(value.trim()) ?: return null
-            val start = match.groupValues[1].toLongOrNull() ?: return null
-            val end = match.groupValues[2].toLongOrNull() ?: return null
-            val total = match.groupValues[3].toLongOrNull() ?: return null
-            return Range(start, end, total).takeIf { start >= 0 && end >= start && total > end }
-        }
+        private fun HttpDataSource.header(name: String): String? = mediaHeader(responseHeaders, name)
+        private fun HttpDataSource.identityEncoding(): Boolean = hasIdentityMediaEncoding(responseHeaders)
+        private fun parseRange(value: String): MediaByteRange? = parseMediaByteRange(value)
         private fun isAuthenticationFailure(error: IOException): Boolean = error is HttpDataSource.InvalidResponseCodeException &&
             error.responseCode in setOf(401, 403, 412)
         private fun <T> await(future: java.util.concurrent.Future<T>): T = try { future.get() }

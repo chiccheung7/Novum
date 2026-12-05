@@ -5,10 +5,14 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.Call
 import okhttp3.Request
+import java.io.InterruptedIOException
 
 /** Adds per-source cancellation to the existing protected HTTP client, without a second client. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class CancelableOkHttpDataSourceFactory(private val callFactory: Call.Factory) : HttpDataSource.Factory {
+class CancelableOkHttpDataSourceFactory(
+    private val callFactory: Call.Factory,
+    private val singleUse: Boolean = false,
+) : HttpDataSource.Factory {
     private val defaults = HttpDataSource.RequestProperties()
 
     override fun setDefaultRequestProperties(defaultRequestProperties: Map<String, String>): CancelableOkHttpDataSourceFactory {
@@ -38,7 +42,7 @@ class CancelableOkHttpDataSourceFactory(private val callFactory: Call.Factory) :
             override fun close() {
                 // OkHttpDataSource.close alone cannot interrupt every blocked response-body read.
                 // Cancel the actual socket Call before asking the delegate to release its body.
-                calls.cancel()
+                calls.cancel(retire = singleUse)
                 delegate.close()
             }
         }
@@ -47,11 +51,13 @@ class CancelableOkHttpDataSourceFactory(private val callFactory: Call.Factory) :
     private class SourceCalls(private val upstream: Call.Factory) : Call.Factory {
         private val lock = Any()
         private var closed = true
+        private var retired = false
         private var generation = 0L
         private var openingThread: Thread? = null
         private val active = mutableSetOf<Call>()
 
         fun begin() = synchronized(lock) {
+            if (retired) throw InterruptedIOException("Media request retired")
             check(closed) { "Close the previous HTTP request before reopening it" }
             closed = false
             openingThread = Thread.currentThread()
@@ -67,9 +73,10 @@ class CancelableOkHttpDataSourceFactory(private val callFactory: Call.Factory) :
             call
         }
 
-        fun cancel(expectedGeneration: Long? = null) {
+        fun cancel(expectedGeneration: Long? = null, retire: Boolean = false) {
             val calls = synchronized(lock) {
                 if (expectedGeneration != null && generation != expectedGeneration) return
+                if (retire) retired = true
                 closed = true
                 openingThread = null
                 active.toList().also { active.clear() }
