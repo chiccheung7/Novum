@@ -135,10 +135,19 @@ Media3 真实播放仍频繁等待网络缓冲，画面间歇推进不能当作�
 
 `12128d1` 的 ARMv7 release 开发包已通过 TCast 安装，并核对电视 APK SHA256 与本地产物一致。真实《信号》S01E01、3840×2160、HEVC、SDR、29.97 fps、约 15 Mbps、MKV，在 MPV 自动解码和增强开启的设置下仍出现原生等待超时。日志确认硬解已创建并报告 10 bit 输出，随后 `snapshot/get:dwidth` 超时；这个标签表示当时等待的 API，不足以定位是属性读取、GPU 导入还是驱动内部等待。无 Novum FATAL；同一份系统日志里其他 TCL 进程的异常不能计为本应用闪退。
 
-点击重试后，PID 18549 仍存活，信息抽屉确认当前内核为 Media3，并已恢复变化的画面和字幕。不过实际视频解码器显示 `ffmpeg-Lavc60.3.100-video.hevc`、软件解码；不能用此结果证明硬件解码资源已释放，或 4K 已连续流畅。新进程下的增强关闭及 copy-back 对照仍需进行。
+点击重试后，PID 18549 仍存活，信息抽屉确认当前内核为 Media3，并已恢复变化的画面和字幕。不过实际视频解码器显示 `ffmpeg-Lavc60.3.100-video.hevc`、软件解码；不能用此结果证明硬件解码资源已释放，或 4K 已连续流畅。下一轮 Auto 标准模式先遇到 TLS 失败，没有进入有效解码对照；随后 Copy 实际显示 `mediacodec-copy` 并恢复变化画面，运行时开启增强也继续出图。Copy 输出丢帧仍增长，不能按流畅验收。
 
 后续 UI 修改将网络/页面加载失败与播放失败统一为季选择同款独立模态 Dialog，初始聚焦重试，Back 及返回按钮只导航一次；非重试错误保留禁用重试并聚焦返回。长消息可滚动，标题和按钮保持可达。线路列表已去掉自动行，实际自动结果在去重、展示排序之前解析；没有结果时只聚焦可用行，不虚构“当前”。
 
-统一弹层 7 项、状态视图 10 项、按钮契约 5 项、已有播放失败 5 项均通过；各页面返回接线及全量测试通过。最新 `testDebugUnitTest lintRelease` 总计 1426 项、173 套件、11 模块，0 失败/错误/跳过；11 份 lint 报告无 Error/Fatal。UI 新包的电视弹层及线路焦点验收另记，不能用桌面回归代替实机证据。
+统一弹层 7 项、状态视图 10 项、按钮契约 5 项、已有播放失败 5 项均通过；各页面返回接线及全量测试通过。最新 `testDebugUnitTest lintRelease` 总计 1426 项、173 套件、11 模块，0 失败/错误/跳过；11 份 lint 报告无 Error/Fatal。`3d025dd` 新包已通过 TCast 安装，并核对电视 APK SHA256 与本地 v7 产物一致。电视真实网络失败已显示紧凑弹层，初始聚焦重试、方向键没有漏到底层；右键移到返回后按一次 Back 即回电视桌面。线路列表不再有自动行，移到其他线路后 Back 取消，再打开仍聚焦原实际线路。
 
 本轮本地证据：`tv-029-real-mpv-hq-timeout.log`、`tv-029-real-mpv-hq-menu.png`、`tv-029-retry-media3-info.png`、`tv-029-retry-media3-info-engine.png`、`error-navigation-targeted-tests.log`、`error-dialog-route-all-tests-lint.log`。原始日志仍保留在忽略目录，不上传。
+
+
+4K Main10 受控独立进程对照进一步定位了兼容边界：Auto 标准通过 5.560 秒，Auto 增强在首帧与规格验证后 native 时钟探测超时，8.746 秒失败；两项实际均为 `mediacodec`。Copy 标准与增强分别 11.211、7.038 秒通过，实际均为 `mediacodec-copy`。完整条件、固定资产哈希与解释见 [MPV 排查说明](mpv-playback.md)。最初外置 fixture 因电视存储拒绝导致 0.059 秒准备失败，未进入解码，不计为 native 失败；改为测试 APK 自包含资产后才取得以上结果。
+
+因此新增精确 MODEL 与 BOARD 的 Auto+增强→有效 Copy 兼容策略，标准 Auto 不变，用户保存值不变。播放页面以有效模式作为真实播放器 key，运行时 HQ 开关沿已有绝对进度、暂停与轨道交接链重建。策略及已有状态/轨道/失败/抽屉回归共 65 项通过；候选新包运行时迁移仍待实机验证。原始四项 characterization APK 与素材不改，避免用新策略掩盖旧路径的失败证据。
+
+新增本地证据：`tv-029-4k-auto-standard-assets.log`、`tv-029-4k-autoEnhanced-assets.log`、`tv-029-4k-copyStandard-assets.log`、`tv-029-4k-copyEnhanced-assets.log`、`tv-029-network-modal-return-focus.png`、`tv-029-network-modal-back-result.png`、`tv-029-new-line-focus-moved.png`、`tv-029-new-line-focus-restored.png`。
+
+兼容候选最新全模块 `testDebugUnitTest lintRelease`：1434 项、174 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 无 Error/Fatal。日志为 `mpv-device-compatibility-all-tests-lint.log`。

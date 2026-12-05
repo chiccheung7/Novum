@@ -3,6 +3,7 @@ package com.novum.tv.ui.screen.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.core.player.OffloadRenderersFactory
 import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.core.player.LibassSession
+import com.novum.tv.core.player.MpvDeviceCompatibility
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
@@ -102,8 +104,16 @@ fun PlayerScreen(
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
     val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && state.playbackSettings.mpvHighQuality
-    val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) state.playbackSettings.mpvDecodeMode
-        else com.novum.tv.data.settings.MpvDecodeMode.Auto
+    // Keep the requested mode in settings/UI. A compatibility-induced effective-mode change
+    // belongs in the player key below so HQ switches replace the decoder through continuity.
+    val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) {
+        MpvDeviceCompatibility.effectiveDecodeMode(
+            requested = state.playbackSettings.mpvDecodeMode,
+            highQuality = mpvHighQuality,
+            model = Build.MODEL,
+            board = Build.BOARD,
+        )
+    } else com.novum.tv.data.settings.MpvDecodeMode.Auto
 
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
