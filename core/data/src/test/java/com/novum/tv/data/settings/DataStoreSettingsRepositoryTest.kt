@@ -68,6 +68,7 @@ class DataStoreSettingsRepositoryTest {
         assertTrue(settings.parallelBuffering)
         assertFalse(settings.mpvHighQuality)
         assertEquals(MpvDecodeMode.Auto, settings.mpvDecodeMode)
+        assertEquals(MpvVideoOutput.Gpu, settings.mpvVideoOutput)
         assertTrue(settings.autoSkipIntro)
         assertTrue(settings.autoSkipOutro)
     }
@@ -84,6 +85,7 @@ class DataStoreSettingsRepositoryTest {
             parallelBuffering = false,
             mpvHighQuality = true,
             mpvDecodeMode = MpvDecodeMode.Copy,
+            mpvVideoOutput = MpvVideoOutput.DirectExperimental,
         ) }
         repository.update { it.copy(subtitleSize = 3) }
 
@@ -95,6 +97,7 @@ class DataStoreSettingsRepositoryTest {
         assertFalse(saved.parallelBuffering)
         assertTrue(saved.mpvHighQuality)
         assertEquals(MpvDecodeMode.Copy, saved.mpvDecodeMode)
+        assertEquals(MpvVideoOutput.DirectExperimental, saved.mpvVideoOutput)
     }
 
     @Test
@@ -124,6 +127,26 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(MpvDecodeMode.Software, reopened.mpvDecodeMode)
         assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
         assertEquals(30, reopened.seekStepSeconds)
+    }
+
+    @Test
+    fun mpvVideoOutputIsIndependentAndSurvivesReopeningTheDataStoreFile() = runTest {
+        val writerJob = SupervisorJob()
+        try {
+            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
+            MpvVideoOutput.entries.forEach { output ->
+                repository.update { it.copy(mpvVideoOutput = output, mpvDecodeMode = MpvDecodeMode.Software, mpvHighQuality = true) }
+                val value = repository.settings.first()
+                assertEquals(output, value.mpvVideoOutput)
+                assertEquals(MpvDecodeMode.Software, value.mpvDecodeMode)
+                assertTrue(value.mpvHighQuality)
+            }
+            repository.update { it.copy(subtitleSize = 3) }
+        } finally { writerJob.cancelAndJoin() }
+        val value = createRepository().settings.first()
+        assertEquals(MpvVideoOutput.DirectExperimental, value.mpvVideoOutput)
+        assertEquals(MpvDecodeMode.Software, value.mpvDecodeMode)
+        assertTrue(value.mpvHighQuality)
     }
 
     @Test
@@ -166,6 +189,7 @@ class DataStoreSettingsRepositoryTest {
             it[stringPreferencesKey("playback_mode")] = "FutureMode"
             it[stringPreferencesKey("player_engine")] = "RemovedEngine"
             it[stringPreferencesKey("mpv_decode_mode")] = "FutureDecoder"
+            it[stringPreferencesKey("mpv_video_output")] = "FutureOutput"
             it[longPreferencesKey("max_streaming_bitrate")] = Long.MAX_VALUE
         }
         val repository = DataStoreSettingsRepository(dataStore)
@@ -173,6 +197,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(PlaybackMode.LocalDirect, stored.playbackMode)
         assertEquals(PlayerEngineType.Media3, stored.playerEngine)
         assertEquals(MpvDecodeMode.Auto, stored.mpvDecodeMode)
+        assertEquals(MpvVideoOutput.Gpu, stored.mpvVideoOutput)
         assertEquals(MAX_STREAMING_BITRATE, stored.maxStreamingBitrate)
         repository.update { it.copy(maxStreamingBitrate = -1L) }
         assertEquals(MIN_STREAMING_BITRATE, repository.settings.first().maxStreamingBitrate)

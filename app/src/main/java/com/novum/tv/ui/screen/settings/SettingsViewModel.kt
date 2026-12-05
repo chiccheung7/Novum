@@ -196,6 +196,10 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(mpvDecodeMode = mode) }
     }
 
+    fun setMpvVideoOutput(output: com.novum.tv.data.settings.MpvVideoOutput) {
+        update { it.copy(mpvVideoOutput = output) }
+    }
+
     /** 切换「音频直通」。 */
     fun setAudioPassthrough(enabled: Boolean) {
         update { it.copy(audioPassthrough = enabled) }

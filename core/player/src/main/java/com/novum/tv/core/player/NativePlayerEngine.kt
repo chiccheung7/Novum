@@ -25,6 +25,7 @@ import androidx.media3.datasource.DataSource
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.model.PlaybackPlan
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -48,6 +49,7 @@ internal data class NativeSnapshot(
     val tracks: List<NativeTrack> = emptyList(),
     val failure: PlaybackException? = null,
     val runtimeStats: EngineRuntimeStats = EngineRuntimeStats.EMPTY,
+    val directRendering: DirectRenderingSnapshot? = null,
 )
 
 internal interface NativeBackend {
@@ -59,6 +61,9 @@ internal interface NativeBackend {
     fun setVolume(volume: Float)
     fun setVideoSurface(surface: Surface?)
     fun setSurfaceSize(width: Int, height: Int) = Unit
+    fun setDirectRenderingTargets(targets: DirectRenderingTargets) = Unit
+    fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) = onRetired()
+    fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) = Unit
     fun selectTrack(type: Int, id: String?)
     fun setAudioDelayMs(delayMs: Long)
     fun setSubtitleDelayMs(delayMs: Long)
@@ -81,6 +86,29 @@ internal class NativePlayerEngine(
     override val player: Player get() = this
     override val rendersSubtitles = true
     override val supportsSubtitleStyle: Boolean get() = type == PlayerEngineType.Mpv
+    override val usesDirectRendering = type == PlayerEngineType.Mpv && options.mpvVideoOutput == MpvVideoOutput.DirectExperimental
+    private var directTargets: DirectRenderingTargets? = null
+    private var directScaleMode = DirectVideoScaleMode.Fit
+    private var retiredDirectGeneration = Long.MIN_VALUE
+    override fun directRenderingSnapshot(): DirectRenderingSnapshot? =
+        if (usesDirectRendering) nativeState.directRendering else null
+    override fun setDirectRenderingTargets(targets: DirectRenderingTargets) {
+        if (closed || !usesDirectRendering || targets.generation <= retiredDirectGeneration ||
+            targets.generation < (directTargets?.generation ?: Long.MIN_VALUE)) return
+        directTargets = targets
+        backend?.setDirectRenderingTargets(targets)
+    }
+    override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
+        retiredDirectGeneration = maxOf(retiredDirectGeneration, generation)
+        if (directTargets?.generation == generation) directTargets = null
+        val native = backend
+        if (native == null) onRetired() else native.retireDirectRenderingTargets(generation, onRetired)
+    }
+    override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) {
+        if (closed || !usesDirectRendering || directScaleMode == mode) return
+        directScaleMode = mode
+        backend?.setDirectVideoScaleMode(mode)
+    }
     override fun runtimeStats(): EngineRuntimeStats =
         if (closed || !prepared || transportFailure != null || nativeState.failure != null) EngineRuntimeStats.EMPTY else nativeState.runtimeStats
     private val handler = Handler(Looper.getMainLooper())
@@ -240,7 +268,13 @@ internal class NativePlayerEngine(
                 it.changed = {
                     if (!closed && eventRefreshQueued.compareAndSet(false, true)) handler.post(eventRefresh)
                 }
-                it.setVideoSurface(holder?.surface?.takeIf { surface -> surface.isValid }
+                if (usesDirectRendering) {
+                    it.setDirectVideoScaleMode(directScaleMode)
+                    if (retiredDirectGeneration != Long.MIN_VALUE) {
+                        it.retireDirectRenderingTargets(retiredDirectGeneration) {}
+                    }
+                    directTargets?.let(it::setDirectRenderingTargets)
+                } else it.setVideoSurface(holder?.surface?.takeIf { surface -> surface.isValid }
                     ?: (videoOutput as? Surface)?.takeIf { surface -> surface.isValid })
                 it.setAudioDelayMs(audioDelayMs)
                 it.setSubtitleDelayMs(subtitleDelayMs)
@@ -310,6 +344,7 @@ internal class NativePlayerEngine(
     }
 
     override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
+        if (usesDirectRendering) return done()
         detachSurface()
         this.videoOutput = videoOutput
         holder = when (videoOutput) { is SurfaceView -> videoOutput.holder; is SurfaceHolder -> videoOutput; else -> null }
@@ -328,7 +363,7 @@ internal class NativePlayerEngine(
         holder?.removeCallback(surfaceCallback)
         holder = null
         videoOutput = null
-        backend?.setVideoSurface(null)
+        if (!usesDirectRendering) backend?.setVideoSurface(null)
     }
 
     override fun setAudioDelayMs(delayMs: Long) { if (!closed) { audioDelayMs = delayMs; backend?.setAudioDelayMs(delayMs) } }

@@ -2,7 +2,8 @@
 
 本记录针对 2026-12-05 的开发分支适配。目标是更新 MPV 依赖基础，并为电视性能对照准备
 可复核的版本和调用边界；尚未证明性能提升，也未将该适配标为正式 Release 或电视验收通过。
-现有 Media3 默认、MPV 手动选择、受控网络出口和 GPU 输出策略继续保留。
+现有 Media3 默认、MPV 手动选择、受控网络出口和 MPV 默认 GPU 输出继续保留；本轮新增的
+生产 Direct 路径为显式实验选项，实现与待验收范围见下文。
 
 ## 参考范围与固定来源
 
@@ -73,7 +74,7 @@ DT_NEEDED 名称可在同 ABI 的库组或 Android 系统库名称集合内闭�
 
 ## GPU、硬解模式与 Direct 的区别
 
-当前保持 `profile=fast`、`vo=gpu`、`gpu-context=android`、`opengl-es=yes`。
+MPV 的默认 GPU 路径保持 `profile=fast`、`vo=gpu`、`gpu-context=android`、`opengl-es=yes`。
 一般设备的有效 Auto 在 API 26+ 使用 `mediacodec,mediacodec-copy`，API 24/25 使用
 `mediacodec-copy`；Copy 和 Software 分别使用 `mediacodec-copy`、`no`。
 仅型号 `tcl_mt5879_cn` 与板型 `tcl_mt5879_cn_db` 同时匹配、用户保存 Auto 时，
@@ -81,15 +82,48 @@ DT_NEEDED 名称可在同 ABI 的库组或 Android 系统库名称集合内闭�
 这项已有精确兼容规则在本次 native 升级中保留，不推广为所有 TCL 设备规则。
 
 上述 `mediacodec` 硬解仍经 MPV GPU 输出，不是 mpvRx 可选的
-`vo=mediacodec_embed` Direct 直出。**生产播放器尚未接入 Direct 路径及切换入口；
-独立本地 harness 的限定验证结果见下文。**
-Fongmi 桥提供独立 OSD Surface、Stream、PCM capture、异步命令提交与回调等接口，不表示
-本项目已经启用它们。现有命令调用仍为同步接口；未来异步适配必须同时处理提交返回值、
-reply/end-file、失败恢复和代次隔离，不能把新增接口当成已经完成的延迟优化。
+`vo=mediacodec_embed` Direct 直出。**本轮开发分支已接入生产 Direct 路径与切换入口，
+但尚未记录这条生产路径的电视验收通过结果；既有独立 harness 结果仍单独计量。**
+Fongmi 桥的独立 OSD Surface 用于本次 Direct 接入；Stream、PCM capture、异步命令提交等
+其他接口不能据此视为已启用。现有命令调用仍为同步接口，由共享 worker 串行执行；未来异步
+适配必须同时处理提交返回值、reply/end-file、失败恢复和代次隔离，不能将接口存在等同延迟优化。
 
-后续将 Direct 接入生产前仍应独立处理视频/字幕 OSD、画面比例、Surface 销毁重建、硬解不支持素材
-的受控恢复及 GPU 增强功能的适用范围；再在相同电视、片源和设置下对照起播、seek、掉帧、
-音画同步与峰值内存。不能只改 `vo` 名称或取消精确设备回拷规则就宣布优化成功。
+## 生产 Direct 的实现与边界（本轮开发状态）
+
+应用设置与播放抽屉共用持久化的 `AppSettings.mpvVideoOutput`：`Gpu` 为默认，
+`DirectExperimental` 显示为“Direct 直出（实验）”。用户明确确认后才修改输出值；只移动
+选项焦点不切换。该值传入 `PlayerEngineOptions` 并参与播放器实例的重建 key，切换通过现有
+播放连续性逻辑保留位置与播放意图。没有引入第二套只在抽屉或只在测试中生效的输出设置，
+也没有改变应用默认 Media3、GPU Auto 或精确 TCL Copy 兼容规则。
+
+生产链路为 `PlayerEngineFactory → NativePlayerEngine → MpvBackend/SerialNativeBackend`，
+画面宿主为 `DirectRenderingView`：视频使用硬件 `SurfaceView`，原生字幕使用独立透明
+`TextureView`/OSD Surface，应用控件与弹幕继续位于现有界面层。UI 与 View 回调只提交目标、
+尺寸和播放意图，或读取缓存快照；构造、选项、绑定、属性读取、命令与销毁均经过同一个
+进程级 MPV JNI worker，主线程与原生事件回调不直接执行同步 JNI，也不等待 worker。
+
+`NativePlayerEngine` 保留 backend 创建前收到的目标与缩放设置。`DirectTargetGate` 按
+generation 管理双目标：视频/OSD Surface 均有效、全视口尺寸已知后才绑定，再有界探测
+64 位 `wid` 与 `android-osd-wid`；两者都有效后才激活 `vo=mediacodec_embed` 并加载媒体。
+Direct 要求 `hwdec=mediacodec`，不静默把 GPU、Copy 或软件输出作为 Direct 成功。
+首次缺目标或绑定后缺窗口 ID 会给出可恢复错误；正常后台销毁后的缺目标等待与首次起播
+分开处理，恢复前台后重新执行双 ID 就绪检查。待加载媒体、暂停意图与 seek 位置由 worker
+状态保留，主动 stop/rebind 的 end-file 不当作解码失败。
+
+Surface 销毁、替换和退出通过代次退役：worker 先停用旧 VO 并解绑视频与 OSD，再发
+retire acknowledgment。UI 持有的 OSD lease 只有在 TextureView 已交还 texture、且确认覆盖
+最后一次提交的 generation 后才释放 `Surface`/`SurfaceTexture`；旧代确认不能释放新代仍在
+复用的 OSD。队列取消、失败或 release 不得遗失所有权确认，native 解绑失败时也不提前把
+所有权交回 UI。新一代绑定与旧一代清理沿用同一个 worker 顺序，不额外启动 JNI 线程绕过阻塞。
+
+画面布局使用缓存的 `android-video-rect`，只应用匹配当前 generation 与全视口尺寸的有效
+矩形；Fit、Crop、Stretch 由 Direct 的原生比例属性控制，裁剪允许合法负偏移。字幕 OSD 始终
+覆盖完整视口，视频矩形尺寸不反向冒充视口尺寸。帧率提示仍施加于视频 Surface。
+
+Direct 不执行 GPU Lanczos/Mitchell 画质增强，也不应用 GPU 的 Auto/Copy/Software 路径偏好；
+两处设置界面都明确提示并隐藏不适用控件，原有值仍保存，切回 GPU 后继续生效。Direct 的
+设备/编解码兼容性、复杂字幕与 HDR/DV 行为仍须实测，不能仅凭换 `vo` 名称、读取到硬解
+属性或本地低复杂度画面通过就宣称起播、吞吐、掉帧、音画同步或峰值内存改善。
 
 ## 许可与发布材料边界
 
@@ -190,7 +224,7 @@ HQ 在暂停时开启，暂停意图保留；恢复后画面曾继续，之后�
 它不实例化生产 `MpvBackend`/播放器工厂，不加入普通源码集，只复用同一个 JNI worker；
 使用固定本地 4K Main10 SDR 绿/红/蓝低复杂度片段和生成的 SRT，没有音频、鉴权或远端网络。
 显式要求 `current-vo=mediacodec_embed`、`hwdec-current=mediacodec`，不允许 GPU、
-Copy 或软件兜底；没有改动生产 Auto/TCL Copy 规则或提供生产 Direct 入口。
+Copy 或软件兜底；该 harness 自身没有改动生产 Auto/TCL Copy 规则或提供生产 Direct 入口。
 
 单项 `direct4kWithOsd` 得到 `PASS-direct4kWithOsd`、`OK (1 test)`，JUnit 8.792 秒，
 exercise elapsed 8025 ms，`native_stalled=false`、native warning 0。18 张 video、
@@ -207,7 +241,7 @@ preflight 的 DEX 检查仅是字符串检查，不能替代生产 Release 的�
 长时间音画同步、HDR/DV 或相对 GPU/Copy 的提速；首轮 GPU Auto H.264 超时及上述
 真实片源掉帧、HTTP/2 失败均保留，不将当前 HEAD 或开发版整体记为通过。
 
-## 后续收尾修订（代码提交 `963cce4`，本地）
+## 后续收尾修订（最终提交 `0ddaf78`）
 
 HTTP/2 单次 H1 恢复新增的唯一错误码为类型明确的
 `StreamResetException(INTERNAL_ERROR)`，与既有 `PROTOCOL_ERROR` 共用同一个逻辑请求
@@ -216,13 +250,76 @@ HTTP/2 单次 H1 恢复新增的唯一错误码为类型明确的
 TLS/ALPN/RST_STREAM。另将 decoder 读取改为 `current-tracks/video/decoder` 的短标识，
 不推断 OMX/c2 厂商组件；Auto 文案改为“自动（硬解优先）”，同一精确 TCL 设备仍可实际
 采用 Copy。该组针对性 UI/单元测试与 AndroidTest 编译检查独立通过，耗时 43 秒。
-这些是后续局部 QA，不沿用 `4d62b62` 的全量或固定 APK 结果；代码尚未推送或 API 同步。
+这些是后续局部 QA，不沿用 `4d62b62` 的全量或固定 APK 结果。最终提交 `0ddaf78` 已通过 GitHub API 同步；该候选的独立构建/门禁记录在对应产物归档中，不能替代下述生产 Direct 的新验收。
 
 `4d62b62` 原包另有 Media3 现场观察：北京时间 2026-12-05，PID 11174 在
 21:29:56.137 协商时收到服务器 `SupportsTranscoding=false` 且没有转码 URL；随后
 codec flush、UI 显示直连，画面与 SRT 在同一 PID 内继续。这只记录受控直连回退，
 不代表服务端转码成功，也未实测 HTTP 401/403，不覆盖后续代码的运行验收。
 
-独立 Direct harness 的本地功能证据仍与生产播放器分开。下一迭代生产接入需要实现并
-验证视频/OSD 双 Surface 状态机、生命周期、画面比例和 HQ 能力边界；当前没有启用生产
-Direct，已有单项本地通过不构成生产接入或加速证明。
+上述收尾修订时，生产 Direct 尚未接入；其后的本轮开发状态见前述“生产 Direct 的实现与
+边界”。独立 Direct harness 的本地功能证据仍与生产播放器分开，已有单项本地通过不构成
+本轮生产接入、生命周期恢复或加速证明。
+
+## 本轮生产 Direct 的验证方案（结果待补）
+
+以下描述已加入的检查入口与待验收范围，不将用例存在、编译完成或历史 harness 通过写成
+本轮生产 Direct 运行成功。生产电视结果应另记固定代码/产物身份、具体用例、结果与证据，
+并保留失败项；当前尚未在此记录本轮生产 Direct 的电视通过结果。
+
+| 检查层 | 重点与入口 |
+| --- | --- |
+| 纯状态与 worker | `DirectTargetGateTest`、`DirectSurfaceRetirementTest`：双目标顺序、64 位窗口 ID、有界探测、后台重建、旧代拒绝与 OSD 退役确认；`SerialNativeBackendTest`、`NativePlayerEngineTest`：主线程不等待、延迟 backend、队列/release 与 ack 所有权；`MpvEndFilePolicyTest`：主动 stop/rebind 不误判失败。 |
+| 设置与界面 | DataStore 默认值/读写、设置页与播放抽屉使用同一输出值；遥控方向只移动焦点、确认才切换；GPU → Direct → GPU 重建保留播放位置、暂停意图与已保存 HQ/解码偏好。 |
+| 真实生产工厂测试 | `MpvProductionDirectTest` 经真实 `PlayerEngineFactory`、`NativePlayerEngine`、`NativeMediaProxy` 与 `DirectRenderingView`，分别检查渲染/seek/字幕、视频 Surface 重建与 OSD Surface 重建。 |
+| 电视与发布 | 另测真实应用后台/前台、换集、切输出、重复进入退出、错误恢复、受保护网络与字幕；Release R8/JNI、双 ARM 分包与 loader 检查仍独立执行。 |
+
+生产工厂 AndroidTest 使用固定本地低复杂度 4K Main10 SDR 颜色片段与生成 SRT，通过
+受控 DataSource/loopback 边界提供视频与字幕，不依赖私有片源或把远端地址写入证据。
+它区别于直接调用 JNI 的旧独立 harness，但仍不是完整应用导航、真实网络或音画同步测试。
+三个方法为 `productionDirectRendersSeeksAndSubtitles`、`productionDirectRecoversVideoSurface`、
+`productionDirectRecoversOsdSurface`；每次只运行一个方法，使用全新测试进程，并显式设置
+`novumMpvProductionDirectCase` 为同名方法，避免前一个用例的 native 状态掩盖生命周期问题。
+
+构建与设备验收分开记录：先运行目标单测/静态检查并构建
+`:core:player:assembleDebugAndroidTest`，核对测试 APK、ABI 和固定 native 库身份，再安排电视
+单项运行。每项应核对双窗口 ID 与实际输出、原生时钟、真实视频 PixelCopy、透明 OSD 的
+字幕 on/off/restored 像素、暂停跳转与恢复，以及退役确认后的代理/Surface 清理。视频和 OSD
+分别销毁重建，另验证后台停留超过首次就绪超时时间后仍能恢复；首次无法得到目标或窗口 ID
+则应有界失败并允许退出/重试，不能无限 spinner。
+
+本地无音频色块只支持功能断言，不证明连续吞吐、长期 A/V 同步、HDR/DV、复杂 ASS 字幕或
+真实媒体兼容性。后续对照须在相同电视、片源与设置下分别记录 GPU/Copy 与 Direct，不能
+把某项总耗时或历史 APK 的通过结果当成本轮整包、Release 或性能验收。
+
+
+## 本轮生产 Direct 的电视功能结果
+
+以下结果对应本轮工作树生成的独立生产测试 APK，SHA-256
+`69c39556e95cda50a2794c2181bcf7fac34d893b48e9fce9b075239126a6721f`，
+310949813 字节。固定夹具与前述 SHA 一致，APK 内 24 个 native 库与上轮已核验测试包逐字节一致；
+经 TCast 安装后读取设备 APK 哈希确认一致。三个用例分别使用新进程，均有同名生产 PASS 标记与
+`OK (1 test)`，JUnit 耗时分别为 9.998、9.314、12.034 秒。
+
+- 工厂/代理/视频与字幕：实际 `vo=mediacodec_embed`、`hwdec=mediacodec`、
+  decoder `hevc_mediacodec`。颜色、原生暂停时钟、12 秒红色与恢复到 22 秒蓝色通过。
+  字幕 on/restored 的底部变化像素均为 10127、alpha 像素 9728、白色字形像素 4266，
+  上部变化为 0；off 均为 0。已核对真实透明 OSD 和合成图。
+- 视频 Surface 独立销毁/重建：generation 1→2，重新读取两个窗口 ID，保留同一个 OSD
+  texture；恢复暂停红色及字幕，再恢复蓝色和原生时钟。上游视频/SRT 实际重新打开。
+- OSD TextureView 独立销毁/重建：generation 1→2，视频 Surface 保留，创建新 OSD texture；
+  旧 texture 在 native detach 确认后释放，字幕恢复并再次通过 on/off 像素校验。
+- 三项均通过 release 后的真实 worker 退役回执、代理 listener/workers/clients/routes 清空、
+  上游 DataSource opens==closes、OSD texture 释放断言；只读 JNI 探针无超时。
+
+证据保留在 ignored `.gradle/mpvrx-reference/production-direct/`，三项 reader 共还原 57 张
+固定夹具 PNG，附每张哈希及数值指标。测试期间应用主包停止播放，测试后测试包已停止。
+这是本轮生产工厂/代理/双 Surface 的功能结果，尚非完整应用导航、签名 Release、复杂片源
+吞吐、连续 A/V 同步、HDR/DV 或相对 GPU/Copy 的提速证明；后续结果需另记。
+
+
+本轮主工程 `testDebugUnitTest lintRelease --offline --max-workers=2` 已成功，耗时 3 分 20 秒；
+10 个有测试的模块共 180 套件、1477 项，失败/错误/跳过均为 0；11 份 Release lint XML 无
+Error/Fatal。原始 XML、日志与摘要已单独留存，避免后续 app clean 丢失证据。此主工程命令
+不包含独立 `ffmpeg-decoder/decoder` 工程，未将该工程历史 29 项结果计入本轮数量。
+签名候选、真实应用导航、真实片源与性能观察将另记产物身份和设备证据，不由上述测试推定。

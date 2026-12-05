@@ -5,6 +5,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
 import com.novum.tv.data.settings.MpvDecodeMode
+import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.PlayerEngineType
 
 /** A screen owns one engine, its native resources and its SurfaceView for exactly one lifetime. */
@@ -13,6 +14,12 @@ interface IEmbyPlayerEngine {
     val type: PlayerEngineType
     val rendersSubtitles: Boolean
     val supportsSubtitleStyle: Boolean get() = true
+    val usesDirectRendering: Boolean get() = false
+    fun setDirectRenderingTargets(targets: DirectRenderingTargets) = Unit
+    /** Callback runs after actual native detach, possibly on the native worker. */
+    fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) = onRetired()
+    fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) = Unit
+    fun directRenderingSnapshot(): DirectRenderingSnapshot? = null
     /** Cached/scalar diagnostics; unavailable measurements stay null. */
     fun runtimeStats(): EngineRuntimeStats = EngineRuntimeStats.EMPTY
     fun setAudioDelayMs(delayMs: Long) = Unit
@@ -28,6 +35,7 @@ data class PlayerEngineOptions(
     val subtitlesEnabled: Boolean = true,
     val highQuality: Boolean = false,
     val mpvDecodeMode: MpvDecodeMode = MpvDecodeMode.Auto,
+    val mpvVideoOutput: MpvVideoOutput = MpvVideoOutput.Gpu,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

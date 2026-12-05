@@ -61,6 +61,12 @@ fun NovumChip(
                 },
             )
             .onFocusChanged { focused = it.isFocused }
+            // 与 Hero CTA 一样，描边不能处在 shape clip 内，否则圆弧的细边会被二次裁剪。
+            .border(
+                width = 1.dp,
+                color = if (focused) Color.Transparent else NovumPalette.ControlOutline,
+                shape = NovumShapes.Pill,
+            )
             .clip(NovumShapes.Pill)
             .background(
                 when {
@@ -68,11 +74,6 @@ fun NovumChip(
                     selected -> NovumPalette.RowSelected
                     else -> NovumPalette.Glass
                 },
-            )
-            .border(
-                width = 1.dp,
-                color = if (focused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = NovumShapes.Pill,
             )
             .clickable(onClick = onClick)
             .semantics { this[SemanticsProperties.Selected] = selected }

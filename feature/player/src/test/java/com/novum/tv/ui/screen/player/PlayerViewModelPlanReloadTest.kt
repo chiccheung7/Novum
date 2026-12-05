@@ -1558,6 +1558,34 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun directOutputIsSharedWithGlobalSettingsAndSurvivesPlanReloadWithoutChangingSavedQuality() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
+        val settings = FakeSettingsRepository(initial)
+        val vm = viewModel(playback, settings)
+        advanceUntilIdle()
+        val direct = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental
+        settings.update { it.copy(mpvVideoOutput = direct) }
+        advanceUntilIdle()
+        assertEquals(direct, vm.state.value.playbackSettings.mpvVideoOutput)
+        assertEquals(1, playback.calls.size)
+
+        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.Gpu),
+            25_000, vm.state.value.data)
+        advanceUntilIdle()
+        assertEquals(initial, settings.settings.first())
+        assertEquals(1, playback.calls.size)
+
+        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(mpvVideoOutput = direct), 25_000, vm.state.value.data)
+        advanceUntilIdle()
+        vm.load(startOverrideMs = 25_000)
+        advanceUntilIdle()
+        assertEquals(initial.copy(mpvVideoOutput = direct), settings.settings.first())
+        assertEquals(direct, vm.state.value.playbackSettings.mpvVideoOutput)
+        assertEquals(25_000L, playback.calls.last().startPositionMs)
+    }
+
+    @Test
     fun mpvDecodeChangeFromAnOlderDrawerSnapshotPreservesNewerGlobalPreferences() = runTest {
         val playback = RecordingPlaybackRepository()
         val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, seekStepSeconds = 10)

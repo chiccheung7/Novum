@@ -1070,6 +1070,7 @@ internal fun PlayerStage(
             val boxAspect = maxWidth / maxHeight
             val videoAspect = videoAspectRatio
             val surfaceModifier = when {
+                engine?.usesDirectRendering == true -> Modifier.fillMaxSize()
                 videoAspect == null -> Modifier.fillMaxSize()
                 scaleMode == VideoScaleMode.Stretch -> Modifier
                     .aspectRatio(videoAspect)
@@ -1095,6 +1096,8 @@ internal fun PlayerStage(
                 frameRateMatching = playbackSettings?.frameRateMatching != false,
                 frameRate = activePlan.videoSpec?.frameRate,
                 playbackSpeed = speed,
+                engine = engine,
+                scaleMode = scaleMode,
                 modifier = surfaceModifier,
             )
         }

@@ -109,8 +109,10 @@ fun NovumNavHost(
                 onOpenSeriesResume = { seriesId ->
                     navController.navigate(DetailRoute(seriesId, focusCurrentEpisode = true))
                 },
-                // Hero「播放」CTA：电影直接起播（无进度 → 从头播）
-                onPlay = { itemId -> navController.navigate(PlayerRoute(itemId)) },
+                // Hero「播放」CTA：电影/已解析的分集直接起播，null 起点沿用续播规则。
+                onPlay = { itemId ->
+                    navController.navigate(PlayerRoute(itemId)) { launchSingleTop = true }
+                },
                 onNavigateTab = navigateTab,
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
                 onReauthenticate = {

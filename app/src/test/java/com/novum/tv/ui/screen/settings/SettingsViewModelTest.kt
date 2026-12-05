@@ -290,6 +290,20 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun directOutputPreferencePreservesTheSavedGpuDecodeAndQualityChoices() = runTest {
+        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
+        val (viewModel, _) = viewModel(FakeSettingsRepository(initial))
+        viewModel.uiState.test {
+            assertEquals(initial, awaitSuccess().data)
+            viewModel.setMpvVideoOutput(com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental)
+            assertEquals(initial.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental), awaitSuccess().data)
+            viewModel.setMpvVideoOutput(com.novum.tv.data.settings.MpvVideoOutput.Gpu)
+            assertEquals(initial, awaitSuccess().data)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
     fun setsDanmuOpacityByExactLevel() = runTest {
         val repository = FakeSettingsRepository(AppSettings(danmuOpacity = 0.7f))
         val (viewModel, _) = viewModel(repository)

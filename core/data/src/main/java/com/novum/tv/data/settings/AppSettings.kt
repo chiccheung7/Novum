@@ -60,6 +60,8 @@ data class AppSettings(
     /** MPV 额外画质处理会增加 GPU 负载，仅供有余量的设备手动开启。 */
     val mpvHighQuality: Boolean = false,
     val mpvDecodeMode: MpvDecodeMode = MpvDecodeMode.Auto,
+    /** GPU remains the default; Direct requires two native windows and has no GPU HQ scaling. */
+    val mpvVideoOutput: MpvVideoOutput = MpvVideoOutput.Gpu,
     val audioPassthrough: Boolean = true,
     val subtitleEnabledByDefault: Boolean = true,
     /** 首选字幕语言：默认简体中文；空串跟随服务器默认轨，zhdual 按轨道标题匹配。 */

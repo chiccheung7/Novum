@@ -64,6 +64,12 @@ fun NovumIconButton(
             // 图标按钮聚焦缩放比例与全站按钮一致。
             .tvFocusScale(NovumFocusTokens.ButtonScale)
             .onFocusChanged { focused = it.isFocused }
+            // 与 Hero CTA 一样，在内容裁剪外绘制描边，保留圆弧外沿的抗锯齿像素。
+            .border(
+                width = 1.dp,
+                color = if (focused) Color.Transparent else NovumPalette.ControlOutline,
+                shape = NovumShapes.Pill,
+            )
             .clip(NovumShapes.Pill)
             .background(
                 when {
@@ -71,11 +77,6 @@ fun NovumIconButton(
                     enabled -> NovumPalette.Glass
                     else -> NovumPalette.GlassDisabled
                 },
-            )
-            .border(
-                width = 1.dp,
-                color = if (focused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = NovumShapes.Pill,
             )
             .combinedClickable(
                 enabled = enabled,

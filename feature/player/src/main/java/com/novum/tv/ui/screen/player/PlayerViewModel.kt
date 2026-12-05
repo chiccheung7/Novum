@@ -229,6 +229,7 @@ class PlayerViewModel @Inject constructor(
     private var subtitleOffsetAdopted = false
     private var seekStepAdopted = false
     private var mpvDecodeModeAdopted = false
+    private var mpvVideoOutputAdopted = false
     private var parallelBufferingAdopted = false
     private var markerSkipSettingsAdopted = false
 
@@ -645,6 +646,14 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatchingSuspend {
+                settings.settings.map { it.mpvVideoOutput }.distinctUntilChanged().collect { output ->
+                    mpvVideoOutputAdopted = true
+                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(mpvVideoOutput = output)) }
+                }
+            }.onFailure { logger.w(TAG, "MPV output settings could not be observed", it) }
+        }
+        viewModelScope.launch {
+            runCatchingSuspend {
                 settings.settings.map { it.parallelBuffering }.distinctUntilChanged().collect { enabled ->
                     parallelBufferingAdopted = true
                     _state.update { it.copy(playbackSettings = it.playbackSettings.copy(parallelBuffering = enabled)) }
@@ -858,6 +867,7 @@ class PlayerViewModel @Inject constructor(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
                                 mpvDecodeMode = if (mpvDecodeModeAdopted) it.playbackSettings.mpvDecodeMode else snapshot?.mpvDecodeMode ?: com.novum.tv.data.settings.MpvDecodeMode.Auto,
+                                mpvVideoOutput = if (mpvVideoOutputAdopted) it.playbackSettings.mpvVideoOutput else snapshot?.mpvVideoOutput ?: com.novum.tv.data.settings.MpvVideoOutput.Gpu,
                                 autoSkipIntro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipIntro else snapshot?.autoSkipIntro ?: true,
                                 autoSkipOutro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipOutro else snapshot?.autoSkipOutro ?: true,
                             ),
@@ -1244,6 +1254,7 @@ class PlayerViewModel @Inject constructor(
                     maxStreamingBitrate = next.maxStreamingBitrate,
                     frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
                     mpvDecodeMode = next.mpvDecodeMode,
+                    mpvVideoOutput = next.mpvVideoOutput,
                     parallelBuffering = next.parallelBuffering,
                     autoSkipIntro = next.autoSkipIntro,
                     autoSkipOutro = next.autoSkipOutro,

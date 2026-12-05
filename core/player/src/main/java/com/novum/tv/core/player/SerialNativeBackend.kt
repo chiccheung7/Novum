@@ -54,6 +54,9 @@ internal class SerialNativeBackend(
     private var waitingSince: Long? = null
     private var activeCall: ActiveCall? = null
     private var mediaRevision = 0L
+    private class RetireAck(val action: () -> Unit)
+    // Not part of pending: release/failure may discard commands, never ownership acknowledgments.
+    private val retireAcks = mutableSetOf<RetireAck>()
     // Access only from worker. No lock is held while calling any delegate/JNI method.
     private var delegate: NativeBackend? = null
     private val drain = Runnable { drainCalls() }
@@ -76,6 +79,29 @@ internal class SerialNativeBackend(
         backend().setVideoSurface(surface?.takeIf { it.isValid })
     }
     override fun setSurfaceSize(width: Int, height: Int) = enqueue(NativeCallOperation.SurfaceSize, "surface-size") { backend().setSurfaceSize(width, height) }
+    override fun setDirectRenderingTargets(targets: DirectRenderingTargets) = enqueue(NativeCallOperation.DirectTargets, null) {
+        backend().setDirectRenderingTargets(targets)
+    }
+    override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) = enqueue(NativeCallOperation.DirectScale, "direct-scale") {
+        backend().setDirectVideoScaleMode(mode)
+    }
+    override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
+        val ack = RetireAck(onRetired)
+        synchronized(lock) {
+            retireAcks += ack
+            if (!closed && !failed) {
+                // Preserve ordering with target attachment, and never construct a core merely to retire it.
+                if (pending.size >= 32) failLocked(unavailableFailure(
+                    NativeBackendUnavailableException.Reason.QueueFull, operation = NativeCallOperation.DirectRetire.label,
+                )) else pending.addLast(Call(NativeCallOperation.DirectRetire, null) {
+                    val native = delegate
+                    if (native == null) completeAck(ack)
+                    else native.retireDirectRenderingTargets(generation) { completeAck(ack) }
+                })
+            }
+            scheduleLocked()
+        }
+    }
     override fun selectTrack(type: Int, id: String?) = enqueue(NativeCallOperation.Track, "track-$type") { backend().selectTrack(type, id) }
     override fun setAudioDelayMs(delayMs: Long) = enqueue(NativeCallOperation.AudioDelay, "audio-delay") { backend().setAudioDelayMs(delayMs) }
     override fun setSubtitleDelayMs(delayMs: Long) = enqueue(NativeCallOperation.SubtitleDelay, "subtitle-delay") { backend().setSubtitleDelayMs(delayMs) }
@@ -124,7 +150,7 @@ internal class SerialNativeBackend(
             samplePending = false
             // A pending unstarted generation has no resource to destroy. Removing its work
             // prevents repeated switch/exit from filling the queue behind a stuck generation.
-            if (!running && delegate == null && scheduled && worker.remove(drain)) {
+            if (!running && delegate == null && retireAcks.isEmpty() && scheduled && worker.remove(drain)) {
                 scheduled = false
                 waitingSince = null
             } else if (!running) {
@@ -197,6 +223,9 @@ internal class SerialNativeBackend(
                     diagnostics.begin(diagnosticOwner, call.operation)
                 }
                 try { call.action() }
+                catch (error: NativeBackendUnavailableException) {
+                    fail(PlaybackException(error.message, error, PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK))
+                }
                 catch (error: LinkageError) {
                     fail(PlaybackException("The selected native engine is unavailable for this ABI", error, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED))
                 } catch (error: Exception) {
@@ -230,12 +259,29 @@ internal class SerialNativeBackend(
                 // joins this worker, and a new MPV construction cannot overtake destruction.
                 retire.changed = {}
                 val token = diagnostics.begin(diagnosticOwner, NativeCallOperation.Release)
-                try { runCatching { retire.release() } }
+                var detached = false
+                try { retire.release(); detached = true }
+                catch (error: Throwable) { Log.w("NovumMpvWorker", "Native retirement failed; retaining rendering targets", error) }
                 finally { diagnostics.end(token) }
-                delegate = null
+                if (detached) delegate = null
                 synchronized(lock) { running = false }
+                // A failed detach cannot safely transfer SurfaceTexture ownership to UI.
+                if (detached) completeAllAcks()
+            } else {
+                val safeToAcknowledge = synchronized(lock) { (closed || failed) && delegate == null && !running }
+                if (safeToAcknowledge) completeAllAcks()
             }
         }
+    }
+
+    private fun completeAck(ack: RetireAck) {
+        val removed = synchronized(lock) { retireAcks.remove(ack) }
+        if (removed) runCatching(ack.action)
+    }
+
+    private fun completeAllAcks() {
+        val callbacks = synchronized(lock) { retireAcks.toList().also { retireAcks.clear() } }
+        callbacks.forEach { runCatching(it.action) }
     }
 
     private fun sample() {
@@ -269,7 +315,7 @@ internal class SerialNativeBackend(
         pending.clear()
         samplePending = false
         // If queued behind a blocked native generation, discard all work for this unstarted one.
-        if (!running && delegate == null && scheduled && worker.remove(drain)) {
+        if (!running && delegate == null && retireAcks.isEmpty() && scheduled && worker.remove(drain)) {
             scheduled = false
             waitingSince = null
         }

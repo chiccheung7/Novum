@@ -11,6 +11,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import com.novum.tv.core.player.DirectRenderingView
+import com.novum.tv.core.player.DirectVideoScaleMode
+import com.novum.tv.core.player.IEmbyPlayerEngine
 
 internal fun matchingFrameRate(enabled: Boolean, frameRate: Float?, playbackSpeed: Float = 1f): Float {
     val source = frameRate?.takeIf { enabled && it.isFinite() && it in 1f..240f } ?: return 0f
@@ -26,9 +29,26 @@ internal fun EngineVideoSurface(
     frameRateMatching: Boolean,
     frameRate: Float?,
     playbackSpeed: Float = 1f,
+    engine: IEmbyPlayerEngine? = null,
+    scaleMode: VideoScaleMode = VideoScaleMode.Fit,
     modifier: Modifier = Modifier,
 ) {
     val rate = matchingFrameRate(frameRateMatching, frameRate, playbackSpeed)
+    if (engine?.usesDirectRendering == true) {
+        key(engine) {
+            AndroidView(
+                factory = { context -> DirectRenderingView(context, engine) },
+                update = { view -> view.update(when (scaleMode) {
+                    VideoScaleMode.Fit -> DirectVideoScaleMode.Fit
+                    VideoScaleMode.Crop -> DirectVideoScaleMode.Crop
+                    VideoScaleMode.Stretch -> DirectVideoScaleMode.Stretch
+                }, rate) },
+                onRelease = DirectRenderingView::release,
+                modifier = modifier,
+            )
+        }
+        return
+    }
     // An unknown server frame rate keeps Media3's decoder-based estimation available.
     // Disabling matching always takes ownership so its previous hint is cleared.
     val ownsHint = !frameRateMatching || rate > 0f

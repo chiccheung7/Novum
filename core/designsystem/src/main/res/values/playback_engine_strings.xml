@@ -16,6 +16,11 @@
     <string name="settings_mpv_decode_auto">自动（硬解优先）</string>
     <string name="settings_mpv_decode_copy">兼容硬解（回拷）</string>
     <string name="settings_mpv_decode_software">软件解码</string>
+    <string name="settings_mpv_video_output">MPV 视频输出</string>
+    <string name="settings_mpv_output_gpu">GPU（默认）</string>
+    <string name="settings_mpv_output_direct">Direct 直出（实验）</string>
+    <string name="settings_mpv_direct_hint">实验性 MediaCodec 直出，独立于 GPU 解码路径设置；兼容性因设备和片源而异。切换后将重建播放内核。</string>
+    <string name="settings_mpv_direct_quality_unavailable">Direct 直出不应用 GPU 画质增强；已保存的画质偏好将在 GPU 输出时生效。</string>
     <string name="player_stats_video_output">视频输出</string>
     <string name="player_stats_source_fps">容器帧率</string>
     <string name="player_stats_source_fps_fmt">%1$.2f fps</string>

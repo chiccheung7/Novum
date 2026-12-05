@@ -367,6 +367,44 @@ class PlayerDrawerControlsTest {
     }
 
     @Test
+    fun directOutputIsAnInlineConfirmedChoiceAndDoesNotPretendGpuQualityIsActive() {
+        val initial = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
+        playbackSettings.value = initial
+        showDrawer(DrawerTab.Playback)
+        val title = composeRule.activity.getString(R.string.settings_mpv_video_output)
+        val gpu = composeRule.activity.getString(R.string.settings_mpv_output_gpu)
+        val direct = composeRule.activity.getString(R.string.settings_mpv_output_direct)
+        fun option(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(hasContentDescription(title)))
+        fun key(text: String, code: Int) {
+            option(text).performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, code, 0)))
+            option(text).performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, code, 0)))
+            composeRule.waitForIdle()
+        }
+        focus(title)
+        press(title, NativeKeyEvent.KEYCODE_ENTER)
+        option(gpu).assertIsSelected().assertIsFocused()
+        key(gpu, NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        option(direct).assertIsFocused().assertIsNotSelected()
+        composeRule.runOnIdle { assertEquals(initial, playbackSettings.value) }
+        key(direct, NativeKeyEvent.KEYCODE_ENTER)
+        target(title).assertIsFocused().assertIsDisplayed()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_mpv_direct_hint), substring = true).assertExists()
+        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.settings_mpv_decode_mode)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.settings_mpv_high_quality)).assertCountEquals(0)
+        composeRule.runOnIdle {
+            assertEquals(initial.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental), playbackSettings.value)
+            assertEquals(1, playbackChanges)
+        }
+        press(title, NativeKeyEvent.KEYCODE_ENTER)
+        option(direct).assertIsFocused().assertIsSelected()
+        key(direct, NativeKeyEvent.KEYCODE_DPAD_UP)
+        key(gpu, NativeKeyEvent.KEYCODE_ENTER)
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_mpv_decode_mode)).assertExists()
+        composeRule.runOnIdle { assertEquals(initial, playbackSettings.value) }
+    }
+
+    @Test
     fun mpvDecodeSelectionSavesOnlyTheModeAndRestoresFocusToTheDrawerRow() {
         val initial = playbackSettings.value.copy(
             playerEngine = PlayerEngineType.Mpv,

@@ -13,6 +13,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.MpvVideoOutput
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -180,6 +181,42 @@ class NativePlayerEngineTest {
         assertEquals(listOf(true, false), backend.qualities)
     }
 
+    @Test fun directTargetsAndScaleSurviveDeferredPrepareAndLateRetirementAfterRelease() {
+        val backend = FakeBackend()
+        var creations = 0
+        val engine = NativePlayerEngine(PlayerEngineType.Mpv, context, { ByteArrayDataSource(byteArrayOf()) },
+            PlayerEngineOptions(mpvVideoOutput = MpvVideoOutput.DirectExperimental)) { creations++; backend }
+        assertTrue(engine.usesDirectRendering)
+        engine.setDirectVideoScaleMode(DirectVideoScaleMode.Crop)
+        engine.setDirectRenderingTargets(DirectRenderingTargets(1, videoWidth = 1920, videoHeight = 1080))
+        assertEquals(0, creations)
+        engine.retireDirectRenderingTargets(1) {}
+        engine.setDirectRenderingTargets(DirectRenderingTargets(1)) // Retired callbacks cannot resurrect a target.
+        engine.setDirectRenderingTargets(DirectRenderingTargets(2, videoWidth = 1280, videoHeight = 720))
+        engine.setMediaItem(MediaItem.fromUri("https://fixture.invalid/direct.mp4"), 42_000)
+        engine.playWhenReady = false
+        engine.prepare()
+        assertEquals(1, creations)
+        assertEquals(listOf(2L), backend.directTargets.map { it.generation })
+        assertEquals(listOf(DirectVideoScaleMode.Crop), backend.directModes)
+        assertEquals(42_000, backend.time)
+        assertFalse(backend.playing)
+        val snapshot = DirectRenderingSnapshot(2, DirectRenderingPhase.Active, 8589934593L, 12884901889L)
+        backend.current = NativeSnapshot(directRendering = snapshot)
+        backend.changed()
+        shadowOf(Looper.getMainLooper()).idle()
+        val reads = backend.snapshotCount
+        repeat(50) { assertEquals(snapshot, engine.directRenderingSnapshot()) }
+        assertEquals(reads, backend.snapshotCount)
+        engine.release()
+        var acknowledged = false
+        backend.retireNow = false
+        engine.retireDirectRenderingTargets(2) { acknowledged = true }
+        assertFalse(acknowledged) // Existing backend, even after engine.close, owns the native barrier.
+        backend.retired?.invoke()
+        assertTrue(acknowledged)
+    }
+
     private class FakeBackend : NativeBackend {
         override var changed: () -> Unit = {}
         var current = NativeSnapshot()
@@ -192,6 +229,15 @@ class NativePlayerEngineTest {
         val selected = mutableListOf<Pair<Int, String?>>()
         val qualities = mutableListOf<Boolean>()
         var loads = 0
+        val directTargets = mutableListOf<DirectRenderingTargets>()
+        val directModes = mutableListOf<DirectVideoScaleMode>()
+        var retireNow = true
+        var retired: (() -> Unit)? = null
+        override fun setDirectRenderingTargets(targets: DirectRenderingTargets) { directTargets += targets }
+        override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) { directModes += mode }
+        override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
+            if (retireNow) onRetired() else retired = onRetired
+        }
         override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
             this.item = item; time = positionMs; playing = play; loads++
         }

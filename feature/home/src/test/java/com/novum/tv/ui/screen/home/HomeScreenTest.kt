@@ -39,7 +39,7 @@ import org.robolectric.annotation.Config
  *
  * 直接渲染 [HomeContent] 注入假数据，绕开 ViewModel 与 Hilt。覆盖：顶栏
  * 图标导航接线、顶栏 DOWN 下移焦点行为、Hero 信息块（双 CTA：播放 CTA
- * 电影起播/剧集进详情、详情 CTA）、继续观看行、「查看全部」接线。
+ * 电影/剧集播放回调、详情 CTA）、继续观看行、「查看全部」接线。
  *
  * 顶栏是列表 item 0，随页面内容滚动。
  */
@@ -122,7 +122,7 @@ class HomeScreenTest {
                 HomeContent(
                     feed = feed,
                     onOpenDetail = onOpenDetail,
-                    onPlay = onPlay,
+                    onPlay = { onPlay(it.id) },
                     onOpenLibrary = onOpenLibrary,
                     heroRotateIdleMs = heroRotateIdleMs,
                 )
@@ -239,22 +239,46 @@ class HomeScreenTest {
     }
 
     @Test
-    fun heroPlayCtaOpensDetailForSeries() {
+    fun heroPlayCtaRequestsPlaybackForSeriesWithoutOpeningDetail() {
         var detailId: String? = null
+        var playedId: String? = null
         mountContent(
             emptyFeed.copy(
                 hero = listOf(
-                    HomeEntry(id = "ep-9", title = "庆余年", type = "Series", seriesId = "series-1"),
+                    HomeEntry(id = "series-1", title = "庆余年", type = "Series"),
                 ),
             ),
             onOpenDetail = { detailId = it },
+            onPlay = { playedId = it },
         )
 
-        // 剧集没有「从哪播」的知识：播放 CTA 落详情页选集，由详情页起播
+        // 由页面 ViewModel 解析默认分集，不能把播放 CTA 转成详情导航。
         composeRule.onNodeWithText("立即播放").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
 
-        assertEquals("剧集 Hero 的播放 CTA 应进详情页选源", "series-1", detailId)
+        assertEquals("剧集 Hero 的播放 CTA 应请求解析播放目标", "series-1", playedId)
+        assertEquals("播放 CTA 不能触发详情回调", null, detailId)
+    }
+
+    @Test
+    fun heroEpisodePlayUsesEpisodeIdWhileDetailUsesSeriesId() {
+        var playedId: String? = null
+        var detailId: String? = null
+        mountContent(
+            emptyFeed.copy(
+                hero = listOf(HomeEntry(id = "ep-9", title = "庆余年", type = "Episode", seriesId = "series-1")),
+            ),
+            onPlay = { playedId = it },
+            onOpenDetail = { detailId = it },
+        )
+
+        composeRule.onNodeWithText("立即播放").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("ep-9", playedId)
+            assertEquals(null, detailId)
+        }
+        composeRule.onNodeWithText("详情").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("series-1", detailId) }
     }
 
     @Test

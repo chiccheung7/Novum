@@ -6,12 +6,15 @@ internal enum class NativeCallOperation(val label: String) {
     Surface("surface"), SurfaceSize("surface-size"), Track("track"),
     AudioDelay("audio-delay"), SubtitleDelay("subtitle-delay"), SubtitleStyle("subtitle-style"),
     Snapshot("snapshot"), Event("event"), Stop("stop"), Release("release"), Quality("quality"),
+    DirectTargets("direct-targets"), DirectRetire("direct-retire"), DirectScale("direct-scale"),
 }
 
 internal enum class NativeCallStep(val label: String) {
     Create("create"), Init("init"), Option("set-option"), LoadFile("command:loadfile"),
     Pause("set:pause"), Vo("set:vo"), ForceWindow("set:force-window"),
     AttachSurface("attach-surface"), DetachSurface("detach-surface"), Destroy("destroy"),
+    AttachOsdSurface("attach-osd-surface"), DetachOsdSurface("detach-osd-surface"),
+    WindowId("get:wid"), OsdWindowId("get:android-osd-wid"), VideoRect("get:android-video-rect"),
     Scale("set:scale"), Downscale("set:dscale"),
     TrackCount("get:track-list/count"), TrackType("get:track-list/*/type"),
     TrackId("get:track-list/*/id"), TrackTitle("get:track-list/*/title"),

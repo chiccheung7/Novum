@@ -41,6 +41,7 @@ import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.PlayerEngineOptions
 import com.novum.tv.core.player.memoryAwareLoadControl
 import com.novum.tv.data.settings.PlayerEngineType
+import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.core.player.OffloadRenderersFactory
 import com.novum.tv.core.player.FfmpegVideoSupport
@@ -101,7 +102,8 @@ fun PlayerScreen(
     // network recovery retains its per-player retry budget.
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
-    val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && state.playbackSettings.mpvHighQuality
+    val mpvVideoOutput = if (effectiveEngine == PlayerEngineType.Mpv) state.playbackSettings.mpvVideoOutput else MpvVideoOutput.Gpu
+    val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && mpvVideoOutput == MpvVideoOutput.Gpu && state.playbackSettings.mpvHighQuality
     // Keep the requested mode in settings/UI. The verified TCL device stays on compatible
     // copy-back in Auto, so HQ changes update scaling without re-entering zero-copy.
     val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) {
@@ -124,7 +126,7 @@ fun PlayerScreen(
     val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, mpvDecodeMode, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
+        effectiveEngine, mpvDecodeMode, mpvVideoOutput, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
         failureRetryGeneration) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -180,6 +182,7 @@ fun PlayerScreen(
                 subtitlesEnabled = state.subtitlesEnabled,
                 highQuality = mpvHighQuality,
                 mpvDecodeMode = mpvDecodeMode,
+                mpvVideoOutput = mpvVideoOutput,
             ),
             createMedia3 = {
                 (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)

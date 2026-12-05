@@ -59,7 +59,7 @@ private val HERO_OVERVIEW_TO_CTA = 24.dp
  * 内容由页面轮播驱动，普通停留 6 秒、操作区聚焦 9 秒后切换，按键操作会重置计时。
  *
  * @param entry 当前展示作品（页面轮播驱动）。
- * @param onPlay 直接起播（电影条目）。
+ * @param onPlay 播放当前作品；剧集由页面解析为具体分集。
  * @param onDetail 打开详情页。
  * @param firstFocus 非空时挂到「立即播放」CTA（首焦落点）。
  * @param onPlayFocused 「立即播放」CTA 焦点变化回调（Back 分层状态）。
@@ -67,7 +67,7 @@ private val HERO_OVERVIEW_TO_CTA = 24.dp
 @Composable
 internal fun HeroSection(
     entry: HomeEntry?,
-    onPlay: (String) -> Unit,
+    onPlay: (HomeEntry) -> Unit,
     onDetail: (String) -> Unit,
     firstFocus: FocusRequester?,
     onPlayFocused: ((Boolean) -> Unit)? = null,
@@ -87,14 +87,7 @@ internal fun HeroSection(
                 onPlayFocused = onPlayFocused,
                 overviewLines = overviewLines,
                 onDetail = { onDetail(entry.seriesId ?: entry.id) },
-                onPlay = {
-                    // 电影直接起播；剧集/分集进详情页选源（详情页再决定从哪播）
-                    if (entry.type == "Movie") {
-                        onPlay(entry.id)
-                    } else {
-                        onDetail(entry.seriesId ?: entry.id)
-                    }
-                },
+                onPlay = { onPlay(entry) },
             )
         }
     }

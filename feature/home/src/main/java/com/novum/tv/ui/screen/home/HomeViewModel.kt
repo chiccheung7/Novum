@@ -8,10 +8,13 @@ import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +55,11 @@ class HomeViewModel @Inject constructor(
 
     private var feedJob: Job? = null
     private var feedRequest = 0
+    private var heroPlaybackJob: Job? = null
+    private var heroPlaybackEntryId: String? = null
+
+    private val _heroPlaybackError = MutableStateFlow<NovumError?>(null)
+    val heroPlaybackError: StateFlow<NovumError?> = _heroPlaybackError.asStateFlow()
 
     init {
         load()
@@ -75,6 +83,61 @@ class HomeViewModel @Inject constructor(
     fun refresh() {
         if (_feed.value !is UiState.Success) return
         requestFeed(silent = true)
+    }
+
+    /** 播放 CTA 始终起播；整剧先按详情页同样的 NextUp / 默认季规则定位具体分集。 */
+    fun playHero(entry: HomeEntry, onPlay: (String) -> Unit) {
+        if (heroPlaybackJob?.isActive == true && heroPlaybackEntryId == entry.id) return
+        heroPlaybackJob?.cancel()
+        heroPlaybackEntryId = entry.id
+        _heroPlaybackError.value = null
+        if (entry.type != "Series") {
+            onPlay(entry.id)
+            return
+        }
+        heroPlaybackJob = viewModelScope.launch {
+            val result = seriesPlaybackTarget(entry.id)
+            currentCoroutineContext().ensureActive()
+            when (result) {
+                is NovumResult.Success -> onPlay(result.value)
+                is NovumResult.Failure -> _heroPlaybackError.value = result.error
+            }
+        }
+    }
+
+    /** 离开首页后，慢响应不能再把用户从详情/其他页签带到播放器。 */
+    fun cancelHeroPlayback() {
+        heroPlaybackJob?.cancel()
+        heroPlaybackJob = null
+        heroPlaybackEntryId = null
+    }
+
+    fun consumeHeroPlaybackError() {
+        _heroPlaybackError.value = null
+    }
+
+    private suspend fun seriesPlaybackTarget(seriesId: String): NovumResult<String> {
+        val nextUp = repository.seriesNextUp(seriesId)
+        currentCoroutineContext().ensureActive()
+        if (nextUp is NovumResult.Failure && nextUp.error is NovumError.Unauthorized) return nextUp
+        nextUp.valueOrNull()?.let { return NovumResult.Success(it.id) }
+
+        val seasons = repository.seasons(seriesId)
+        currentCoroutineContext().ensureActive()
+        if (seasons is NovumResult.Failure) return seasons
+        val defaultSeason = seasons.valueOrNull().orEmpty().let { available ->
+            available.firstOrNull { (it.unplayedCount ?: 0) > 0 }
+                ?: available.firstOrNull { it.index > 0 }
+                ?: available.firstOrNull()
+        }
+        val episodes = repository.episodes(seriesId, defaultSeason?.id)
+        currentCoroutineContext().ensureActive()
+        if (episodes is NovumResult.Failure) return episodes
+        val target = episodes.valueOrNull().orEmpty().let { available ->
+            available.firstOrNull { !it.played } ?: available.firstOrNull()
+        }
+        return target?.let { NovumResult.Success(it.id) }
+            ?: NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
     }
 
     /** Only an explicit action on a rejected session clears it; network failures keep the session. */

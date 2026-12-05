@@ -29,7 +29,7 @@ class HomeHeroRefreshTest {
         var played: String? = null
         composeRule.setContent {
             NovumTheme {
-                HomeContent(feed.value, onOpenDetail = {}, onPlay = { played = it }, onOpenLibrary = { _, _ -> })
+                HomeContent(feed.value, onOpenDetail = {}, onPlay = { played = it.id }, onOpenLibrary = { _, _ -> })
             }
         }
         composeRule.onNodeWithText("立即播放").assertIsFocused()
@@ -82,7 +82,7 @@ class HomeHeroRefreshTest {
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
-                    feed.value, onOpenDetail = {}, onPlay = { played = it }, onOpenLibrary = { _, _ -> },
+                    feed.value, onOpenDetail = {}, onPlay = { played = it.id }, onOpenLibrary = { _, _ -> },
                     heroRotateIdleMs = 1_000L,
                 )
             }

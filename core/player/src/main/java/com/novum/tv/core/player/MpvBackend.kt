@@ -14,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import `is`.xyz.mpv.MPVLib
 import `is`.xyz.mpv.MPVNode
+import com.novum.tv.data.settings.MpvVideoOutput
 
 /** Controls never enter synchronous MPV JNI, even while a decoder/driver is stalled. */
 internal class MpvBackend(context: Context, options: PlayerEngineOptions) : NativeBackend by SerialNativeBackend(
@@ -31,6 +32,7 @@ private class SynchronousMpvBackend(
 ) : NativeBackend, MPVLib.EventObserver {
     override var changed: () -> Unit = {}
     @Volatile private var released = false
+    private var retirementComplete = false
     @Volatile private var state = Player.STATE_IDLE
     @Volatile private var failure: PlaybackException? = null
     @Volatile private var started = false
@@ -44,6 +46,33 @@ private class SynchronousMpvBackend(
     private var surface: Surface? = null
     @Volatile private var fileLoaded = false
     private var highQuality = options.highQuality
+    private val direct = options.mpvVideoOutput == MpvVideoOutput.DirectExperimental
+    private var directScaleMode = DirectVideoScaleMode.Fit
+    private data class DirectLoad(val uri: String, val positionMs: Long)
+    private var directMedia: DirectLoad? = null
+    private var pendingDirectLoad: DirectLoad? = null
+    private var directFileLoadedAt = 0L
+    private var directOutputVerified = false
+    private var directViewport: DirectRenderingTargets? = null
+    private val directGate = DirectTargetGate<Pair<Surface, Surface>>(
+        now = SystemClock::elapsedRealtime,
+        bind = { (video, osd) ->
+            diagnostics.step(NativeCallStep.AttachSurface) { MPVLib.attachSurface(video) }
+            diagnostics.step(NativeCallStep.AttachOsdSurface) { MPVLib.attachOsdSurface(osd) }
+            applyDirectViewport()
+        },
+        readWindowIds = {
+            diagnostics.step(NativeCallStep.WindowId) { MPVLib.getPropertyString("wid") } to
+                diagnostics.step(NativeCallStep.OsdWindowId) { MPVLib.getPropertyString("android-osd-wid") }
+        },
+        activate = {
+            diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "mediacodec_embed") }
+            diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "yes") }
+            MPVLib.setPropertyString("vid", "auto")
+            loadPendingDirectMedia()
+        },
+        detach = { detachDirectSurfaces() },
+    )
     private val statsSampler = RuntimeStatsSampler()
 
     init {
@@ -67,10 +96,16 @@ private class SynchronousMpvBackend(
                 // Retain the mobile "fast" baseline while comparing the new native runtime.
                 // Explicit user scaling/HQ preferences below still take precedence.
                 option("profile", "fast")
-                option("vo", "gpu")
-                option("gpu-context", "android")
-                option("opengl-es", "yes")
-                option("hwdec", MpvPlaybackPolicy.hwdec(options.mpvDecodeMode, Build.VERSION.SDK_INT))
+                option("vo", if (direct) "null" else "gpu")
+                if (direct) {
+                    option("vid", "no")
+                    option("pause", "yes")
+                    option("video-unscaled", "no")
+                } else {
+                    option("gpu-context", "android")
+                    option("opengl-es", "yes")
+                }
+                option("hwdec", if (direct) "mediacodec" else MpvPlaybackPolicy.hwdec(options.mpvDecodeMode, Build.VERSION.SDK_INT))
                 option("hwdec-codecs", MpvPlaybackPolicy.HWDEC_CODECS)
                 option("ao", "audiotrack")
                 option("cache", "yes")
@@ -81,7 +116,7 @@ private class SynchronousMpvBackend(
                 option("sub-auto", "no")
                 option("access-references", "no")
                 // No shaders or expensive resampling unless the user explicitly asks.
-                val scaling = MpvPlaybackPolicy.scaling(options.highQuality)
+                val scaling = MpvPlaybackPolicy.scaling(!direct && options.highQuality)
                 option("scale", scaling.upscale)
                 option("dscale", scaling.downscale)
                 option("interpolation", "no")
@@ -117,6 +152,16 @@ private class SynchronousMpvBackend(
         subtitles = config.subtitleConfigurations
         tracks = emptyList()
         tracksDirty = true
+        if (direct) {
+            directGate.awaitTargets()
+            DirectLoad(route(config.uri).toString(), positionMs).also {
+                directMedia = it
+                pendingDirectLoad = it
+            }
+            if (directGate.snapshot.phase == DirectRenderingPhase.Active) loadPendingDirectMedia()
+            changed()
+            return
+        }
         diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !play) }
         diagnostics.step(NativeCallStep.LoadFile) {
             command("loadfile", route(config.uri).toString(), "replace", "-1", "start=${positionMs / 1_000.0}")
@@ -126,12 +171,14 @@ private class SynchronousMpvBackend(
     override fun play(value: Boolean) { wantedPlaying = value; if (!released) diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !value) } }
     override fun seek(positionMs: Long) {
         startPosition = positionMs
-        if (!released) command("seek", (positionMs / 1_000.0).toString(), "absolute+exact")
+        if (direct && pendingDirectLoad != null) {
+            pendingDirectLoad = pendingDirectLoad?.copy(positionMs = positionMs)
+        } else if (!released) command("seek", (positionMs / 1_000.0).toString(), "absolute+exact")
     }
     override fun setSpeed(speed: Float) { if (!released) MPVLib.setPropertyDouble("speed", speed.toDouble()) }
     override fun setVolume(volume: Float) { if (!released) MPVLib.setPropertyDouble("volume", volume.coerceIn(0f, 1f) * 100.0) }
     override fun setVideoSurface(surface: Surface?) {
-        if (released || this.surface === surface) return
+        if (direct || released || this.surface === surface) return
         if (this.surface != null) {
             diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "null") }
             diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "no") }
@@ -145,12 +192,72 @@ private class SynchronousMpvBackend(
         }
     }
     override fun setSurfaceSize(width: Int, height: Int) {
-        if (!released && width > 0 && height > 0) MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+        if (!direct && !released && width > 0 && height > 0) MPVLib.setPropertyString("android-surface-size", "${width}x$height")
+    }
+    override fun setDirectRenderingTargets(targets: DirectRenderingTargets) {
+        if (!direct || released || targets.generation < directGate.snapshot.generation) return
+        if (targets.generation == directGate.snapshot.generation && directGate.snapshot.phase == DirectRenderingPhase.Retiring) return
+        directViewport = targets
+        val video = targets.videoSurface?.takeIf { it.isValid }
+        val osd = targets.osdSurface?.takeIf { it.isValid }
+        val ready = video != null && osd != null && targets.videoWidth > 0 && targets.videoHeight > 0 &&
+            targets.osdWidth > 0 && targets.osdHeight > 0
+        directGate.update(targets.generation, if (video != null && osd != null) video to osd else null, ready)
+        if (ready) applyDirectViewport()
+        changed()
+    }
+    override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
+        if (direct && !released) directGate.retire(generation)
+        onRetired()
+        changed()
+    }
+    override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) {
+        if (!direct || released) return
+        directScaleMode = mode
+        MPVLib.setPropertyString("video-unscaled", "no")
+        MPVLib.setPropertyString("keepaspect", if (mode == DirectVideoScaleMode.Stretch) "no" else "yes")
+        MPVLib.setPropertyDouble("panscan", if (mode == DirectVideoScaleMode.Crop) 1.0 else 0.0)
+    }
+    private fun applyDirectViewport() {
+        val viewport = directViewport ?: return
+        if (viewport.videoWidth > 0 && viewport.videoHeight > 0) {
+            MPVLib.setPropertyString("android-surface-size", "${viewport.videoWidth}x${viewport.videoHeight}")
+        }
+        if (viewport.osdWidth > 0 && viewport.osdHeight > 0) {
+            MPVLib.setPropertyString("android-osd-surface-size", "${viewport.osdWidth}x${viewport.osdHeight}")
+        }
+    }
+    private fun loadPendingDirectMedia() {
+        val pending = pendingDirectLoad ?: return
+        pendingDirectLoad = null
+        directOutputVerified = false
+        diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !wantedPlaying) }
+        diagnostics.step(NativeCallStep.LoadFile) {
+            command("loadfile", pending.uri, "replace", "-1", "start=${pending.positionMs / 1_000.0}")
+        }
+    }
+    private fun detachDirectSurfaces() {
+        if (!released && directMedia != null) {
+            val position = if (fileLoaded) MPVLib.getPropertyDouble("time-pos")?.times(1_000)?.toLong() ?: startPosition else startPosition
+            pendingDirectLoad = directMedia?.copy(positionMs = position.coerceAtLeast(0))
+            startPosition = position.coerceAtLeast(0)
+            state = Player.STATE_BUFFERING
+        }
+        // Stop the codec/VO before changing its native windows. Never switch a live VO in place.
+        stopping = true
+        started = false
+        fileLoaded = false
+        command("stop")
+        MPVLib.setPropertyString("vid", "no")
+        diagnostics.step(NativeCallStep.Vo) { MPVLib.setPropertyString("vo", "null") }
+        diagnostics.step(NativeCallStep.ForceWindow) { MPVLib.setPropertyString("force-window", "no") }
+        diagnostics.step(NativeCallStep.DetachSurface) { MPVLib.detachSurface() }
+        diagnostics.step(NativeCallStep.DetachOsdSurface) { MPVLib.detachOsdSurface() }
     }
     override fun setAudioDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("audio-delay", delayMs / 1_000.0) }
     override fun setSubtitleDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("sub-delay", delayMs / 1_000.0) }
     override fun setHighQuality(enabled: Boolean) {
-        if (released || highQuality == enabled) return
+        if (released || direct || highQuality == enabled) return
         val scaling = MpvPlaybackPolicy.scaling(enabled)
         diagnostics.step(NativeCallStep.Scale) {
             MPVLib.setPropertyString("scale", scaling.upscale)
@@ -182,6 +289,12 @@ private class SynchronousMpvBackend(
 
     override fun snapshot(): NativeSnapshot {
         if (released) return NativeSnapshot()
+        if (direct) {
+            directGate.tick()
+            if (directGate.snapshot.phase == DirectRenderingPhase.Active) {
+                directGate.geometry(diagnostics.step(NativeCallStep.VideoRect) { MPVLib.getPropertyString("android-video-rect") })
+            }
+        }
         if (tracksDirty) {
             tracksDirty = false
             val count = (diagnostics.step(NativeCallStep.TrackCount) { MPVLib.getPropertyInt("track-list/count") } ?: 0).coerceIn(0, 256)
@@ -202,6 +315,14 @@ private class SynchronousMpvBackend(
         }
         val width = diagnostics.step(NativeCallStep.Width) { MPVLib.getPropertyInt("dwidth") } ?: 0
         val height = diagnostics.step(NativeCallStep.Height) { MPVLib.getPropertyInt("dheight") } ?: 0
+        if (direct && fileLoaded && !directOutputVerified && width > 0 && height > 0) {
+            val vo = diagnostics.step(NativeCallStep.VideoOutput) { MPVLib.getPropertyString("current-vo") }
+            val hwdec = diagnostics.step(NativeCallStep.Hwdec) { MPVLib.getPropertyString("hwdec-current") }
+            if (vo == "mediacodec_embed" && hwdec == "mediacodec") directOutputVerified = true
+            else check(SystemClock.elapsedRealtime() - directFileLoadedAt < 5_000) {
+                "MPV Direct requires mediacodec_embed/mediacodec output; select GPU output for this stream"
+            }
+        }
         val position = diagnostics.step(NativeCallStep.Position) { MPVLib.getPropertyDouble("time-pos") }?.times(1_000)?.toLong() ?: startPosition
         val duration = diagnostics.step(NativeCallStep.Duration) { MPVLib.getPropertyDouble("duration") }?.times(1_000)?.toLong() ?: 0
         val cached = diagnostics.step(NativeCallStep.CacheTime) { MPVLib.getPropertyDouble("demuxer-cache-time") }?.times(1_000)?.toLong() ?: position
@@ -222,19 +343,42 @@ private class SynchronousMpvBackend(
             )
         }
         return NativeSnapshot(position.coerceAtLeast(0), duration.coerceAtLeast(0), cached.coerceAtLeast(position), state,
-            if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure, stats)
+            if (width > 0 && height > 0) VideoSize(width, height) else VideoSize.UNKNOWN, tracks, failure, stats,
+            if (direct) directGate.snapshot else null)
     }
 
     override fun event(eventId: Int, data: MPVNode) = dispatchEvent {
         handleEvent(eventId)
     }
 
+    override fun eventEndFile(reason: Int, error: Int, errorString: String?) = dispatchEvent {
+        handleEndFile(reason)
+    }
+
+    private fun handleEndFile(reason: Int) {
+        if (released || !started || stopping || state == Player.STATE_ENDED) return
+        diagnostics.step(NativeCallStep.EndFile) {
+            when (MpvEndFilePolicy.outcome(reason) {
+                diagnostics.step(NativeCallStep.Eof) { MPVLib.getPropertyBoolean("eof-reached") } == true
+            }) {
+                MpvEndFilePolicy.Outcome.Ended -> state = Player.STATE_ENDED
+                MpvEndFilePolicy.Outcome.Failed -> {
+                    failure = PlaybackException("MPV could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
+                    state = Player.STATE_IDLE
+                }
+                MpvEndFilePolicy.Outcome.Ignore -> Unit
+            }
+        }
+        changed()
+    }
+
     private fun handleEvent(eventId: Int) {
         if (released) return
         when (eventId) {
-            MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { started = true; state = Player.STATE_BUFFERING }
+            MPVLib.MpvEvent.MPV_EVENT_START_FILE -> { stopping = false; started = true; state = Player.STATE_BUFFERING }
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> diagnostics.step(NativeCallStep.FileLoaded) {
                 fileLoaded = true
+                directFileLoadedAt = SystemClock.elapsedRealtime()
                 state = Player.STATE_READY
                 val externalSubtitles = subtitles
                 Log.i("NovumMpvWorker", "MPV file-loaded external-subtitles=${externalSubtitles.size}")
@@ -250,16 +394,9 @@ private class SynchronousMpvBackend(
                 diagnostics.step(NativeCallStep.Pause) { MPVLib.setPropertyBoolean("pause", !wantedPlaying) }
                 tracksDirty = true
             }
-            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> { state = Player.STATE_READY; tracksDirty = true }
-            MPVLib.MpvEvent.MPV_EVENT_END_FILE -> diagnostics.step(NativeCallStep.EndFile) {
-                if (started && !stopping && state != Player.STATE_ENDED) {
-                    if (diagnostics.step(NativeCallStep.Eof) { MPVLib.getPropertyBoolean("eof-reached") } == true) state = Player.STATE_ENDED
-                    else {
-                        failure = PlaybackException("MPV could not decode or demux this stream", null, PlaybackException.ERROR_CODE_DECODING_FAILED)
-                        state = Player.STATE_IDLE
-                    }
-                }
-            }
+            MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> if (fileLoaded) { state = Player.STATE_READY; tracksDirty = true }
+            // The fixed ABI also sends eventEndFile with a reason. Handle it exactly once
+            // there, so a delayed STOP from surface rebind cannot fail the replacement.
         }
         changed()
     }
@@ -278,7 +415,7 @@ private class SynchronousMpvBackend(
 
     private fun handleBooleanProperty(property: String, value: Boolean) {
         when (property) {
-            "paused-for-cache" -> if (started) state = if (value) Player.STATE_BUFFERING else Player.STATE_READY
+            "paused-for-cache" -> if (started && fileLoaded) state = if (value) Player.STATE_BUFFERING else Player.STATE_READY
             "eof-reached" -> if (value && started && !stopping) state = Player.STATE_ENDED
         }
         changed()
@@ -288,18 +425,21 @@ private class SynchronousMpvBackend(
         stopping = true
         started = false
         fileLoaded = false
+        directMedia = null
+        pendingDirectLoad = null
         statsSampler.reset()
         command("stop")
         state = Player.STATE_IDLE
     }
     override fun release() {
         synchronized(ownerLock) {
-            if (released) return
+            if (retirementComplete) return
             released = true
             fileLoaded = false
             statsSampler.reset()
             changed = {}
             MPVLib.removeObserver(this)
+            if (direct) directGate.release()
             if (surface != null) {
                 // Async retirement can discard a queued surfaceDestroyed command. Stop VO
                 // before deleting JNI's global surface reference in that case as well.
@@ -308,7 +448,9 @@ private class SynchronousMpvBackend(
                 diagnostics.step(NativeCallStep.DetachSurface) { MPVLib.detachSurface() }
             }
             surface = null
+            directViewport = null
             diagnostics.step(NativeCallStep.Destroy) { MPVLib.destroy() }
+            retirementComplete = true
             if (owner === this) owner = null
         }
     }

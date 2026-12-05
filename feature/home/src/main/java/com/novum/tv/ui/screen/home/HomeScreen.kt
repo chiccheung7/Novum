@@ -54,6 +54,7 @@ import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
+import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumNavTab
@@ -75,13 +76,13 @@ import kotlinx.coroutines.launch
  * - 顶栏随列表滚动；从内容区按上键可自然回到顶栏。
  * - 从详情或播放页返回时，静默刷新继续观看和收藏状态。
  * - 内容区按 Back 滚回顶部并聚焦 Hero 播放 CTA；焦点已在 CTA（或无 Hero）时触发二次退出。
- * - 卡片点击进入详情；Hero CTA 直接播放电影，剧集进入详情。
+ * - 卡片点击进入详情；Hero 播放 CTA 直接播放电影/分集，剧集先解析默认播放集。
  *
  * 同包分区件：[FullScreenBackdrop]（全屏背景，HomeBackdrop.kt）、[HeroSection]（信息块与双 CTA，HomeHero.kt）、
  * [HomeSectionRow]/[HomeLatestSection]/[EntryCard]（内容行族，HomeSections.kt）。
  *
  * @param onOpenDetail 打开条目详情页。
- * @param onPlay 直接起播回调（Hero 播放 CTA，电影条目）。
+ * @param onPlay 直接起播回调（参数为电影或具体分集 id，沿用播放器的续播规则）。
  * @param onOpenSeriesResume 继续观看行的剧集卡直达集级语境：
  *  参数为剧集 id，导航层带 focusCurrentEpisode=true 进详情页；电影条目仍走
  *  [onOpenDetail]。null 时继续观看行整体回落 [onOpenDetail]（预览/测试用）。
@@ -121,15 +122,29 @@ fun HomeScreen(
                     viewModel.refresh()
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
-                androidx.lifecycle.Lifecycle.Event.ON_STOP -> isHomeResumed = false
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    isHomeResumed = false
+                    viewModel.cancelHeroPlayback()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.cancelHeroPlayback()
+        }
     }
 
     val toastSink = LocalNovumToast.current
+    val heroPlaybackError by viewModel.heroPlaybackError.collectAsStateWithLifecycle()
+    val heroPlaybackErrorMessage = heroPlaybackError?.userMessage()
+    LaunchedEffect(heroPlaybackError) {
+        if (heroPlaybackErrorMessage != null) {
+            toastSink.show(heroPlaybackErrorMessage)
+            viewModel.consumeHeroPlaybackError()
+        }
+    }
     val exitGate = remember { ExitConfirmGate() }
     // 文案在组合期解析，回调里不再读资源
     val exitHint = stringResource(R.string.home_exit_confirm)
@@ -176,7 +191,7 @@ fun HomeScreen(
                 focusEpoch = focusEpoch,
                 onOpenDetail = onOpenDetail,
                 onOpenSeriesResume = onOpenSeriesResume,
-                onPlay = onPlay,
+                onPlay = { entry -> viewModel.playHero(entry, onPlay) },
                 onOpenLibrary = onOpenLibrary,
                 onNavigateTab = onNavigateTab,
                 firstFocus = firstFocus,
@@ -216,7 +231,7 @@ fun HomeScreen(
  * @param focusEpoch 首焦重锚版本号：load 成功后递增，驱动骨架重试首焦。
  * @param onOpenDetail 打开详情页（卡行/继续观看/详情 CTA 统一走这里）。
  * @param onOpenSeriesResume 继续观看行剧集卡直达集级语境（[HomeScreen] 同名参数）。
- * @param onPlay 直接起播（Hero 播放 CTA，电影条目）。
+ * @param onPlay 播放当前 Hero 作品（保留其类型，供页面解析剧集播放目标）。
  * @param onOpenLibrary 打开媒体库网格（「查看全部」）。
  * @param onNavigateTab 顶栏页签导航回调。
  * @param firstFocus 首焦/回锚焦点索取器（由 [HomeScreen] 持有传入）：骨架首焦
@@ -232,7 +247,7 @@ fun HomeContent(
     focusEpoch: Int = 0,
     onOpenDetail: (String) -> Unit,
     onOpenSeriesResume: ((String) -> Unit)? = null,
-    onPlay: (String) -> Unit,
+    onPlay: (HomeEntry) -> Unit,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     onNavigateTab: (NovumNavTab) -> Unit = {},
     firstFocus: FocusRequester = remember { FocusRequester() },

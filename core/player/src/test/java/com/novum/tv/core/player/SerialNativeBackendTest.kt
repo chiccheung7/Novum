@@ -428,6 +428,47 @@ class SerialNativeBackendTest {
         idle(worker)
     }
 
+    @Test fun releaseNeverDropsSurfaceOwnershipAcknowledgmentsQueuedBehindABlockedNativeCall() = withWorker { worker ->
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val order = CopyOnWriteArrayList<String>()
+        val native = FakeBackend().apply {
+            read = { entered.countDown(); assertTrue(unblock.await(5, TimeUnit.SECONDS)); NativeSnapshot() }
+            onRelease = { order += "destroy/detach" }
+        }
+        val serial = SerialNativeBackend(worker, now = { 1 }) { native }
+        try {
+            serial.load(item(), { it }, 0, true)
+            idle(worker)
+            serial.snapshot()
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            withoutWaitingForNative {
+                serial.retireDirectRenderingTargets(1) { order += "ack-before:${Thread.currentThread().name}" }
+                serial.release() // Drops the command, but must preserve its acknowledgment.
+                serial.retireDirectRenderingTargets(2) { order += "ack-after:${Thread.currentThread().name}" }
+            }
+            assertTrue(order.isEmpty())
+            unblock.countDown()
+            idle(worker)
+            assertEquals(listOf("destroy/detach", "ack-before:test-mpv-native", "ack-after:test-mpv-native"), order.toList())
+            assertEquals(1, native.releases.get())
+        } finally { serial.release(); unblock.countDown() }
+        idle(worker)
+    }
+
+    @Test fun failedNativeRetirementDoesNotTransferSurfaceOwnershipToTheUi() = withWorker { worker ->
+        val native = FakeBackend().apply { onRelease = { throw IllegalStateException("detach failed") } }
+        val serial = SerialNativeBackend(worker, now = { 1 }) { native }
+        val acks = AtomicInteger()
+        serial.load(item(), { it }, 0, true)
+        idle(worker)
+        serial.release()
+        idle(worker)
+        serial.retireDirectRenderingTargets(1) { acks.incrementAndGet() }
+        idle(worker)
+        assertEquals(0, acks.get())
+    }
+
     private fun item() = MediaItem.fromUri("https://fixture.invalid/video.mkv")
     private fun idle(worker: ThreadPoolExecutor) { worker.submit {}.get(3, TimeUnit.SECONDS) }
 

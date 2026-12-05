@@ -11,5 +11,6 @@ class NativeBackendUnavailableException(
         Timeout("MPV native operation timed out"),
         QueueFull("MPV command queue is full"),
         WorkerUnavailable("MPV worker is unavailable"),
+        RenderingTargetsUnavailable("MPV Direct video/OSD targets are unavailable"),
     }
 }

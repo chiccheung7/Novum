@@ -67,6 +67,7 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.MpvDecodeMode
+import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
@@ -117,7 +118,7 @@ internal enum class DrawerTab(
     Playback(R.string.player_drawer_playback),
 }
 
-private enum class PlaybackSelection { Engine, Mode, MpvDecode }
+private enum class PlaybackSelection { Engine, Mode, MpvDecode, MpvOutput }
 
 /**
  * 一条可切换的轨道选项。
@@ -1439,31 +1440,56 @@ private fun PlaybackSettingsTab(
         consumeAtBoundary = true,
     )
     if (settings.playerEngine == PlayerEngineType.Mpv) {
-        val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
-        val decodeOptions = listOf(
-            stringResource(R.string.settings_mpv_decode_auto),
-            stringResource(R.string.settings_mpv_decode_copy),
-            stringResource(R.string.settings_mpv_decode_software),
-        )
         DrawerSelectionList(
-            label = decodeTitle,
-            options = decodeOptions,
-            selectedIndex = settings.mpvDecodeMode.ordinal,
-            expanded = expandedSelection == PlaybackSelection.MpvDecode,
-            restoreFocus = selectionFocusReturn == PlaybackSelection.MpvDecode,
-            onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvDecode else null) },
+            label = stringResource(R.string.settings_mpv_video_output),
+            options = listOf(
+                stringResource(R.string.settings_mpv_output_gpu),
+                stringResource(R.string.settings_mpv_output_direct),
+            ),
+            selectedIndex = settings.mpvVideoOutput.ordinal,
+            expanded = expandedSelection == PlaybackSelection.MpvOutput,
+            restoreFocus = selectionFocusReturn == PlaybackSelection.MpvOutput,
+            onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvOutput else null) },
             onSelect = { index ->
-                if (index != settings.mpvDecodeMode.ordinal) {
-                    onChange(settings.copy(mpvDecodeMode = MpvDecodeMode.entries[index]))
+                if (index != settings.mpvVideoOutput.ordinal) {
+                    onChange(settings.copy(mpvVideoOutput = MpvVideoOutput.entries[index]))
                 }
             },
         )
-        NovumSwitchRow(
-            text = stringResource(R.string.settings_mpv_high_quality),
-            checked = settings.mpvHighQuality,
-            onCheckedChange = { onChange(settings.copy(mpvHighQuality = it)) },
-            consumeAtBoundary = true,
-        )
+        if (settings.mpvVideoOutput == MpvVideoOutput.DirectExperimental) {
+            Text(
+                text = stringResource(R.string.settings_mpv_direct_hint) + "\n" + stringResource(R.string.settings_mpv_direct_quality_unavailable),
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        } else {
+            val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
+            val decodeOptions = listOf(
+                stringResource(R.string.settings_mpv_decode_auto),
+                stringResource(R.string.settings_mpv_decode_copy),
+                stringResource(R.string.settings_mpv_decode_software),
+            )
+            DrawerSelectionList(
+                label = decodeTitle,
+                options = decodeOptions,
+                selectedIndex = settings.mpvDecodeMode.ordinal,
+                expanded = expandedSelection == PlaybackSelection.MpvDecode,
+                restoreFocus = selectionFocusReturn == PlaybackSelection.MpvDecode,
+                onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvDecode else null) },
+                onSelect = { index ->
+                    if (index != settings.mpvDecodeMode.ordinal) {
+                        onChange(settings.copy(mpvDecodeMode = MpvDecodeMode.entries[index]))
+                    }
+                },
+            )
+            NovumSwitchRow(
+                text = stringResource(R.string.settings_mpv_high_quality),
+                checked = settings.mpvHighQuality,
+                onCheckedChange = { onChange(settings.copy(mpvHighQuality = it)) },
+                consumeAtBoundary = true,
+            )
+        }
     }
 }
 
