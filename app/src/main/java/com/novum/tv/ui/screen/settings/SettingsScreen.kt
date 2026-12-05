@@ -53,6 +53,7 @@ import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.LinePickerViewModel
+import com.novum.tv.ui.currentLine
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.LineOption
 import com.novum.tv.ui.component.NovumLinePickerDialog
@@ -114,6 +115,14 @@ fun SettingsScreen(
     // 升级后 savedState 可能残留已删除/重命名的分区名，不能直接 valueOf 崩页面
     val selectedSection = runCatching { SettingsSection.valueOf(if (selected == "Home") "Appearance" else selected) }
         .getOrDefault(SettingsSection.Account)
+    LaunchedEffect(selectedSection) {
+        if (selectedSection == SettingsSection.Playback) linePickerViewModel.ensureLoaded()
+    }
+    val currentLine = pickerState.currentLine(pinnedLine)
+    val currentLineName = currentLine?.value?.displayName?.takeIf { it.isNotBlank() }
+        ?: pinnedLine.displayLabel.takeIf { it.isNotBlank() }
+        ?: currentLine?.let { stringResource(R.string.line_picker_unnamed, it.index + 1) }
+        ?: if (pinnedLine.isPinned) stringResource(R.string.settings_playback_line_current) else ""
     val leftSelectedRowFocus = remember { FocusRequester() }
     var rightPaneFocused by remember { mutableStateOf(false) }
 
@@ -225,7 +234,7 @@ fun SettingsScreen(
                                 sessionLabel = sessionLabel,
                                 loggingOut = loggingOut,
                                 onLoggedOut = onLoggedOut,
-                                pinnedLineLabel = pinnedLine.displayLabel,
+                                pinnedLineLabel = currentLineName,
                                 onOpenLinePicker = {
                                     linePickerViewModel.refresh()
                                     linePickerOpen = true

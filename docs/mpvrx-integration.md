@@ -323,3 +323,24 @@ codec flush、UI 显示直连，画面与 SRT 在同一 PID 内继续。这只�
 Error/Fatal。原始 XML、日志与摘要已单独留存，避免后续 app clean 丢失证据。此主工程命令
 不包含独立 `ffmpeg-decoder/decoder` 工程，未将该工程历史 29 项结果计入本轮数量。
 签名候选、真实应用导航、真实片源与性能观察将另记产物身份和设备证据，不由上述测试推定。
+
+## 配置复核与签名主包补充观察（2026-12-06）
+
+参考配置中的 fast、轻量缩放、GLES、SurfaceView 与低频采样大多已有实现。GPU Auto
+仍保留精确 TCL 型号/板型的 Copy 兼容规则；Direct 使用独立 `mediacodec_embed` 路径，
+不能用通用“强制零拷贝”模板覆盖实测兼容策略。本轮补齐 GPU 宿主原先遗漏的应用私有
+shader cache 目录；目录或可选配置失败不阻断播放，Direct 不受影响。播放器现按前台
+RESUMED、播放意图、就绪/缓冲及错误/抑制状态控制常亮，暂停、后台或退出时释放本页请求，
+并保留宿主原值。未盲调缓存大小、软解线程、Vulkan 或 Sustained Performance Mode。
+网络 cache 已开启时，`demuxer-readahead-secs` 也不能单独保证预读秒数。
+
+以下实机观察只对应已安装的签名候选 `15516e0`，不覆盖上述后续工作树修改：真实
+4K HEVC SDR、29.97fps、约 15Mbps 片源读得 `vo=mediacodec_embed`、
+`decoder=hevc_mediacodec`、`hwdec=mediacodec`；后台超过 5 秒后恢复画面。
+约 139 秒观察窗口内，输出丢帧累计计数 94→120，decoder-drop 为 0，缓存约 17 秒，
+网络缓冲标志为 false。这不是严格性能 A/B，也未完成长时间音画同步或 HDR/DV 验收，
+不能据此宣称普遍提速或已完成整包验收。
+
+依据：[固定 producer 的缓存目录初始化](https://github.com/Riteshp2001/mpvlibAndroid/blob/7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e/app/src/main/java/is/xyz/mpv/BaseMPVView.kt#L23-L29)、
+[相应 mpv 基础版本的选项说明](https://github.com/mpv-player/mpv/blob/c81f7df04/DOCS/man/options.rst)、
+[Android TV Ambient Mode 指引](https://developer.android.com/training/tv/playback/ambient-mode)。

@@ -5,24 +5,31 @@ import com.novum.tv.data.line.ServerLine
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.testing.FakeSettingsRepository
+import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.MainDispatcherRule
 import com.novum.tv.testing.NoopNovumLogger
 import com.novum.tv.ui.component.LineOption
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -32,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -139,6 +147,62 @@ class LinePickerViewModelTest {
         runCurrent()
 
         assertEquals(AppSettings(), settings.settings.first())
+    }
+
+    @Test
+    fun switchingAccountDuringTheFirstSettingsReadCannotSendItsOldPinToTheNewProbe() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val oldSettings = pinnedSettings(holder)
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var reads = 0
+        val settings = object : SettingsRepository by FakeSettingsRepository() {
+            override val settings: Flow<AppSettings> = flow {
+                if (++reads == 1) {
+                    entered.complete(Unit)
+                    release.await()
+                }
+                emit(oldSettings)
+            }
+        }
+        val calls = CopyOnWriteArrayList<String>()
+        val viewModel = viewModel(settings, holder, recordingProvider(calls))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
+
+        viewModel.ensureLoaded()
+        runCurrent()
+        entered.await()
+        holder.update(session(server = "https://server-b.example", userId = "user-b"))
+        release.complete(Unit)
+        runCurrent()
+        viewModel.ensureLoaded()
+        val loaded = viewModel.pickerState.first { it.showList }
+
+        assertEquals(listOf("user-b"), calls)
+        assertEquals("https://server-b.example", loaded.currentUrl)
+        assertEquals(listOf("https://server-b.example"), loaded.lines?.map { it.baseUrl })
+    }
+
+    @Test
+    fun aNewAccountReplacesTheSameViewModelsCachedDirectoryAndPinnedProjection() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val settings = FakeSettingsRepository(pinnedSettings(holder))
+        val calls = CopyOnWriteArrayList<String>()
+        val viewModel = viewModel(settings, holder, recordingProvider(calls))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
+        collectPinned(viewModel)
+        viewModel.ensureLoaded()
+        assertEquals(option.baseUrl, viewModel.pickerState.first { it.showList }.currentUrl)
+        assertEquals(option.baseUrl, viewModel.pinned.first { it.isPinned }.url)
+
+        // Same server and unchanged DataStore flow: only the captured account changed.
+        holder.update(session(userId = "user-b"))
+        viewModel.ensureLoaded()
+        val loaded = viewModel.pickerState.first { it.showList && it.currentUrl != option.baseUrl }
+
+        assertEquals(listOf("user-a", "user-b"), calls)
+        assertEquals(listOf("https://server-a.example"), loaded.lines?.map { it.baseUrl })
+        assertEquals(PinnedLine(), viewModel.pinned.first { !it.isPinned })
     }
 
     @Test
@@ -321,15 +385,71 @@ class LinePickerViewModelTest {
         assertNull(linePickerResult(emptyList()) { true }.currentUrl)
     }
 
+    @Test
+    fun friendlyServerNameResolvesTheLegacyAddressNamedPinWithoutChangingItsUrl() {
+        val url = "https://line.example/emby"
+        val pinned = PinnedLine(url, "line.example/emby")
+        val result = linePickerResult(listOf(
+            ServerLine("https://LINE.example:443/emby/", 10, "LINE.example:443/emby/"),
+            ServerLine(url, 20, "中国大陆优化"),
+        )) { true }
+
+        assertEquals("", pinned.displayLabel)
+        assertEquals("中国大陆优化", result.currentLine(pinned)?.value?.displayName)
+        assertEquals(url, result.currentLine(pinned)?.value?.baseUrl)
+        assertEquals(url, pinned.url)
+    }
+
+    @Test
+    fun emptyOrFailedDirectoryCannotTurnAnOldAddressIntoALineName() {
+        val url = "https://line.example:9443/emby"
+        listOf("", url, "line.example:9443/emby", "line.example", "line.example:9443").forEach { oldName ->
+            val pinned = PinnedLine(url, oldName)
+            assertEquals("", pinned.displayLabel)
+            assertNull(LinePickerState().currentLine(pinned))
+            assertNull(LinePickerState(failed = true).currentLine(pinned))
+            assertNull(LinePickerState(lines = emptyList()).currentLine(pinned))
+        }
+        assertEquals("中国大陆优化", PinnedLine(url, " 中国大陆优化 ").displayLabel)
+    }
+
+    @Test
+    fun unnamedDiscoveredRoutesLeaveTheirDisplayNameEmptyForTheNumberedUiFallback() {
+        val result = linePickerResult(listOf(
+            ServerLine("https://line.example", 10),
+            ServerLine("https://second.example", 20, "https://second.example"),
+            ServerLine("https://third.example", 30, "中国大陆优化"),
+        )) { true }
+
+        assertEquals(listOf("", "", "中国大陆优化"), result.lines?.map { it.displayName })
+        assertEquals("https://line.example", result.currentUrl)
+        assertEquals("https://line.example", result.currentLine(PinnedLine())?.value?.baseUrl)
+    }
+
     private fun TestScope.collectPinned(viewModel: LinePickerViewModel) {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pinned.collect() }
     }
 
-    private fun viewModel(settings: SettingsRepository, holder: SessionHolder) = LinePickerViewModel(
+    private fun recordingProvider(calls: MutableList<String>) = object : EmbyApiProvider {
+        override fun api(baseUrl: String): EmbyApi = error("A captured session is required")
+        override fun api(baseUrl: String, session: SessionSnapshot): EmbyApi {
+            calls += session.userId
+            return object : EmbyApiStub() {
+                // One fallback server avoids all HTTP HEAD requests in these account tests.
+                override suspend fun serverDomains(): JsonElement = JsonObject(emptyMap())
+            }
+        }
+    }
+
+    private fun viewModel(
+        settings: SettingsRepository,
+        holder: SessionHolder,
+        clients: EmbyApiProvider = object : EmbyApiProvider {
+            override fun api(baseUrl: String): EmbyApi = error("本用例不得访问服务器")
+        },
+    ) = LinePickerViewModel(
         lineProbe = LineProbe(
-            clients = object : EmbyApiProvider {
-                override fun api(baseUrl: String): EmbyApi = error("本用例不得访问服务器")
-            },
+            clients = clients,
             sessionHolder = holder,
             logger = NoopNovumLogger,
         ),

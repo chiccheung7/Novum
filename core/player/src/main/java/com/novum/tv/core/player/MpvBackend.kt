@@ -104,6 +104,13 @@ private class SynchronousMpvBackend(
                 } else {
                     option("gpu-context", "android")
                     option("opengl-es", "yes")
+                    // Our SurfaceView host bypasses upstream BaseMPVView.initialize(),
+                    // which normally supplies a writable Android cache directory.
+                    if (!configureMpvShaderCache({ context.applicationContext.cacheDir }) { name, value ->
+                            diagnostics.step(NativeCallStep.Option) { MPVLib.setOptionString(name, value) }
+                        }) {
+                        Log.w("NovumMpv", "GPU shader disk cache unavailable; continuing playback")
+                    }
                 }
                 option("hwdec", if (direct) "mediacodec" else MpvPlaybackPolicy.hwdec(options.mpvDecodeMode, Build.VERSION.SDK_INT))
                 option("hwdec-codecs", MpvPlaybackPolicy.HWDEC_CODECS)

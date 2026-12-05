@@ -110,6 +110,11 @@ fun NovumLinePickerPanel(
     currentUrl: String? = null,
     onDismiss: () -> Unit = {},
 ) {
+    val displayLines = lines?.mapIndexed { index, line ->
+        if (line.displayName.isBlank()) {
+            line.copy(displayName = stringResource(R.string.line_picker_unnamed, index + 1))
+        } else line
+    }
     val firstRowFocus = remember { FocusRequester() }
     val actionFocus = remember { FocusRequester() }
     val selectedUrl = lines?.let { available ->
@@ -180,7 +185,7 @@ fun NovumLinePickerPanel(
                         Text(stringResource(R.string.line_picker_failed), style = NovumType.Body, color = NovumPalette.Paper)
                         Text(stringResource(R.string.line_picker_failed_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
                     }
-                    else -> lines.orEmpty().forEach { line ->
+                    else -> displayLines.orEmpty().forEach { line ->
                         LineRow(
                             title = line.displayName,
                             detail = line.detailText(),
@@ -203,7 +208,7 @@ fun NovumLinePickerPanel(
                 }
                 NovumButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
             }
-            else -> lines?.firstOrNull { it.baseUrl == focusedLineUrl }?.let { line ->
+            else -> displayLines?.firstOrNull { it.baseUrl == focusedLineUrl }?.let { line ->
                 NovumButton(onClick = { returnToLine = null; detailsLine = line }) {
                     Text(stringResource(R.string.line_picker_details))
                 }

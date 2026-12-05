@@ -41,6 +41,7 @@ import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.session.Session
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.NoopNovumLogger
@@ -128,6 +129,46 @@ class SettingsScreenLayoutTest {
         composeRule.onNodeWithText(value, useUnmergedTree = true).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(valueLayouts) }
         composeRule.runOnIdle { assertTrue(!valueLayouts.single().hasVisualOverflow) }
+    }
+
+    @Test
+    fun playbackLineShowsItsSavedFriendlyNameWhenTheDirectoryIsUnavailable() {
+        val url = "https://line.example/emby"
+        val session = SessionHolder().apply {
+            update(Session(url, "test-token", "user-a", "Test user", "", "device-1"))
+        }
+        showSettings(
+            snapshot = AppSettings(
+                pinnedLineUrl = url,
+                pinnedLineName = "中国大陆优化",
+                pinnedLineAccountKey = requireNotNull(session.playbackPrefsNamespace()),
+            ),
+            session = session,
+        )
+        selectSection("播放与续播")
+
+        composeRule.onNodeWithText("中国大陆优化").assertIsDisplayed()
+        composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun playbackLineNeverShowsTheLegacyAddressNameWhileResolvingAnUnavailableDirectory() {
+        val url = "https://line.example/emby"
+        val session = SessionHolder().apply {
+            update(Session(url, "test-token", "user-a", "Test user", "", "device-1"))
+        }
+        showSettings(
+            snapshot = AppSettings(
+                pinnedLineUrl = url,
+                pinnedLineName = "line.example/emby",
+                pinnedLineAccountKey = requireNotNull(session.playbackPrefsNamespace()),
+            ),
+            session = session,
+        )
+        selectSection("播放与续播")
+
+        composeRule.onNodeWithText("播放线路").assertIsDisplayed()
+        composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
     }
 
     @Test
@@ -288,10 +329,10 @@ class SettingsScreenLayoutTest {
         onLoggedOut: () -> Unit = {},
         width: Int = 1280,
         height: Int = 720,
+        session: SessionHolder = SessionHolder(),
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = FakeSettingsRepository(snapshot)
-        val session = SessionHolder()
         val viewModel = SettingsViewModel(
             settingsRepository = settings,
             authRepository = NoopAuthRepository,

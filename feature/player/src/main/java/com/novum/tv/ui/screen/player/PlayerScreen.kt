@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,6 +88,7 @@ fun PlayerScreen(
     var audioDelayMs by remember { mutableLongStateOf(0L) }
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
     val context = LocalContext.current
+    val playbackView = LocalView.current
     val transcodeFallbackNotice = stringResource(R.string.player_transcode_unavailable_local)
     val unsupportedDvNotice = stringResource(R.string.player_dv5_unsupported)
     val ffmpegVideoNotice = stringResource(R.string.player_try_ffmpeg_video)
@@ -211,14 +213,16 @@ fun PlayerScreen(
         engine.setAudioDelayMs(audioDelayMs)
         engine.setSubtitleDelayMs(subtitleDelayMs)
     }
-    DisposableEffect(player, lifecycleOwner) {
+    DisposableEffect(player, lifecycleOwner, playbackView) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
             continuity.onPlaybackIntent(player, intent)
         }
+        val releaseScreenOn = observePlayerKeepScreenOn(player, lifecycleOwner.lifecycle, playbackView)
         onDispose {
             mediaRoute.clear()
             activeBufferPlan.set(null)
             removeObserver()
+            releaseScreenOn()
         }
     }
     // release 跟随 player 身份：remember key 变化重建播放器时旧实例先释放（不泄漏 Surface）

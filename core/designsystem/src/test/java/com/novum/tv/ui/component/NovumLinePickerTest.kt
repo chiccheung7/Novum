@@ -59,6 +59,31 @@ class NovumLinePickerTest {
     )
 
     @Test
+    fun unnamedLineUsesANumberedNameWhileKeepingItsAddressOutOfTheNormalList() {
+        val url = "https://line.example/emby"
+        var selected: LineOption? = null
+        composeRule.setContent {
+            NovumTheme {
+                NovumLinePickerPanel(
+                    lines = listOf(LineOption(url, "", "line.example/emby", 20L)),
+                    pinnedUrl = url,
+                    onSelectLine = { selected = it },
+                    loading = false,
+                    failed = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("线路 1").assertIsDisplayed().performClick()
+        composeRule.onAllNodesWithText(url, substring = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
+        composeRule.runOnIdle {
+            assertEquals(url, selected?.baseUrl)
+            assertEquals("线路 1", selected?.displayName)
+        }
+    }
+
+    @Test
     fun showsLinesWithLatencyAndPinnedCurrent() {
         composeRule.setContent {
             NovumTheme {

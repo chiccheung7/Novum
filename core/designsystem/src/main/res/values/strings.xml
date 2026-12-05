@@ -53,11 +53,13 @@
     <string name="line_picker_cleartext_confirm">信任并使用</string>
     <string name="line_picker_cleartext_cancel">取消</string>
     <string name="line_picker_current">当前</string>
+    <string name="line_picker_unnamed">线路 %1$d</string>
     <string name="line_picker_loading">正在获取线路…</string>
     <string name="line_picker_failed">线路列表获取失败</string>
     <string name="line_picker_failed_hint">将沿用当前服务器地址</string>
     <string name="settings_playback_line">播放线路</string>
     <string name="settings_playback_line_auto">默认</string>
+    <string name="settings_playback_line_current">当前线路</string>
 
     <!-- 收藏 -->
     <string name="favorites_title">我的收藏</string>

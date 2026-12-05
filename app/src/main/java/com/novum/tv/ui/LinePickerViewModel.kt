@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.novum.tv.data.line.LineProbe
 import com.novum.tv.data.line.ServerLine
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.data.settings.pinnedCleartextLineFor
@@ -17,7 +18,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -43,6 +43,10 @@ class LinePickerViewModel @Inject constructor(
     /** 拉取失败（官方口径：404/超时是常态，静默沿用当前地址）。 */
     private val _failed = MutableStateFlow(false)
     private val _currentUrl = MutableStateFlow<String?>(null)
+    // Identity, rather than data equality, distinguishes even two equal-looking logins
+    // and two refresh requests from the same session.
+    private class LineOwner(val snapshot: SessionSnapshot)
+    private val lineOwner = MutableStateFlow(LineOwner(sessionHolder.capture()))
 
     /** 界面状态：列表（null=加载中）+ 失败标记。 */
     val pickerState: StateFlow<LinePickerState> =
@@ -51,27 +55,37 @@ class LinePickerViewModel @Inject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LinePickerState())
 
     /** 当前锁定的线路（url/name 成对；url 空 = 自动测速模式）。 */
-    val pinned: StateFlow<PinnedLine> = settings.settings
-        .map {
-            val accountKey = sessionHolder.playbackPrefsNamespace()
-            val url = it.pinnedLineUrlFor(accountKey)?.takeUnless { pinned ->
-                pinned.startsWith("http://") && it.pinnedCleartextLineFor(accountKey) == null
+    val pinned: StateFlow<PinnedLine> =
+        combine(settings.settings, lineOwner) { preferences, owner ->
+            val accountKey = owner.snapshot.takeIf { sessionHolder.capture() === it }?.playbackPrefsNamespace()
+            val url = preferences.pinnedLineUrlFor(accountKey)?.takeUnless { pinned ->
+                pinned.startsWith("http://") && preferences.pinnedCleartextLineFor(accountKey) == null
             }
-            if (url == null) PinnedLine() else PinnedLine(url = url, name = it.pinnedLineName)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PinnedLine())
+            if (url == null) PinnedLine() else PinnedLine(url = url, name = preferences.pinnedLineName)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PinnedLine())
 
     /** 在途测速任务：快速反复开关弹窗时只保留最后一次结果。 */
     private var refreshJob: Job? = null
 
+    /** 设置行只补取一次名称；切换设置分区不重复测速，打开选择器仍可主动刷新。 */
+    fun ensureLoaded() {
+        if (lineOwner.value.snapshot === sessionHolder.capture() &&
+            (refreshJob?.isActive == true || _lines.value != null || _failed.value)
+        ) return
+        refresh()
+    }
+
     /** 打开弹窗时拉取线路列表（带测速；重复打开重新拉，量小不缓存 UI 态）。 */
     fun refresh() {
+        val owner = LineOwner(sessionHolder.capture())
         refreshJob?.cancel()
+        lineOwner.value = owner
         _failed.value = false
         _lines.value = null
         _currentUrl.value = null
         refreshJob = viewModelScope.launch {
-            val accountKey = sessionHolder.playbackPrefsNamespace()
+            if (!isCurrent(owner)) return@launch
+            val accountKey = owner.snapshot.playbackPrefsNamespace()
             val pinnedSettings = try {
                 settings.settings.first()
             } catch (cancelled: CancellationException) {
@@ -79,6 +93,7 @@ class LinePickerViewModel @Inject constructor(
             } catch (_: Exception) {
                 null
             }
+            if (!isCurrent(owner)) return@launch
             val pinnedLine = pinnedSettings?.pinnedLineUrlFor(accountKey)?.takeUnless {
                 it.startsWith("http://") && pinnedSettings.pinnedCleartextLineFor(accountKey) == null
             }
@@ -95,6 +110,7 @@ class LinePickerViewModel @Inject constructor(
             } catch (_: Exception) {
                 null
             }
+            if (!isCurrent(owner)) return@launch
             if (probed == null || probed.isEmpty()) {
                 // 单线路（接口未部署/退化）也视为失败态：列表里只有当前服务器，
                 // 没有「选择」可言，不如明确告知沿用当前地址
@@ -107,6 +123,9 @@ class LinePickerViewModel @Inject constructor(
             }
         }
     }
+
+    private fun isCurrent(owner: LineOwner): Boolean =
+        lineOwner.value === owner && sessionHolder.capture() === owner.snapshot
 
     /**
      * 选中线路：null = 切回自动测速（清空锁定）。
@@ -171,13 +190,15 @@ internal fun linePickerResult(probed: List<ServerLine>, isAllowed: (String) -> B
         // Keep distinct reverse-proxy routes while preferring the server's display name.
         .groupBy { lineKey(it.baseUrl) }
         .map { (_, group) ->
-            group.minWithOrNull(compareBy({ it.name.isNullOrBlank() }, { it.latencyMs })) ?: group.first()
+            group.minWithOrNull(compareBy({ lineName(it.name, it.baseUrl).isBlank() }, { it.latencyMs })) ?: group.first()
         }
         .sortedBy { it.latencyMs }
         .map { line ->
             LineOption(
                 baseUrl = line.baseUrl,
-                displayName = line.displayName,
+                // A missing/legacy address-shaped name is not a user-facing line name.
+                // Keep the URL solely as its routing identity; the UI supplies “线路 N”.
+                displayName = lineName(line.name, line.baseUrl),
                 shortName = line.shortName,
                 latencyMs = line.latencyMs,
                 cleartextNeedsConfirmation = line.baseUrl.startsWith("http://") && !isAllowed(line.baseUrl),
@@ -194,8 +215,26 @@ data class PinnedLine(
     /** 是否处于手动锁线模式。 */
     val isPinned: Boolean get() = url.isNotBlank()
 
-    /** 设置行/菜单行的展示值：锁线显示线路名，否则「自动」。 */
-    val displayLabel: String get() = name.takeIf { it.isNotBlank() } ?: url.takeIf { it.isNotBlank() } ?: ""
+    /** 旧版可能把 URL/域名存进 name；没有真名时交给界面显示「当前线路」。 */
+    val displayLabel: String get() = lineName(name, url)
+}
+
+/** Resolve the selected route without changing the probe order or pinning an automatic choice. */
+internal fun LinePickerState.currentLine(pinned: PinnedLine): IndexedValue<LineOption>? {
+    val url = pinned.url.takeIf { pinned.isPinned } ?: currentUrl ?: return null
+    return lines.orEmpty().withIndex().firstOrNull { lineKey(it.value.baseUrl) == lineKey(url) }
+}
+
+/** Server-provided friendly names only; address fallbacks from old preferences stay private. */
+internal fun lineName(name: String?, url: String): String {
+    val candidate = name?.trim().orEmpty()
+    if (candidate.isEmpty() || candidate.contains("://") || candidate.startsWith("www.", ignoreCase = true)) return ""
+    val parsed = url.toHttpUrlOrNull()
+    val addressForms = listOfNotNull(url, url.substringAfter("://"), parsed?.host,
+        parsed?.let { "${it.host}:${it.port}" })
+    return candidate.takeUnless { label ->
+        addressForms.any { label.trimEnd('/').equals(it.trimEnd('/'), ignoreCase = true) }
+    }.orEmpty()
 }
 
 /**
