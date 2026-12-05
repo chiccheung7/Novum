@@ -81,12 +81,13 @@ DT_NEEDED 名称可在同 ABI 的库组或 Android 系统库名称集合内闭�
 这项已有精确兼容规则在本次 native 升级中保留，不推广为所有 TCL 设备规则。
 
 上述 `mediacodec` 硬解仍经 MPV GPU 输出，不是 mpvRx 可选的
-`vo=mediacodec_embed` Direct 直出。**本项目尚未实现 Direct 路径及切换入口。**
+`vo=mediacodec_embed` Direct 直出。**生产播放器尚未接入 Direct 路径及切换入口；
+独立本地 harness 的限定验证结果见下文。**
 Fongmi 桥提供独立 OSD Surface、Stream、PCM capture、异步命令提交与回调等接口，不表示
 本项目已经启用它们。现有命令调用仍为同步接口；未来异步适配必须同时处理提交返回值、
 reply/end-file、失败恢复和代次隔离，不能把新增接口当成已经完成的延迟优化。
 
-后续评估 Direct 时应独立处理视频/字幕 OSD、画面比例、Surface 销毁重建、硬解不支持素材
+后续将 Direct 接入生产前仍应独立处理视频/字幕 OSD、画面比例、Surface 销毁重建、硬解不支持素材
 的受控恢复及 GPU 增强功能的适用范围；再在相同电视、片源和设置下对照起播、seek、掉帧、
 音画同步与峰值内存。不能只改 `vo` 名称或取消精确设备回拷规则就宣布优化成功。
 
@@ -155,3 +156,73 @@ H.264 失败日志明确 `external-subtitles=0`；它不依赖远端真实片源
 `tv-mpvrx-fongmi119-copyEnhanced.log`、`tv-mpvrx-fongmi119-hq-lifecycle.log`，位于忽略的
 `.gradle/mpv-validation/`。不发布原始播放日志、URL 或凭据；真实片源、Release R8、
 Direct / OSD、长期音画同步和吞吐对照仍分别验收。
+
+## `4d62b62`：固定 Release 候选与真实片源
+
+以下只对应 `4d62b623629c3f902ee2db6b3c21eaaddf449950` 的固定产物；后续工作树中的
+解码统计、HTTP/2 修订或新构建不能沿用这些报告作为整包验收。该候选完成 app clean
+Release 构建，双 ARM split 各自通过签名、非 debug/版本、独立 ABI、内嵌源码 SHA、
+16K ZIP 对齐和新版 MPV 11 类/57 方法 DEX/JNI 门禁；四库与固定 AAR 经相同 NDK 28
+strip 后逐字节一致。FFmpeg JNI 与既有扩展 AAR、25 个 license assets 与来源文件也
+逐字节匹配。这是产物身份与结构检查，不是持续播放或完整原生兼容证明。
+
+电视安装的 ARMv7 Release APK SHA-256 为
+`af1e2f5800a595619a7c1ed2cfaf962bfd821540210e1c04ac48f9c23fe91e1d`。
+北京时间 2026-12-05，PID 8915 的保留日志为 20:55:51.123–21:19:36.472；首次
+file-loaded 为 21:03:47.248，带 1 条外部字幕。真实 4K 片源在 HQ 关闭时，信息页
+显示 `vo=gpu`、`hwdec-current=mediacodec-copy`、decoder-drop 0、缓存约 2 秒、
+网络瓶颈标志为否。21:06:31 与 21:07:52 两截图的 output-drop 从 1067 增至 1629，
+约 81 秒增加 562；这是累计计数差，不据此推算精确 render FPS 或连续流畅。
+
+HQ 在暂停时开启，暂停意图保留；恢复后画面曾继续，之后出现约 205 KB/s 与 spinner。
+21:18:46.097 日志记录播放器 I/O 错误 2000，受保护媒体读取失败，原因链为 HTTP/2
+`StreamResetException(INTERNAL_ERROR)`，由当前 Release R8 mapping 确认混淆类身份。
+21:18:52.012 再次 file-loaded 不能证明协议恢复成功；未见 recovery started/completed
+记录。限定 PID 日志未检出 native worker timeout、TLS/401/403、FATAL/native fatal
+或 ANR，仅表示该采集窗口未检出。随后关闭 HQ、正常退出 UI 并 force-stop 的操作
+不构成连续 HQ 通过；原始日志与截图保留在 ignored 目录，安全摘要为
+`.gradle/mpv-validation/tv-029-4d-real-summary.json`。
+
+## 独立 Direct / OSD 本地 harness
+
+另行运行的独立测试 APK SHA-256 为
+`613a71ad55a6f133564c7ccaab013232d028ce928577828dcebeb60fed213033`。
+它不实例化生产 `MpvBackend`/播放器工厂，不加入普通源码集，只复用同一个 JNI worker；
+使用固定本地 4K Main10 SDR 绿/红/蓝低复杂度片段和生成的 SRT，没有音频、鉴权或远端网络。
+显式要求 `current-vo=mediacodec_embed`、`hwdec-current=mediacodec`，不允许 GPU、
+Copy 或软件兜底；没有改动生产 Auto/TCL Copy 规则或提供生产 Direct 入口。
+
+单项 `direct4kWithOsd` 得到 `PASS-direct4kWithOsd`、`OK (1 test)`，JUnit 8.792 秒，
+exercise elapsed 8025 ms，`native_stalled=false`、native warning 0。18 张 video、
+透明 overlay 和合成 PNG 已由 reader 还原并核对哈希，操作者目检绿底字幕 on/off/restored
+与透明背景一致。on/restored 底部变化像素均为 10272、上部为 0；off 两者均为 0。
+暂停跳转得到红色与原生时钟 12.0 秒，恢复跳转得到蓝色与 23.0667 秒；视频/OSD 绑定、
+实际矩形、时钟推进和清理断言通过。
+
+证据为 ignored 的 `.gradle/mpvrx-reference/direct-harness/tv-direct4k-run.log`、
+`apk-preflight.json` 及 `tv-direct4k-evidence/metrics.txt`、`readback.json`。
+preflight 的 DEX 检查仅是字符串检查，不能替代生产 Release 的定义门禁；其原先
+`runtime_acceptance=not_run` 是运行前状态，运行结论以单项日志和像素回读为准。
+此结果只证明独立本地 Direct/OSD 功能路径，不覆盖生产接入、复杂度吞吐、真实网络、
+长时间音画同步、HDR/DV 或相对 GPU/Copy 的提速；首轮 GPU Auto H.264 超时及上述
+真实片源掉帧、HTTP/2 失败均保留，不将当前 HEAD 或开发版整体记为通过。
+
+## 后续收尾修订（代码提交 `963cce4`，本地）
+
+HTTP/2 单次 H1 恢复新增的唯一错误码为类型明确的
+`StreamResetException(INTERNAL_ERROR)`，与既有 `PROTOCOL_ERROR` 共用同一个逻辑请求
+最多一次重试预算；认证、实体身份、强 ETag、Range 与取消约束保留，一般 I/O 或 HTTP
+状态错误不因文字相同而触发恢复。两测试类共 28 项、18 秒通过，包含真实
+TLS/ALPN/RST_STREAM。另将 decoder 读取改为 `current-tracks/video/decoder` 的短标识，
+不推断 OMX/c2 厂商组件；Auto 文案改为“自动（硬解优先）”，同一精确 TCL 设备仍可实际
+采用 Copy。该组针对性 UI/单元测试与 AndroidTest 编译检查独立通过，耗时 43 秒。
+这些是后续局部 QA，不沿用 `4d62b62` 的全量或固定 APK 结果；代码尚未推送或 API 同步。
+
+`4d62b62` 原包另有 Media3 现场观察：北京时间 2026-12-05，PID 11174 在
+21:29:56.137 协商时收到服务器 `SupportsTranscoding=false` 且没有转码 URL；随后
+codec flush、UI 显示直连，画面与 SRT 在同一 PID 内继续。这只记录受控直连回退，
+不代表服务端转码成功，也未实测 HTTP 401/403，不覆盖后续代码的运行验收。
+
+独立 Direct harness 的本地功能证据仍与生产播放器分开。下一迭代生产接入需要实现并
+验证视频/OSD 双 Surface 状态机、生命周期、画面比例和 HQ 能力边界；当前没有启用生产
+Direct，已有单项本地通过不构成生产接入或加速证明。

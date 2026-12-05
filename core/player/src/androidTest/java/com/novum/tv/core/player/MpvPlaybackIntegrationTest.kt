@@ -171,11 +171,15 @@ class MpvPlaybackIntegrationTest {
             assertEquals("Requested mode must reach the actual native MPV option", expected, configured)
             val hwdec = checkNotNull(nativeProbe("get:hwdec-current") { MPVLib.getPropertyString("hwdec-current") })
             if (mode == MpvDecodeMode.Software) assertEquals("Software option must disable native hardware decoding", "no", hwdec)
+            val decoder = nativeProbe("get:current-tracks/video/decoder") {
+                MPVLib.getPropertyString("current-tracks/video/decoder")
+            }
+            assertNotNull("Active video must expose a safe FFmpeg decoder identifier, not a vendor component claim",
+                safeDecoderIdentifier(decoder))
             // An emulator can use a software MediaCodec implementation or fall back to ffmpeg.
             // Preserve the observed decoder path instead of claiming that it proves TV acceleration.
             val observation = "requested=$mode hwdec=$configured hwdec-current=$hwdec " +
-                "video-codec=${nativeProbe("get:video-codec") { MPVLib.getPropertyString("video-codec") }} " +
-                "video-decoder=${nativeProbe("get:video-decoder") { MPVLib.getPropertyString("video-decoder") }} " +
+                "decoder=$decoder " +
                 "drops=${nativeProbe("get:frame-drop-count") { MPVLib.getPropertyInt("frame-drop-count") }} " +
                 "decoder-drops=${nativeProbe("get:decoder-frame-drop-count") { MPVLib.getPropertyInt("decoder-frame-drop-count") }}"
             Log.i("MpvIntegration", observation)

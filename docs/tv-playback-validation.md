@@ -2,7 +2,7 @@
 
 本记录汇总 2026-12-04 至 2026-12-05（北京时间）的开发与实机调试。正式发布基线为 `0.2.28`（versionCode `34`），当前未发布开发版为 `0.2.29-dev`（versionCode `35`）。部分历史日志来自此前的 `0.2.28-dev`；不同版本和测试修订的结果分别记录，不能将旧结果当作新包已完成同样复测或已发布的证明。
 
-后续 Fongmi 1.1.9 新库的首轮实机结果单列于 [MPV 整合记录](mpvrx-integration.md#2026-12-05集成回归与首轮电视结果)：4K Copy 标准与增强通过，底层 GPU Auto 的低分辨率 H.264 增强仍超时。不能据此宣布 MPV 已提速或完整通过；本轮已移除 LibVLC，以下对应它的记录均为历史版本。
+后续 Fongmi 1.1.9 新库的首轮实机结果单列于 [MPV 整合记录](mpvrx-integration.md#2026-12-05集成回归与首轮电视结果)：4K Copy 标准与增强通过，底层 GPU Auto 的低分辨率 H.264 增强仍超时。固定候选 `4d62b62` 的真实片源失败与独立 Direct/OSD 本地功能通过另列于本文末尾，二者不能合并成生产路径或性能验收。本轮已移除 LibVLC，以下对应它的记录均为历史版本。
 
 ## 设备与安装
 
@@ -217,3 +217,39 @@ fresh 进程 PID 5114 先将全局内核从 Media3 切到 MPV，保留 Auto、�
 下一候选只细化事件阶段诊断：为 FILE_LOADED、sub-add、END_FILE、eof 增加固定阶段标签，并记录字幕总数/序号，以区分粗粒度 `event` 内的等待位置。不改变超时阈值或原生命令行为；这些计数和标签没有证明字幕是根因，也没有修复性或性能结论。本轮诊断变更已取得下列独立自动化结果；它仍未构建或实机验证，不沿用 `fa2f64e` 的 1461 项报告。
 
 该诊断候选独立定向 19 项通过（Diagnostics 4 项、Serial 15 项），0 失败/错误/跳过，18 秒，日志为 `mpv-event-subtitle-diagnostics-tests.log`。随后完整 `testDebugUnitTest lintRelease`：1463 项测试、176 套件、11 模块通过，0 失败/错误/跳过；11 份 Release lint 无 Error/Fatal。最终日志为 `mpv-event-diagnostics-full-checks.log`，耗时 2 分 10 秒，709 项任务中 64 项执行、19 项来自缓存、626 项 up-to-date。该结果仅验证诊断与既有自动化合同；构建、固定标签在真实等待中的定位效果及电视实机仍待验证，不构成字幕根因或 MPV 修复证明。
+
+## `4d62b62`：新库真实片源与独立 Direct 实验
+
+本节对应固定源码 `4d62b623629c3f902ee2db6b3c21eaaddf449950` 的 ARMv7 Release，
+APK SHA-256 为 `af1e2f5800a595619a7c1ed2cfaf962bfd821540210e1c04ac48f9c23fe91e1d`，
+经 TCast 安装并核对；其双 ARM 产物分别通过新版 MPV 57 方法 JNI/cohort 等静态门禁。
+这不是后续工作树修订或当前 HEAD 的完整验收，既有历史失败与各自归档保持原归属。
+
+北京时间 2026-12-05，PID 8915 的可用日志覆盖 20:55:51.123–21:19:36.472，首次
+file-loaded 为 21:03:47.248、外部字幕 1 条。HQ 关闭时真实 4K 信息页直接显示
+`vo=gpu`、`hwdec-current=mediacodec-copy`、decoder-drop 0、缓存约 2 秒、网络瓶颈否。
+21:06:31→21:07:52，output-drop 1067→1629，约 81 秒增加 562；没有从此反推精确
+render FPS。该网络标志和 decoder-drop 0 不能排除呈现掉帧或之后的网络错误。
+
+HQ 在暂停时开启，暂停意图保留，恢复后画面曾继续；后来约 205 KB/s 与 spinner 并存。
+21:18:46.097 出现受保护媒体读取错误 2000，原因是 HTTP/2
+`StreamResetException(INTERNAL_ERROR)`，已用 Release R8 mapping 核对。
+21:18:52.012 再次 file-loaded 不等于协议恢复成功，限定日志未见 recovery started/completed。
+该 PID 窗口未检出 native worker timeout、TLS/401/403、FATAL/native fatal 或 ANR；
+这不抵消已发生的 I/O 错误。HQ 后续关闭、UI 正常退出后 force-stop，不记为连续 HQ 通过。
+安全摘要位于 ignored 的 `.gradle/mpv-validation/tv-029-4d-real-summary.json`，不发布原始
+媒体日志、地址或凭据。
+
+独立本地 `direct4kWithOsd` 使用另一测试 APK，SHA-256 为
+`613a71ad55a6f133564c7ccaab013232d028ce928577828dcebeb60fed213033`。
+其 `vo=mediacodec_embed` 与 `hwdec=mediacodec` 严格断言通过，JUnit 为 `OK (1 test)`、
+8.792 秒；exercise 8025 ms，native warning 0、stalled false。固定低复杂度 4K Main10
+SDR 无音频片段配本地 SRT，18 张 PNG 已还原、哈希回读并由操作者视检：绿底字幕
+on/off/restored 和透明 OSD 正确，红色暂停点为 12.0 秒，蓝色恢复点为 23.0667 秒。
+
+它是普通源码集之外的 raw-JNI harness，不经过生产播放器工厂，不启用生产 Direct 入口，
+也不改变精确 TCL 的 Auto 有效 Copy 保护。仅覆盖本地路由、像素/OSD、时钟、跳转与清理，
+不证明真实网络、鉴权、吞吐、复杂片源、长期音画同步或性能提升。测试日志及像素结果在
+ignored 的 `.gradle/mpvrx-reference/direct-harness/`；完整配置与断言见
+[MPV 整合记录](mpvrx-integration.md)。真实片源的掉帧和 I/O 失败、首轮 GPU Auto 超时
+均未被这一单项通过消除。

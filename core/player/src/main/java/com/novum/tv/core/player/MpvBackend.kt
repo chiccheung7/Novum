@@ -209,7 +209,8 @@ private class SynchronousMpvBackend(
             val hasVideo = width > 0 && height > 0
             mpvRuntimeStats(
                 codec = if (hasVideo) diagnostics.step(NativeCallStep.VideoFormat) { MPVLib.getPropertyString("video-format") } else null,
-                decoder = if (hasVideo) diagnostics.step(NativeCallStep.VideoCodec) { MPVLib.getPropertyString("video-codec") } else null,
+                // The short FFmpeg decoder identifier is distinct from codec descriptions or vendor components.
+                decoder = if (hasVideo) diagnostics.step(NativeCallStep.VideoCodec) { MPVLib.getPropertyString("current-tracks/video/decoder") } else null,
                 hwdec = if (hasVideo) diagnostics.step(NativeCallStep.Hwdec) { MPVLib.getPropertyString("hwdec-current") } else null,
                 outputDrops = if (hasVideo) diagnostics.step(NativeCallStep.OutputDrops) { MPVLib.getPropertyInt("frame-drop-count") } else null,
                 decoderDrops = if (hasVideo) diagnostics.step(NativeCallStep.DecoderDrops) { MPVLib.getPropertyInt("decoder-frame-drop-count") } else null,

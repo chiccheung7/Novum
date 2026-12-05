@@ -31,9 +31,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Http2RecoveryDataSourceTest {
-    @Test fun openResetRetriesTheOriginalSpecWithFrozenCaseInsensitiveHeaders() {
+    @Test fun openResetRetriesTheOriginalSpecWithFrozenCaseInsensitiveHeaders() = RECOVERABLE_RESET_CODES.forEach { code ->
         val seen = CopyOnWriteArrayList<DataSpec>()
-        val factory = factory({ MemorySource(openError = reset()) }, { MemorySource(seen = seen) })
+        val factory = factory({ MemorySource(openError = reset(code)) }, { MemorySource(seen = seen) })
         factory.setDefaultRequestProperties(mapOf("X-Choice" to "factory", "Factory" to "kept"))
         val source = factory.createDataSource().apply { setRequestProperty("x-choice", "source") }
         val request = spec(position = 4, length = 31).buildUpon()
@@ -55,9 +55,9 @@ class Http2RecoveryDataSourceTest {
         } finally { source.close() }
     }
 
-    @Test fun partialReadResumesExactlyTheRemainingRangeWithIfMatch() {
+    @Test fun partialReadResumesExactlyTheRemainingRangeWithIfMatch() = RECOVERABLE_RESET_CODES.forEach { code ->
         val seen = CopyOnWriteArrayList<DataSpec>()
-        val source = factory({ MemorySource(failAfter = 9) }, { MemorySource(seen = seen) }).createDataSource()
+        val source = factory({ MemorySource(failAfter = 9, readError = reset(code)) }, { MemorySource(seen = seen) }).createDataSource()
         val request = spec(position = 7, length = 29).buildUpon().setUriPositionOffset(12).setKey("fixture-key").build()
         try {
             source.open(request)
@@ -70,10 +70,10 @@ class Http2RecoveryDataSourceTest {
         } finally { source.close() }
     }
 
-    @Test fun zeroByteReadResetCanRetryTheUntouchedRequestWithoutAnEtag() {
+    @Test fun zeroByteReadResetCanRetryTheUntouchedRequestWithoutAnEtag() = RECOVERABLE_RESET_CODES.forEach { code ->
         val seen = CopyOnWriteArrayList<DataSpec>()
         fun withoutEtag(headers: Map<String, List<String>>) = headers - "ETag"
-        val source = factory({ MemorySource(failAfter = 0, transform = ::withoutEtag) },
+        val source = factory({ MemorySource(failAfter = 0, readError = reset(code), transform = ::withoutEtag) },
             { MemorySource(seen = seen, transform = ::withoutEtag) }).createDataSource()
         try {
             source.open(spec())
@@ -83,7 +83,7 @@ class Http2RecoveryDataSourceTest {
         } finally { source.close() }
     }
 
-    @Test fun anUnconsumedResponseCannotRetainValidatorsFromADifferentEntity() {
+    @Test fun anUnconsumedResponseCannotRetainValidatorsFromADifferentEntity() = RECOVERABLE_RESET_CODES.forEach { code ->
         val oldModified = "Mon, 01 Dec 2025 00:00:00 GMT"
         val changes: List<(Map<String, List<String>>) -> Map<String, List<String>>> = listOf(
             { it + ("ETag" to listOf("\"changed\"")) },
@@ -93,7 +93,7 @@ class Http2RecoveryDataSourceTest {
         )
         changes.forEach { change ->
             fun original(headers: Map<String, List<String>>) = headers + ("Last-Modified" to listOf(oldModified))
-            val source = factory({ MemorySource(failAfter = 0, transform = ::original) },
+            val source = factory({ MemorySource(failAfter = 0, readError = reset(code), transform = ::original) },
                 { MemorySource(transform = { change(original(it)) }) }).createDataSource()
             try {
                 source.open(spec())
@@ -123,12 +123,12 @@ class Http2RecoveryDataSourceTest {
         }
     }
 
-    @Test fun failedProtocolRecoveryKeepsTheFallbackHttpErrorMetadata() {
+    @Test fun failedProtocolRecoveryKeepsTheFallbackHttpErrorMetadata() = RECOVERABLE_RESET_CODES.forEach { code ->
         listOf(401, 403).forEach { status ->
             val final = Uri.parse("https://fixture.invalid/denied")
             val failure = HttpDataSource.InvalidResponseCodeException(status, "denied", null,
                 mapOf("X-Fixture-Error" to listOf("preserved")), spec(), byteArrayOf())
-            val source = factory({ MemorySource(openError = reset()) }, {
+            val source = factory({ MemorySource(openError = reset(code)) }, {
                 MemorySource(openError = failure, forceCode = status, finalUri = final,
                     transform = { mapOf("X-Fixture-Error" to listOf("preserved")) })
             }).createDataSource()
@@ -144,11 +144,18 @@ class Http2RecoveryDataSourceTest {
     @Test fun unrelatedErrorsAuthenticationAndOtherHttp2CodesNeverTriggerRecovery() {
         val errors = listOf<IOException>(
             IOException("network"), EOFException("truncated"), SocketTimeoutException("read timed out"),
-            SSLException("TLS failure"), StreamResetException(ErrorCode.CANCEL),
-            StreamResetException(ErrorCode.REFUSED_STREAM), InterruptedIOException("cancelled"),
-        ) + listOf(401, 403, 412).map {
-            HttpDataSource.InvalidResponseCodeException(it, "denied", null, emptyMap(), spec(), byteArrayOf())
-        }
+            SSLException("TLS failure"), InterruptedIOException("cancelled"),
+            IOException("stream was reset: INTERNAL_ERROR"), IOException("stream was reset: PROTOCOL_ERROR"),
+        ) + ErrorCode.values().filterNot { it in RECOVERABLE_RESET_CODES }.map(::StreamResetException) +
+            RECOVERABLE_RESET_CODES.map { code ->
+                IOException("wrapped cancellation", InterruptedIOException("cancelled").apply {
+                    initCause(StreamResetException(code))
+                })
+            } + listOf(401, 403, 412).flatMap { status ->
+                (listOf<IOException?>(null) + RECOVERABLE_RESET_CODES.map(::StreamResetException)).map { cause ->
+                    HttpDataSource.InvalidResponseCodeException(status, "denied", cause, emptyMap(), spec(), byteArrayOf())
+                }
+            }
         errors.forEach { error ->
             val fallbacks = AtomicInteger()
             val source = factory({ MemorySource(openError = error) }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
@@ -159,7 +166,7 @@ class Http2RecoveryDataSourceTest {
         }
     }
 
-    @Test fun partialUnverifiedEntitiesGzipAndManifestsKeepTheOriginalFailure() {
+    @Test fun partialUnverifiedEntitiesGzipAndManifestsKeepTheOriginalFailure() = RECOVERABLE_RESET_CODES.forEach { code ->
         val variants: List<(Map<String, List<String>>) -> Map<String, List<String>>> = listOf(
             { it - "ETag" }, { it + ("ETag" to listOf("W/$ETAG")) },
             { it + ("Content-Encoding" to listOf("gzip")) },
@@ -169,7 +176,7 @@ class Http2RecoveryDataSourceTest {
         )
         variants.forEach { transform ->
             val fallbacks = AtomicInteger()
-            val failure = reset()
+            val failure = reset(code)
             val source = factory({ MemorySource(failAfter = 3, readError = failure, transform = transform) },
                 { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
             try {
@@ -182,7 +189,7 @@ class Http2RecoveryDataSourceTest {
             spec().buildUpon().setHttpRequestHeaders(mapOf("Range" to "bytes=0-")).build(),
             spec().buildUpon().setHttpRequestHeaders(mapOf("If-Range" to ETAG)).build()).forEach { request ->
             val fallbacks = AtomicInteger()
-            val source = factory({ MemorySource(failAfter = 3) }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
+            val source = factory({ MemorySource(failAfter = 3, readError = reset(code)) }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
             try {
                 source.open(request)
                 assertThrows(IOException::class.java) { readAll(source) }
@@ -191,7 +198,7 @@ class Http2RecoveryDataSourceTest {
         }
     }
 
-    @Test fun aChangedEntityOrIncorrectContinuationCannotBeSplicedIntoTheDemuxer() {
+    @Test fun aChangedEntityOrIncorrectContinuationCannotBeSplicedIntoTheDemuxer() = RECOVERABLE_RESET_CODES.forEach { code ->
         val variants: List<() -> MemorySource> = listOf(
             { MemorySource(transform = { it + ("ETag" to listOf("\"changed\"")) }) },
             { MemorySource(finalUri = Uri.parse("https://other.invalid/video.mkv")) },
@@ -201,7 +208,7 @@ class Http2RecoveryDataSourceTest {
             { MemorySource(transform = { it + ("Content-Length" to listOf("60")) }) },
         )
         variants.forEach { variant ->
-            val source = factory({ MemorySource(failAfter = 3) }, variant).createDataSource()
+            val source = factory({ MemorySource(failAfter = 3, readError = reset(code)) }, variant).createDataSource()
             val delivered = ByteArrayOutputStream()
             try {
                 source.open(spec())
@@ -211,10 +218,10 @@ class Http2RecoveryDataSourceTest {
         }
     }
 
-    @Test fun aSecondProtocolResetIsTerminalWithinTheSameLogicalOpen() {
+    @Test fun aSecondProtocolResetIsTerminalWithinTheSameLogicalOpen() = RECOVERABLE_RESET_CODES.forEach { code ->
         val fallbacks = AtomicInteger()
-        val second = reset()
-        val source = factory({ MemorySource(failAfter = 3) },
+        val second = reset(code)
+        val source = factory({ MemorySource(failAfter = 3, readError = reset(code)) },
             { fallbacks.incrementAndGet(); MemorySource(failAfter = 3, readError = second) }).createDataSource()
         try {
             source.open(spec())
@@ -223,12 +230,12 @@ class Http2RecoveryDataSourceTest {
         } finally { source.close() }
     }
 
-    @Test fun postHeadAndRequestBodiesAreNeverReplayed() {
+    @Test fun postHeadAndRequestBodiesAreNeverReplayed() = RECOVERABLE_RESET_CODES.forEach { code ->
         listOf(spec().buildUpon().setHttpMethod(DataSpec.HTTP_METHOD_POST).build(),
             spec().buildUpon().setHttpMethod(DataSpec.HTTP_METHOD_HEAD).build(),
             spec().buildUpon().setHttpBody(byteArrayOf(1)).setHttpMethod(DataSpec.HTTP_METHOD_GET).build()).forEach { request ->
             val fallbacks = AtomicInteger()
-            val source = factory({ MemorySource(openError = reset()) }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
+            val source = factory({ MemorySource(openError = reset(code)) }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
             try {
                 assertThrows(IOException::class.java) { source.open(request) }
                 assertEquals(0, fallbacks.get())
@@ -236,14 +243,14 @@ class Http2RecoveryDataSourceTest {
         }
     }
 
-    @Test fun closeWhileAReadFailsCannotStartRecovery() {
+    @Test fun closeWhileAReadFailsCannotStartRecovery() = RECOVERABLE_RESET_CODES.forEach { code ->
         val entered = CountDownLatch(1)
         val released = CountDownLatch(1)
         val fallbacks = AtomicInteger()
         val memory = MemorySource()
         val source = factory({ object : HttpDataSource by memory {
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                entered.countDown(); assertTrue(released.await(3, TimeUnit.SECONDS)); throw reset()
+                entered.countDown(); assertTrue(released.await(3, TimeUnit.SECONDS)); throw reset(code)
             }
             override fun close() { released.countDown(); memory.close() }
         } }, { fallbacks.incrementAndGet(); MemorySource() }).createDataSource()
@@ -491,7 +498,7 @@ class Http2RecoveryDataSourceTest {
     }
     private fun spec(position: Long = 0, length: Long = C.LENGTH_UNSET.toLong()) =
         DataSpec.Builder().setUri(URI).setPosition(position).setLength(length).build()
-    private fun reset() = IOException("wrapped media read", StreamResetException(ErrorCode.PROTOCOL_ERROR))
+    private fun reset(code: ErrorCode = ErrorCode.PROTOCOL_ERROR) = IOException("wrapped media read", StreamResetException(code))
     private fun DataSpec.header(name: String) = httpRequestHeaders.entries.firstOrNull { it.key.equals(name, true) }?.value
     private fun readAll(source: DataSource, output: ByteArrayOutputStream = ByteArrayOutputStream()): ByteArray {
         val buffer = ByteArray(17)
@@ -549,6 +556,7 @@ class Http2RecoveryDataSourceTest {
     }
 
     companion object {
+        private val RECOVERABLE_RESET_CODES = listOf(ErrorCode.PROTOCOL_ERROR, ErrorCode.INTERNAL_ERROR)
         private val URI = Uri.parse("https://fixture.invalid/video.mkv?api_key=fixture-secret")
         private const val ETAG = "\"fixture-stable\""
         private val BYTES = ByteArray(64) { (it * 31).toByte() }

@@ -138,7 +138,13 @@ class Http2RecoveryIntegrationTest {
         }
     }
 
-    @Test fun aRealHttp2BodyResetResumesWithHttp1AndPreservesProtectedHeaders() {
+    @Test fun aRealHttp2BodyResetResumesWithHttp1AndPreservesProtectedHeaders() =
+        verifyRealHttp2BodyResetRecovery(ErrorCode.PROTOCOL_ERROR)
+
+    @Test fun aRealHttp2InternalErrorResumesWithHttp1AndPreservesProtectedHeaders() =
+        verifyRealHttp2BodyResetRecovery(ErrorCode.INTERNAL_ERROR)
+
+    private fun verifyRealHttp2BodyResetRecovery(resetCode: ErrorCode) {
         val certificate = HeldCertificate.Builder().commonName("localhost").addSubjectAlternativeName("localhost").build()
         val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
@@ -158,7 +164,7 @@ class Http2RecoveryIntegrationTest {
                                 check(receivedPrefix.await(5, TimeUnit.SECONDS))
                                 sink.write(BYTES, 4_096, BYTES.size - 4_096)
                             }
-                        }).onResponseBody(SocketEffect.CloseStream(ErrorCode.PROTOCOL_ERROR.httpCode)).build()
+                        }).onResponseBody(SocketEffect.CloseStream(resetCode.httpCode)).build()
                     }
                     val start = request.headers["Range"]?.removePrefix("bytes=")?.substringBefore('-')?.toInt() ?: 0
                     return response().code(if (start == 0) 200 else 206)

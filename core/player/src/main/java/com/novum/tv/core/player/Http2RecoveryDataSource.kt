@@ -14,8 +14,8 @@ import okhttp3.internal.http2.ErrorCode
 import okhttp3.internal.http2.StreamResetException
 
 /**
- * A single HTTP/2 PROTOCOL_ERROR may retry through the same protected playback client using
- * HTTP/1.1. Bytes already handed to a demuxer are resumed only against a verified finite entity.
+ * A single HTTP/2 PROTOCOL_ERROR or INTERNAL_ERROR stream reset may retry through the same
+ * protected playback client using HTTP/1.1. Delivered bytes require a verified finite entity.
  * Other I/O failures retain their normal behavior. This does not alter the app's other clients.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -177,7 +177,7 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
     }
 
     private fun recover(error: IOException, current: Long): Pair<HttpDataSource, Long> {
-        if (!isHttp2ProtocolReset(error)) throw error
+        if (!isRecoverableHttp2Reset(error)) throw error
         val attempt = synchronized(lock) {
             ensureOpen(current)
             val spec = checkNotNull(original)
@@ -303,10 +303,11 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
 
     companion object {
         private const val TAG = "NovumMediaHttp"
-        private fun isHttp2ProtocolReset(error: IOException): Boolean {
+        private fun isRecoverableHttp2Reset(error: IOException): Boolean {
             val causes = generateSequence<Throwable>(error) { it.cause }.take(8).toList()
-            return causes.none { it is InterruptedIOException } &&
-                causes.any { it is StreamResetException && it.errorCode == ErrorCode.PROTOCOL_ERROR }
+            return causes.none { it is InterruptedIOException || it is HttpDataSource.InvalidResponseCodeException } &&
+                causes.any { it is StreamResetException &&
+                    (it.errorCode == ErrorCode.PROTOCOL_ERROR || it.errorCode == ErrorCode.INTERNAL_ERROR) }
         }
     }
 }

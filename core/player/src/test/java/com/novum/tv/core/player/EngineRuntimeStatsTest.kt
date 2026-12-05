@@ -94,6 +94,25 @@ class EngineRuntimeStatsTest {
         }
     }
 
+    @Test fun mpvKeepsTheObservedDecoderIdentifierSeparateFromCodecAndHardwarePath() {
+        val stats = mpv(codec = "hevc", decoder = "hevc_mediacodec", hwdec = "mediacodec-copy")
+        assertEquals("hevc", stats.videoCodec)
+        assertEquals("hevc_mediacodec", stats.decoderName)
+        assertEquals("mediacodec-copy", stats.hardwareDecoder)
+        assertEquals(VideoDecoderMode.Hardware, stats.decoderMode)
+        // The same short decoder identifier alone cannot establish hardware decoding.
+        assertNull(mpv(decoder = "hevc_mediacodec").decoderMode)
+    }
+
+    @Test fun mpvDoesNotInventADecoderFromCodecDescriptionsOrTheHardwarePath() {
+        for (decoder in listOf(null, "", "H.265 / HEVC (High Efficiency Video Coding)")) {
+            val stats = mpv(codec = "hevc", decoder = decoder, hwdec = "mediacodec-copy")
+            assertNull(stats.decoderName)
+            assertEquals("hevc", stats.videoCodec)
+            assertEquals(VideoDecoderMode.Hardware, stats.decoderMode)
+        }
+    }
+
     @Test fun mpvReportsCacheWaitAndContainerRateWithoutInventingRenderFps() {
         val stats = mpvRuntimeStats(null, null, null, null, null, null,
             videoOutput = "gpu", sourceFrameRate = 23.976, pausedForCache = true, cacheFillPercentage = 38)
