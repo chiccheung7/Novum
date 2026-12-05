@@ -1,25 +1,17 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.novum.tv.ui.component.NovumButton
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.ui.common.userMessage
-import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 
@@ -43,9 +35,8 @@ fun NovumStateView(
     modifier: Modifier = Modifier,
     emptyMessage: String? = null,
     loading: @Composable () -> Unit = { NovumSkeletonRows() },
+    onReturn: () -> Unit = {},
 ) {
-    val retryFocus = remember { FocusRequester() }
-
     when (state) {
         UiState.Loading -> Box(modifier = modifier.fillMaxWidth()) { loading() }
 
@@ -54,33 +45,13 @@ fun NovumStateView(
             modifier = modifier,
         )
 
-        is UiState.Error -> Column(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(NovumDimens.TextBlockGap),
-        ) {
-            // 错误态文案使用更大字号与 Danger 色，方便在远距离识别；加载态与空态保持中性色。
-            Text(
-                text = state.error.userMessage(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp),
-                style = NovumType.Section,
-                color = NovumPalette.Danger,
-                textAlign = TextAlign.Center,
-            )
-            if (state.retryable) {
-                NovumInitialFocus(retryFocus, key = state)
-                NovumButton(
-                    onClick = onRetry,
-                    modifier = Modifier.focusRequester(retryFocus),
-                ) {
-                    Text(text = stringResource(R.string.state_retry), style = NovumType.ButtonLg)
-                }
-            }
-        }
+        is UiState.Error -> NovumRetryDialog(
+            title = stringResource(R.string.retry_dialog_title),
+            message = state.error.userMessage(),
+            onRetry = onRetry,
+            onReturn = onReturn,
+            retryEnabled = state.retryable,
+        )
 
         is UiState.Success -> Unit
     }

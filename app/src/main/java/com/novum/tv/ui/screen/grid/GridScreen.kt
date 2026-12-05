@@ -52,7 +52,7 @@ fun GridScreen(
     libraryId: String,
     title: String,
     onOpenDetail: (String) -> Unit,
-    onBack: (() -> Unit)? = null,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: GridViewModel = hiltViewModel(),
 ) {
@@ -136,7 +136,11 @@ fun GridScreen(
                 emptyMessage = stringResource(R.string.library_empty),
             )
 
-            is UiState.Error -> NovumStateView(state = current, onRetry = viewModel::retry)
+            is UiState.Error -> NovumStateView(
+                state = current,
+                onRetry = viewModel::retry,
+                onReturn = onBack,
+            )
 
             is UiState.Success -> PosterGrid(
                 items = current.data,

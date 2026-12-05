@@ -38,6 +38,7 @@ class NovumStateViewTest {
 
         composeRule.onNodeWithText("网络连接失败，请检查网络后重试").assertIsDisplayed()
         composeRule.onNodeWithText("重试").assertIsDisplayed()
+        composeRule.onNodeWithText("返回").assertIsDisplayed()
     }
 
     @Test
@@ -97,6 +98,22 @@ class NovumStateViewTest {
         composeRule.waitForIdle()
 
         assertTrue("重试回调未触发", retried)
+    }
+
+    @Test
+    fun returnInvokesThePageNavigationCallback() {
+        var returned = false
+        composeRule.setContent {
+            NovumTheme {
+                NovumStateView(
+                    state = UiState.Error(NovumError.Network()),
+                    onRetry = {},
+                    onReturn = { returned = true },
+                )
+            }
+        }
+        composeRule.onNodeWithText("返回").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertTrue("返回未交给页面导航", returned) }
     }
 
     @Test

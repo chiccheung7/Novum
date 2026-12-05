@@ -3,6 +3,7 @@ package com.novum.tv.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.novum.tv.data.line.LineProbe
+import com.novum.tv.data.line.ServerLine
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedLineUrlFor
@@ -41,11 +42,12 @@ class LinePickerViewModel @Inject constructor(
 
     /** 拉取失败（官方口径：404/超时是常态，静默沿用当前地址）。 */
     private val _failed = MutableStateFlow(false)
+    private val _currentUrl = MutableStateFlow<String?>(null)
 
     /** 界面状态：列表（null=加载中）+ 失败标记。 */
     val pickerState: StateFlow<LinePickerState> =
-        combine(_lines, _failed) { lines, failed ->
-            LinePickerState(lines = lines, failed = failed)
+        combine(_lines, _failed, _currentUrl) { lines, failed, currentUrl ->
+            LinePickerState(lines = lines, failed = failed, currentUrl = currentUrl)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), LinePickerState())
 
     /** 当前锁定的线路（url/name 成对；url 空 = 自动测速模式）。 */
@@ -67,6 +69,7 @@ class LinePickerViewModel @Inject constructor(
         refreshJob?.cancel()
         _failed.value = false
         _lines.value = null
+        _currentUrl.value = null
         refreshJob = viewModelScope.launch {
             val accountKey = sessionHolder.playbackPrefsNamespace()
             val pinnedSettings = try {
@@ -97,26 +100,10 @@ class LinePickerViewModel @Inject constructor(
                 // 没有「选择」可言，不如明确告知沿用当前地址
                 _failed.value = true
             } else {
-                _lines.value = probed
-                    // 归一化默认端口和末尾斜杠，保留反代路径与查询参数。
-                    // 同组优先保留服务端命名的线路，再取延迟较低者。
-                    .groupBy { lineKey(it.baseUrl) }
-                    .map { (_, group) ->
-                        group.minWithOrNull(
-                            compareBy({ it.name.isNullOrBlank() }, { it.latencyMs }),
-                        ) ?: group.first()
-                    }
-                    .sortedBy { it.latencyMs }
-                    .map { line ->
-                        LineOption(
-                            baseUrl = line.baseUrl,
-                            displayName = line.displayName,
-                            shortName = line.shortName,
-                            latencyMs = line.latencyMs,
-                            cleartextNeedsConfirmation = line.baseUrl.startsWith("http://") &&
-                                !sessionHolder.isCleartextAllowed(line.baseUrl),
-                        )
-                    }
+                val resolved = linePickerResult(probed, sessionHolder::isCleartextAllowed)
+                // Publish the resolved route before making the list focusable.
+                _currentUrl.value = resolved.currentUrl
+                _lines.value = resolved.lines
             }
         }
     }
@@ -171,9 +158,32 @@ class LinePickerViewModel @Inject constructor(
 data class LinePickerState(
     val lines: List<LineOption>? = null,
     val failed: Boolean = false,
+    val currentUrl: String? = null,
 ) {
     /** 弹窗是否处于可交互的列表态。 */
     val showList: Boolean get() = lines != null && !failed
+}
+
+/** Preserve LineProbe's actual first eligible result before display-only deduplication/sorting. */
+internal fun linePickerResult(probed: List<ServerLine>, isAllowed: (String) -> Boolean): LinePickerState {
+    val resolvedKey = probed.firstOrNull { isAllowed(it.baseUrl) }?.let { lineKey(it.baseUrl) }
+    val options = probed
+        // Keep distinct reverse-proxy routes while preferring the server's display name.
+        .groupBy { lineKey(it.baseUrl) }
+        .map { (_, group) ->
+            group.minWithOrNull(compareBy({ it.name.isNullOrBlank() }, { it.latencyMs })) ?: group.first()
+        }
+        .sortedBy { it.latencyMs }
+        .map { line ->
+            LineOption(
+                baseUrl = line.baseUrl,
+                displayName = line.displayName,
+                shortName = line.shortName,
+                latencyMs = line.latencyMs,
+                cleartextNeedsConfirmation = line.baseUrl.startsWith("http://") && !isAllowed(line.baseUrl),
+            )
+        }
+    return LinePickerState(lines = options, currentUrl = options.firstOrNull { lineKey(it.baseUrl) == resolvedKey }?.baseUrl)
 }
 
 /** 当前锁定线路（持久化快照的 UI 投影）。 */

@@ -1,5 +1,8 @@
 package com.novum.tv.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +12,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumDimens
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -46,6 +50,7 @@ fun NovumApp(
     entryViewModel: AppEntryViewModel = hiltViewModel(),
     appearanceViewModel: AppearanceViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     val entry by entryViewModel.entry.collectAsStateWithLifecycle()
     val uiScale by appearanceViewModel.uiScale.collectAsStateWithLifecycle()
 
@@ -72,6 +77,7 @@ fun NovumApp(
                                 NovumStateView(
                                     state = UiState.Error(currentEntry.error),
                                     onRetry = entryViewModel::retryRestore,
+                                    onReturn = { context.findActivity()?.finish() },
                                     modifier = Modifier
                                         .align(Alignment.Center)
                                         .fillMaxSize(),
@@ -90,4 +96,10 @@ fun NovumApp(
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

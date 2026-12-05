@@ -52,6 +52,7 @@ import com.novum.tv.ui.theme.NovumType
 @Composable
 fun LibrariesScreen(
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: LibrariesViewModel = hiltViewModel(),
 ) {
@@ -83,7 +84,11 @@ fun LibrariesScreen(
 
                 is UiState.Empty -> NovumStateView(state = current, onRetry = {})
 
-                is UiState.Error -> NovumStateView(state = current, onRetry = viewModel::reload)
+                is UiState.Error -> NovumStateView(
+                    state = current,
+                    onRetry = viewModel::reload,
+                    onReturn = onBack,
+                )
 
                 is UiState.Success -> {
                     // 首焦只在库卡到位后绑定；页标题在所有状态中保持同一位置。

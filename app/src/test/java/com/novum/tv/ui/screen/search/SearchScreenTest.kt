@@ -53,7 +53,7 @@ class SearchScreenTest {
         val history = historyViewModel()
         composeRule.setContent {
             NovumTheme {
-                SearchScreen({}, viewModel = grid, historyViewModel = history)
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
             }
         }
         enterQueryAndWait()
@@ -86,7 +86,7 @@ class SearchScreenTest {
         val opened = mutableListOf<String>()
         composeRule.setContent {
             NovumTheme {
-                SearchScreen({ opened += it }, viewModel = grid, historyViewModel = history)
+                SearchScreen(onOpenDetail = { opened += it }, onBack = {}, viewModel = grid, historyViewModel = history)
             }
         }
         composeRule.onAllNodesWithText("最近搜索").assertCountEquals(0)
@@ -117,7 +117,7 @@ class SearchScreenTest {
         val history = historyViewModel()
         composeRule.setContent {
             NovumTheme {
-                SearchScreen({}, viewModel = grid, historyViewModel = history)
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
             }
         }
         enterQueryAndWait()
@@ -152,7 +152,7 @@ class SearchScreenTest {
             if (visible.value) {
                 saved.SaveableStateProvider("search") {
                     NovumTheme {
-                        SearchScreen({}, viewModel = grid, historyViewModel = history)
+                        SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
                     }
                 }
             }
@@ -189,7 +189,7 @@ class SearchScreenTest {
             if (visible.value) {
                 saved.SaveableStateProvider("search") {
                     NovumTheme {
-                        SearchScreen({}, viewModel = grid.value, historyViewModel = history)
+                        SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid.value, historyViewModel = history)
                     }
                 }
             }
@@ -223,6 +223,7 @@ class SearchScreenTest {
             if (visible.value) {
                 NovumTheme {
                     SearchScreen(
+                        onBack = {},
                         onOpenDetail = {},
                         viewModel = grid.value,
                         historyViewModel = history,

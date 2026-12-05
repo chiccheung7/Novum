@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
@@ -107,12 +109,13 @@ class NovumLinePickerTest {
     }
 
     @Test
-    fun automaticModeIsSelectedWhenNotPinned() {
+    fun automaticModeFocusesAndMarksTheActualSelectedLineWithoutAnAutomaticRow() {
         composeRule.setContent {
             NovumTheme {
                 NovumLinePickerPanel(
                     lines = sampleLines,
                     pinnedUrl = null,
+                    currentUrl = sampleLines[1].baseUrl,
                     onSelectLine = {},
                     loading = false,
                     failed = false,
@@ -120,8 +123,9 @@ class NovumLinePickerTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("自动选择线路（当前）").assertIsDisplayed().assertIsSelected().assertIsFocused()
+        composeRule.onNodeWithContentDescription("美国线路（当前）").assertIsDisplayed().assertIsSelected().assertIsFocused()
         composeRule.onNodeWithContentDescription("香港线路").assertIsNotSelected()
+        composeRule.onAllNodesWithText("自动选择线路").assertCountEquals(0)
     }
 
     @Test
@@ -164,11 +168,11 @@ class NovumLinePickerTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("自动选择线路").assertIsFocused()
+        composeRule.onNodeWithContentDescription("香港线路").assertIsFocused().assertIsNotSelected()
     }
 
     @Test
-    fun aPinnedLineCanReturnToAutomaticMode() {
+    fun manualSelectionPersistsOnlyAfterConfirmingARealLine() {
         var selections = 0
         var selected: LineOption? = sampleLines[1]
         val pinned = mutableStateOf<String?>(sampleLines[1].baseUrl)
@@ -177,35 +181,89 @@ class NovumLinePickerTest {
                 NovumLinePickerPanel(
                     lines = sampleLines, pinnedUrl = pinned.value,
                     onSelectLine = { selected = it; selections++; pinned.value = it?.baseUrl },
-                    loading = false, failed = false,
+                    loading = false, failed = false, currentUrl = sampleLines[0].baseUrl,
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("自动选择线路")
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("美国线路（当前）").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithContentDescription("香港线路").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals(0, selections)
+            assertEquals(sampleLines[1], selected)
+            assertEquals(sampleLines[1].baseUrl, pinned.value)
+        }
+        composeRule.onNodeWithContentDescription("香港线路")
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle {
             assertEquals(1, selections)
-            assertEquals(null, selected)
+            assertEquals(sampleLines[0], selected)
         }
-        composeRule.onNodeWithContentDescription("自动选择线路（当前）").assertIsSelected().assertIsFocused()
+        composeRule.onNodeWithContentDescription("香港线路（当前）").assertIsSelected().assertIsFocused()
         composeRule.onNodeWithContentDescription("美国线路").assertIsNotSelected()
     }
 
     @Test
-    fun failedDiscoveryStillAllowsClearingABrokenPinnedLine() {
+    fun closingAutomaticModeAfterMovingFocusDoesNotPinALine() {
         var selections = 0
+        var dismissals = 0
+        composeRule.setContent {
+            NovumTheme {
+                NovumLinePickerDialog(
+                    lines = sampleLines,
+                    pinnedUrl = null,
+                    currentUrl = sampleLines[0].baseUrl,
+                    onSelectLine = { selections++ },
+                    loading = false, failed = false,
+                    onDismiss = { dismissals++ },
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("香港线路（当前）").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("美国线路").assertIsFocused().assertIsNotSelected()
+        composeRule.onNodeWithContentDescription("香港线路（当前）").assertIsSelected()
+        composeRule.runOnIdle { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
+        composeRule.runOnIdle { assertEquals(0, selections); assertEquals(1, dismissals) }
+    }
+
+    @Test
+    fun unresolvedAutomaticChoiceFocusesARealEligibleLineWithoutInventingTheCurrentLine() {
+        val blocked = LineOption("http://unapproved.example", "待确认线路", "unapproved.example", 1L, true)
+        composeRule.setContent {
+            NovumTheme {
+                NovumLinePickerPanel(
+                    lines = listOf(blocked) + sampleLines,
+                    pinnedUrl = null,
+                    onSelectLine = {},
+                    loading = false, failed = false,
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("香港线路").assertIsFocused().assertIsNotSelected()
+        composeRule.onNodeWithContentDescription("美国线路").assertIsNotSelected()
+        composeRule.onNodeWithContentDescription("待确认线路").assertIsNotSelected()
+        composeRule.onAllNodesWithText("自动选择线路").assertCountEquals(0)
+    }
+
+    @Test
+    fun failedDiscoveryKeepsThePinAndOnlyOffersRetryOrCancel() {
+        var selections = 0
+        var dismissals = 0
         composeRule.setContent {
             NovumTheme {
                 NovumLinePickerPanel(
                     lines = null, pinnedUrl = sampleLines[1].baseUrl,
-                    onSelectLine = { assertEquals(null, it); selections++ },
+                    onSelectLine = { selections++ },
                     loading = false, failed = true,
+                    onDismiss = { dismissals++ },
                 )
             }
         }
-        composeRule.onNodeWithContentDescription("自动选择线路")
+        composeRule.onAllNodesWithText("自动选择线路").assertCountEquals(0)
+        composeRule.onNodeWithText("取消")
             .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertEquals(1, selections) }
+        composeRule.runOnIdle { assertEquals(0, selections); assertEquals(1, dismissals) }
     }
 
     @Test
@@ -290,25 +348,25 @@ class NovumLinePickerTest {
 
     @Test
     @Config(qualifiers = "w800dp-h450dp-land-mdpi")
-    fun largestUiScaleShowsTheSelectedLongLineAndCanReturnToAutomatic() {
+    fun largestUiScaleShowsTheSelectedLongLineAndCanChooseAnotherRealLine() {
         val longName = "香港主线路 · 高码率媒体专用线路 · 带备用国际出口"
         val lines = List(12) { index ->
             LineOption("https://line$index.example", if (index == 11) longName else "线路 $index", "line$index.example", 188)
         }
-        var automaticSelections = 0
+        var selected: LineOption? = null
         composeRule.setContent {
             NovumTheme {
                 NovumFocusScrollTuning {
                     NovumLinePickerDialog(lines, lines.last().baseUrl,
-                        onSelectLine = { if (it == null) automaticSelections++ },
+                        onSelectLine = { selected = it },
                         loading = false, failed = false, onDismiss = {})
                 }
             }
         }
         saveDialogPreview("line-selection-800x450.png")
-        val selected = composeRule.onNodeWithContentDescription("$longName（当前）")
+        val selectedRow = composeRule.onNodeWithContentDescription("$longName（当前）")
             .assertIsFocused().assertIsDisplayed()
-        val rowBounds = selected.fetchSemanticsNode().boundsInRoot
+        val rowBounds = selectedRow.fetchSemanticsNode().boundsInRoot
         val window = composeRule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
         assertTrue("The complete focused border stays inside the dialog padding",
             rowBounds.top >= window.top + 27f && rowBounds.bottom <= window.bottom - 27f)
@@ -316,9 +374,10 @@ class NovumLinePickerTest {
         composeRule.onNodeWithText(longName, useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         composeRule.runOnIdle { assertTrue("The realistic long line name fits two lines", !layouts.single().hasVisualOverflow) }
-        composeRule.onNodeWithContentDescription("自动选择线路").performScrollTo()
+        composeRule.onAllNodesWithText("自动选择线路").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("线路 0").performScrollTo()
             .assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(1, automaticSelections) }
+        composeRule.runOnIdle { assertEquals(lines[0], selected) }
     }
 
     @Test

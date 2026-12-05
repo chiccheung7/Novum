@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +49,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -88,7 +85,6 @@ import androidx.compose.foundation.layout.height
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumInitialFocus
-import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.theme.NovumDimens
@@ -1414,67 +1410,19 @@ internal fun PlayerStage(
     }
 }
 
-/** A separate window keeps every remote key and focus target out of the playback controls. */
+/** Playback-specific entry point for the shared, focus-contained error menu. */
 @Composable
 internal fun PlaybackFailureDialog(
     title: String,
     message: String,
     onRetry: () -> Unit,
     onReturn: () -> Unit,
-) {
-    val retryRequester = remember { FocusRequester() }
-    val returnRequester = remember { FocusRequester() }
-    Dialog(
-        onDismissRequest = onReturn,
-        properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
-    ) {
-        NovumInitialFocus(retryRequester)
-        Box(
-            modifier = Modifier.fillMaxSize().background(NovumPalette.Scrim.copy(alpha = 0.82f)).padding(24.dp)
-                .onPreviewKeyEvent { event ->
-                    if (event.key != Key.Back) false
-                    else {
-                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onReturn()
-                        true
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = 560.dp).novumGlassPanel(NovumShapes.Large).padding(32.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(title, style = NovumType.Section, color = NovumPalette.Paper)
-                Text(message, style = NovumType.Caption, color = NovumPalette.PaperMuted)
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    NovumButton(
-                        onClick = onRetry,
-                        modifier = Modifier.weight(1f).focusRequester(retryRequester).focusProperties {
-                            left = retryRequester
-                            right = returnRequester
-                            up = retryRequester
-                            down = retryRequester
-                        },
-                        centerContent = true,
-                    ) { Text(stringResource(R.string.state_retry), style = NovumType.ButtonLg) }
-                    NovumButton(
-                        onClick = onReturn,
-                        modifier = Modifier.weight(1f).focusRequester(returnRequester).focusProperties {
-                            left = retryRequester
-                            right = returnRequester
-                            up = returnRequester
-                            down = returnRequester
-                        },
-                        centerContent = true,
-                    ) { Text(stringResource(R.string.player_failure_return), style = NovumType.ButtonLg) }
-                }
-            }
-        }
-    }
-}
+) = com.novum.tv.ui.component.NovumRetryDialog(
+    title = title,
+    message = message,
+    onRetry = onRetry,
+    onReturn = onReturn,
+)
 
 /** Every control that can suspend an automatic episode transition participates in observation. */
 private data class AutoNextPlaybackSample(

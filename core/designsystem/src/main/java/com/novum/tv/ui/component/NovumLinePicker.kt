@@ -52,10 +52,11 @@ import com.novum.tv.ui.theme.NovumType
 
 /**
  * 线路选择界面：从服务端读取线路与延迟，选择后锁定媒体流域名；API 鉴权域不变。
- * 未锁定时选择「自动」，由测速选择延迟最低的可用线路。
+ * 未锁定时标记自动算法实际选中的线路；移动焦点不会锁定或切换线路。
  *
  * @param lines 按延迟升序排列的线路；null 表示加载中。
  * @param pinnedUrl 当前锁定线路；null/空表示未锁定。
+ * @param currentUrl 自动算法实际选中的线路；手动锁定时优先显示锁定线路。
  * @param onSelectLine 选中线路回调。
  * @param loading 是否加载中。
  * @param failed 是否加载失败。
@@ -69,6 +70,7 @@ fun NovumLinePickerDialog(
     loading: Boolean,
     failed: Boolean,
     onRetry: () -> Unit = {},
+    currentUrl: String? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -85,6 +87,7 @@ fun NovumLinePickerDialog(
             NovumLinePickerPanel(
                 lines = lines,
                 pinnedUrl = pinnedUrl,
+                currentUrl = currentUrl,
                 onSelectLine = onSelectLine,
                 loading = loading,
                 failed = failed,
@@ -104,25 +107,29 @@ fun NovumLinePickerPanel(
     loading: Boolean,
     failed: Boolean,
     onRetry: () -> Unit = {},
+    currentUrl: String? = null,
     onDismiss: () -> Unit = {},
 ) {
     val firstRowFocus = remember { FocusRequester() }
     val actionFocus = remember { FocusRequester() }
-    val currentUrl = lines?.let { available ->
-        pinnedUrl?.takeIf { pinned -> available.any { it.baseUrl == pinned } }
+    val selectedUrl = lines?.let { available ->
+        available.firstOrNull { it.baseUrl == pinnedUrl }?.baseUrl
+            ?: available.firstOrNull { it.baseUrl == currentUrl }?.baseUrl
     }
-    val automatic = pinnedUrl.isNullOrBlank()
+    val initialFocusUrl = selectedUrl ?: lines?.firstOrNull { !it.cleartextNeedsConfirmation }?.baseUrl
+        ?: lines?.firstOrNull()?.baseUrl
+    val unavailable = failed || (!loading && lines.isNullOrEmpty())
     val lineFocuses = remember(lines) { lines.orEmpty().associate { it.baseUrl to FocusRequester() } }
-    var focusedLineUrl by remember(lines) { mutableStateOf(currentUrl ?: lines?.firstOrNull()?.baseUrl) }
+    var focusedLineUrl by remember(lines) { mutableStateOf(initialFocusUrl) }
     var detailsLine by remember(lines) { mutableStateOf<LineOption?>(null) }
     var returnToLine by remember(lines) { mutableStateOf<String?>(null) }
 
-    fun requester(url: String): FocusRequester? = if (url == currentUrl) firstRowFocus else lineFocuses[url]
+    fun requester(url: String): FocusRequester? = if (url == initialFocusUrl) firstRowFocus else lineFocuses[url]
 
-    if (!loading && !failed) {
+    if (!loading && !unavailable) {
         // 数据到位并挂上目标行后抓焦；窗口尚未接受焦点时沿用统一重试。
-        NovumInitialFocus(firstRowFocus, key = currentUrl)
-    } else if (loading || failed) {
+        NovumInitialFocus(firstRowFocus, key = initialFocusUrl)
+    } else {
         // Loading/failed states used to contain only Text, leaving a TV dialog
         // without an initial focus target or a reachable recovery action.
         NovumInitialFocus(actionFocus, key = if (loading) "loading" else "failed")
@@ -158,14 +165,6 @@ fun NovumLinePickerPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                // A stale pin can be cleared even when discovery is unavailable.
-                LineRow(
-                    title = stringResource(R.string.line_picker_automatic),
-                    detail = "",
-                    selected = automatic,
-                    focusRequester = firstRowFocus.takeIf { !loading && !failed && currentUrl == null },
-                    onClick = { onSelectLine(null) },
-                )
                 when {
                     loading -> Text(
                         text = stringResource(R.string.line_picker_loading),
@@ -173,7 +172,7 @@ fun NovumLinePickerPanel(
                         color = NovumPalette.PaperMuted,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 24.dp),
                     )
-                    failed -> Column(
+                    unavailable -> Column(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -185,7 +184,7 @@ fun NovumLinePickerPanel(
                         LineRow(
                             title = line.displayName,
                             detail = line.detailText(),
-                            selected = line.baseUrl == currentUrl,
+                            selected = line.baseUrl == selectedUrl,
                             focusRequester = requester(line.baseUrl),
                             onFocused = { focusedLineUrl = line.baseUrl },
                             onClick = { onSelectLine(line) },
@@ -198,7 +197,7 @@ fun NovumLinePickerPanel(
             loading -> NovumButton(onClick = onDismiss, modifier = Modifier.focusRequester(actionFocus)) {
                 Text(stringResource(R.string.action_cancel))
             }
-            failed -> Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            unavailable -> Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 NovumButton(onClick = onRetry, modifier = Modifier.focusRequester(actionFocus)) {
                     Text(stringResource(R.string.state_retry))
                 }

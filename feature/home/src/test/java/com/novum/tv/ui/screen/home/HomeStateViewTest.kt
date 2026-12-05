@@ -27,7 +27,7 @@ class HomeStateViewTest {
         var calls = 0
         composeRule.setContent {
             NovumTheme {
-                HomeStateView(UiState.Error(NovumError.Unauthorized()), {}, { calls++ })
+                HomeStateView(UiState.Error(NovumError.Unauthorized()), {}, { calls++ }, onReturn = {})
             }
         }
         composeRule.onNodeWithText("重新登录").assertIsDisplayed().assertIsFocused()
@@ -41,7 +41,7 @@ class HomeStateViewTest {
         var calls = 0
         composeRule.setContent {
             NovumTheme {
-                HomeStateView(UiState.Error(NovumError.Network()), { calls++ }, { error("unexpected logout") })
+                HomeStateView(UiState.Error(NovumError.Network()), { calls++ }, { error("unexpected logout") }, onReturn = {})
             }
         }
         composeRule.onNodeWithText("重新登录").assertDoesNotExist()
@@ -50,10 +50,29 @@ class HomeStateViewTest {
     }
 
     @Test
+    fun networkFailureReturnLeavesPageWithoutReauthentication() {
+        var returns = 0
+        composeRule.setContent {
+            NovumTheme {
+                HomeStateView(
+                    state = UiState.Error(NovumError.Network()),
+                    onRetry = { error("unexpected retry") },
+                    onReauthenticate = { error("unexpected logout") },
+                    onReturn = { returns++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText("重试").assertIsFocused()
+        composeRule.onNodeWithText("返回").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, returns)
+    }
+
+    @Test
     fun pendingSessionClearDisablesAction() {
         composeRule.setContent {
             NovumTheme {
-                HomeStateView(UiState.Error(NovumError.Unauthorized()), {}, {}, reauthenticating = true)
+                HomeStateView(UiState.Error(NovumError.Unauthorized()), {}, {}, reauthenticating = true, onReturn = {})
             }
         }
         composeRule.onNodeWithText("重新登录").assertIsNotEnabled()

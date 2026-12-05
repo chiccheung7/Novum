@@ -128,6 +128,7 @@ fun SettingsScreen(
             NovumLinePickerDialog(
                 lines = pickerState.lines,
                 pinnedUrl = pinnedLine.url.takeIf { it.isNotBlank() },
+                currentUrl = pickerState.currentUrl,
                 onSelectLine = { option ->
                     if (option?.cleartextNeedsConfirmation == true) {
                         pendingCleartextLine = option
@@ -170,7 +171,7 @@ fun SettingsScreen(
             }
 
             is UiState.Error -> {
-                NovumStateView(state = current, onRetry = viewModel::reload)
+                NovumStateView(state = current, onRetry = viewModel::reload, onReturn = onBack)
             }
 
             is UiState.Success -> {

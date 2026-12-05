@@ -192,6 +192,7 @@ fun HomeScreen(
             else -> HomeStateView(
                 state = state,
                 onRetry = viewModel::load,
+                onReturn = { context.findActivity()?.finish() },
                 onReauthenticate = { viewModel.reauthenticate(onReauthenticate) },
                 reauthenticating = reauthenticating,
                 reauthenticationError = reauthenticationError,

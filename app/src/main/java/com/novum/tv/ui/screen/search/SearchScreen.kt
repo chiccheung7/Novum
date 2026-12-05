@@ -71,6 +71,7 @@ fun SearchScreen(
     initialQuery: String = "",
     initialCategory: SearchCategory = SearchCategory.All,
     onSearchStateChanged: (query: String, category: SearchCategory) -> Unit = { _, _ -> },
+    onBack: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var submitted by rememberSaveable { mutableStateOf(false) }
@@ -207,6 +208,7 @@ fun SearchScreen(
                             is UiState.Error -> NovumStateView(
                                 state = current,
                                 onRetry = { searchNow(query, category, recordHistory = false) },
+                                onReturn = onBack,
                             )
                             is UiState.Success -> PosterGrid(
                                 items = current.data,

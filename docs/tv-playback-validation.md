@@ -130,3 +130,15 @@ Media3 真实播放仍频繁等待网络缓冲，画面间歇推进不能当作�
 | 真实片源规格及直连方式截图 | `tv-force-real-info.png` |
 | 播放页 ClearLogo 截图 | `tv-play-clearlogo.png` |
 
+
+## 2026-12-05 补充：真实 4K 与统一失败弹层
+
+`12128d1` 的 ARMv7 release 开发包已通过 TCast 安装，并核对电视 APK SHA256 与本地产物一致。真实《信号》S01E01、3840×2160、HEVC、SDR、29.97 fps、约 15 Mbps、MKV，在 MPV 自动解码和增强开启的设置下仍出现原生等待超时。日志确认硬解已创建并报告 10 bit 输出，随后 `snapshot/get:dwidth` 超时；这个标签表示当时等待的 API，不足以定位是属性读取、GPU 导入还是驱动内部等待。无 Novum FATAL；同一份系统日志里其他 TCL 进程的异常不能计为本应用闪退。
+
+点击重试后，PID 18549 仍存活，信息抽屉确认当前内核为 Media3，并已恢复变化的画面和字幕。不过实际视频解码器显示 `ffmpeg-Lavc60.3.100-video.hevc`、软件解码；不能用此结果证明硬件解码资源已释放，或 4K 已连续流畅。新进程下的增强关闭及 copy-back 对照仍需进行。
+
+后续 UI 修改将网络/页面加载失败与播放失败统一为季选择同款独立模态 Dialog，初始聚焦重试，Back 及返回按钮只导航一次；非重试错误保留禁用重试并聚焦返回。长消息可滚动，标题和按钮保持可达。线路列表已去掉自动行，实际自动结果在去重、展示排序之前解析；没有结果时只聚焦可用行，不虚构“当前”。
+
+统一弹层 7 项、状态视图 10 项、按钮契约 5 项、已有播放失败 5 项均通过；各页面返回接线及全量测试通过。最新 `testDebugUnitTest lintRelease` 总计 1426 项、173 套件、11 模块，0 失败/错误/跳过；11 份 lint 报告无 Error/Fatal。UI 新包的电视弹层及线路焦点验收另记，不能用桌面回归代替实机证据。
+
+本轮本地证据：`tv-029-real-mpv-hq-timeout.log`、`tv-029-real-mpv-hq-menu.png`、`tv-029-retry-media3-info.png`、`tv-029-retry-media3-info-engine.png`、`error-navigation-targeted-tests.log`、`error-dialog-route-all-tests-lint.log`。原始日志仍保留在忽略目录，不上传。

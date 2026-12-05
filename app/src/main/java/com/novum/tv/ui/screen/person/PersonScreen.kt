@@ -98,7 +98,11 @@ fun PersonScreen(
                     ),
                 )
 
-                is UiState.Error -> NovumStateView(state = current, onRetry = viewModel::load)
+                is UiState.Error -> NovumStateView(
+                    state = current,
+                    onRetry = viewModel::load,
+                    onReturn = onBack,
+                )
 
                 is UiState.Success -> PosterGrid(
                     items = current.data,

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="retry_dialog_title">加载失败</string>
+    <string name="retry_dialog_retry">重试</string>
+    <string name="retry_dialog_return">返回</string>
+</resources>

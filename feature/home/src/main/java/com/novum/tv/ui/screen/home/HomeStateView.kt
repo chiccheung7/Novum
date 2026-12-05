@@ -34,9 +34,10 @@ internal fun HomeStateView(
     modifier: Modifier = Modifier,
     reauthenticating: Boolean = false,
     reauthenticationError: NovumError? = null,
+    onReturn: () -> Unit,
 ) {
     if (state !is UiState.Error || state.error !is NovumError.Unauthorized) {
-        NovumStateView(state = state, onRetry = onRetry, modifier = modifier)
+        NovumStateView(state = state, onRetry = onRetry, modifier = modifier, onReturn = onReturn)
         return
     }
 

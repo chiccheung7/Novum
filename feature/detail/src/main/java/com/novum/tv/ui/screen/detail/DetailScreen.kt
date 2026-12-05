@@ -98,6 +98,7 @@ fun DetailScreen(
                 state = detailState,
                 onRetry = viewModel::load,
                 modifier = Modifier.align(Alignment.Center),
+                onReturn = onBack,
             )
 
             else -> {

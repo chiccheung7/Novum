@@ -85,7 +85,7 @@ class ButtonContractTest {
                 cursor = start + 1
                 val block = callBlock(text, start) ?: continue
                 // 弹窗操作保留较小字号，让按钮尺寸与相邻间距满足电视端布局。
-                val compactDialog = file.name == "NovumConfirmDialog.kt"
+                val compactDialog = file.name in setOf("NovumConfirmDialog.kt", "NovumRetryDialog.kt")
                 if (block.contains("NovumType.BodyStrong") ||
                     (!compactDialog && (block.contains("NovumType.Button,") ||
                         block.contains("NovumType.Button)")))
@@ -97,7 +97,7 @@ class ButtonContractTest {
         }
 
         assertTrue(
-            "主要按钮文案请用 NovumType.ButtonLg；仅紧凑确认弹窗允许 NovumType.Button：\n" +
+            "主要按钮文案请用 NovumType.ButtonLg；紧凑确认/重试弹窗允许 NovumType.Button：\n" +
                 offenders.joinToString("\n"),
             offenders.isEmpty(),
         )

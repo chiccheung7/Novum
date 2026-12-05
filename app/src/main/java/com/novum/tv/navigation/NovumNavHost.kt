@@ -129,6 +129,7 @@ fun NovumNavHost(
             LibrariesScreen(
                 modifier = Modifier.fillMaxSize(),
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
+                onBack = { navController.popBackStack() },
             )
         }
         // 详情页进入时缩放淡入，返回时对称缩小淡出；其余方向使用默认淡入淡出。
@@ -193,6 +194,7 @@ fun NovumNavHost(
             FavoritesScreen(
                 modifier = Modifier.fillMaxSize(),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                onBack = { navController.popBackStack() },
             )
         }
         composable<SearchRoute>(
@@ -203,6 +205,7 @@ fun NovumNavHost(
             SearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                onBack = { navController.popBackStack() },
                 initialQuery = retainedSearchQuery,
                 initialCategory = retainedSearchCategory,
                 onSearchStateChanged = { query, category ->

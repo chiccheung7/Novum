@@ -1,6 +1,7 @@
 package com.novum.tv.ui
 
 import com.novum.tv.data.line.LineProbe
+import com.novum.tv.data.line.ServerLine
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
@@ -285,6 +286,39 @@ class LinePickerViewModelTest {
         assertEquals(lineKey("http://proxy.example:80"), lineKey("http://proxy.example/"))
         assertNotEquals(lineKey("https://proxy.example/emby"), lineKey("http://proxy.example/emby"))
         assertNotEquals(lineKey("https://proxy.example:9443/emby"), lineKey("https://proxy.example/emby"))
+    }
+
+    @Test
+    fun automaticCurrentLineUsesTheProbeResultBeforeDisplayNameDeduplication() {
+        val probed = listOf(
+            ServerLine("https://PROXY.example:443/emby/", 10L),
+            ServerLine("https://other.example", 20L, "Other"),
+            ServerLine("https://proxy.example/emby", 80L, "Named proxy"),
+        )
+        val result = linePickerResult(probed) { true }
+        assertEquals("https://other.example", result.lines?.first()?.baseUrl)
+        assertEquals("https://proxy.example/emby", result.currentUrl)
+        assertEquals(2, result.lines?.size)
+    }
+
+    @Test
+    fun manualProbeChoiceStaysCurrentEvenWhenTheDisplaySortsAFasterLineFirst() {
+        val pinned = ServerLine("https://pinned.example", 100L, "Pinned")
+        val fastest = ServerLine("https://fast.example", 10L, "Fast")
+        val result = linePickerResult(listOf(pinned, fastest)) { true }
+        assertEquals(fastest.baseUrl, result.lines?.first()?.baseUrl)
+        assertEquals(pinned.baseUrl, result.currentUrl)
+    }
+
+    @Test
+    fun currentLineNeverUsesAnUnapprovedHttpOptionAndDoesNotInventAnEligibleLine() {
+        val unapproved = ServerLine("http://unapproved.example", 1L)
+        val approved = ServerLine("https://approved.example", 20L)
+        val result = linePickerResult(listOf(unapproved, approved)) { it.startsWith("https://") }
+        assertEquals(approved.baseUrl, result.currentUrl)
+        assertEquals(true, result.lines?.first()?.cleartextNeedsConfirmation)
+        assertNull(linePickerResult(listOf(unapproved)) { false }.currentUrl)
+        assertNull(linePickerResult(emptyList()) { true }.currentUrl)
     }
 
     private fun TestScope.collectPinned(viewModel: LinePickerViewModel) {

@@ -47,6 +47,7 @@ import com.novum.tv.ui.theme.NovumType
 @Composable
 fun FavoritesScreen(
     onOpenDetail: (String) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
     viewModel: GridViewModel = hiltViewModel(),
 ) {
@@ -124,7 +125,11 @@ fun FavoritesScreen(
                     emptyMessage = stringResource(R.string.favorites_empty),
                 )
 
-                is UiState.Error -> NovumStateView(state = current, onRetry = viewModel::retry)
+                is UiState.Error -> NovumStateView(
+                    state = current,
+                    onRetry = viewModel::retry,
+                    onReturn = onBack,
+                )
 
                 is UiState.Success -> PosterGrid(
                     items = current.data,

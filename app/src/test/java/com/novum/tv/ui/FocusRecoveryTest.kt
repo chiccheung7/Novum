@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.result.NovumResult
+import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.line.LineProbe
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
@@ -36,6 +37,7 @@ import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Rule
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -48,12 +50,50 @@ class FocusRecoveryTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun libraryFailureReturnsThroughPageNavigation() {
+        val repository = FailingGridRepository()
+        val viewModel = GridViewModel(repository)
+        var returns = 0
+        composeRule.setContent {
+            NovumTheme {
+                GridScreen(
+                    libraryId = "library",
+                    title = "媒体库",
+                    onOpenDetail = {},
+                    onBack = { returns++ },
+                    viewModel = viewModel,
+                )
+            }
+        }
+        composeRule.onNodeWithText("重试").assertIsFocused()
+        composeRule.onNodeWithText("返回").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, returns)
+        assertEquals(1, repository.requests)
+    }
+
+    @Test
+    fun favoritesFailureReturnsThroughPageNavigation() {
+        val repository = FailingGridRepository()
+        val viewModel = GridViewModel(repository)
+        var returns = 0
+        composeRule.setContent {
+            NovumTheme {
+                FavoritesScreen(onOpenDetail = {}, onBack = { returns++ }, viewModel = viewModel)
+            }
+        }
+        composeRule.onNodeWithText("重试").assertIsFocused()
+        composeRule.onNodeWithText("返回").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, returns)
+        assertEquals(1, repository.requests)
+    }
+
+    @Test
     fun librarySortRestoresChipAfterDelayedResults() {
         val repository = DelayedSortedRepository()
         val viewModel = GridViewModel(repository)
         composeRule.setContent {
             NovumTheme {
-                GridScreen(libraryId = "library", title = "媒体库", onOpenDetail = {}, viewModel = viewModel)
+                GridScreen(libraryId = "library", title = "媒体库", onOpenDetail = {}, onBack = {}, viewModel = viewModel)
             }
         }
         composeRule.waitForIdle()
@@ -69,7 +109,7 @@ class FocusRecoveryTest {
         val repository = DelayedSortedRepository()
         val viewModel = GridViewModel(repository)
         composeRule.setContent {
-            NovumTheme { FavoritesScreen(onOpenDetail = {}, viewModel = viewModel) }
+            NovumTheme { FavoritesScreen(onOpenDetail = {}, onBack = {}, viewModel = viewModel) }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("测试条目").assertIsFocused()
@@ -139,6 +179,18 @@ class FocusRecoveryTest {
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("退出登录") and hasClickAction()).assertIsFocused()
+    }
+}
+
+private class FailingGridRepository : MediaRepository by NoopMediaRepository {
+    var requests = 0
+
+    override suspend fun items(
+        parentId: String?, startIndex: Int, limit: Int, sortBy: String, ascending: Boolean,
+        filters: String?, searchTerm: String?, includeItemTypes: String?,
+    ): NovumResult<MediaPage> {
+        requests++
+        return NovumResult.Failure(NovumError.Network())
     }
 }
 
