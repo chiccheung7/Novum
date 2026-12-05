@@ -27,4 +27,25 @@ class MpvPlaybackPolicyTest {
             assertEquals("API $sdk", "no", MpvPlaybackPolicy.hwdec(MpvDecodeMode.Software, sdk))
         }
     }
+
+    @Test fun standardScalingRetainsTheLightweightBilinearPath() {
+        assertEquals(MpvPlaybackPolicy.Scaling("bilinear", "bilinear"),
+            MpvPlaybackPolicy.scaling(highQuality = false))
+    }
+
+    @Test fun enhancedScalingUsesSeparableLanczosAndMitchell() {
+        assertEquals(MpvPlaybackPolicy.Scaling("lanczos", "mitchell"),
+            MpvPlaybackPolicy.scaling(highQuality = true))
+    }
+
+    @Test fun runtimeToggleSequenceRestoresTheSameScalingAsInitialOptions() {
+        val initialStandard = MpvPlaybackPolicy.scaling(PlayerEngineOptions().highQuality)
+        val initialEnhanced = MpvPlaybackPolicy.scaling(PlayerEngineOptions(highQuality = true).highQuality)
+        val updates = listOf(true, false, true, false).map(MpvPlaybackPolicy::scaling)
+        assertEquals(listOf(initialEnhanced, initialStandard, initialEnhanced, initialStandard), updates)
+        assertEquals("lanczos", initialEnhanced.upscale)
+        assertEquals("mitchell", initialEnhanced.downscale)
+        assertEquals("bilinear", initialStandard.upscale)
+        assertEquals("bilinear", initialStandard.downscale)
+    }
 }

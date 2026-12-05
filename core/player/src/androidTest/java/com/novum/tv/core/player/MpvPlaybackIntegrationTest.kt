@@ -23,6 +23,7 @@ import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Callable
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.math.abs
 import org.junit.Assert.*
 import org.junit.Test
@@ -71,14 +72,17 @@ class MpvPlaybackIntegrationTest {
             }
             val firstPath = verifyNativeTransportAndDecoder(host, mode)
             if (highQuality) {
-                assertEquals("ewa_lanczossharp", onNative { MPVLib.getPropertyString("scale") })
+                assertEquals("lanczos", onNative { MPVLib.getPropertyString("scale") })
+                assertEquals("mitchell", onNative { MPVLib.getPropertyString("dscale") })
                 val original = onMain { host.engine }
                 val opens = host.openedSources.get()
                 onMain { host.engine!!.setHighQuality(false) }
                 assertEquals("bilinear", onNative { MPVLib.getPropertyString("scale") })
+                assertEquals("bilinear", onNative { MPVLib.getPropertyString("dscale") })
                 awaitFrame(host, Color.GREEN)
                 onMain { host.engine!!.setHighQuality(true) }
-                assertEquals("ewa_lanczossharp", onNative { MPVLib.getPropertyString("scale") })
+                assertEquals("lanczos", onNative { MPVLib.getPropertyString("scale") })
+                assertEquals("mitchell", onNative { MPVLib.getPropertyString("dscale") })
                 awaitFrame(host, Color.GREEN)
                 assertSame("Quality changes must retain the decoder owner", original, onMain { host.engine })
                 assertEquals("Quality changes must not reopen the protected source", opens, host.openedSources.get())
@@ -149,30 +153,31 @@ class MpvPlaybackIntegrationTest {
         // Production serializes every JNI call. Tests must use that same worker;
         // probing JNI on the main looper can itself hang the UI on a slow driver.
         return onNative {
-            assertTrue("Packaged libmpv must answer a native property", !MPVLib.getPropertyString("mpv-version").isNullOrBlank())
-            assertEquals("h264", MPVLib.getPropertyString("video-format"))
-            val path = checkNotNull(MPVLib.getPropertyString("path"))
+            assertTrue("Packaged libmpv must answer a native property",
+                !nativeProbe("get:mpv-version") { MPVLib.getPropertyString("mpv-version") }.isNullOrBlank())
+            assertEquals("h264", nativeProbe("get:video-format") { MPVLib.getPropertyString("video-format") })
+            val path = checkNotNull(nativeProbe("get:path") { MPVLib.getPropertyString("path") })
             assertTrue("MPV must receive only a loopback proxy URL: $path", path.startsWith("http://127.0.0.1:"))
             assertFalse(path.contains("fixture.invalid"))
             assertTrue("MPV must read media through the production proxy", host.requestedUris.isNotEmpty())
             assertTrue("Protected upstream must remain the original HTTPS fixture URI",
                 host.requestedUris.all { it == MpvSmokeActivity.FIXTURE_URI })
-            val configured = checkNotNull(MPVLib.getPropertyString("hwdec"))
+            val configured = checkNotNull(nativeProbe("get:hwdec") { MPVLib.getPropertyString("hwdec") })
             val expected = when (mode) {
                 MpvDecodeMode.Auto -> if (Build.VERSION.SDK_INT >= 26) "mediacodec,mediacodec-copy" else "mediacodec-copy"
                 MpvDecodeMode.Copy -> "mediacodec-copy"
                 MpvDecodeMode.Software -> "no"
             }
             assertEquals("Requested mode must reach the actual native MPV option", expected, configured)
-            val hwdec = checkNotNull(MPVLib.getPropertyString("hwdec-current"))
+            val hwdec = checkNotNull(nativeProbe("get:hwdec-current") { MPVLib.getPropertyString("hwdec-current") })
             if (mode == MpvDecodeMode.Software) assertEquals("Software option must disable native hardware decoding", "no", hwdec)
             // An emulator can use a software MediaCodec implementation or fall back to ffmpeg.
             // Preserve the observed decoder path instead of claiming that it proves TV acceleration.
             val observation = "requested=$mode hwdec=$configured hwdec-current=$hwdec " +
-                "video-codec=${MPVLib.getPropertyString("video-codec")} " +
-                "video-decoder=${MPVLib.getPropertyString("video-decoder")} " +
-                "drops=${MPVLib.getPropertyInt("frame-drop-count")} " +
-                "decoder-drops=${MPVLib.getPropertyInt("decoder-frame-drop-count")}"
+                "video-codec=${nativeProbe("get:video-codec") { MPVLib.getPropertyString("video-codec") }} " +
+                "video-decoder=${nativeProbe("get:video-decoder") { MPVLib.getPropertyString("video-decoder") }} " +
+                "drops=${nativeProbe("get:frame-drop-count") { MPVLib.getPropertyInt("frame-drop-count") }} " +
+                "decoder-drops=${nativeProbe("get:decoder-frame-drop-count") { MPVLib.getPropertyInt("decoder-frame-drop-count") }}"
             Log.i("MpvIntegration", observation)
             instrumentation.sendStatus(0, Bundle().apply { putString("mpv_decode_observation", observation) })
             path
@@ -236,8 +241,35 @@ class MpvPlaybackIntegrationTest {
         fail(description)
     }
 
-    private fun <T> onNative(block: () -> T): T =
+    private fun <T> onNative(block: () -> T): T = try {
         MpvNativeCalls.worker.submit(Callable(block)).get(6, TimeUnit.SECONDS)
+    } catch (error: TimeoutException) {
+        // Test diagnostics only: do not call JNI again or replace the original timeout.
+        // A following case can be blocked behind this call on the process-wide worker.
+        runCatching {
+            Log.e("MpvNativeProbe", "native-probe-timeout")
+            instrumentation.sendStatus(0, Bundle().apply { putString("mpv_native_probe", "timeout") })
+            Thread.getAllStackTraces().entries.sortedBy { it.key.name }.forEach { (thread, stack) ->
+                val name = thread.name.replace(Regex("https?://\\S+"), "<redacted>")
+                Log.e("MpvNativeProbe", "thread=$name state=${thread.state}")
+                stack.forEach { frame -> Log.e("MpvNativeProbe", "  $frame") }
+            }
+        }
+        throw error
+    }
+
+    private fun <T> nativeProbe(label: String, block: () -> T): T {
+        // Call sites supply fixed property labels; property values and media URLs stay private.
+        fun report(phase: String) {
+            val message = "$phase $label"
+            Log.i("MpvNativeProbe", message)
+            instrumentation.sendStatus(0, Bundle().apply { putString("mpv_native_probe", message) })
+        }
+        report("begin")
+        val value = block()
+        report("end")
+        return value
+    }
 
     private fun awaitClosedSources(host: MpvSmokeActivity) {
         val deadline = SystemClock.elapsedRealtime() + 3_000

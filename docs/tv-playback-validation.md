@@ -51,7 +51,12 @@ Surface 重建还有独立问题：视频时钟和解码计数继续增长时，
 | 新增画质增强验证 | 结果及限制 |
 | --- | --- |
 | 电视 `tv-hq-original.log`、`tv-hq-test-stacks.log` | 旧测试在 90 秒限时后失败，总计 92.105 秒；主线程直接调用测试中的 `MPVLib.getPropertyString` 被阻塞。属于测试 JNI 探测未使用生产 worker 的问题，不能据此判定运行时增强修复成功或失败。 |
-| 电视 `tcast-hq-native-safe.log`、`tv-hq-serialized.log` | 已安装改用同一串行 worker 的安全测试包；调用复测时 ADB 报 `device offline`，修正后尚无电视测试结果。 |
+| 电视 `tcast-hq-native-safe.log`、`tv-hq-serialized.log` | 此前已安装安全测试包，但当时调用 ADB 报 `device offline`；后续恢复结果单独列于下方。 |
+| 电视恢复后旧 EWA 整组 `tv-029-native-restored.log` | 5 项中增强与随后的 copy-back 失败；增强阻塞后共享 worker 不可用，后一项不是独立 copy-back 性能对照。软件、自动、严格 LibVLC 通过。 |
+| 电视 EWA 独立进程 `tv-029-hq-probe-isolated.log`、`tv-029-hq-native-probe.log` | 两轮均失败，8.874、8.563 秒；绿色首帧与 READY 后，首次 `get:mpv-version` 超过 6 秒，Java 栈卡在 native。无网络参与，尚未到运行时 off/on。原生 backtrace 被系统拒绝要求 root，未提权。 |
+| 电视分离式缩放 `tv-029-hq-separable-isolated.log` | 仅改增强为 Lanczos / Mitchell 后，完整增强单项 5.840 秒通过。 |
+| 电视分离式缩放整组 `tv-029-separable-native-all.log`、`tv-029-separable-native-repeat.log` | 严格五项连续两轮通过，25.946、26.690 秒；包含属性 off/on、跳转、Surface 重建及代理资源释放。 |
+| 模拟器分离式缩放 `emu-029-separable-native-all.log` | 同候选五项全部通过，22.172 秒。 |
 | 模拟器 `emu-hq-runtime.log` | 新运行时增强用例首次失败，12.915 秒；失败点为释放后代理 listener 必须关闭的断言。保留此失败。 |
 | 模拟器 `emu-hq-runtime-repeat.log` | 重复同一增强用例 1 项通过，14.804 秒；不能以一次重复通过消除前次释放边界失败。 |
 | 开发版旧五项整组 `emu-029-native-all.log` | 5 项中 1 项失败，copy-back 第二代代理释放的旧 TCP 探测断言失败；保留历史失败。 |

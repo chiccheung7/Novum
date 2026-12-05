@@ -77,8 +77,9 @@ private class SynchronousMpvBackend(
                 option("sub-auto", "no")
                 option("access-references", "no")
                 // No shaders or expensive resampling unless the user explicitly asks.
-                option("scale", if (options.highQuality) "ewa_lanczossharp" else "bilinear")
-                option("dscale", if (options.highQuality) "mitchell" else "bilinear")
+                val scaling = MpvPlaybackPolicy.scaling(options.highQuality)
+                option("scale", scaling.upscale)
+                option("dscale", scaling.downscale)
                 option("interpolation", "no")
                 option("audio-spdif", if (options.passthrough) "ac3,eac3,dts,dts-hd,truehd" else "")
                 option("sub-visibility", if (options.subtitlesEnabled) "yes" else "no")
@@ -146,11 +147,12 @@ private class SynchronousMpvBackend(
     override fun setSubtitleDelayMs(delayMs: Long) { if (!released) MPVLib.setPropertyDouble("sub-delay", delayMs / 1_000.0) }
     override fun setHighQuality(enabled: Boolean) {
         if (released || highQuality == enabled) return
+        val scaling = MpvPlaybackPolicy.scaling(enabled)
         diagnostics.step(NativeCallStep.Scale) {
-            MPVLib.setPropertyString("scale", if (enabled) "ewa_lanczossharp" else "bilinear")
+            MPVLib.setPropertyString("scale", scaling.upscale)
         }
         diagnostics.step(NativeCallStep.Downscale) {
-            MPVLib.setPropertyString("dscale", if (enabled) "mitchell" else "bilinear")
+            MPVLib.setPropertyString("dscale", scaling.downscale)
         }
         highQuality = enabled
     }
