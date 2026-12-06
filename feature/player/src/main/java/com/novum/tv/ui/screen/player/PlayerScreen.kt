@@ -232,14 +232,9 @@ fun PlayerScreen(
     // 双语字幕按标题匹配；偏好变更时清除旧轨道选择。
     // 防止上一档的钉选压住新语言匹配。
     val subtitleLanguagePref by rememberUpdatedState(state.preferredSubtitleLanguage)
+    val engineLanguagePreferences = remember(player) { EngineLanguagePreferences() }
     LaunchedEffect(player, state.preferredAudioLanguage, state.preferredSubtitleLanguage) {
-        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguage(state.preferredAudioLanguage.ifBlank { null })
-            .setPreferredTextLanguage(
-                subtitleLanguageTag(state.preferredSubtitleLanguage),
-            )
-            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .build()
+        engineLanguagePreferences.apply(player, state.preferredAudioLanguage, state.preferredSubtitleLanguage)
     }
 
     // 视频宽高比：来自轨道格式（带旋转修正），决定画面呈现尺寸；未知时回落满屏

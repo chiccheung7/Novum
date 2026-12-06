@@ -66,8 +66,7 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(140_000_000L, settings.maxStreamingBitrate)
         assertTrue(settings.frameRateMatching)
         assertTrue(settings.parallelBuffering)
-        assertTrue(settings.autoSkipIntro)
-        assertTrue(settings.autoSkipOutro)
+        assertTrue(settings.autoSkipMarkers)
     }
 
     @Test
@@ -117,21 +116,64 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun markerSkipSwitchesPersistIndependentlyAcrossClosingAndReopeningTheSettingsFile() = runTest {
+    fun markerSkipSwitchPersistsAcrossClosingAndReopeningTheSettingsFile() = runTest {
         val writerJob = SupervisorJob()
         try {
             val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
-            repository.update { it.copy(autoSkipIntro = false) }
-            assertTrue(repository.settings.first().autoSkipOutro)
-            repository.update { it.copy(autoSkipOutro = false, subtitleSize = 4) }
-            repository.update { it.copy(autoSkipIntro = true) }
+            repository.update { it.copy(autoSkipMarkers = false) }
+            repository.update { it.copy(subtitleSize = 4) }
         } finally {
             writerJob.cancelAndJoin()
         }
         val reopened = createRepository().settings.first()
-        assertTrue(reopened.autoSkipIntro)
-        assertFalse(reopened.autoSkipOutro)
+        assertFalse(reopened.autoSkipMarkers)
         assertEquals(4, reopened.subtitleSize)
+    }
+
+    @Test
+    fun mergingLegacyMarkerSwitchesPreservesEitherExplicitOptOut() = runTest {
+        val dataStore = createDataStore()
+        val repository = DataStoreSettingsRepository(dataStore)
+        val introKey = booleanPreferencesKey("auto_skip_intro")
+        val outroKey = booleanPreferencesKey("auto_skip_outro")
+        for (intro in listOf(null, false, true)) {
+            for (outro in listOf(null, false, true)) {
+                dataStore.edit {
+                    if (intro == null) it.remove(introKey) else it[introKey] = intro
+                    if (outro == null) it.remove(outroKey) else it[outroKey] = outro
+                }
+                assertEquals("Legacy switches $intro / $outro", intro != false && outro != false,
+                    repository.settings.first().autoSkipMarkers)
+            }
+        }
+    }
+
+    @Test
+    fun combinedMarkerSwitchTakesPrecedenceAndRetiresLegacyKeysOnTheNextWrite() = runTest {
+        val dataStore = createDataStore()
+        val introKey = booleanPreferencesKey("auto_skip_intro")
+        val outroKey = booleanPreferencesKey("auto_skip_outro")
+        val combinedKey = booleanPreferencesKey("auto_skip_markers")
+        dataStore.edit {
+            it[introKey] = false
+            it[outroKey] = true
+        }
+        val repository = DataStoreSettingsRepository(dataStore)
+        assertFalse(repository.settings.first().autoSkipMarkers)
+        repository.update { it.copy(subtitleSize = 4) }
+        assertFalse(dataStore.data.first()[combinedKey]!!)
+        assertNull(dataStore.data.first()[introKey])
+        assertNull(dataStore.data.first()[outroKey])
+
+        // A stored combined setting must win over stale keys restored by a backup.
+        dataStore.edit {
+            it[combinedKey] = true
+            it[introKey] = false
+        }
+        assertTrue(repository.settings.first().autoSkipMarkers)
+        repository.update { it.copy(autoSkipMarkers = false) }
+        assertFalse(DataStoreSettingsRepository(dataStore).settings.first().autoSkipMarkers)
+        assertNull(dataStore.data.first()[introKey])
     }
 
     @Test

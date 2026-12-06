@@ -56,7 +56,7 @@ Flutter 与 FVP 保留 BSD-3-Clause 原件：[Flutter](licenses/Flutter-BSD-3-Cl
 
 MDK 是单独的二进制 SDK，不能把 FVP 的 BSD 或 Novum 的 Apache-2.0 套用于 MDK。固定 SDK README 列出开源、非商业、Flutter、QtAV 捐赠者及贡献者的免费使用类别；[官方仓库](https://github.com/wang-bin/mdk-sdk#license) 说明可联系作者申请开源项目 key，Flutter 用户已有内置 key。混合宿主适用范围及项目 key 申请材料见 [申请资料](mdk-key-request.md)，SDK 归档与声明见 [MDK notice](licenses/MDK-SDK-NOTICE.txt)。本项目尚未获得作者针对混合宿主的单独书面确认。
 
-MDK 的 `libffmpeg.so` 与 Media3 扩展私有静态链接的 FFmpeg 是两套独立产物，版本、配置及源码材料不能互相代替。正式发布含 MDK 的 APK 前，必须核实其对应 FFmpeg 构建配置、完整对应源码和再分发材料；不能复用 Media3 的 FFmpeg 源包代表它。
+MDK 的 `libffmpeg.so` 与 Media3 扩展私有静态链接的 FFmpeg 是两套独立产物，版本、配置及源码材料不能互相代替。当前固定 SDK 的两个 ARM 库均启用并静态包含 wolfSSL；FFmpeg 自报的 LGPL 2.1+ 不能代替该 TLS 依赖的许可核验。二进制指向 FFmpeg 官方提交 `464fc8c2ed53648b9ede81555921e3995d32bbe5`，但完整补丁、依赖版本和授权覆盖关系尚未确认。实际哈希、候选源码、GPLv3 源码证据及可替换运行时的技术路径见 [MDK 分发核验](mdk-distribution.md)。正式发布含 MDK 的 APK 前，应补全这些材料或使用可重建、许可明确的替代运行时；不能复用 Media3 的 FFmpeg 源包代表它。
 
 ## Maven 依赖
 

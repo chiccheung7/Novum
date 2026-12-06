@@ -240,6 +240,27 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
+    fun playbackUsesOnePersistentSwitchForBothMarkerTypes() {
+        showSettings(AppSettings(autoSkipMarkers = true))
+        selectSection("播放与续播")
+        val combined = composeRule.onNodeWithContentDescription("自动跳过片头/片尾")
+        combined.performScrollTo()
+        assertEquals("开", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onAllNodesWithText("自动跳过片头").assertCountEquals(0)
+        composeRule.onAllNodesWithText("自动跳过片尾").assertCountEquals(0)
+        combined.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("关", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        selectSection("账号")
+        selectSection("播放与续播")
+        combined.performScrollTo()
+        assertEquals("关", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        combined.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("开", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+    }
+
+    @Test
     fun playbackActionsSwitchesSteppersAndGroupsShareTheSameColumns() {
         showSettings(AppSettings(skipIntro = true))
         selectSection("播放与续播")

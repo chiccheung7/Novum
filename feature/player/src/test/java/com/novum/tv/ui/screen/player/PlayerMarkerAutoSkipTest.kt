@@ -24,11 +24,11 @@ class PlayerMarkerAutoSkipTest {
     }
 
     @Test
-    fun switchesApplyIndependentlyAndCanBeEnabledInTheCurrentSession() {
+    fun oneSwitchControlsBothMarkersAndCanBeEnabledInTheCurrentSession() {
         val session = PlayerMarkerAutoSkip()
-        assertNull(session.next(10_000L, introEnabled = false))
+        assertNull(session.next(10_000L, enabled = false))
         assertEquals(MarkerSkipAction.Intro(80_000L), session.next(10_000L))
-        assertNull(session.next(1_100_000L, outroEnabled = false))
+        assertNull(session.next(1_100_000L, enabled = false))
         assertEquals(MarkerSkipAction.Outro(duration), session.next(1_100_000L))
         assertNull(session.next(1_100_500L))
     }
@@ -43,9 +43,9 @@ class PlayerMarkerAutoSkipTest {
     fun removingAndRemarkingAnIntroAppliesTheNewMarker() {
         val session = PlayerMarkerAutoSkip()
         assertEquals(MarkerSkipAction.Intro(80_000L), session.next(0L))
-        assertNull(session.nextAction(0L, duration, null, null, true, true))
+        assertNull(session.nextAction(0L, duration, null, null, true))
         assertEquals(MarkerSkipAction.Intro(80_000L), session.next(0L))
-        assertEquals(MarkerSkipAction.Intro(90_000L), session.nextAction(0L, duration, 90_000L, null, true, true))
+        assertEquals(MarkerSkipAction.Intro(90_000L), session.nextAction(0L, duration, 90_000L, null, true))
     }
 
     @Test
@@ -61,7 +61,7 @@ class PlayerMarkerAutoSkipTest {
     fun unknownDurationOrInvalidPositionsDoNotConsumeTheMarker() {
         val session = PlayerMarkerAutoSkip()
         for (invalidDuration in listOf(0L, -1L)) {
-            assertNull(session.nextAction(0L, invalidDuration, 80_000L, null, true, true))
+            assertNull(session.nextAction(0L, invalidDuration, 80_000L, null, true))
         }
         assertNull(session.next(-1L))
         assertNull(session.next(duration))
@@ -71,19 +71,18 @@ class PlayerMarkerAutoSkipTest {
     @Test
     fun zeroNegativeOrOutOfBoundsMarkersCannotSkipTheMovie() {
         for (invalid in listOf(null, -1L, 0L, duration, duration + 1)) {
-            assertNull(PlayerMarkerAutoSkip().nextAction(0L, duration, invalid, invalid, true, true))
-            assertNull(PlayerMarkerAutoSkip().nextAction(duration - 1, duration, invalid, invalid, true, true))
+            assertNull(PlayerMarkerAutoSkip().nextAction(0L, duration, invalid, invalid, true))
+            assertNull(PlayerMarkerAutoSkip().nextAction(duration - 1, duration, invalid, invalid, true))
         }
     }
 
     @Test
     fun reversedMarkersCannotTreatTheMainFeatureAsAnOutro() {
-        assertNull(PlayerMarkerAutoSkip().nextAction(90_000L, duration, 80_000L, 50_000L, true, true))
+        assertNull(PlayerMarkerAutoSkip().nextAction(90_000L, duration, 80_000L, 50_000L, true))
     }
 
     private fun PlayerMarkerAutoSkip.next(
         position: Long,
-        introEnabled: Boolean = true,
-        outroEnabled: Boolean = true,
-    ) = nextAction(position, duration, 80_000L, 1_100_000L, introEnabled, outroEnabled)
+        enabled: Boolean = true,
+    ) = nextAction(position, duration, 80_000L, 1_100_000L, enabled)
 }

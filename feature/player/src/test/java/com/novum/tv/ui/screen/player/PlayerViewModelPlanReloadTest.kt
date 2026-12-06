@@ -185,6 +185,51 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun replacingEnginesKeepsManualDanmuTracksLanguageAndSessionAdjustments() = runTest {
+        val comments = listOf(DanmuComment("A retained comment", 42_000L, 1))
+        var commentRequests = 0
+        val repository = object : DanmuRepository by NoopDanmuRepository {
+            override suspend fun comments(episodeId: String): NovumResult<List<DanmuComment>> {
+                commentRequests++
+                return NovumResult.Success(comments)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val settings = FakeSettingsRepository(AppSettings(danmuEnabled = true,
+            audioLanguage = "jpn", subtitleLanguage = "chi"))
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val vm = viewModel(playback, settings, playbackPrefs = prefs, danmuRepository = repository)
+        advanceUntilIdle()
+        vm.selectDanmuEpisode(DanmuEpisode("manual-episode", "Manual episode"))
+        vm.adjustDanmuOffset(700L)
+        vm.updateDanmuConfig { it.copy(opacity = 0.4f) }
+        vm.setPlaybackSpeed(1.5f)
+        vm.setSubtitleSize(4)
+        vm.rememberManualTrack(isText = true, label = "", language = null, disabled = true)
+        vm.rememberManualTrack(isText = false, label = "Japanese", language = "jpn")
+        advanceUntilIdle()
+        val before = vm.state.value
+        val remembered = prefs.get(ITEM_ID)
+        assertEquals(comments, before.danmu.comments)
+        assertEquals(700L, before.danmu.offsetMs)
+        for (engine in listOf(PlayerEngineType.MdkExperimental, PlayerEngineType.Media3)) {
+            vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(playerEngine = engine),
+                123_456L, vm.state.value.data)
+            advanceUntilIdle()
+            val after = vm.state.value
+            assertEquals(before.danmu, after.danmu)
+            assertEquals(before.preferredAudioLanguage, after.preferredAudioLanguage)
+            assertEquals(before.preferredSubtitleLanguage, after.preferredSubtitleLanguage)
+            assertEquals(before.rememberedPrefs, after.rememberedPrefs)
+            assertEquals(before.playbackSpeed, after.playbackSpeed)
+            assertEquals(before.subtitleSize, after.subtitleSize)
+            assertEquals(remembered, prefs.get(ITEM_ID))
+        }
+        assertEquals("Switching engines must not reload the manual danmu source", 1, commentRequests)
+        assertEquals("Switching engines must not restart plan negotiation", 1, playback.calls.size)
+    }
+
+    @Test
     fun drawerModeChangesReloadTheActualSourceAndSubtitlePolicyExactlyOncePerNewSelection() = runTest {
         for (subtitleIndex in listOf(-1, 7)) {
             val old = serverPlan(subtitleIndex).copy(
@@ -1535,7 +1580,7 @@ class PlayerViewModelPlanReloadTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
         prefs.update(ITEM_ID, introEndMs = 80_000L)
         val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(autoSkipIntro = false, skipIntro = true))
+        val settings = FakeSettingsRepository(AppSettings(autoSkipMarkers = false, skipIntro = true))
         val vm = viewModel(playback, settings, playbackPrefs = prefs, media = episodeMedia("series"))
         advanceUntilIdle()
 
@@ -1544,21 +1589,19 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
-    fun markerSkipSwitchesSyncBetweenGlobalSettingsAndDrawerWithoutReplanning() = runTest {
+    fun markerSkipSwitchSyncsBetweenGlobalSettingsAndDrawerWithoutReplanning() = runTest {
         val playback = RecordingPlaybackRepository()
         val settings = FakeSettingsRepository(AppSettings(subtitleSize = 4, seekStepSeconds = 30))
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
 
-        settings.update { it.copy(autoSkipIntro = false) }
+        settings.update { it.copy(autoSkipMarkers = false) }
         advanceUntilIdle()
-        assertFalse(vm.state.value.playbackSettings.autoSkipIntro)
-        assertTrue(vm.state.value.playbackSettings.autoSkipOutro)
-        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(autoSkipOutro = false),
+        assertFalse(vm.state.value.playbackSettings.autoSkipMarkers)
+        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(autoSkipMarkers = true),
             25_000L, vm.state.value.data)
         advanceUntilIdle()
-        assertFalse(settings.settings.first().autoSkipIntro)
-        assertFalse(settings.settings.first().autoSkipOutro)
+        assertTrue(settings.settings.first().autoSkipMarkers)
         assertEquals(4, settings.settings.first().subtitleSize)
         assertEquals(30, settings.settings.first().seekStepSeconds)
         assertEquals(1, playback.calls.size)
@@ -1566,7 +1609,7 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
-    fun aPendingLoadCannotOverwriteNewerGlobalMarkerSkipSwitches() = runTest {
+    fun aPendingLoadCannotOverwriteTheNewerGlobalMarkerSkipSwitch() = runTest {
         val playback = RecordingPlaybackRepository()
         val settings = FakeSettingsRepository(AppSettings())
         val vm = viewModel(playback, settings)
@@ -1575,13 +1618,12 @@ class PlayerViewModelPlanReloadTest {
         playback.planGate = gate
         vm.load(startOverrideMs = 25_000L)
         runCurrent()
-        settings.update { it.copy(autoSkipIntro = false, autoSkipOutro = false) }
+        settings.update { it.copy(autoSkipMarkers = false) }
         runCurrent()
         gate.complete(Unit)
         advanceUntilIdle()
 
-        assertFalse(vm.state.value.playbackSettings.autoSkipIntro)
-        assertFalse(vm.state.value.playbackSettings.autoSkipOutro)
+        assertFalse(vm.state.value.playbackSettings.autoSkipMarkers)
         assertEquals(25_000L, playback.calls.last().startPositionMs)
         assertEquals(2, playback.calls.size)
     }

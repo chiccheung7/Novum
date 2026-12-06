@@ -285,7 +285,7 @@ class PlayerNativeBackendFailureUiTest {
                         onExit = {}, onMethodChanged = {}, onRequestTranscode = {},
                         audioPassthrough = false, onSetPassthrough = {},
                         introEndMs = intro.value, outroStartMs = 100_000L,
-                        playbackSettings = AppSettings(autoSkipIntro = false),
+                        playbackSettings = AppSettings(autoSkipMarkers = true),
                     )
                 }
             }

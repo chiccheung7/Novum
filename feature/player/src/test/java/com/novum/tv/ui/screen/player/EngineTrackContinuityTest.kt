@@ -111,6 +111,139 @@ class EngineTrackContinuityTest {
         assertEquals(0, unsupported.writes)
     }
 
+    @Test
+    fun knownConflictingLanguageNeverRestoresByOrdinalAndLaterMatchingTrackCanRestore() {
+        val old = FakePlayer(Tracks(listOf(group("old", listOf(audio("Original", "ja", 6)), 0))))
+        val next = FakePlayer(Tracks(listOf(group("wrong-language", listOf(audio("Original", "eng", 6)), 0))))
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+
+        assertTrue(continuity.restore(next.player))
+        assertEquals(0, next.writes)
+        val matching = group("now-available", listOf(audio("Default", "eng", 2), audio("Original", "jpn", 2)), 0)
+        next.tracks = Tracks(listOf(matching))
+        assertTrue(continuity.restore(next.player))
+        // Channel downmixing must not defeat the matching audio language.
+        assertEquals(listOf(1), next.parameters.overrides[matching.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun chineseScriptConflictIsRejectedButMissingRegionMetadataStillMatches() {
+        val old = FakePlayer(Tracks(listOf(group("old", listOf(text("Chinese", "zh-Hans-CN")), 0))))
+        val next = FakePlayer(Tracks(listOf(group("traditional", listOf(text("Chinese", "zh-Hant")), 0))))
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(next.player))
+        assertEquals(0, next.writes)
+        val simplified = group("simplified", listOf(text("Chinese", "chi-Hans")), -1)
+        next.tracks = Tracks(listOf(simplified))
+        assertTrue(continuity.restore(next.player))
+        assertEquals(listOf(0), next.parameters.overrides[simplified.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun rapidSwitchBeforeTracksArriveKeepsAudioSelectionAlongsideSubtitleOff() {
+        val old = FakePlayer(Tracks(listOf(group("old", listOf(audio("English", "en", 2), audio("Japanese", "ja", 2)), 1))))
+        old.parameters = old.parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        val loading = FakePlayer(Tracks.EMPTY)
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(loading.player))
+        assertTrue(C.TRACK_TYPE_TEXT in loading.parameters.disabledTrackTypes)
+        continuity.capture(loading.player)
+        val audio = group("final", listOf(audio("Japanese", "jpn", 2), audio("English", "eng", 2)), 1)
+        val next = FakePlayer(Tracks(listOf(audio)))
+        assertTrue(continuity.restore(next.player))
+        assertTrue(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
+        assertEquals(listOf(0), next.parameters.overrides[audio.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun initializingLanguageDefaultsCannotEraseRestoredTracksButExplicitChangesCan() {
+        val audio = group("audio", listOf(audio("Japanese", "ja", 2)), 0)
+        val text = group("text", listOf(text("Japanese", "ja")), 0)
+        val next = FakePlayer(Tracks(listOf(audio, text)))
+        next.parameters = next.parameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(audio.mediaTrackGroup, 0))
+            .setOverrideForType(TrackSelectionOverride(text.mediaTrackGroup, 0)).build()
+        val languages = EngineLanguagePreferences()
+        languages.apply(next.player, "en", "en")
+        assertEquals(2, next.parameters.overrides.size)
+        languages.apply(next.player, "en", "zh-Hans")
+        assertEquals(1, next.parameters.overrides.size)
+        assertTrue(next.parameters.overrides.containsKey(audio.mediaTrackGroup))
+        languages.apply(next.player, "ja", "zh-Hans")
+        assertTrue(next.parameters.overrides.isEmpty())
+    }
+
+    @Test
+    fun rapidSwitchUsesRequestedOverridesBeforeNativeSelectionAcknowledgement() {
+        val old = FakePlayer(Tracks(listOf(
+            group("old-audio", listOf(audio("English", "en", 2), audio("Japanese", "ja", 2)), 1),
+            group("old-text", listOf(text("English", "en")), 0),
+        )))
+        val pendingAudio = group("pending-audio", listOf(audio("English", "eng", 2), audio("Japanese", "jpn", 2)), 0)
+        val pendingText = group("pending-text", listOf(text("English", "eng")), -1)
+        val pending = FakePlayer(Tracks(listOf(pendingAudio, pendingText)))
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(pending.player))
+        assertEquals(listOf(1), pending.parameters.overrides[pendingAudio.mediaTrackGroup]?.trackIndices)
+        assertEquals(listOf(0), pending.parameters.overrides[pendingText.mediaTrackGroup]?.trackIndices)
+        // The native snapshot still reports its former/default selection.
+        continuity.capture(pending.player)
+        val finalAudio = group("final-audio", listOf(audio("Japanese", "jpn", 2), audio("English", "eng", 2)), 1)
+        val finalText = group("final-text", listOf(text("English", "en")), -1)
+        val next = FakePlayer(Tracks(listOf(finalAudio, finalText)))
+        assertTrue(continuity.restore(next.player))
+        assertEquals(listOf(0), next.parameters.overrides[finalAudio.mediaTrackGroup]?.trackIndices)
+        assertEquals(listOf(0), next.parameters.overrides[finalText.mediaTrackGroup]?.trackIndices)
+        assertFalse(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
+    }
+
+    @Test
+    fun explicitSubtitleOffOverridesPendingTextSelectionDuringRapidSwitch() {
+        val old = FakePlayer(Tracks(listOf(group("old-text", listOf(text("English", "en")), 0))))
+        val pendingText = group("pending-text", listOf(text("English", "eng")), -1)
+        val pending = FakePlayer(Tracks(listOf(pendingText)))
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(pending.player))
+        pending.parameters = pending.parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        continuity.capture(pending.player)
+        val next = FakePlayer(Tracks(listOf(group("final-text", listOf(text("English", "en")), 0))))
+        assertTrue(continuity.restore(next.player))
+        assertTrue(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
+        assertTrue(next.parameters.overrides.isEmpty())
+    }
+
+    @Test
+    fun rapidSwitchRetainsPendingReferencesWhenTracksAreTemporarilyUnselectedOrUnavailable() {
+        val old = FakePlayer(Tracks(listOf(
+            group("old-audio", listOf(audio("Japanese", "ja", 2)), 0),
+            group("old-text", listOf(text("English", "en")), 0),
+        )))
+        val pending = FakePlayer(Tracks.EMPTY)
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(pending.player))
+        continuity.capture(pending.player)
+        pending.tracks = Tracks(listOf(
+            group("pending-audio", listOf(audio("English", "en", 2)), 0),
+            group("pending-text", listOf(text("English", "en")), -1, supported = false),
+        ))
+        assertTrue(continuity.restore(pending.player))
+        assertEquals(0, pending.writes)
+        continuity.capture(pending.player)
+        val finalAudio = group("final-audio", listOf(audio("Japanese", "jpn", 2)), -1)
+        val finalText = group("final-text", listOf(text("English", "en")), -1)
+        val next = FakePlayer(Tracks(listOf(finalAudio, finalText)))
+        assertTrue(continuity.restore(next.player))
+        assertEquals(listOf(0), next.parameters.overrides[finalAudio.mediaTrackGroup]?.trackIndices)
+        assertEquals(listOf(0), next.parameters.overrides[finalText.mediaTrackGroup]?.trackIndices)
+        assertFalse(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
+    }
+
     private fun audio(label: String, language: String, channels: Int) = Format.Builder()
         .setSampleMimeType(MimeTypes.AUDIO_AAC).setLabel(label).setLanguage(language).setChannelCount(channels).build()
     private fun text(label: String, language: String) = Format.Builder()

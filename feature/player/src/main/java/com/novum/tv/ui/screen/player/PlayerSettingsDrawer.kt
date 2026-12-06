@@ -1433,15 +1433,9 @@ private fun PlaybackSettingsTab(
         consumeAtBoundary = true,
     )
     NovumSwitchRow(
-        text = stringResource(R.string.settings_auto_skip_intro),
-        checked = settings.autoSkipIntro,
-        onCheckedChange = { onChange(settings.copy(autoSkipIntro = it)) },
-        consumeAtBoundary = true,
-    )
-    NovumSwitchRow(
-        text = stringResource(R.string.settings_auto_skip_outro),
-        checked = settings.autoSkipOutro,
-        onCheckedChange = { onChange(settings.copy(autoSkipOutro = it)) },
+        text = stringResource(R.string.settings_auto_skip_markers),
+        checked = settings.autoSkipMarkers,
+        onCheckedChange = { onChange(settings.copy(autoSkipMarkers = it)) },
         consumeAtBoundary = true,
     )
 

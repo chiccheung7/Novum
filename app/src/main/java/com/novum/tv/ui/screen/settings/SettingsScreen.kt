@@ -547,16 +547,11 @@ private fun SectionContent(
                         )
                     }
                     NovumSwitchRow(
-                        text = stringResource(R.string.settings_auto_skip_intro),
-                        checked = settings.autoSkipIntro,
-                        onCheckedChange = viewModel::setAutoSkipIntro,
+                        text = stringResource(R.string.settings_auto_skip_markers),
+                        checked = settings.autoSkipMarkers,
+                        onCheckedChange = viewModel::setAutoSkipMarkers,
                     )
-                    NovumSwitchRow(
-                        text = stringResource(R.string.settings_auto_skip_outro),
-                        checked = settings.autoSkipOutro,
-                        onCheckedChange = viewModel::setAutoSkipOutro,
-                    )
-                    if (settings.autoSkipIntro) {
+                    if (settings.autoSkipMarkers) {
                         NovumSwitchRow(
                             text = stringResource(R.string.settings_skip_intro),
                             checked = settings.skipIntro,

@@ -131,6 +131,7 @@ internal class NativePlayerEngine(
     private var prepared = false
     private var startPosition = 0L
     private var speed = PlaybackParameters.DEFAULT
+    private var volumeLevel = 1f
     private var selection = TrackSelectionParameters.DEFAULT_WITHOUT_CONTEXT.buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !options.subtitlesEnabled).build()
     private var nativeState = NativeSnapshot()
@@ -232,6 +233,7 @@ internal class NativePlayerEngine(
             .setPlayerError(failure)
             .setIsLoading(playbackState == Player.STATE_BUFFERING)
             .setPlaybackParameters(speed)
+            .setVolume(volumeLevel)
             .setTrackSelectionParameters(selection)
             .setPlaylist(playlist)
             .setContentPositionMs { if (prepared) estimatedPosition() else startPosition }
@@ -270,6 +272,8 @@ internal class NativePlayerEngine(
             val native = ensureBackend()
             native.setAudioDelayMs(audioDelayMs)
             native.setSubtitleDelayMs(subtitleDelayMs)
+            native.setSubtitleStyle(subtitleStyle.first, subtitleStyle.second, subtitleStyle.third)
+            native.setVolume(volumeLevel)
             val transport = proxy ?: newProxy().also { proxy = it }
             if (desiredPlaying) requestAudioFocus()
             val config = requireNotNull(item.localConfiguration)
@@ -315,7 +319,11 @@ internal class NativePlayerEngine(
         return done()
     }
 
-    override fun handleSetVolume(volume: Float): ListenableFuture<*> { backend?.setVolume(volume); return done() }
+    override fun handleSetVolume(volume: Float): ListenableFuture<*> {
+        volumeLevel = volume
+        backend?.setVolume(volume)
+        return done()
+    }
 
     override fun handleSetTrackSelectionParameters(parameters: TrackSelectionParameters): ListenableFuture<*> {
         selection = parameters

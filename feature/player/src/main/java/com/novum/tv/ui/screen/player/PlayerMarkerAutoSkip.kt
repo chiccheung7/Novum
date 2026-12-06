@@ -10,20 +10,19 @@ internal class PlayerMarkerAutoSkip {
         durationMs: Long,
         introEndMs: Long?,
         outroStartMs: Long?,
-        autoSkipIntro: Boolean,
-        autoSkipOutro: Boolean,
+        autoSkipMarkers: Boolean,
     ): MarkerSkipAction? {
         if (durationMs <= 0L || positionMs < 0L || positionMs >= durationMs) return null
         val intro = introEndMs?.takeIf { it > 0L && it < durationMs }
         val outro = validatedOutroStartMs(durationMs, introEndMs, outroStartMs)
         if (intro == null) consumedIntro = null
         if (outro == null) consumedOutro = null
-        if (autoSkipIntro && intro != null && consumedIntro != intro) {
+        if (autoSkipMarkers && intro != null && consumedIntro != intro) {
             // Resuming after the intro also consumes it: a later manual rewind is intentional.
             consumedIntro = intro
             if (positionMs < intro) return MarkerSkipAction.Intro(intro)
         }
-        if (autoSkipOutro && outro != null && consumedOutro != outro && positionMs >= outro) {
+        if (autoSkipMarkers && outro != null && consumedOutro != outro && positionMs >= outro) {
             consumedOutro = outro
             return MarkerSkipAction.Outro(durationMs)
         }

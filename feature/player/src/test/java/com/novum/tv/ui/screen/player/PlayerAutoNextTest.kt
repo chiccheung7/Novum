@@ -30,7 +30,7 @@ class PlayerAutoNextTest {
 
     @Test
     fun disablingMarkerSkippingKeepsNormalEndOfEpisodeAutoplay() {
-        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 1_100_000L, autoSkipOutro = false))
+        assertEquals(1_195_000L, computeAutoNextSwitchAt(1_200_000L, 1_100_000L, autoSkipMarkers = false))
     }
 
     @Test

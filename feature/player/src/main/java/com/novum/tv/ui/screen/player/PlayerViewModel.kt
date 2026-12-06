@@ -645,9 +645,9 @@ class PlayerViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatchingSuspend {
-                settings.settings.map { it.autoSkipIntro to it.autoSkipOutro }.distinctUntilChanged().collect { (intro, outro) ->
+                settings.settings.map { it.autoSkipMarkers }.distinctUntilChanged().collect { enabled ->
                     markerSkipSettingsAdopted = true
-                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(autoSkipIntro = intro, autoSkipOutro = outro)) }
+                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(autoSkipMarkers = enabled)) }
                 }
             }.onFailure { logger.w(TAG, "Marker skip settings could not be observed", it) }
         }
@@ -692,8 +692,8 @@ class PlayerViewModel @Inject constructor(
             val startMs = startOverrideMs
                 ?: routeStartMs
                 ?: when {
-                    snapshot?.autoSkipIntro != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
-                    snapshot?.autoSkipIntro != false && markers?.introEndMs == null && snapshot?.skipIntro == true &&
+                    snapshot?.autoSkipMarkers != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
+                    snapshot?.autoSkipMarkers != false && markers?.introEndMs == null && snapshot?.skipIntro == true &&
                         resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS -> snapshot.skipIntroSeconds * 1000L
                     else -> resumeMs
                 }
@@ -849,8 +849,7 @@ class PlayerViewModel @Inject constructor(
                             playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
-                                autoSkipIntro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipIntro else snapshot?.autoSkipIntro ?: true,
-                                autoSkipOutro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipOutro else snapshot?.autoSkipOutro ?: true,
+                                autoSkipMarkers = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipMarkers else snapshot?.autoSkipMarkers ?: true,
                             ),
                             playbackSpeed = speed,
                             seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
@@ -1235,8 +1234,7 @@ class PlayerViewModel @Inject constructor(
                     maxStreamingBitrate = next.maxStreamingBitrate,
                     frameRateMatching = next.frameRateMatching,
                     parallelBuffering = next.parallelBuffering,
-                    autoSkipIntro = next.autoSkipIntro,
-                    autoSkipOutro = next.autoSkipOutro,
+                    autoSkipMarkers = next.autoSkipMarkers,
                 ) }
                 settings.settings.first()
             }.getOrElse {

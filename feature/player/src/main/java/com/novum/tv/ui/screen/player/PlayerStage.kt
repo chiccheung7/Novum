@@ -345,8 +345,7 @@ internal fun PlayerStage(
     val nextEpisodeIdLive by rememberUpdatedState(nextEpisodeId)
     val introEndMsLive by rememberUpdatedState(introEndMs)
     val outroStartMsLive by rememberUpdatedState(outroStartMs)
-    val autoSkipIntroLive by rememberUpdatedState(playbackSettings?.autoSkipIntro != false)
-    val autoSkipOutroLive by rememberUpdatedState(playbackSettings?.autoSkipOutro != false)
+    val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false)
     val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
@@ -636,7 +635,7 @@ internal fun PlayerStage(
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
-                    autoSkipIntroLive, autoSkipOutroLive,
+                    autoSkipMarkersLive,
                 )
                 when (action) {
                     is MarkerSkipAction.Intro -> player.seekToMediaPosition(action.targetPositionMs) { onRebuildServerStream(it) }
@@ -679,7 +678,7 @@ internal fun PlayerStage(
                 nextEpisodeId = nextEpisodeIdLive,
                 introEndMs = introEndMsLive,
                 outroStartMs = outroStartMsLive,
-                autoSkipOutro = autoSkipOutroLive,
+                autoSkipMarkers = autoSkipMarkersLive,
             )
         }.collect { sample ->
                 if (!sample.canAdvance || sample.cancelled) {
@@ -700,7 +699,7 @@ internal fun PlayerStage(
                     return@collect
                 }
                 val switchAt = computeAutoNextSwitchAt(
-                    sample.durationMs, sample.outroStartMs, sample.autoSkipOutro, sample.introEndMs,
+                    sample.durationMs, sample.outroStartMs, sample.autoSkipMarkers, sample.introEndMs,
                 )
                 if (nextId == null || switchAt == null) {
                     autoNextSecondsLeft.intValue = 0
@@ -1437,7 +1436,7 @@ private data class AutoNextPlaybackSample(
     val nextEpisodeId: String?,
     val introEndMs: Long?,
     val outroStartMs: Long?,
-    val autoSkipOutro: Boolean,
+    val autoSkipMarkers: Boolean,
 )
 
 /** Playback intent can change while the player stays in BUFFERING; synchronize after each event batch. */

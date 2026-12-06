@@ -223,19 +223,17 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun markerSkipSwitchesUpdateIndependentlyWithoutErasingTheEngineOrFixedIntroPreference() = runTest {
+    fun markerSkipSwitchUpdatesWithoutErasingTheEngineOrFixedIntroPreference() = runTest {
         val initial = AppSettings(playerEngine = PlayerEngineType.MdkExperimental, skipIntro = true, skipIntroSeconds = 120)
         val repository = FakeSettingsRepository(initial)
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.setAutoSkipIntro(false)
-            assertEquals(initial.copy(autoSkipIntro = false), awaitSuccess().data)
-            viewModel.setAutoSkipOutro(false)
-            assertEquals(initial.copy(autoSkipIntro = false, autoSkipOutro = false), awaitSuccess().data)
-            viewModel.setAutoSkipIntro(true)
-            assertEquals(initial.copy(autoSkipOutro = false), awaitSuccess().data)
+            viewModel.setAutoSkipMarkers(false)
+            assertEquals(initial.copy(autoSkipMarkers = false), awaitSuccess().data)
+            viewModel.setAutoSkipMarkers(true)
+            assertEquals(initial, awaitSuccess().data)
             cancelAndIgnoreRemainingEvents()
         }
     }

@@ -273,29 +273,29 @@ class PlayerDrawerControlsTest {
     }
 
     @Test
-    fun automaticMarkerSkipSwitchesUseTheSharedSettingsSnapshot() {
-        playbackSettings.value = playbackSettings.value.copy(autoSkipIntro = true, autoSkipOutro = false)
+    fun automaticMarkerSkippingUsesOneSwitchAndTheSharedSettingsSnapshot() {
+        playbackSettings.value = playbackSettings.value.copy(autoSkipMarkers = true)
         showDrawer(DrawerTab.Playback)
-        val intro = composeRule.activity.getString(R.string.settings_auto_skip_intro)
-        val outro = composeRule.activity.getString(R.string.settings_auto_skip_outro)
-        focus(intro)
-        press(intro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        val label = composeRule.activity.getString(R.string.settings_auto_skip_markers)
+        composeRule.onAllNodesWithText("自动跳过片头").assertCountEquals(0)
+        composeRule.onAllNodesWithText("自动跳过片尾").assertCountEquals(0)
+        focus(label)
+        press(label, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle {
-            assertEquals(false, playbackSettings.value.autoSkipIntro)
-            assertEquals(false, playbackSettings.value.autoSkipOutro)
+            assertEquals(false, playbackSettings.value.autoSkipMarkers)
+            assertEquals(1, playbackChanges)
         }
-        focus(outro)
-        press(outro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        press(label, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle {
-            assertEquals(false, playbackSettings.value.autoSkipIntro)
-            assertEquals(true, playbackSettings.value.autoSkipOutro)
-            playbackSettings.value = playbackSettings.value.copy(autoSkipIntro = true)
+            assertEquals(true, playbackSettings.value.autoSkipMarkers)
+            assertEquals(2, playbackChanges)
+            // Mirrors a settings-page update arriving while this drawer is open.
+            playbackSettings.value = playbackSettings.value.copy(autoSkipMarkers = false)
         }
-        focus(intro)
-        press(intro, NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.waitForIdle()
+        press(label, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         composeRule.runOnIdle {
-            assertEquals(false, playbackSettings.value.autoSkipIntro)
-            assertEquals(true, playbackSettings.value.autoSkipOutro)
+            assertEquals(true, playbackSettings.value.autoSkipMarkers)
             assertEquals(PlayerEngineType.Media3, playbackSettings.value.playerEngine)
         }
     }
@@ -566,7 +566,7 @@ class PlayerDrawerControlsTest {
         ))
     }
 
-    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "最大直连码率", "快进 / 快退步长", "重置片头标记", "重置片尾标记", "自动跳过片头", "自动跳过片尾")) {
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "最大直连码率", "快进 / 快退步长", "重置片头标记", "重置片尾标记", "自动跳过片头/片尾")) {
         composeRule.onNodeWithContentDescription(text)
     } else {
         composeRule.onNodeWithText(text)

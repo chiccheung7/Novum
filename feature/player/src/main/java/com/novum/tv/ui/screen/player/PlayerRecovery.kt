@@ -105,12 +105,20 @@ internal class PlaybackContinuity {
     private var currentPlayer: Player? = null
     private var previousPosition: Pair<PlaybackPlan, Long>? = null
     private var requestedPlan: PlaybackPlan? = null
+    private var volume: Float? = null
+
+    private fun capture(previous: Player) {
+        previous.activePlaybackPlan()?.let {
+            previousPosition = it to previous.mediaPositionMs()
+            volume = previous.volume
+        }
+    }
 
     /** Capture before a native singleton is retired by its replacement's factory. */
     fun prepareReplacement(beforeCapture: (Player) -> Unit = {}) {
         currentPlayer?.let { previous ->
             beforeCapture(previous)
-            previous.activePlaybackPlan()?.let { previousPosition = it to previous.mediaPositionMs() }
+            capture(previous)
         }
         currentPlayer = null
     }
@@ -127,16 +135,15 @@ internal class PlaybackContinuity {
     }
 
     fun replace(player: Player) {
-        currentPlayer?.let { previous ->
-            previous.activePlaybackPlan()?.let { previousPosition = it to previous.mediaPositionMs() }
-        }
+        currentPlayer?.let(::capture)
         currentPlayer = player
         player.playWhenReady = playWhenReady
+        volume?.let { player.volume = it }
     }
 
     fun detach(player: Player) {
         if (currentPlayer !== player) return
-        player.activePlaybackPlan()?.let { previousPosition = it to player.mediaPositionMs() }
+        capture(player)
         currentPlayer = null
     }
 

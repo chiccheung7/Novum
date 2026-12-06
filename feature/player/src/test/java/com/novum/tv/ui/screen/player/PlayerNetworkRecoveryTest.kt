@@ -309,6 +309,28 @@ class PlayerNetworkRecoveryTest {
         assertEquals(60_000L, replacement.positionMs)
     }
 
+    @Test
+    fun explicitEngineRetirementRetainsMutedVolumePositionAndPausedIntent() {
+        val continuity = PlaybackContinuity()
+        val original = FakePlayer(true)
+        val currentPlan = plan()
+        continuity.replace(original.player)
+        original.player.preparePlayback(continuity.playbackPlan(currentPlan), true)
+        original.positionMs = 84_000L
+        original.volumeLevel = 0f
+        continuity.onPlaybackIntent(original.player, false)
+        continuity.prepareReplacement()
+        original.player.release()
+        val replacement = FakePlayer(true)
+        continuity.replace(replacement.player)
+        val inherited = continuity.playbackPlan(currentPlan)
+        replacement.player.preparePlayback(inherited, true, continuity.startPosition(inherited))
+
+        assertEquals(84_000L, replacement.positionMs)
+        assertFalse(replacement.playWhenReady)
+        assertEquals(0f, replacement.volumeLevel, 0f)
+    }
+
     private fun gatewayFailure(status: Int) = PlaybackException("HTTP request failed",
         HttpDataSource.InvalidResponseCodeException(status, "gateway", null, emptyMap(),
             DataSpec.Builder().setUri("https://media.example/stream").build(), byteArrayOf()),
@@ -325,6 +347,7 @@ class PlayerNetworkRecoveryTest {
         var isPlaying = initialIntent
         var mediaItem: MediaItem? = null
         var positionMs = 0L
+        var volumeLevel = 1f
         var released = false
         val operations = mutableListOf<String>()
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
@@ -336,6 +359,8 @@ class PlayerNetworkRecoveryTest {
                 "getCurrentMediaItem" -> mediaItem
                 "getCurrentPosition" -> positionMs
                 "getDuration" -> 240_000L
+                "getVolume" -> volumeLevel
+                "setVolume" -> { volumeLevel = args!![0] as Float; null }
                 "setPlayWhenReady" -> { playWhenReady = args!![0] as Boolean; null }
                 "setMediaItem" -> {
                     operations += "setMediaItem"

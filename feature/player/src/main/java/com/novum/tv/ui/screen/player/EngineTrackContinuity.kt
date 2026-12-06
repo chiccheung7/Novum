@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import com.novum.tv.model.PlaybackPlan
 import java.lang.ref.WeakReference
@@ -28,20 +29,44 @@ internal class EngineTrackContinuity {
             return
         }
         val source = Source.of(plan)
-        val audio = player.currentTracks.targets(C.TRACK_TYPE_AUDIO)
-        val text = player.currentTracks.targets(C.TRACK_TYPE_TEXT)
-        val textDisabled = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes ||
-            (text.isNotEmpty() && text.none { it.selected })
+        val tracks = player.currentTracks
+        val parameters = player.trackSelectionParameters
+        val audio = tracks.targets(C.TRACK_TYPE_AUDIO)
+        val text = tracks.targets(C.TRACK_TYPE_TEXT)
+        val retained = snapshot?.takeIf { it.source.matches(source) }
+        val receivingHandoff = retained != null && capturedPlayer?.get() !== player
+        fun awaiting(type: Int): Boolean = receivingHandoff &&
+            (managedPlayer?.get() !== player || type !in appliedTypes)
+        // An override records a user command before a native snapshot acknowledges it.
+        // Capturing selected bits alone in that interval would restore the old default.
+        val audioOverride = audio.overrideSelection(parameters, C.TRACK_TYPE_AUDIO)
+        val textOverride = text.overrideSelection(parameters, C.TRACK_TYPE_TEXT)
+        val audioReference = audioOverride?.reference()
+            ?: retained?.audio?.takeIf { awaiting(C.TRACK_TYPE_AUDIO) }
+            ?: audio.firstOrNull { it.selected }?.reference()
+            ?: retained?.audio?.takeIf { receivingHandoff || audio.isEmpty() }
+        val textReference = textOverride?.reference()
+            ?: retained?.text?.takeIf { awaiting(C.TRACK_TYPE_TEXT) }
+            ?: text.firstOrNull { it.selected }?.reference()
+            ?: retained?.text?.takeIf { receivingHandoff || text.isEmpty() }
+        val textDisabled = when {
+            C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes -> true
+            textOverride != null -> false
+            awaiting(C.TRACK_TYPE_TEXT) -> retained?.textDisabled == true
+            text.any { it.selected } -> false
+            receivingHandoff -> retained?.textDisabled == true
+            else -> text.isNotEmpty()
+        }
         // An intermediate empty track event must not erase an earlier usable handoff.
         if (audio.isEmpty() && text.isEmpty() && !textDisabled) {
             if (snapshot?.source?.matches(source) != true) clear()
-            capturedPlayer = WeakReference(player)
+            if (snapshot == null) capturedPlayer = WeakReference(player)
             return
         }
         snapshot = Snapshot(
             source,
-            audio.firstOrNull { it.selected }?.reference(),
-            text.firstOrNull { it.selected }?.reference(),
+            audioReference,
+            textReference,
             textDisabled,
         )
         capturedPlayer = WeakReference(player)
@@ -86,8 +111,12 @@ internal class EngineTrackContinuity {
             val supported = tracks.filter { it.supported }
             val semantic = supported.map { it to it.semanticScore(ref) }.filter { it.second > 0 }
             val bestScore = semantic.maxOfOrNull { it.second }
-            val best = semantic.filter { it.second == bestScore }.singleOrNull()?.first
-            val target = best ?: supported.firstOrNull { it.ordinal == ref.ordinal } ?: continue
+            val best = semantic.filter { it.second == bestScore }.map { it.first }
+            // Metadata may disappear between engines, but a known conflicting language
+            // must never win just because it inherited the previous track's ordinal.
+            val target = best.singleOrNull() ?: best.firstOrNull { it.ordinal == ref.ordinal }
+                ?: supported.firstOrNull { best.isEmpty() && it.ordinal == ref.ordinal && it.compatibleLanguage(ref) }
+                ?: continue
             appliedTypes += type
             builder = builder.clearOverridesOfType(type)
                 .setTrackTypeDisabled(type, false)
@@ -125,17 +154,33 @@ internal class EngineTrackContinuity {
 
         fun semanticScore(ref: Reference): Int {
             val current = reference()
-            if (ref.language.isNotEmpty() && current.language.isNotEmpty() && ref.language != current.language) return 0
-            if (ref.channels != null && current.channels != null && ref.channels != current.channels) return 0
+            if (!compatibleLanguage(ref)) return 0
             return (if (ref.label.isNotEmpty() && ref.label == current.label) 8 else 0) +
-                (if (ref.language.isNotEmpty() && ref.language == current.language) 4 else 0) +
+                (if (ref.language.isNotEmpty() && ref.language == current.language) 6
+                    else if (ref.language.isNotEmpty() && current.language.isNotEmpty()) 4 else 0) +
                 (if (ref.channels != null && ref.channels == current.channels) 2 else 0)
+        }
+
+        fun compatibleLanguage(ref: Reference): Boolean {
+            val language = reference().language
+            if (ref.language.isEmpty() || language.isEmpty()) return true
+            if (ref.language.substringBefore('-') != language.substringBefore('-')) return false
+            val previousScript = script(ref.language)
+            val currentScript = script(language)
+            return previousScript == null || currentScript == null || previousScript == currentScript
         }
     }
 
     private fun Tracks.targets(type: Int): List<Target> = buildList {
         groups.filter { it.type == type }.forEach { group ->
             repeat(group.length) { index -> add(Target(group, index, size)) }
+        }
+    }
+
+    private fun List<Target>.overrideSelection(parameters: TrackSelectionParameters, type: Int): Target? {
+        val override = parameters.overrides.values.firstOrNull { it.mediaTrackGroup.type == type } ?: return null
+        return override.trackIndices.firstNotNullOfOrNull { index ->
+            firstOrNull { it.group.mediaTrackGroup == override.mediaTrackGroup && it.index == index && it.supported }
         }
     }
 
@@ -163,5 +208,26 @@ internal class EngineTrackContinuity {
             if (primary.isBlank() || primary == "und") return ""
             return listOf(languageCodes[primary] ?: primary).plus(parts.drop(1)).joinToString("-")
         }
+        fun script(language: String): String? = language.split('-').firstOrNull { it.length == 4 }
+    }
+}
+
+/** Apply defaults once without erasing an engine handoff that completed before this effect ran. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class EngineLanguagePreferences {
+    private var audio: String? = null
+    private var text: String? = null
+
+    fun apply(player: Player, audio: String, text: String) {
+        val current = player.trackSelectionParameters
+        var builder = current.buildUpon()
+            .setPreferredAudioLanguage(audio.ifBlank { null })
+            .setPreferredTextLanguage(subtitleLanguageTag(text))
+        if (this.audio != null && this.audio != audio) builder = builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        if (this.text != null && this.text != text) builder = builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        this.audio = audio
+        this.text = text
+        val next = builder.build()
+        if (next != current) player.trackSelectionParameters = next
     }
 }

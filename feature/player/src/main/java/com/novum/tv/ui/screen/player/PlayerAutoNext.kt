@@ -8,11 +8,11 @@ package com.novum.tv.ui.screen.player
 internal fun computeAutoNextSwitchAt(
     durationMs: Long,
     outroStartMs: Long? = null,
-    autoSkipOutro: Boolean = true,
+    autoSkipMarkers: Boolean = true,
     introEndMs: Long? = null,
 ): Long? {
     if (durationMs <= 0L) return null
-    if (autoSkipOutro) validatedOutroStartMs(durationMs, introEndMs, outroStartMs)?.let { return it }
+    if (autoSkipMarkers) validatedOutroStartMs(durationMs, introEndMs, outroStartMs)?.let { return it }
     return (durationMs - AUTO_NEXT_FALLBACK_TAIL_MS).takeIf { it > 0L }
 }
 

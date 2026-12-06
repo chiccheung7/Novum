@@ -225,12 +225,8 @@ class SettingsViewModel @Inject constructor(
         toastPref(R.string.settings_skip_intro, enabled)
     }
 
-    fun setAutoSkipIntro(enabled: Boolean) {
-        update { it.copy(autoSkipIntro = enabled) }
-    }
-
-    fun setAutoSkipOutro(enabled: Boolean) {
-        update { it.copy(autoSkipOutro = enabled) }
+    fun setAutoSkipMarkers(enabled: Boolean) {
+        update { it.copy(autoSkipMarkers = enabled) }
     }
 
     /** 自动连播开关：默认开启，片尾倒计时 10 秒，任意键取消。 */

@@ -106,6 +106,25 @@ class NativePlayerEngineTest {
         assertTrue(backend.released)
     }
 
+    @Test fun volumeSurvivesDeferredBackendCreationAndItemReplacement() {
+        val backend = FakeBackend()
+        val engine = engine(backend)
+        try {
+            engine.volume = 0.35f
+            assertEquals(0.35f, engine.volume, 0.001f)
+            engine.setMediaItem(MediaItem.fromUri("https://emby.invalid/video.mkv"))
+            engine.prepare()
+            assertEquals(0.35f, backend.volumeLevel, 0.001f)
+            engine.volume = 0.7f
+            assertEquals(0.7f, engine.volume, 0.001f)
+            assertEquals(0.7f, backend.volumeLevel, 0.001f)
+            engine.setMediaItem(MediaItem.fromUri("https://emby.invalid/next.mkv"))
+            engine.prepare()
+            assertEquals(0.7f, backend.volumeLevel, 0.001f)
+            assertEquals(0.7f, engine.volume, 0.001f)
+        } finally { engine.release() }
+    }
+
     @Test fun runtimeStatsReuseTheNativeSampleAndResetBetweenPlaybackAttempts() {
         val backend = FakeBackend()
         val engine = engine(backend)
@@ -217,6 +236,7 @@ class NativePlayerEngineTest {
         var playing = false
         var time = 0L
         var rate = 1f
+        var volumeLevel = 1f
         var released = false
         var snapshotCount = 0
         val selected = mutableListOf<Pair<Int, String?>>()
@@ -228,7 +248,7 @@ class NativePlayerEngineTest {
         override fun play(value: Boolean) { playing = value }
         override fun seek(positionMs: Long) { time = positionMs }
         override fun setSpeed(speed: Float) { this.rate = speed }
-        override fun setVolume(volume: Float) = Unit
+        override fun setVolume(volume: Float) { this.volumeLevel = volume }
         override fun setVideoSurface(surface: Surface?) = Unit
         override fun selectTrack(type: Int, id: String?) { selected += type to id }
         override fun setAudioDelayMs(delayMs: Long) = Unit

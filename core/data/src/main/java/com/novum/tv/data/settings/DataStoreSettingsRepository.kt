@@ -60,8 +60,9 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.FailedVideoCodecs] = next.failedVideoCodecs
             preferences[SettingsKeys.SkipIntro] = next.skipIntro
             preferences[SettingsKeys.SkipIntroSeconds] = next.skipIntroSeconds
-            preferences[SettingsKeys.AutoSkipIntro] = next.autoSkipIntro
-            preferences[SettingsKeys.AutoSkipOutro] = next.autoSkipOutro
+            preferences[SettingsKeys.AutoSkipMarkers] = next.autoSkipMarkers
+            preferences.remove(SettingsKeys.LegacyAutoSkipIntro)
+            preferences.remove(SettingsKeys.LegacyAutoSkipOutro)
             preferences[SettingsKeys.SeekStepSeconds] = next.seekStepSeconds
             preferences[SettingsKeys.PinnedLineUrl] = next.pinnedLineUrl
             preferences[SettingsKeys.PinnedLineName] = next.pinnedLineName
@@ -104,8 +105,9 @@ private object SettingsKeys {
     val FailedVideoCodecs = stringPreferencesKey("failed_video_codecs")
     val SkipIntro = booleanPreferencesKey("skip_intro")
     val SkipIntroSeconds = intPreferencesKey("skip_intro_seconds")
-    val AutoSkipIntro = booleanPreferencesKey("auto_skip_intro")
-    val AutoSkipOutro = booleanPreferencesKey("auto_skip_outro")
+    val AutoSkipMarkers = booleanPreferencesKey("auto_skip_markers")
+    val LegacyAutoSkipIntro = booleanPreferencesKey("auto_skip_intro")
+    val LegacyAutoSkipOutro = booleanPreferencesKey("auto_skip_outro")
     val SeekStepSeconds = intPreferencesKey("seek_step_seconds")
     val PinnedLineUrl = stringPreferencesKey("pinned_line_url")
     val PinnedLineName = stringPreferencesKey("pinned_line_name")
@@ -152,8 +154,9 @@ private fun Preferences.toAppSettings(): AppSettings {
         failedVideoCodecs = this[SettingsKeys.FailedVideoCodecs] ?: defaults.failedVideoCodecs,
         skipIntro = this[SettingsKeys.SkipIntro] ?: defaults.skipIntro,
         skipIntroSeconds = this[SettingsKeys.SkipIntroSeconds] ?: defaults.skipIntroSeconds,
-        autoSkipIntro = this[SettingsKeys.AutoSkipIntro] ?: defaults.autoSkipIntro,
-        autoSkipOutro = this[SettingsKeys.AutoSkipOutro] ?: defaults.autoSkipOutro,
+        // Preserve an explicit opt-out from either old switch when merging them.
+        autoSkipMarkers = this[SettingsKeys.AutoSkipMarkers]
+            ?: (this[SettingsKeys.LegacyAutoSkipIntro] != false && this[SettingsKeys.LegacyAutoSkipOutro] != false),
         seekStepSeconds = this[SettingsKeys.SeekStepSeconds] ?: defaults.seekStepSeconds,
         pinnedLineUrl = this[SettingsKeys.PinnedLineUrl] ?: defaults.pinnedLineUrl,
         pinnedLineName = this[SettingsKeys.PinnedLineName] ?: defaults.pinnedLineName,
