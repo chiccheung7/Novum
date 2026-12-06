@@ -5,3 +5,7 @@
 *.png binary
 *.jks binary
 *.keystore binary
+# Unified diff context markers and pinned upstream license bytes are intentional.
+tools/patches/fvp-surface-lifecycle.patch whitespace=-blank-at-eol
+tools/patches/fvp-surface-ready-upgrade.patch whitespace=-blank-at-eol
+tools/mdk-runtime/vendor/LICENSE.avbuild whitespace=-blank-at-eof

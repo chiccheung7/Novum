@@ -1,0 +1,304 @@
+--- a/lib/src/fvp_platform_interface.dart
++++ b/lib/src/fvp_platform_interface.dart
+@@ -45,6 +45,9 @@
+     throw UnimplementedError('releaseTexture() has not been implemented.');
+   }
+ 
++  /// True after the matching Android platform-view surface was bound.
++  Future<bool> awaitPlatformSurface(int token, Duration timeout) async => true;
++
+   /// Retire every Android platform-view surface before its native player dies.
+   Future<void> releasePlatformPlayer(int token) async {}
+ 
+--- a/lib/src/fvp_method_channel.dart
++++ b/lib/src/fvp_method_channel.dart
+@@ -47,6 +47,22 @@
+   }
+ 
+   @override
++  Future<bool> awaitPlatformSurface(int token, Duration timeout) async {
++    final milliseconds = timeout.inMilliseconds.clamp(1, 15000);
++    try {
++      final ready = await methodChannel.invokeMethod<bool>('AwaitPlatformSurface', {
++        'token': token,
++        'timeoutMs': milliseconds,
++      }).timeout(Duration(milliseconds: milliseconds + 1000), onTimeout: () => false);
++      return ready ?? false;
++    } on PlatformException {
++      return false;
++    } on MissingPluginException {
++      return false;
++    }
++  }
++
++  @override
+   Future<void> releasePlatformPlayer(int token) async {
+     await methodChannel.invokeMethod('ReleasePlatformPlayer', {'token': token});
+   }
+--- a/lib/src/video_player_mdk.dart
++++ b/lib/src/video_player_mdk.dart
+@@ -311,6 +311,17 @@
+     }
+     _platformViewParams.remove(playerId);
+     _failedEvents.remove(playerId);
++  }
++
++  /// Called only after initialization; the widget must have been notified so
++  /// Flutter can create its platform view while this Future is pending.
++  Future<bool> waitForAndroidSurface(int playerId, Duration timeout) async {
++    if (!_players.containsKey(playerId)) return false;
++    final params = _platformViewParams[playerId];
++    if (params == null) return true;
++    final ready = await FvpPlatform.instance.awaitPlatformSurface(params['token'] as int, timeout);
++    return ready && _players.containsKey(playerId) &&
++        identical(_platformViewParams[playerId], params);
+   }
+ 
+   /// Creation parameters for players rendering into a platform view
+--- a/android/src/main/java/com/mediadevkit/fvp/FvpPlugin.java
++++ b/android/src/main/java/com/mediadevkit/fvp/FvpPlugin.java
+@@ -134,6 +134,14 @@
+       }
+       Log.i("FvpPlugin", "onMethodCall: ReleaseRT texId: " + texId + ", surfaces: " + surfaces.size() + " textures: " + textures.size());
+       result.success(null);
++    } else if (call.method.equals("AwaitPlatformSurface")) {
++      final Number token = call.argument("token");
++      final Number timeout = call.argument("timeoutMs");
++      if (token == null || token.longValue() <= 0 || timeout == null) {
++        result.error("invalid_surface_wait", "A player token and bounded timeout are required", null);
++        return;
++      }
++      videoViewFactory.awaitSurface(token.longValue(), Math.max(1, Math.min(15000, timeout.intValue())), result);
+     } else if (call.method.equals("ReleasePlatformPlayer")) {
+       final Number token = call.argument("token");
+       if (token == null || token.longValue() <= 0) {
+--- a/android/src/main/java/com/mediadevkit/fvp/FvpVideoView.java
++++ b/android/src/main/java/com/mediadevkit/fvp/FvpVideoView.java
+@@ -33,8 +33,8 @@
+     private final SurfaceView surfaceView;
+     private final long playerHandle;
+     // Key into the native players map (fvp_plugin.cpp). Texture ids from
+-    // TextureRegistry count up from 0, platform view ids do too — offset into
+-    // negative space so the two id families can never collide.
++    // TextureRegistry count up from 0. Use process-wide negative IDs because
++    // Flutter platform view IDs restart when a new engine is created.
+     private final long surfaceId;
+     private final int videoWidth;
+     private final int videoHeight;
+@@ -42,17 +42,22 @@
+     private boolean released = false;
+     private boolean disposed = false;
+     private final Runnable onDisposed;
++    private final Runnable onReady;
++    private final Runnable onUnavailable;
+     // Last size sent natively; setFixedSize makes most callbacks a no-op.
+     private int surfaceWidth;
+     private int surfaceHeight;
+ 
+-    FvpVideoView(Context context, int viewId, Map<String, Object> params, Runnable onDisposed) {
++    FvpVideoView(Context context, int viewId, Map<String, Object> params, Runnable onDisposed,
++                 Runnable onReady, Runnable onUnavailable) {
+         this.onDisposed = onDisposed;
++        this.onReady = onReady;
++        this.onUnavailable = onUnavailable;
+         playerHandle = ((Number) params.get("player")).longValue();
+         videoWidth = ((Number) params.get("width")).intValue();
+         videoHeight = ((Number) params.get("height")).intValue();
+         tunnel = Boolean.TRUE.equals(params.get("tunnel"));
+-        surfaceId = -1000L - viewId;
++        surfaceId = FvpSurfaceRegistry.nextSurfaceId();
+         surfaceView = new SurfaceView(context);
+         surfaceView.setTag("com.mediadevkit.fvp/video-surface");
+         if (videoWidth > 0 && videoHeight > 0) {
+@@ -76,6 +81,9 @@
+         surfaceWidth = videoWidth;
+         surfaceHeight = videoHeight;
+         released = false;
++        // Native bind returned on the Android main thread. This is a surface
++        // lifetime acknowledgement, not proof of decoded/rendered pixels.
++        onReady.run();
+     }
+ 
+     @Override
+@@ -92,6 +100,7 @@
+ 
+     @Override
+     public void surfaceDestroyed(SurfaceHolder holder) {
++        onUnavailable.run();
+         release();
+     }
+ 
+@@ -99,6 +108,7 @@
+     public void dispose() {
+         if (disposed) return;
+         disposed = true;
++        onUnavailable.run();
+         surfaceView.getHolder().removeCallback(this);
+         release();
+         onDisposed.run();
+--- a/android/src/main/java/com/mediadevkit/fvp/FvpVideoViewFactory.java
++++ b/android/src/main/java/com/mediadevkit/fvp/FvpVideoViewFactory.java
+@@ -6,6 +6,9 @@
+ package com.mediadevkit.fvp;
+ 
+ import android.content.Context;
++import android.os.Handler;
++import android.os.Looper;
++import io.flutter.plugin.common.MethodChannel;
+ 
+ import java.util.Map;
+ 
+@@ -16,8 +19,27 @@
+ /** Creates {@link FvpVideoView}s for the "fvp/video-view" platform view type. */
+ public class FvpVideoViewFactory extends PlatformViewFactory {
+     private final FvpSurfaceRegistry registry = new FvpSurfaceRegistry();
++    private final Handler handler = new Handler(Looper.getMainLooper());
+     FvpVideoViewFactory() {
+         super(StandardMessageCodec.INSTANCE);
++    }
++
++    void awaitSurface(long token, int timeoutMs, MethodChannel.Result result) {
++        final boolean[] completed = { false };
++        final Runnable[] timeout = new Runnable[1];
++        final FvpSurfaceRegistry.ReadyCallback callback = ready -> {
++            if (completed[0]) return;
++            completed[0] = true;
++            handler.removeCallbacks(timeout[0]);
++            result.success(ready);
++        };
++        timeout[0] = () -> {
++            registry.cancelWait(token, callback);
++            callback.complete(false);
++        };
++        // Both the timeout and all surface notifications share the main thread.
++        handler.postDelayed(timeout[0], timeoutMs);
++        registry.awaitReady(token, callback);
+     }
+ 
+     void releasePlayer(long token) {
+@@ -33,7 +55,9 @@
+     public PlatformView create(Context context, int viewId, Object args) {
+         final Map<String, Object> params = (Map<String, Object>) args;
+         final long token = ((Number) params.get("token")).longValue();
+-        final FvpVideoView view = new FvpVideoView(context, viewId, params, () -> registry.untrack(viewId));
++        final FvpVideoView view = new FvpVideoView(context, viewId, params,
++                () -> registry.untrack(viewId), () -> registry.surfaceReady(viewId, token, true),
++                () -> registry.surfaceReady(viewId, token, false));
+         registry.track(viewId, token, view);
+         return view;
+     }
+--- a/android/src/main/java/com/mediadevkit/fvp/FvpSurfaceRegistry.java
++++ b/android/src/main/java/com/mediadevkit/fvp/FvpSurfaceRegistry.java
+@@ -9,17 +9,34 @@
+ import java.util.HashSet;
+ import java.util.Map;
+ import java.util.Set;
++import java.util.concurrent.atomic.AtomicLong;
+ 
+ /** Android main-thread lifetime fence; contains no Android or native APIs. */
+ final class FvpSurfaceRegistry {
++    // JNI's players map is process-wide, while Flutter view IDs restart with
++    // each engine. Never let an old engine unbind a newer engine's surface.
++    private static final AtomicLong NEXT_SURFACE_ID = new AtomicLong(-1000L);
++    static long nextSurfaceId() {
++        final long id = NEXT_SURFACE_ID.getAndDecrement();
++        if (id >= 0 || id == Long.MIN_VALUE) {
++            // Saturate on exhaustion so no caller can wrap into texture IDs.
++            NEXT_SURFACE_ID.set(Long.MIN_VALUE);
++            throw new IllegalStateException("Surface ID space exhausted");
++        }
++        return id;
++    }
++
+     interface Entry { void retire(); }
++    interface ReadyCallback { void complete(boolean ready); }
+     private static final class Registration {
+         final long token;
+         final Entry entry;
++        boolean ready;
+         Registration(long token, Entry entry) { this.token = token; this.entry = entry; }
+     }
+     private final Map<Integer, Registration> entries = new HashMap<>();
+     private final Set<Long> retired = new HashSet<>();
++    private final Map<Long, ArrayList<ReadyCallback>> waiters = new HashMap<>();
+     private boolean closed;
+ 
+     void track(int viewId, long token, Entry entry) {
+@@ -34,10 +51,44 @@
+ 
+     void untrack(int viewId) { entries.remove(viewId); }
+ 
++    void awaitReady(long token, ReadyCallback callback) {
++        if (closed || retired.contains(token)) {
++            callback.complete(false);
++            return;
++        }
++        for (Registration item : entries.values()) {
++            if (item.token == token && item.ready) {
++                callback.complete(true);
++                return;
++            }
++        }
++        waiters.computeIfAbsent(token, key -> new ArrayList<>()).add(callback);
++    }
++
++    void cancelWait(long token, ReadyCallback callback) {
++        final ArrayList<ReadyCallback> pending = waiters.get(token);
++        if (pending == null) return;
++        pending.remove(callback);
++        if (pending.isEmpty()) waiters.remove(token);
++    }
++
++    void surfaceReady(int viewId, long token, boolean ready) {
++        final Registration item = entries.get(viewId);
++        if (closed || retired.contains(token) || item == null || item.token != token) return;
++        item.ready = ready;
++        if (ready) completeWaiters(token, true);
++    }
++
++    private void completeWaiters(long token, boolean ready) {
++        final ArrayList<ReadyCallback> pending = waiters.remove(token);
++        if (pending != null) for (ReadyCallback callback : pending) callback.complete(ready);
++    }
++
+     void retire(long token) {
+         // Fence first, including reentrant callbacks and late platform-view
+         // creation queued before the Dart controller was retired.
+         retired.add(token);
++        completeWaiters(token, false);
+         for (Map.Entry<Integer, Registration> item : new ArrayList<>(entries.entrySet())) {
+             if (item.getValue().token == token) {
+                 entries.remove(item.getKey());
+@@ -50,6 +101,7 @@
+         closed = true;
+         final ArrayList<Registration> remaining = new ArrayList<>(entries.values());
+         entries.clear();
++        for (Long token : new ArrayList<>(waiters.keySet())) completeWaiters(token, false);
+         for (Registration registration : remaining) registration.entry.retire();
+         retired.clear();
+     }
+--- a/lib/src/controller.dart
++++ b/lib/src/controller.dart
+@@ -56,6 +56,12 @@
+       return (dynamic c) => c.textureId as int;
+     }
+   }();
++
++  /// Wait for this player's Android SurfaceView to bind before starting video.
++  /// Returns false on retirement or timeout; other outputs/platforms are ready.
++  Future<bool> waitForAndroidSurface({Duration timeout = const Duration(seconds: 8)}) {
++    return _platform.waitForAndroidSurface(_getId(this), timeout);
++  }
+ 
+   /// Indicates whether current media is a live stream or not
+   bool isLive() {
+--- a/lib/src/video_player_dummy.dart
++++ b/lib/src/video_player_dummy.dart
+@@ -15,6 +15,7 @@
+     return null;
+   }
+ 
++  Future<bool> waitForAndroidSurface(int playerId, Duration timeout) async => true;
+   void setProperty(int playerId, String name, String value) {}
+ 
+   void setAudioDecoders(int playerId, List<String> value) {}

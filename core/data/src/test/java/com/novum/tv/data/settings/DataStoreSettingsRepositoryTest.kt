@@ -177,6 +177,32 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
+    fun fixedIntroSettingsAreReadOnlyAndRetiredOnTheNextSettingsWrite() = runTest {
+        val dataStore = createDataStore()
+        val enabledKey = booleanPreferencesKey("skip_intro")
+        val secondsKey = intPreferencesKey("skip_intro_seconds")
+        dataStore.edit {
+            it[enabledKey] = true
+            it[secondsKey] = 120
+        }
+        val repository = DataStoreSettingsRepository(dataStore)
+        assertTrue(repository.settings.first().skipIntro)
+        assertEquals(120, repository.settings.first().skipIntroSeconds)
+
+        repository.update { it.copy(subtitleSize = 4) }
+        assertNull(dataStore.data.first()[enabledKey])
+        assertNull(dataStore.data.first()[secondsKey])
+        assertFalse(repository.settings.first().skipIntro)
+        assertTrue(repository.settings.first().autoSkipMarkers)
+        assertEquals(4, repository.settings.first().subtitleSize)
+
+        repository.update { it.copy(skipIntro = true, skipIntroSeconds = 60) }
+        assertNull(dataStore.data.first()[enabledKey])
+        assertNull(dataStore.data.first()[secondsKey])
+        assertFalse(DataStoreSettingsRepository(dataStore).settings.first().skipIntro)
+    }
+
+    @Test
     fun unknownPlaybackOptionsAndBitrateOutsideBoundsRemainUsable() = runTest {
         val dataStore = createDataStore()
         dataStore.edit {
@@ -351,11 +377,10 @@ class DataStoreSettingsRepositoryTest {
     fun clampsOutOfRangeValues() = runTest {
         val repository = createRepository()
 
-        repository.update { it.copy(subtitleSize = 99, skipIntroSeconds = 1) }
+        repository.update { it.copy(subtitleSize = 99) }
 
         val settings = repository.settings.first()
         assertEquals("字幕字号上限 4", 4, settings.subtitleSize)
-        assertEquals("片头下限 15 秒", 15, settings.skipIntroSeconds)
     }
 
     @Test

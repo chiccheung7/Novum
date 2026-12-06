@@ -58,8 +58,10 @@ class DataStoreSettingsRepository @Inject constructor(
             // on the next settings write; ASS/SSA now stay on the local rendering path.
             preferences.remove(SettingsKeys.LegacyAssBurnIn)
             preferences[SettingsKeys.FailedVideoCodecs] = next.failedVideoCodecs
-            preferences[SettingsKeys.SkipIntro] = next.skipIntro
-            preferences[SettingsKeys.SkipIntroSeconds] = next.skipIntroSeconds
+            // Fixed-duration skipping has been retired. Only saved marker points
+            // may skip playback; remove legacy keys instead of writing them again.
+            preferences.remove(SettingsKeys.SkipIntro)
+            preferences.remove(SettingsKeys.SkipIntroSeconds)
             preferences[SettingsKeys.AutoSkipMarkers] = next.autoSkipMarkers
             preferences.remove(SettingsKeys.LegacyAutoSkipIntro)
             preferences.remove(SettingsKeys.LegacyAutoSkipOutro)

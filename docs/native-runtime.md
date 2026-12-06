@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | `libass.so`、`libasskt.so` | `io.github.peerless2012:ass-kt:0.5.1`；libass 0.17.4 | 保留原生字幕库和 JNI；构建 FVP AAR 时明确排除同名 libass 0.17.5 |
 | `libc++_shared.so` | FVP 构建使用的 NDK `28.2.13676358` | 从 ass-kt AAR 移除四个 ABI 的旧 runtime；校验 FVP 实际 runtime 与指定 NDK 的库一致 |
-| `libmdk.so`、`libffmpeg.so` | MDK SDK 0.40.1 | 保留 SDK 的对应 ABI，不替换为另一版本 FFmpeg |
+| `libmdk.so` | MDK SDK 0.40.1 | 保留 SDK 原库并固定哈希 |
+| `libffmpeg.so`（生产双 ARM） | 本项目独立重建的 LGPL FFmpeg `464fc8c` | 生成 FVP Maven 仓库后替换两份 ARM 库，保留配置/许可/配方回执；原 SDK 缓存不变 |
 | `libfvp.so` | FVP 0.40.0 源码，经指定 NDK 编译 | 保留实际构建输出；不把某次 Windows 构建的二进制哈希当作跨平台源码身份 |
 | `libflutter.so`、`libapp.so`、`libdartjni.so` | 固定 Flutter SDK、项目 Dart module、锁定的 JNI 插件 | 随真实 Flutter/FVP 构建链进入应用 |
 | `libffmpegJNI.so` | 本项目独立 Media3 FFmpeg 扩展 | 私有静态 FFmpeg/dav1d 和静态 C++ runtime；不与 MDK 交换 FFmpeg 或 C++ 对象 |
@@ -33,15 +34,23 @@ MDK 官方 `v0.40.1/mdk-sdk-android.7z` SHA-256：
 80079993f308bcd0afb5b34421e9f4034dcefb6d901d0f31e23b8508d694630f
 ```
 
-`tools/build-fvp.ps1` 固定 Flutter、FVP、MDK 和构建 NDK，并验证下载输入。根 Gradle 的 artifact transform 严格校验 ass-kt 原 AAR 后移除旧 runtime。FVP 生成工程只在 FVP 子项目的 native packaging 中排除重复 `libass.so`，因此所有传递依赖路径都消费同一个明确无重复库的 AAR。宿主 `preBuild` 的 `verifyFvpNativeArtifact` 拒绝未重建的旧 FVP AAR，并校验重新分发的 MDK 预编译库：按 ZIP 条目名排序，拼接 `条目名=SHA256\n` 后再计算 SHA-256，锁定值为：
+`tools/build-fvp.ps1` / `.sh` 固定 Flutter、FVP、MDK 和构建 NDK，并验证下载输入。构建前须先准备双 ARM 的独立运行时，具体见 [MDK 分发与替换](mdk-distribution.md)。入口检查已生成运行时的构建/校验工具、参考 SDK、配置和输出指纹，生成对应源码包；Flutter 发布本地 Maven 仓库后，`package-fvp.py` 只替换 FVP AAR 的两份 ARM FFmpeg，并更新内嵌回执和 Maven 校验文件。
+
+根 Gradle 的 artifact transform 严格校验 ass-kt 原 AAR 后移除旧 runtime。FVP 生成工程只在 FVP 子项目的 native packaging 中排除重复 `libass.so`，因此所有传递依赖路径都消费同一个明确无重复库的 AAR。宿主 `preBuild` 的 `verifyFvpNativeArtifact` 拒绝未替换的原 ARM FFmpeg、陈旧配方和未知库。仍未改变的四份 `libmdk.so` 及 x86 / x86_64 两份 `libffmpeg.so` 共六个 SDK 条目，按 ZIP 条目名排序，拼接 `条目名=SHA256\n` 后再计算 SHA-256，固定值为：
 
 ```text
-d0e0bdb912f8da5bb3826c4d3c20554e685ff47e82cd2d93a99a84517513f014
+b69d1ab9b681f3c83b552e253dc569cc29bb5e8e568f2db3bfee8a6e1dd34f2c
 ```
 
-该集合包括四个 ABI 的 `libmdk.so`、`libffmpeg.so`，共八个预编译条目。原 SDK 中的 libass 不进入 FVP AAR；其 50 个公共函数另作为共享字幕库的兼容性检查清单保留。Android 构建使用固定 NDK 对 SDK 库剥离符号；变换锁定的是进入 FVP AAR 的这些预编译条目。Dart 重建可能改变外层 ZIP 时间戳和发布元数据，因此不把整个 FVP AAR 的哈希作为跨宿主构建锁。升级 SDK 或工具链导致这些条目变化时，必须重新检查来源、符号、许可和设备行为后更新锁，不能取消检查。
+生产 APK 仅包含双 ARM；x86 / x86_64 FFmpeg 仍为原 SDK 的开发条目，不适用 ARM 替代运行时的许可结论，不能作为此生产配置发布。两份新 ARM 库根据内嵌的源码/配方/配置回执验证，要求关闭 GPL/version3/nonfree 与外部 TLS、保留指定协议和解码能力，并核对库内容与回执的哈希/字节数；不把单次 Windows 构建的输出哈希当作跨宿主源码身份。
+
+原 SDK 中的 libass 不进入 FVP AAR；其 50 个公共函数另作为共享字幕库的兼容性检查清单保留。Android 构建使用固定 NDK 对原生库剥离符号；最终验证按实际 AAR 核对提供者。Dart 重建可能改变外层 ZIP 时间戳和发布元数据，因此不把整个 FVP AAR 的哈希作为跨宿主构建锁。升级 SDK 或工具链导致这些条目变化时，必须重新检查来源、符号、许可和设备行为后更新锁，不能取消检查。
 
 `libfvp.so` 由锁定的 FVP 源码构建。发布验证把最终 APK 中的该库与本次实际 AAR 比较，并检查它需要的 C++ 符号。共享 C++ runtime 则与指定 NDK 当前宿主提供的 `sysroot/usr/lib/<triple>/libc++_shared.so` 比较。比较前使用同一 NDK 的 `llvm-strip --strip-unneeded` 规范化，允许 AGP 的符号剥离步骤，拒绝另一个库成为提供者。
+
+锁定的 FVP 0.40.0 还应用仓库保存的 Surface ready/retirement 源码补丁；不能以相同 SDK `.so` 就认定旧 FVP AAR 可复用。模块回执绑定补丁、准备脚本、源码清单和实际 AAR，宿主校验同时检查编译后的生命周期 fence。`avsync.audio` 整数字符串修复和特定 32 位 API 30 TCL 的 copied MediaCodec 配置不会替换 `libmdk.so` 或生产 ARM `libffmpeg.so`，但会改变 Dart AOT/宿主产物；必须重建完整 Flutter Maven 仓库和宿主、重新签名及生成最终 APK 验证回执。有限实机证据和未验证的 4K/HDR/长播范围见 [MDK 评估](mdk-evaluation.md#2026-12-06-电视故障与有限验收)。
+
+最后一轮 Surface 补丁和实际设备门已在 SHA-256 为 `fd7a2bf680f9be32d300aabb5fbd06cfc25d0f265a6a2d872bc1a34b5675c6fd` 的隔离测试 APK 中完成 54.644 秒的合成 AVC 测试；该哈希不属于 `0.2.29 / versionCode 36` 正式主 APK。原生库来源校验、功能测试和发布产物绑定是三项独立证据，不能互相替代。
 
 ## C++ runtime 的许可来源
 

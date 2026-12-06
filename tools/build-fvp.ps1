@@ -4,6 +4,7 @@ param(
     [string]$AndroidSdk = 'D:/Novum-sdk',
     [string]$PubCache = 'D:/Novum-toolchain/flutter-pub-cache',
     [string]$Python = 'python',
+    [string]$MdkRuntimeWork = $env:NOVUM_MDK_RUNTIME_WORK,
     [switch]$IncludeEmulator,
     [switch]$SkipChecks
 )
@@ -28,12 +29,24 @@ $env:FVP_DEPS_SHA256 = $expectedMdk
 Remove-Item Env:FVP_DEPS_LATEST -ErrorAction SilentlyContinue
 $receiptDir = Join-Path $repo '.gradle/fvp-validation'
 New-Item -ItemType Directory -Force -Path $receiptDir | Out-Null
+if (!$MdkRuntimeWork) { $MdkRuntimeWork = Join-Path $receiptDir 'mdk-lgpl' }
+$MdkRuntimeWork = [IO.Path]::GetFullPath($MdkRuntimeWork)
+if (!(Test-Path -LiteralPath (Join-Path $MdkRuntimeWork 'runtime-verification.json'))) {
+    throw 'Prepare the two ARM LGPL runtimes with tools/mdk-runtime/build.sh under MSYS2 first; see tools/mdk-runtime/README.md.'
+}
+$runtimeSource = Join-Path $MdkRuntimeWork 'Novum-MDK-FFmpeg-corresponding-source.zip'
+& $Python (Join-Path $repo 'tools/mdk-runtime/verify.py') --work $MdkRuntimeWork --ndk (Join-Path $AndroidSdk 'ndk/28.2.13676358') --cache-valid
+if ($LASTEXITCODE -ne 0) { throw 'MDK LGPL runtime build fingerprint changed; rebuild both ARM runtimes first' }
+& $Python (Join-Path $repo 'tools/mdk-runtime/verify.py') --work $MdkRuntimeWork --ndk (Join-Path $AndroidSdk 'ndk/28.2.13676358') --source-bundle $runtimeSource
+if ($LASTEXITCODE -ne 0) { throw 'MDK LGPL runtime input validation failed' }
 Push-Location $module
 try {
     & $flutter pub get --enforce-lockfile
     if ($LASTEXITCODE -ne 0) { throw 'Pinned Flutter pub resolution failed' }
     & $Python (Join-Path $repo 'tools/prepare-fvp-video-player.py') --pub-cache $PubCache
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Android video plugin source preparation failed' }
+    & $Python (Join-Path $repo 'tools/prepare-fvp-surface.py') --pub-cache $PubCache
+    if ($LASTEXITCODE -ne 0) { throw 'FVP SurfaceView lifetime source preparation failed' }
     # The generated .android project is deliberately not tracked. Limit the
     # standalone module build; the Android host consumes its published AARs.
     $properties = Join-Path $module '.android/gradle.properties'
@@ -91,12 +104,15 @@ allprojects {
     & $flutter build aar --no-debug --no-profile "--target-platform=$platforms" --build-number=1.0
     if ($LASTEXITCODE -ne 0) { throw 'Flutter Release AAR build failed' }
     $output = Join-Path $module 'build/host/outputs/repo'
+    & $Python (Join-Path $repo 'tools/mdk-runtime/package-fvp.py') --fvp-aar (Join-Path $output 'com/mediadevkit/fvp/fvp_release/1.0/fvp_release-1.0.aar') --runtime-work $MdkRuntimeWork
+    if ($LASTEXITCODE -ne 0) { throw 'FVP LGPL runtime packaging failed' }
     $files = Get-ChildItem -LiteralPath $output -File -Recurse |
         Where-Object { $_.Extension -in '.aar', '.pom', '.module' } |
         ForEach-Object { @{ path = $_.FullName.Substring($module.Length + 1).Replace('\', '/'); bytes = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() } }
-    $inputs = @('pubspec.lock', 'lib/main.dart', 'lib/mdk_bridge.dart', 'test/mdk_bridge_test.dart') |
+    $inputs = @('pubspec.lock', 'lib/main.dart', 'lib/mdk_bridge.dart', 'test/mdk_bridge_test.dart', 'test/fvp_surface_retirement_test.dart') |
         ForEach-Object { @{ path = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $module $_) -Algorithm SHA256).Hash.ToLowerInvariant() } }
-    $receipt = @{ flutterRevision = $actualFlutter; flutterVersion = '3.50.0'; fvpVersion = '0.40.0'; mdkVersion = '0.40.1'; mdkArchiveSha256 = $expectedMdk; ndkVersion = '28.2.13676358'; cmakeVersion = '3.22.1'; media3Version = '1.11.1'; videoPlayerAndroidVersion = '2.13.0'; moduleCoordinate = 'com.novum.tv.novum_mdk_flutter:flutter_release:1.0'; targetPlatforms = $platforms; checked = !$SkipChecks; inputs = @($inputs); artifacts = @($files) }
-    $receipt | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $receiptDir 'module-build-receipt.json') -Encoding utf8
+    $receipt = @{ flutterRevision = $actualFlutter; flutterVersion = '3.50.0'; fvpVersion = '0.40.0'; mdkVersion = '0.40.1'; mdkArchiveSha256 = $expectedMdk; mdkFfmpegSourceCommit = '464fc8c2ed53648b9ede81555921e3995d32bbe5'; mdkFfmpegSourceBundleSha256 = (Get-FileHash -LiteralPath $runtimeSource -Algorithm SHA256).Hash.ToLowerInvariant(); ndkVersion = '28.2.13676358'; cmakeVersion = '3.22.1'; media3Version = '1.11.1'; videoPlayerAndroidVersion = '2.13.0'; moduleCoordinate = 'com.novum.tv.novum_mdk_flutter:flutter_release:1.0'; targetPlatforms = $platforms; checked = !$SkipChecks; inputs = @($inputs); artifacts = @($files) }
+    $receipt.fvpSurfacePatch = Get-Content -LiteralPath (Join-Path $receiptDir 'fvp-surface-source-patch.json') -Raw | ConvertFrom-Json
+    $receipt | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $receiptDir 'module-build-receipt.json') -Encoding utf8
     Write-Output "Flutter module repository: $output"
 } finally { Pop-Location }

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -19,7 +20,6 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MDK_COHORT = "d0e0bdb912f8da5bb3826c4d3c20554e685ff47e82cd2d93a99a84517513f014"
 NDK_VERSION = "28.2.13676358"
 ASS_AAR = "1051212faf98ef956e06992b002d43cfdc81b6c60dcd32662e8d3ff52d584d65"
 EXPECTED_LIBRARIES = {
@@ -125,7 +125,10 @@ def audit(args: argparse.Namespace) -> dict:
     require(nm.is_file() and strip.is_file(), "NDK llvm-nm / llvm-strip are required")
     require(sha(args.ass_aar.read_bytes()) == ASS_AAR, "Unreviewed ass-kt AAR")
     ass, fvp = read_archive(args.ass_aar), read_archive(args.fvp_aar)
-    require(native_cohort(fvp) == MDK_COHORT, "Unreviewed redistributed MDK native cohort")
+    spec = importlib.util.spec_from_file_location("novum_runtime_packaging", ROOT / "tools/mdk-runtime/package-fvp.py")
+    packaging = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packaging)
+    runtime_receipt = packaging.validate_packaged(packaging.read_entries(args.fvp_aar))
     require(not any(name.endswith("/libass.so") for name in fvp), "Rebuild FVP without its duplicate libass")
     module, dart_jni, ffmpeg = map(read_archive, (args.module_aar, args.dart_jni_aar, args.ffmpeg_aar))
     apk = read_archive(args.apk)
@@ -139,13 +142,15 @@ def audit(args: argparse.Namespace) -> dict:
         "libc++_shared.so": (fvp, "FVP / NDK 28.2.13676358"),
         "libfvp.so": (fvp, "FVP 0.40.0"),
         "libmdk.so": (fvp, "MDK 0.40.1"),
-        "libffmpeg.so": (fvp, "MDK 0.40.1 FFmpeg"),
+        "libffmpeg.so": (fvp, "Novum LGPL FFmpeg 464fc8c / MDK runtime"),
         "libdartjni.so": (dart_jni, "Flutter JNI plugin"),
         "libapp.so": (module, "Novum Flutter module"),
         "libffmpegJNI.so": (ffmpeg, "Novum Media3 FFmpeg extension"),
     }
     receipt = {"apk": str(args.apk.resolve()), "apkSha256": sha(args.apk.read_bytes()),
-               "abi": args.abi, "mdkRedistributedCohortSha256": MDK_COHORT, "libraries": {}}
+               "abi": args.abi, "mdkRedistributedCohortSha256": native_cohort(fvp),
+               "mdkUnchangedSdkCohortSha256": packaging.UNCHANGED_COHORT,
+               "mdkFfmpegRuntime": runtime_receipt, "libraries": {}}
     with tempfile.TemporaryDirectory(prefix="novum-native-audit-") as tmp:
         temp = Path(tmp)
         for name in sorted(EXPECTED_LIBRARIES):

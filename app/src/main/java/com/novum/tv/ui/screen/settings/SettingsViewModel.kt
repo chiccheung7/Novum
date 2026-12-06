@@ -40,9 +40,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** 片头时长可选档位（秒）。 */
-internal val SKIP_INTRO_STEPS = listOf(30, 60, 90, 120)
-
 /** 「界面大小」可选档位（0.85 = 更紧凑，1.5 = 大画布电视恢复设计尺寸）。 */
 internal val UI_SCALE_STEPS = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f)
 
@@ -219,12 +216,6 @@ class SettingsViewModel @Inject constructor(
         toastPref(R.string.settings_subtitle_default, enabled)
     }
 
-    /** 未标记片头时，是否使用固定时长作为自动跳过片头的后备规则。 */
-    fun setSkipIntro(enabled: Boolean) {
-        update { it.copy(skipIntro = enabled) }
-        toastPref(R.string.settings_skip_intro, enabled)
-    }
-
     fun setAutoSkipMarkers(enabled: Boolean) {
         update { it.copy(autoSkipMarkers = enabled) }
     }
@@ -250,12 +241,6 @@ class SettingsViewModel @Inject constructor(
     /** 字幕粗细：0=细，1=标准，2=粗。 */
     fun setSubtitleWeightLevel(level: Int) {
         update { it.copy(subtitleWeight = level.coerceIn(0, 2)) }
-    }
-
-    /** 片头时长档位（0 起，对应 SKIP_INTRO_STEPS）。 */
-    fun setSkipIntroSecondsLevel(level: Int) {
-        val next = SKIP_INTRO_STEPS[level.coerceIn(0, SKIP_INTRO_STEPS.lastIndex)]
-        update { it.copy(skipIntroSeconds = next) }
     }
 
     /** 设置遥控器快进/快退的单次步长；长按加速档按三倍计算。 */
@@ -340,6 +325,5 @@ class SettingsViewModel @Inject constructor(
         /** 退出登录日志标签。 */
         const val TAG = "SettingsVM"
 
-        // 片头时长档位见文件顶部的 SKIP_INTRO_STEPS（界面档位条也要用）
     }
 }

@@ -241,13 +241,15 @@ class SettingsScreenLayoutTest {
 
     @Test
     fun playbackUsesOnePersistentSwitchForBothMarkerTypes() {
-        showSettings(AppSettings(autoSkipMarkers = true))
+        showSettings(AppSettings(autoSkipMarkers = true, skipIntro = true, skipIntroSeconds = 120))
         selectSection("播放与续播")
         val combined = composeRule.onNodeWithContentDescription("自动跳过片头/片尾")
         combined.performScrollTo()
         assertEquals("开", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         composeRule.onAllNodesWithText("自动跳过片头").assertCountEquals(0)
         composeRule.onAllNodesWithText("自动跳过片尾").assertCountEquals(0)
+        composeRule.onAllNodesWithText("未标记时跳过固定片头").assertCountEquals(0)
+        composeRule.onAllNodesWithText("片头时长").assertCountEquals(0)
         combined.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals("关", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
@@ -258,11 +260,13 @@ class SettingsScreenLayoutTest {
         combined.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals("开", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onAllNodesWithText("未标记时跳过固定片头").assertCountEquals(0)
+        composeRule.onAllNodesWithText("片头时长").assertCountEquals(0)
     }
 
     @Test
     fun playbackActionsSwitchesSteppersAndGroupsShareTheSameColumns() {
-        showSettings(AppSettings(skipIntro = true))
+        showSettings()
         selectSection("播放与续播")
 
         val actionLabel = textBounds("优先视频质量")
@@ -277,9 +281,9 @@ class SettingsScreenLayoutTest {
             .fetchSemanticsNode().boundsInRoot
         assertEquals("独立开关与行尾值对齐，保留20dp内边距", actionRow.right - 20f, switchRow.right, 0.5f)
         assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, valueRight, 0.5f)
-        composeRule.onNodeWithContentDescription("片头时长").performScrollTo()
-        assertEquals("片头时长 应与动作行标签同列", actionLabel.left, textBounds("片头时长").left, 0.5f)
-        assertEquals("调节行与动作行尾值同列", valueRight, textBounds("90 秒").right, 0.5f)
+        composeRule.onNodeWithContentDescription("快进 / 快退步长").performScrollTo()
+        assertEquals("快进 / 快退步长 应与动作行标签同列", actionLabel.left, textBounds("快进 / 快退步长").left, 0.5f)
+        assertEquals("调节行与动作行尾值同列", valueRight, textBounds("10 秒").right, 0.5f)
         assertHintAbsent("播放行为")
         assertHintAbsent("弹幕显示")
         assertHintAbsent("这些选项影响后续播放；音频直通还取决于电视和音响支持。")

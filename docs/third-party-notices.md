@@ -56,7 +56,11 @@ Flutter 与 FVP 保留 BSD-3-Clause 原件：[Flutter](licenses/Flutter-BSD-3-Cl
 
 MDK 是单独的二进制 SDK，不能把 FVP 的 BSD 或 Novum 的 Apache-2.0 套用于 MDK。固定 SDK README 列出开源、非商业、Flutter、QtAV 捐赠者及贡献者的免费使用类别；[官方仓库](https://github.com/wang-bin/mdk-sdk#license) 说明可联系作者申请开源项目 key，Flutter 用户已有内置 key。混合宿主适用范围及项目 key 申请材料见 [申请资料](mdk-key-request.md)，SDK 归档与声明见 [MDK notice](licenses/MDK-SDK-NOTICE.txt)。本项目尚未获得作者针对混合宿主的单独书面确认。
 
-MDK 的 `libffmpeg.so` 与 Media3 扩展私有静态链接的 FFmpeg 是两套独立产物，版本、配置及源码材料不能互相代替。当前固定 SDK 的两个 ARM 库均启用并静态包含 wolfSSL；FFmpeg 自报的 LGPL 2.1+ 不能代替该 TLS 依赖的许可核验。二进制指向 FFmpeg 官方提交 `464fc8c2ed53648b9ede81555921e3995d32bbe5`，但完整补丁、依赖版本和授权覆盖关系尚未确认。实际哈希、候选源码、GPLv3 源码证据及可替换运行时的技术路径见 [MDK 分发核验](mdk-distribution.md)。正式发布含 MDK 的 APK 前，应补全这些材料或使用可重建、许可明确的替代运行时；不能复用 Media3 的 FFmpeg 源包代表它。
+MDK 的 `libffmpeg.so` 与 Media3 扩展私有静态链接的 FFmpeg 是两套独立产物，版本、配置及源码材料不能互相代替。当前生产双 ARM 构建将 FVP AAR 中的 FFmpeg 替换为本项目从官方提交 `464fc8c2ed53648b9ede81555921e3995d32bbe5` 重建的 LGPL 2.1+ 共享运行时；关闭 GPL/version3/nonfree 和外部 TLS，保留本机媒体所需的网络/解码能力，真实上游 HTTPS 仍由宿主校验。原 MDK SDK 二进制及其缓存不被修改，`libmdk.so` 仍适用自身条款。
+
+原 SDK FFmpeg 静态包含 wolfSSL，其完整补丁、依赖版本与再分发覆盖关系仍未确认；该调查保留于 [MDK 分发核验](mdk-distribution.md)。FVP AAR 中 x86 / x86_64 FFmpeg 仍为原 SDK 库，仅用于开发，不能套用生产 ARM 替换的许可结论或作为该生产配置发布。双 ARM 替代运行时的符号与布局核验、ARMv7 独立电视冒烟已完成，真实 MDK/Flutter 播放验收仍在进行。
+
+`tools/build-fvp.ps1` / `.sh` 要求先构建并核验独立运行时，再替换生成的 AAR、嵌入配置/许可/配方回执并更新 Maven 校验。发布含该库的 ARM APK 时需提供 `Novum-MDK-FFmpeg-corresponding-source.zip`，其中包含完整固定源码、实际配方、许可及双 ABI 配置；生成和可替换流程见 [分发与重建说明](mdk-distribution.md)。这份源码包不替代 Media3、libass/FriBidi 的对应源码，也不代表已取得 MDK 混合宿主授权确认。
 
 ## Maven 依赖
 

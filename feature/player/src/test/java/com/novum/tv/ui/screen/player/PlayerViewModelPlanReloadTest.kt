@@ -1576,7 +1576,26 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
-    fun disablingAutomaticIntroSkipKeepsTheResumePositionEvenWithASharedMarkerAndFixedFallback() = runTest {
+    fun noMarkerNeverUsesAnObsoleteFixedIntroEvenWhenTheCombinedSwitchIsOn() = runTest {
+        for (enabled in listOf(true, false)) {
+            for (resume in listOf(0L, 12_000L)) {
+                val playback = RecordingPlaybackRepository()
+                val settings = FakeSettingsRepository(AppSettings(
+                    autoSkipMarkers = enabled, skipIntro = true, skipIntroSeconds = 120,
+                ))
+                val vm = viewModel(playback, settings, media = resumedMedia(resume))
+                advanceUntilIdle()
+
+                assertNull(vm.state.value.introEndMs)
+                assertNull(vm.state.value.outroStartMs)
+                assertEquals("No saved marker (switch=$enabled, resume=$resume)",
+                    resume, playback.calls.single().startPositionMs)
+            }
+        }
+    }
+
+    @Test
+    fun disablingTheCombinedSwitchKeepsTheResumePositionEvenWithASharedMarker() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
         prefs.update(ITEM_ID, introEndMs = 80_000L)
         val playback = RecordingPlaybackRepository()

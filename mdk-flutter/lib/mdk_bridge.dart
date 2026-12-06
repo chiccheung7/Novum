@@ -9,20 +9,29 @@ import 'package:video_player/video_player.dart';
 /// The real Dart/FVP plugin manages MDK. Its included key is never extracted.
 void startMdkModule() {
   WidgetsFlutterBinding.ensureInitialized();
-  fvp.registerWith(
-    options: <String, Object>{
-      'platforms': <String>['android'],
-      'video.decoders': <String>['AMediaCodec', 'FFmpeg', 'dav1d'],
-      // MDK's SurfaceView renderer retains ASS/bitmap subtitle composition.
-      'tunnel': false,
-      'global': <String, Object>{'logLevel': 'Off'},
-      'player': <String, String>{'avsync.audio': 'true'},
-    },
-  );
+  fvp.registerWith(options: mdkTvOptions);
   final bridge = MdkBridge();
   runApp(MdkVideoRoot(bridge: bridge));
   bridge.attach();
 }
+
+/// FVP forwards player property strings directly to the native MDK API.
+/// MDK 0.40.1 parses avsync.audio as an integer: "true" aborts the process
+/// with std::invalid_argument instead of returning a catchable Dart error.
+const mdkTvOptions = <String, Object>{
+  'platforms': <String>['android'],
+  'video.decoders': <String>['AMediaCodec', 'FFmpeg'],
+  // MDK's SurfaceView renderer retains ASS/bitmap subtitle composition.
+  'tunnel': false,
+  'global': <String, Object>{'logLevel': 'Off'},
+  'player': <String, String>{'avsync.audio': '1'},
+};
+
+Map<String, Object> mdkOptionsForVideoProfile(Object? profile) => {
+  ...mdkTvOptions,
+  if (profile == 'copied-mediacodec')
+    'video.decoders': <String>['AMediaCodec:surface=0:copy=1', 'FFmpeg'],
+};
 
 Uri protectedUri(Object? value) {
   final uri = Uri.tryParse(value is String ? value : '');
@@ -70,8 +79,10 @@ class MdkBridge extends ChangeNotifier {
   int _generation = 0, _loadToken = 0, _position = 0, _subtitleDelay = 0;
   double _speed = 1, _volume = 1;
   bool _play = false, _sending = false, _disposed = false;
+  bool _surfaceReady = false;
   String aspect = 'fit';
   String? _textChoice;
+  String? _externalSource;
   int? _audioChoice;
   Map<String, String>? _error;
   List<Map<String, Object?>> _external = const [];
@@ -96,6 +107,47 @@ class MdkBridge extends ChangeNotifier {
       return {'ignored': true};
     }
     if (call.method == 'initialize') {
+      final options = mdkOptionsForVideoProfile(args['videoProfile']);
+      if (args['diagnostics'] == true) {
+        // The Android host permits this only in the isolated debug test APK.
+        // These fixed profiles isolate driver failures using synthetic media.
+        final profile = args['diagnosticProfile'];
+        fvp.registerWith(
+          options: {
+            ...options,
+            if (profile == 'surface-texture')
+              'video.decoders': <String>['AMediaCodec:image=0', 'FFmpeg'],
+            if (profile == 'synchronous-codec')
+              'video.decoders': <String>['AMediaCodec:async=0', 'FFmpeg'],
+            if (profile == 'ffmpeg-mediacodec')
+              'video.decoders': <String>['MediaCodec', 'FFmpeg'],
+            if (profile == 'copied-codec')
+              'video.decoders': <String>[
+                'AMediaCodec:surface=0:copy=1',
+                'FFmpeg',
+              ],
+            if (profile == 'shared-context')
+              'video.decoders': <String>[
+                'AMediaCodec:image=0:glcontext=1:lazy_tex=0',
+                'FFmpeg',
+              ],
+            if (profile == 'direct-surface') 'tunnel': true,
+            if (profile == 'software') 'video.decoders': <String>['FFmpeg'],
+          },
+        );
+        // registerWith schedules SDK setup, including its default log handler.
+        await Future<void>.delayed(Duration.zero);
+        mdk.setLogHandler((level, message) {
+          debugPrint('MDK fixture [$level] $message');
+        });
+        mdk.setGlobalOption('logLevel', 'Debug');
+        if (profile == 'legacy-yuv') {
+          mdk.setGlobalOption('gl.yuv_sampler', 0);
+        }
+      } else {
+        fvp.registerWith(options: options);
+        await Future<void>.delayed(Duration.zero);
+      }
       return {'protocol': 1, 'capabilities': capabilities};
     }
     if (call.method == 'load') return _load(args);
@@ -103,7 +155,7 @@ class MdkBridge extends ChangeNotifier {
       return {'ignored': true};
     }
     final current = controller;
-    final ready = current?.value.isInitialized == true;
+    final ready = current?.value.isInitialized == true && _surfaceReady;
     switch (call.method) {
       case 'play':
         _play = args['value'] == true;
@@ -198,6 +250,7 @@ class MdkBridge extends ChangeNotifier {
     _external = external;
     _embedded = const [];
     _textChoice = null;
+    _externalSource = null;
     _audioChoice = null;
     await _retire();
     if (token != _loadToken) return {'ignored': true};
@@ -222,6 +275,17 @@ class MdkBridge extends ChangeNotifier {
       if (token != _loadToken || controller != current) {
         return {'ignored': true};
       }
+      // Preparation precedes platform-view creation. A prepared codec alone
+      // does not establish that its Android video surface is bound.
+      notifyListeners();
+      final bound = await current.waitForAndroidSurface();
+      if (token != _loadToken || controller != current) {
+        return {'ignored': true};
+      }
+      if (!bound) {
+        throw PlatformException(code: 'surface_unavailable');
+      }
+      _surfaceReady = true;
       await current.setPlaybackSpeed(_speed);
       await current.setVolume(_volume);
       current.setBufferRange(min: 1000, max: 15000);
@@ -229,8 +293,11 @@ class MdkBridge extends ChangeNotifier {
       final info = current.getMediaInfo();
       _embedded = List.of(info?.subtitle ?? const <mdk.SubtitleStreamInfo>[]);
       if (info?.audio?.isNotEmpty == true) {
-        _audioChoice = 0;
-        current.setAudioTracks([0]);
+        final active = current.getActiveAudioTracks();
+        _audioChoice = active?.firstOrNull ?? 0;
+        // Re-selecting the already active default track flushes every decoder.
+        // Preserve the native default until the host restores a user choice.
+        if (active == null || active.isEmpty) current.setAudioTracks([0]);
       }
       if (args['subtitlesEnabled'] != false) {
         if (external.isNotEmpty) {
@@ -278,29 +345,53 @@ class MdkBridge extends ChangeNotifier {
       if (index != null &&
           index >= 0 &&
           index < (current.getMediaInfo()?.audio?.length ?? 0)) {
-        current.setAudioTracks([index]);
+        final active = current.getActiveAudioTracks();
+        if (active == null || active.length != 1 || active.single != index) {
+          current.setAudioTracks([index]);
+        }
         _audioChoice = index;
       }
     } else if (type == 3) {
       if (id == null || id == 'off') {
-        current.setSubtitleTracks([]);
+        if (current.getActiveSubtitleTracks()?.isEmpty != true) {
+          current.setSubtitleTracks([]);
+        }
         _textChoice = null;
         return;
       }
       for (var i = 0; i < _external.length; i++) {
         if (id == _externalId(i)) {
-          current.setExternalSubtitle(
-            protectedUri(_external[i]['uri']).toString(),
-          );
-          current.setSubtitleTracks([0]);
+          final uri = protectedUri(_external[i]['uri']).toString();
+          final changed = _externalSource != uri;
+          if (changed) {
+            current.setExternalSubtitle(uri);
+            _externalSource = uri;
+          }
+          final active = current.getActiveSubtitleTracks();
+          if (changed ||
+              active == null ||
+              active.length != 1 ||
+              active.single != 0) {
+            current.setSubtitleTracks([0]);
+          }
           _textChoice = id;
           return;
         }
       }
       final index = int.tryParse(id);
       if (index != null && index >= 0 && index < _embedded.length) {
-        current.setExternalSubtitle('');
-        current.setSubtitleTracks([index]);
+        final changed = _externalSource != null;
+        if (changed) {
+          current.setExternalSubtitle('');
+          _externalSource = null;
+        }
+        final active = current.getActiveSubtitleTracks();
+        if (changed ||
+            active == null ||
+            active.length != 1 ||
+            active.single != index) {
+          current.setSubtitleTracks([index]);
+        }
         _textChoice = id;
       }
     }
@@ -311,6 +402,7 @@ class MdkBridge extends ChangeNotifier {
     _creation?.cancel();
     _creation = null;
     controller = null;
+    _surfaceReady = false;
     notifyListeners();
     final previous = _retirement;
     _retirement = () async {
@@ -337,7 +429,7 @@ class MdkBridge extends ChangeNotifier {
   Map<String, Object?> snapshot() {
     final current = controller;
     final value = current?.value;
-    final ready = value?.isInitialized == true;
+    final ready = value?.isInitialized == true && _surfaceReady;
     final info = ready ? current!.getMediaInfo() : null;
     final video = info?.video?.firstOrNull;
     final fps = video?.codec.frameRate;

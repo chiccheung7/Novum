@@ -551,22 +551,6 @@ private fun SectionContent(
                         checked = settings.autoSkipMarkers,
                         onCheckedChange = viewModel::setAutoSkipMarkers,
                     )
-                    if (settings.autoSkipMarkers) {
-                        NovumSwitchRow(
-                            text = stringResource(R.string.settings_skip_intro),
-                            checked = settings.skipIntro,
-                            onCheckedChange = viewModel::setSkipIntro,
-                        )
-                        if (settings.skipIntro) {
-                            NovumStepperRow(
-                                label = stringResource(R.string.settings_skip_intro_seconds),
-                                value = stringResource(R.string.settings_seconds, settings.skipIntroSeconds),
-                                level = SKIP_INTRO_STEPS.indexOf(settings.skipIntroSeconds).coerceAtLeast(0),
-                                levelCount = SKIP_INTRO_STEPS.size,
-                                onLevelChange = viewModel::setSkipIntroSecondsLevel,
-                            )
-                        }
-                    }
                     NovumStepperRow(
                         label = stringResource(R.string.settings_seek_step),
                         value = stringResource(R.string.settings_seconds, settings.seekStepSeconds),

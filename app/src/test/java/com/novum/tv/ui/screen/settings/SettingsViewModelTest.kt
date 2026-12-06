@@ -204,27 +204,8 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun togglesSkipIntroAndSetsSecondsByLevel() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(skipIntro = false, skipIntroSeconds = 90))
-        val (viewModel, toast) = viewModel(repository)
-
-        viewModel.uiState.test {
-            awaitSuccess()
-            viewModel.setSkipIntro(true)
-            assertEquals(listOf("未标记时跳过固定片头：已开启"), toast.texts)
-            toast.reset()
-            assertTrue(awaitSuccess().data.skipIntro)
-            viewModel.setSkipIntroSecondsLevel(3)
-            assertEquals(120, awaitSuccess().data.skipIntroSeconds)
-            viewModel.setSkipIntroSecondsLevel(0)
-            assertEquals(30, awaitSuccess().data.skipIntroSeconds)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun markerSkipSwitchUpdatesWithoutErasingTheEngineOrFixedIntroPreference() = runTest {
-        val initial = AppSettings(playerEngine = PlayerEngineType.MdkExperimental, skipIntro = true, skipIntroSeconds = 120)
+    fun markerSkipSwitchUpdatesWithoutErasingTheEngineOrOtherPlaybackPreferences() = runTest {
+        val initial = AppSettings(playerEngine = PlayerEngineType.MdkExperimental, seekStepSeconds = 30, subtitleSize = 4)
         val repository = FakeSettingsRepository(initial)
         val (viewModel, _) = viewModel(repository)
 

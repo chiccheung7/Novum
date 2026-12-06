@@ -3,6 +3,7 @@ package com.novum.tv.core.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -27,7 +28,15 @@ import io.flutter.plugin.common.MethodChannel
 
 /** A real Flutter/Dart FVP controller owns MDK; this class never calls its native key/API. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class FvpBackend(private val context: Context, private val options: PlayerEngineOptions) : NativeBackend {
+internal class FvpBackend(
+    private val context: Context,
+    private val options: PlayerEngineOptions,
+    diagnostics: Boolean = false,
+    private val diagnosticProfile: String = "default",
+) : NativeBackend {
+    // Native diagnostics are opt-in and confined to the isolated test package.
+    private val nativeDiagnostics = diagnostics && context.packageName.endsWith(".test") &&
+        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     override var changed: () -> Unit = {}
     private val handler = Handler(Looper.getMainLooper())
     private var engine: FlutterEngine? = null
@@ -36,6 +45,7 @@ internal class FvpBackend(private val context: Context, private val options: Pla
     private var owner: LifecycleOwner? = null
     private var closed = false
     private var ready = false
+    private var initializing = false
     private var generation = 0L
     private var snapshot = NativeSnapshot()
     private var pendingLoad: Map<String, Any?>? = null
@@ -153,10 +163,7 @@ internal class FvpBackend(private val context: Context, private val options: Pla
                 if ((data["protocol"] as? Number)?.toInt() != 1) fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
                     NativeBackendUnavailableException(NativeBackendUnavailableException.Reason.RuntimeUnavailable))
                 else {
-                    handler.removeCallbacks(readyTimeout)
-                    ready = true
-                    send("initialize", mapOf("protocol" to 1))
-                    submitLoad()
+                    if (!ready && !initializing) initializeBridge()
                 }
             }
             "snapshot" -> if ((data["generation"] as? Number)?.toLong() == generation) {
@@ -167,6 +174,37 @@ internal class FvpBackend(private val context: Context, private val options: Pla
             else -> { result.notImplemented(); return }
         }
         result.success(null)
+    }
+
+    private fun initializeBridge() {
+        initializing = true
+        val profile = MdkVideoCompatibility.profile(Build.DEVICE, Build.MODEL, Build.BOARD,
+            Build.VERSION.SDK_INT, Build.SUPPORTED_ABIS.toList())
+        channel?.invokeMethod("initialize", mapOf("protocol" to 1, "diagnostics" to nativeDiagnostics,
+            "diagnosticProfile" to if (nativeDiagnostics) diagnosticProfile else "default",
+            "videoProfile" to if (nativeDiagnostics && diagnosticProfile != "production") "default" else profile),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    initializing = false
+                    if (closed) return
+                    if (((result as? Map<*, *>)?.get("protocol") as? Number)?.toInt() != 1) {
+                        notImplemented()
+                        return
+                    }
+                    ready = true
+                    handler.removeCallbacks(readyTimeout)
+                    submitLoad()
+                }
+                override fun notImplemented() {
+                    initializing = false
+                    if (!closed) fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
+                        NativeBackendUnavailableException(NativeBackendUnavailableException.Reason.RuntimeUnavailable))
+                }
+                override fun error(code: String, message: String?, details: Any?) {
+                    initializing = false
+                    if (!closed) fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+                }
+            })
     }
 
     private fun send(method: String, values: Map<String, Any?> = emptyMap()) {

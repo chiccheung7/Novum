@@ -23,8 +23,8 @@ import com.novum.tv.model.DanmuSpeed
  * @param subtitleOffsetLevel 字幕高度档位：0 居中，1/2 上移，3/4 下移。
  * @param audioLanguage 音轨语言偏好（空串表示自动选最高规格）。
  * @param failedVideoCodecs 播放失败回写的视频编码列表（逗号分隔，协商时排除）。
- * @param skipIntro 未标记片头时使用旧版固定片头时长（仍受 [autoSkipMarkers] 总开关控制）。
- * @param skipIntroSeconds 片头长度（秒），设置页档位 30 / 60 / 90 / 120。
+ * @param skipIntro 只为兼容旧数据保留读取；不再参与播放或写入，新版仅按保存的标记跳过。
+ * @param skipIntroSeconds 旧版固定片头秒数，只读兼容；不再参与播放或写入。
  * @param autoSkipMarkers 按当前剧集或影片保存的标记，同时自动跳过片头和片尾。
  * @param seekStepSeconds 快进快退单次步长（秒）；长按加速为该值的三倍。
  * @param pinnedLineUrl 手动锁定的线路地址；空串表示未锁定，由测速选择线路。

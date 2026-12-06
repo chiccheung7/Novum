@@ -43,6 +43,24 @@ void main() {
     MdkBridge.channel.setMethodCallHandler(null);
   });
 
+  test('native audio sync uses an integer property instead of a boolean', () {
+    expect((mdkTvOptions['player'] as Map)['avsync.audio'], '1');
+    expect(mdkTvOptions['video.decoders'], ['AMediaCodec', 'FFmpeg']);
+  });
+
+  test('the measured TV workaround retains hardware decoding', () {
+    expect(mdkOptionsForVideoProfile('copied-mediacodec')['video.decoders'], [
+      'AMediaCodec:surface=0:copy=1',
+      'FFmpeg',
+    ]);
+    for (final value in [null, 'default', 'unknown']) {
+      expect(mdkOptionsForVideoProfile(value)['video.decoders'], [
+        'AMediaCodec',
+        'FFmpeg',
+      ]);
+    }
+  });
+
   test('only explicit opaque loopback routes reach the decoder', () {
     expect(protectedUri(route).toString(), route);
     for (final value in [

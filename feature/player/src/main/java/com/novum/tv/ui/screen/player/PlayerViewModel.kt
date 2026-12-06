@@ -685,7 +685,7 @@ class PlayerViewModel @Inject constructor(
                 markerOwner,
             )
             val markers = markerScope?.let { runCatchingSuspend { playbackPrefs.getMarkers(it) }.getOrNull() }
-            // 标记优先于旧版固定时长；显式重载位置不被片头规则覆盖。
+            // 仅按保存的标记跳过；显式重载位置不被片头规则覆盖。
             val markedIntro = markers?.introEndMs?.takeIf {
                 it > 0L && (detail?.runtimeMinutes?.let { runtime -> it < runtime * 60_000L } ?: true)
             }
@@ -693,8 +693,6 @@ class PlayerViewModel @Inject constructor(
                 ?: routeStartMs
                 ?: when {
                     snapshot?.autoSkipMarkers != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
-                    snapshot?.autoSkipMarkers != false && markers?.introEndMs == null && snapshot?.skipIntro == true &&
-                        resumeMs < SKIP_INTRO_RESUME_THRESHOLD_MS -> snapshot.skipIntroSeconds * 1000L
                     else -> resumeMs
                 }
             // 倍速只在首次取计划时采纳设置快照；重取计划沿用内存当前档（见 speedAdopted）
@@ -1344,9 +1342,6 @@ class PlayerViewModel @Inject constructor(
         appScope.launch(start = CoroutineStart.UNDISPATCHED) { reporter.reportStopped(itemId, positionMs, eventMethod, eventSessionId) }
     }
 }
-
-/** 续播位置低于该阈值视为「从头看」，此时才应用片头跳过。 */
-private const val SKIP_INTRO_RESUME_THRESHOLD_MS = 30_000L
 
 /** 弹幕偏移上限（±1 小时，协议口径）。 */
 internal const val DANMU_OFFSET_LIMIT_MS = 3_600_000L
