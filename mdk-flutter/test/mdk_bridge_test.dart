@@ -49,6 +49,17 @@ void main() {
     expect(mdkTvOptions['video.decoders'], ['AMediaCodec', 'FFmpeg']);
   });
 
+  test(
+    'native subtitles discover installed Android fonts without downloads',
+    () {
+      expect(
+        mdkTvOptions['global'],
+        containsPair('subtitle.fonts.dir', '/system/fonts'),
+      );
+      expect(mdkTvOptions.containsKey('subtitleFontFile'), isFalse);
+    },
+  );
+
   test('the measured TV workaround retains hardware decoding', () {
     expect(mdkOptionsForVideoProfile('copied-mediacodec')['video.decoders'], [
       'AMediaCodec:surface=0:copy=1',

@@ -23,7 +23,12 @@ const mdkTvOptions = <String, Object>{
   'video.decoders': <String>['AMediaCodec', 'FFmpeg'],
   // MDK's SurfaceView renderer retains ASS/bitmap subtitle composition.
   'tunnel': false,
-  'global': <String, Object>{'logLevel': 'Off'},
+  'global': <String, Object>{
+    'logLevel': 'Off',
+    // Native libass does not use Android's Java font fallback. Discover the
+    // device's installed CJK fonts instead of downloading a fallback font.
+    'subtitle.fonts.dir': '/system/fonts',
+  },
   'player': <String, String>{'avsync.audio': '1'},
 };
 
