@@ -36,6 +36,10 @@ Map<String, Object> mdkOptionsForVideoProfile(Object? profile) => {
   ...mdkTvOptions,
   if (profile == 'copied-mediacodec')
     'video.decoders': <String>['AMediaCodec:surface=0:copy=1', 'FFmpeg'],
+  // This measured TV profile bypasses the AAudio backend that disconnected.
+  // The pinned FVP adapter forwards this list through MDK setAudioBackends().
+  if (profile == 'copied-mediacodec')
+    'audio.backends': <String>['AudioTrack', 'OpenSL'],
 };
 
 Uri protectedUri(Object? value) {

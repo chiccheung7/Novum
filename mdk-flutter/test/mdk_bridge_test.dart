@@ -73,6 +73,24 @@ void main() {
     }
   });
 
+  test(
+    'only the measured TV profile selects legacy Android audio backends',
+    () {
+      final measured = mdkOptionsForVideoProfile('copied-mediacodec');
+      expect(measured['audio.backends'], ['AudioTrack', 'OpenSL']);
+      expect((measured['player'] as Map)['avsync.audio'], '1');
+      expect(measured['tunnel'], isFalse);
+      expect(measured.containsKey('maxWidth'), isFalse);
+      expect(measured.containsKey('maxHeight'), isFalse);
+      expect(mdkTvOptions.containsKey('audio.backends'), isFalse);
+      for (final profile in [null, 'default', 'unknown', 'copied-codec']) {
+        final options = mdkOptionsForVideoProfile(profile);
+        expect(options.containsKey('audio.backends'), isFalse);
+        expect((options['player'] as Map)['avsync.audio'], '1');
+      }
+    },
+  );
+
   test('only explicit opaque loopback routes reach the decoder', () {
     expect(protectedUri(route).toString(), route);
     for (final value in [

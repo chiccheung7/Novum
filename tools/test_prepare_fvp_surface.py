@@ -122,6 +122,28 @@ class SourcePatchTests(unittest.TestCase):
         result = json.loads(first)
         self.assertIn("tools/patches/fvp-surface-ready-upgrade.patch", result["recipe_sources"])
 
+    def test_upgrade_preserves_unchanged_pinned_files_and_reapplies(self):
+        previous, upgrade = self.install_previous_patch()
+        # A new reviewed adapter change leaves the other pinned files intact.
+        # Identity headers still bind each file into the coherent source set.
+        name = "new.java"
+        previous[name] = self.after[name]
+        (self.source / name).write_bytes(previous[name])
+        lines = list(difflib.unified_diff(previous["a.dart"].decode().splitlines(True),
+            self.after["a.dart"].decode().splitlines(True), fromfile="a/a.dart", tofile="b/a.dart"))
+        lines.extend(["--- a/new.java\n", "+++ b/new.java\n"])
+        upgrade.write_bytes("".join(lines).encode("utf-8"))
+        self.metadata["previous_files"][name] = PREPARE.digest(previous[name])
+        self.metadata["upgrade_patch_sha256"] = PREPARE.digest(upgrade.read_bytes())
+        self.manifest.write_text(json.dumps(self.metadata), encoding="utf-8")
+        receipt = self.root / "receipt.json"
+        PREPARE.prepare(self.root, receipt)
+        self.assertEqual(self.after["a.dart"], (self.source / "a.dart").read_bytes())
+        self.assertEqual(previous[name], (self.source / name).read_bytes())
+        first = receipt.read_bytes()
+        PREPARE.prepare(self.root, receipt)
+        self.assertEqual(first, receipt.read_bytes())
+
     def test_mixed_previous_and_current_sources_are_rejected_without_writes(self):
         previous, _ = self.install_previous_patch()
         (self.source / "a.dart").write_bytes(self.after["a.dart"])

@@ -53,7 +53,24 @@
    static Map<String, Object>? _globalOpts;
    static Map<String, String>? _playerOpts;
    static int? _maxWidth;
-@@ -296,6 +297,13 @@
+@@ -150,6 +151,7 @@
+   static int _lowLatency = 0;
+   static int _seekFlags = mdk.SeekFlag.fromStart | mdk.SeekFlag.inCache;
+   static List<String>? _decoders;
++  static List<String>? _audioBackends;
+   static final _mdkLog = Logger('mdk');
+   // _prevImpl: required if registerWith() can be invoked multiple times by user
+   static VideoPlayerPlatform? _prevImpl;
+@@ -190,6 +192,8 @@
+       _globalOpts = options['global'];
+       // TODO: _env => putenv
+       _decoders = options['video.decoders'];
++      // Reset on every registration so a device-specific policy cannot leak.
++      _audioBackends = options['audio.backends'];
+       _subtitleFontFile = options['subtitleFontFile'];
+     }
+ 
+@@ -296,6 +300,13 @@
    Future<void> dispose(int playerId) async {
      final player = _players.remove(playerId);
      try {
@@ -67,7 +84,7 @@
        await player?.disposeAsync();
      } catch (_) {
        if (player != null) _players[playerId] = player;
-@@ -303,6 +311,17 @@
+@@ -303,6 +314,17 @@
      }
      _platformViewParams.remove(playerId);
      _failedEvents.remove(playerId);
@@ -85,7 +102,18 @@
    }
  
    /// Creation parameters for players rendering into a platform view
-@@ -497,6 +516,9 @@
+@@ -372,6 +394,10 @@
+     final cancellation = currentFvpCreateCancellation;
+     final uri = _toUri(dataSource);
+     final player = MdkVideoPlayer();
++    if (_audioBackends != null) {
++      // Use the official MDK API before preparation opens an audio output.
++      player.audioBackends = _audioBackends!;
++    }
+     _log.fine('$hashCode player${player.nativeHandle} create($uri)');
+ 
+     //player.setProperty("keep_open", "1");
+@@ -497,6 +523,9 @@
        }
        _platformViewParams[id] = <String, Object>{
          'player': player.nativeHandle,
