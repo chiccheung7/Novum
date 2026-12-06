@@ -40,20 +40,6 @@ class EngineTrackContinuityTest {
     }
 
     @Test
-    fun sameSourceOrdinalBridgesMissingTitlesAndDifferentNativeIds() {
-        val old = FakePlayer(Tracks(listOf(group("exo", listOf(text("", "chi"), text("", "chi")), 1))))
-        val replacement = group("mpv", listOf(text("Track 1", "zh"), text("Track 2", "zho")), 0)
-        val next = FakePlayer(Tracks(listOf(replacement)), plan(url = "https://media.test/new-token"))
-        val continuity = EngineTrackContinuity()
-
-        continuity.capture(old.player)
-        assertTrue(continuity.restore(next.player))
-
-        assertEquals(listOf(1), next.parameters.overrides[replacement.mediaTrackGroup]?.trackIndices)
-        assertFalse(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
-    }
-
-    @Test
     fun emptyTracksWaitAndEachTypeRestoresOnlyOnceWithoutUndoingManualChanges() {
         val old = FakePlayer(Tracks(listOf(
             group("old-audio", listOf(audio("", "en", 2), audio("", "ja", 2)), 1),

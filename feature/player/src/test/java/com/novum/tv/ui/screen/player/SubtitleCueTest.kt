@@ -315,7 +315,6 @@ class SubtitleCueTest {
         assertTrue(delivered.isEmpty())
     }
 
-
     @Test fun pausedQueueKeepsRemainingDelayUntilPlaybackResumes() {
         val delivered = mutableListOf<List<Cue>>()
         val scheduler = CueDelayScheduler(Handler(Looper.getMainLooper())) { delivered += it }

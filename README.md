@@ -4,6 +4,8 @@ Novum 是面向 **Android TV 7.0 / API 24 及以上设备**的开源 Emby 客户
 
 使用前需要自己的 Emby 服务器和账号。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)；源码版本以 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 为准，安装构建编号见 [`app/build.gradle.kts`](app/build.gradle.kts)，本页不硬编码“最新发布版本”。
 
+**当前开发分支增加了 Flutter/FVP 实验内核。** 构建 Android 宿主前，需先按照 [模块说明](mdk-flutter/README.md) 生成本地 Flutter Maven 仓库；Windows 可使用 `tools/build-fvp.ps1`。下述 Docker 环境仅包含 Android 宿主工具链，尚未自动准备 Flutter/NDK 或生成该仓库，不能直接从干净源码完成当前分支的整包构建。Media3 仍是默认内核。
+
 **仓库已提供 Docker 编译开发环境。** 在新机器准备 Docker 后，可由容器安装 JDK 和 Android SDK、执行测试并生成 APK；APK 最终安装到 Android TV 上运行，Emby 服务仍需自行准备。容器没有提供媒体服务、Android 模拟器或电视运行环境。
 
 ## Docker 快速构建：Windows PowerShell
@@ -109,7 +111,7 @@ Windows Docker Desktop 通常使用默认 UID/GID 即可。Linux 用户按 [开�
 查看占用可执行 `docker system df`。确需重置本项目时，`docker compose down --volumes` 会删除工作卷、Gradle 缓存和容器 Debug 签名，保留源码及宿主机 `docker-output/`。
 
 默认输出 `arm64-v8a` 和 `armeabi-v7a` 两个独立 APK；32 位电视请安装文件名含 `armeabi-v7a` 的版本。
-Media3 / MPV 配置、原生依赖下载与验证边界见 [播放架构](docs/playback-engines.md)。
+Media3 配置、原生依赖下载与验证边界见 [播放架构](docs/playback-engines.md)。
 
 ## Release 与可选 FFmpeg
 
@@ -153,10 +155,8 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 
 - 媒体库、搜索、收藏、人物作品、电影与季集详情，继续观看及观看状态同步。
 - 首页推荐按媒体库、观看状态和权重抽样；支持媒体版本、音轨与字幕切换、播放线路及网络诊断。
-- 支持 Media3 / MPV 内核、本地直连 / 智能转码 / 强制转码三种策略及播放中热切换。本地直连明确禁止服务端转码；软件解码、位图字幕与 HDR/DV 的实际能力依赖所选内核和设备，不能从宽能力协商声明推定流畅或正确显示。旧版 LibVLC 设置安全回退为 Media3；不会自动切到 MPV。
+- 支持 Media3 内核、本地直连 / 智能转码 / 强制转码三种策略及播放中切换。本地直连明确禁止服务端转码；软件解码、位图字幕与 HDR/DV 的实际能力依赖所选内核和设备，不能从宽能力协商声明推定流畅或正确显示。已移除内核的旧设置安全回退为 Media3。
 - 弹幕依赖特定服务端扩展；项目未承诺已验证 Jellyfin 兼容性。应用内更新由用户检查、下载并交给 Android 系统确认安装。
-
-当前开发分支参考 mpvRx，将 MPV 桥接层与原生依赖配套更新为固定的 mpvlibAndroid Fongmi `1.1.9`。现有 GPU 输出和精确设备兼容策略继续保留，尚未实现 Direct 输出；这次依赖升级不代表电视性能或 HDR/DV 已通过验证。固定产物、实际编译版本、许可边界与后续验收见 [mpvRx 集成记录](docs/mpvrx-integration.md)。
 
 当前仓库的 [Android checks 工作流](.github/workflows/ci.yml) 使用 Ubuntu / JDK 17 直接运行单测、Lint 与 Debug 打包，**没有构建或验收 Docker 镜像**。Docker 配置已有 Bash 语法、YAML 结构和模拟入口检查；容器内安装 SDK、APK / 单测 / Lint 与 FFmpeg 构建仍待具备 Docker 的机器验收。2026-12-03 已在本机完成新版 FFmpeg 两 ARM 及 x86_64 静态库、ARM AAR、扩展单测及 x86_64 真 JNI 仪器化测试；这些结果不替代 Docker 或真实电视性能/HDR 验收。
 
@@ -175,4 +175,4 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 
 从 [文档索引](docs/README.md) 查看贡献、安全、品牌资源与工作区维护说明。反馈问题时附应用版本、设备和复现步骤，移除账号、令牌、服务器及私人媒体地址。
 
-Novum 自有代码使用 [Apache License 2.0](LICENSE)；第三方代码、字体、MPV/libass 原生依赖和可选 Media3 FFmpeg 扩展沿用各自许可。MPV 桥接层的 MIT 不覆盖原生 GPL 组件，组合 APK 不应标为纯 Apache-2.0。参见 [`NOTICE`](NOTICE)、[第三方声明](docs/third-party-notices.md)、[libass 许可原件](docs/licenses/README.md) 与 [Inter OFL 原件](core/designsystem/INTER-OFL.txt)。
+Novum 自有代码使用 [Apache License 2.0](LICENSE)；第三方代码、字体、libass 原生依赖和可选 Media3 FFmpeg 扩展沿用各自许可。参见 [`NOTICE`](NOTICE)、[第三方声明](docs/third-party-notices.md)、[libass 许可原件](docs/licenses/README.md) 与 [Inter OFL 原件](core/designsystem/INTER-OFL.txt)。

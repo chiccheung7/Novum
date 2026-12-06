@@ -1,0 +1,72 @@
+{
+  "content_origin": "Synthetic constant-green pixels; no third-party media input",
+  "content_license": "CC0-1.0",
+  "width": 64,
+  "height": 48,
+  "frames_per_file": 1,
+  "pixel_format": "yuv420p",
+  "codec": "H.264 Annex B, each file contains SPS/PPS/IDR",
+  "generator": "ffmpeg-decoder/tools/generate_matrix_fixtures.py",
+  "encoder_wheel": "imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl",
+  "encoder_wheel_sha256": "02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a",
+  "encoder_sha256": "2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3",
+  "commands": [
+    [
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=green:s=64x48:r=24",
+      "-frames:v",
+      "1",
+      "-c:v",
+      "libx264",
+      "-threads",
+      "1",
+      "-preset",
+      "veryslow",
+      "-qp",
+      "0",
+      "-pix_fmt",
+      "yuv420p",
+      "-color_range",
+      "tv",
+      "-colorspace",
+      "bt709",
+      "-color_primaries",
+      "bt709",
+      "-color_trc",
+      "bt709",
+      "-x264-params",
+      "keyint=1:bframes=0:repeat-headers=1",
+      "-f",
+      "h264",
+      "h264-bt709.h264"
+    ],
+    [
+      "-i",
+      "h264-bt709.h264",
+      "-c:v",
+      "copy",
+      "-bsf:v",
+      "h264_metadata=matrix_coefficients=8",
+      "-f",
+      "h264",
+      "h264-ycgco.h264"
+    ]
+  ],
+  "files": [
+    {
+      "file": "h264-bt709.h264",
+      "bytes": 823,
+      "sha256": "e2bbe89a4b38dc306723455a63e287775f4e10cebe9f33292be850018b437302",
+      "matrix": "bt709"
+    },
+    {
+      "file": "h264-ycgco.h264",
+      "bytes": 823,
+      "sha256": "0753a40ca5f94bf9d41df6722c642f54c4f6e7eab257cd3125df810960de9c94",
+      "matrix": "ycgco"
+    }
+  ],
+  "scope": "Native per-frame matrix rejection with absent container ColorInfo, not visual YCgCo support"
+}

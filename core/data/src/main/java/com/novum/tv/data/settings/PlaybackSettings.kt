@@ -9,25 +9,12 @@ enum class PlaybackMode {
 
 enum class PlayerEngineType {
     Media3,
-    Mpv;
+    MdkExperimental;
 
     companion object {
-        /** Persisted names are stable; removed LibVlc and unknown names safely use Media3. */
+        /** Persisted names are stable; removed engines and unknown names safely use Media3. */
         fun fromStoredName(value: String?): PlayerEngineType = entries.firstOrNull { it.name == value } ?: Media3
     }
-}
-
-/** Persist names, not ordinals. Auto tries direct MediaCodec output before copy-back. */
-enum class MpvDecodeMode {
-    Auto,
-    Copy,
-    Software,
-}
-
-/** Output path is independent from the GPU decoder preference; persisted names stay stable. */
-enum class MpvVideoOutput {
-    Gpu,
-    DirectExperimental,
 }
 
 /** 遥控器档位，两处设置入口使用同一组 bps 值。 */

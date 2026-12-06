@@ -44,29 +44,6 @@ internal fun safeDecoderIdentifier(value: String?): String? = safeRuntimeIdentif
 
 internal fun Long?.nonNegative(): Long? = this?.takeIf { it >= 0 }
 internal fun Int?.nonNegativeLong(): Long? = this?.takeIf { it >= 0 }?.toLong()
-internal fun secondsToRuntimeMs(value: Double?): Long? = value
-    ?.takeIf { it.isFinite() && it >= 0 && it <= Long.MAX_VALUE / 1_000.0 }
-    ?.times(1_000)?.toLong()
-
-internal fun mpvRuntimeStats(
-    codec: String?, decoder: String?, hwdec: String?, outputDrops: Int?, decoderDrops: Int?, cacheSeconds: Double?,
-    videoOutput: String? = null, sourceFrameRate: Double? = null,
-    pausedForCache: Boolean? = null, cacheFillPercentage: Int? = null,
-): EngineRuntimeStats {
-    val hardware = safeRuntimeIdentifier(hwdec)
-    return EngineRuntimeStats(
-        decoderName = safeDecoderIdentifier(decoder), videoCodec = safeRuntimeIdentifier(codec),
-        decoderMode = when (hardware) { "no" -> VideoDecoderMode.Software; "mediacodec", "mediacodec-copy" -> VideoDecoderMode.Hardware; else -> null },
-        hardwareDecoder = hardware?.takeIf { it == "mediacodec" || it == "mediacodec-copy" },
-        droppedFrames = outputDrops.nonNegativeLong(), decoderDroppedFrames = decoderDrops.nonNegativeLong(),
-        cacheAheadMs = secondsToRuntimeMs(cacheSeconds),
-        videoOutput = safeRuntimeIdentifier(videoOutput),
-        sourceFrameRate = sourceFrameRate?.takeIf { it.isFinite() && it > 0 && it <= 1_000 },
-        pausedForCache = pausedForCache,
-        cacheFillPercentage = cacheFillPercentage?.takeIf { it in 0..100 },
-    )
-}
-
 /** Native event callbacks may be frequent; sample diagnostics at most twice per second. */
 internal class RuntimeStatsSampler(private val intervalMs: Long = 500L) {
     private var sampledAt: Long? = null

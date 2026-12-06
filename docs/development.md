@@ -1,6 +1,6 @@
 # 开发与 Docker 编译环境
 
-构建基线核对日期：2026-12-04。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
+构建基线核对日期：2026-12-06。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
 
 ## 当前构建基线
 
@@ -23,10 +23,9 @@
 
 ## 本机构建
 
-当前开发分支使用 `0.2.27-dev`，包含 AV1/dav1d 接入；版本号及 versionCode 分别以版本目录
-和 `app/build.gradle.kts` 为准。已发布的 `v0.2.26 / 31` 包含此前验证过的播放改动。
-源码、两个 ARM APK、对应原生源码、许可、R8 mapping 和校验报告随各自 Release 固定保存；
-后续开发不会覆盖已经发布的附件。
+当前开发分支使用真实 Flutter/FVP 模块提供 MDK 实验内核，Media3 保持默认。版本号与构建编号分别以版本目录和 `app/build.gradle.kts` 为准。历史发布产物固定保存，不由后续开发覆盖。
+
+编译宿主前先安装固定 Flutter `3.50.0`，按照 [模块说明](../mdk-flutter/README.md) 执行 `tools/build-fvp.ps1`（Windows）或 `tools/build-fvp.sh`（Linux），生成本地 Maven 仓库。该步骤需要插件的 NDK/CMake 与网络依赖，生成物不入 Git。CI 先执行相同模块检查/构建，再运行下述主工程任务。
 
 准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
 或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
@@ -45,14 +44,16 @@ Linux / macOS：
 ./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain
 ```
 
-主工程不要求安装 NDK 或重建 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
+Flutter 模块已构建后，宿主编译无需重新编译其 native 依赖或重建 Media3 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
 可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
-实际兼容能力还取决于设备及所选 Media3/MPV 内核。需要 Media3 本地软解时按下文重建扩展；
+实际兼容能力还取决于设备和具体输出链路。需要 Media3 本地软解时按下文重建扩展；
 本扩展的视频输出是 SDR EGL/YUV（8-bit）及 RGBA8 回退，不应当作 HDR/DV 软件输出支持。
 
 ## 用 Docker 快速准备另一台机器
 
-这是 Android 的编译和检查环境，产物为 APK / 测试报告。Android Studio、电视设备、
+现有 Docker 镜像是 Android 宿主的编译和检查环境，未自动安装 Flutter 或生成其 Maven 仓库。当前分支从干净源码构建时，必须先在容器工作副本准备 Flutter/NDK 并运行模块构建；`tools/docker/sync-excludes` 不导入宿主机的 build 目录。下列命令描述宿主工具链，不能替代模块前置步骤。
+
+产物为 APK / 测试报告。Android Studio、电视设备、
 模拟器、ADB 调试和画面验收仍在宿主机进行。
 
 前提：已安装并启动 Docker，支持 Linux 容器与 Docker Compose v2，能够访问 Google

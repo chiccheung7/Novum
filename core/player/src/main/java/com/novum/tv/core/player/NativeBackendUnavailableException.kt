@@ -1,6 +1,6 @@
 package com.novum.tv.core.player
 
-/** A native worker cannot accept or finish work; this does not prove codec incompatibility. */
+/** The Flutter host cannot start/respond; this does not prove codec incompatibility. */
 class NativeBackendUnavailableException(
     val reason: Reason,
     cause: Throwable? = null,
@@ -8,9 +8,7 @@ class NativeBackendUnavailableException(
     val operation: String? = null,
 ) : IllegalStateException(reason.message, cause) {
     enum class Reason(internal val message: String) {
-        Timeout("MPV native operation timed out"),
-        QueueFull("MPV command queue is full"),
-        WorkerUnavailable("MPV worker is unavailable"),
-        RenderingTargetsUnavailable("MPV Direct video/OSD targets are unavailable"),
+        Timeout("MDK Flutter initialization timed out"),
+        RuntimeUnavailable("MDK Flutter runtime is unavailable"),
     }
 }

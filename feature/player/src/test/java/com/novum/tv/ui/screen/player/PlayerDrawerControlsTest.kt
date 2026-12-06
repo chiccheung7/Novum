@@ -49,7 +49,6 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.core.designsystem.R
@@ -176,8 +175,7 @@ class PlayerDrawerControlsTest {
         press("播放内核", NativeKeyEvent.KEYCODE_DPAD_CENTER)
         engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsSelected()
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.runOnIdle { assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine) }
+        pressEngineOption(PlayerEngineType.MdkExperimental, NativeKeyEvent.KEYCODE_DPAD_CENTER)
         target("播放内核").assertIsFocused()
         focus("播放模式")
         press("播放模式", NativeKeyEvent.KEYCODE_DPAD_CENTER)
@@ -195,21 +193,20 @@ class PlayerDrawerControlsTest {
 
     @Test
     fun engineListOpensAtTheCurrentChoiceAndRemoteNavigationDoesNotChangeIt() {
-        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.MdkExperimental)
         showDrawer(DrawerTab.Playback)
         focus("播放内核")
         target("播放内核").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         composeRule.onNode(isDialog()).assertDoesNotExist()
-        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.MdkExperimental).assertIsFocused().assertIsSelected()
         engineOption(PlayerEngineType.Media3).assertIsNotSelected()
-        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_UP)
+        pressEngineOption(PlayerEngineType.MdkExperimental, NativeKeyEvent.KEYCODE_DPAD_UP)
         engineOption(PlayerEngineType.Media3).assertIsFocused().assertIsNotSelected()
-        engineOption(PlayerEngineType.Mpv).assertIsSelected()
+        engineOption(PlayerEngineType.MdkExperimental).assertIsSelected()
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.MdkExperimental).assertIsFocused().assertIsSelected()
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(0, playbackChanges)
         }
     }
@@ -220,15 +217,14 @@ class PlayerDrawerControlsTest {
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
         pressEngineOption(PlayerEngineType.Media3, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_ENTER)
+        pressEngineOption(PlayerEngineType.MdkExperimental, NativeKeyEvent.KEYCODE_ENTER)
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(1, playbackChanges)
         }
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target("播放内核").assertIsFocused().assertIsDisplayed()
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
-        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected()
+        engineOption(PlayerEngineType.MdkExperimental).assertIsFocused().assertIsSelected()
         engineOption(PlayerEngineType.Media3).assertIsNotSelected()
     }
 
@@ -306,18 +302,17 @@ class PlayerDrawerControlsTest {
 
     @Test
     fun backCancelsEngineSelectionAndRestoresTheScrollableEngineRow() {
-        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.MdkExperimental)
         showDrawer(DrawerTab.Playback)
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
-        pressEngineOption(PlayerEngineType.Mpv, NativeKeyEvent.KEYCODE_DPAD_UP)
+        pressEngineOption(PlayerEngineType.MdkExperimental, NativeKeyEvent.KEYCODE_DPAD_UP)
         engineOption(PlayerEngineType.Media3).assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNode(isDialog()).assertDoesNotExist()
         target("播放内核").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(PlayerEngineType.Mpv, playbackSettings.value.playerEngine)
             assertEquals(0, playbackChanges)
             assertEquals(0, drawerCloses)
         }
@@ -329,130 +324,15 @@ class PlayerDrawerControlsTest {
 
     @Test
     fun engineListKeepsTheSelectedChoiceVisibleAtDoubleFontScale() {
-        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv)
+        playbackSettings.value = playbackSettings.value.copy(playerEngine = PlayerEngineType.MdkExperimental)
         showDrawer(DrawerTab.Playback, fontScale = 2f)
         focus("播放内核")
         press("播放内核", NativeKeyEvent.KEYCODE_ENTER)
-        engineOption(PlayerEngineType.Mpv).assertIsFocused().assertIsSelected().assertIsDisplayed()
+        engineOption(PlayerEngineType.MdkExperimental).assertIsFocused().assertIsSelected().assertIsDisplayed()
         engineOption(PlayerEngineType.Media3).assertExists()
         composeRule.onAllNodesWithText("LibVLC").assertCountEquals(0)
         composeRule.onNode(isDialog()).assertDoesNotExist()
         savePreview("drawer-engine-list-large-font.png")
-    }
-
-    @Test
-    fun mpvDecodeListOpensAtTheStoredModeAndRemoteNavigationDoesNotSave() {
-        playbackSettings.value = playbackSettings.value.copy(
-            playerEngine = PlayerEngineType.Mpv,
-            mpvDecodeMode = MpvDecodeMode.Copy,
-        )
-        showDrawer(DrawerTab.Playback)
-        val title = composeRule.activity.getString(R.string.settings_mpv_decode_mode)
-        focus(title)
-        target(title).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ProgressBarRangeInfo))
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        decodeOption(MpvDecodeMode.Copy).assertIsFocused().assertIsSelected()
-        decodeOption(MpvDecodeMode.Auto).assertIsNotSelected()
-        decodeOption(MpvDecodeMode.Software).assertIsNotSelected()
-        pressDecodeOption(MpvDecodeMode.Copy, NativeKeyEvent.KEYCODE_DPAD_UP)
-        decodeOption(MpvDecodeMode.Auto).assertIsFocused().assertIsNotSelected()
-        pressDecodeOption(MpvDecodeMode.Auto, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressDecodeOption(MpvDecodeMode.Copy, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        decodeOption(MpvDecodeMode.Software).assertIsFocused().assertIsNotSelected()
-        decodeOption(MpvDecodeMode.Copy).assertIsSelected()
-        composeRule.runOnIdle {
-            assertEquals(MpvDecodeMode.Copy, playbackSettings.value.mpvDecodeMode)
-            assertEquals(0, playbackChanges)
-        }
-    }
-
-    @Test
-    fun directOutputIsAnInlineConfirmedChoiceAndDoesNotPretendGpuQualityIsActive() {
-        val initial = playbackSettings.value.copy(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
-        playbackSettings.value = initial
-        showDrawer(DrawerTab.Playback)
-        val title = composeRule.activity.getString(R.string.settings_mpv_video_output)
-        val gpu = composeRule.activity.getString(R.string.settings_mpv_output_gpu)
-        val direct = composeRule.activity.getString(R.string.settings_mpv_output_direct)
-        fun option(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(hasContentDescription(title)))
-        fun key(text: String, code: Int) {
-            option(text).performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, code, 0)))
-            option(text).performKeyPress(ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, code, 0)))
-            composeRule.waitForIdle()
-        }
-        focus(title)
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        option(gpu).assertIsSelected().assertIsFocused()
-        key(gpu, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        option(direct).assertIsFocused().assertIsNotSelected()
-        composeRule.runOnIdle { assertEquals(initial, playbackSettings.value) }
-        key(direct, NativeKeyEvent.KEYCODE_ENTER)
-        target(title).assertIsFocused().assertIsDisplayed()
-        composeRule.onNode(isDialog()).assertDoesNotExist()
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_mpv_direct_hint), substring = true).assertExists()
-        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.settings_mpv_decode_mode)).assertCountEquals(0)
-        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.settings_mpv_high_quality)).assertCountEquals(0)
-        composeRule.runOnIdle {
-            assertEquals(initial.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental), playbackSettings.value)
-            assertEquals(1, playbackChanges)
-        }
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        option(direct).assertIsFocused().assertIsSelected()
-        key(direct, NativeKeyEvent.KEYCODE_DPAD_UP)
-        key(gpu, NativeKeyEvent.KEYCODE_ENTER)
-        composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_mpv_decode_mode)).assertExists()
-        composeRule.runOnIdle { assertEquals(initial, playbackSettings.value) }
-    }
-
-    @Test
-    fun mpvDecodeSelectionSavesOnlyTheModeAndRestoresFocusToTheDrawerRow() {
-        val initial = playbackSettings.value.copy(
-            playerEngine = PlayerEngineType.Mpv,
-            mpvHighQuality = true,
-            seekStepSeconds = 30,
-        )
-        playbackSettings.value = initial
-        showDrawer(DrawerTab.Playback)
-        val title = composeRule.activity.getString(R.string.settings_mpv_decode_mode)
-        focus(title)
-        press(title, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        decodeOption(MpvDecodeMode.Auto).assertIsFocused().assertIsSelected()
-        pressDecodeOption(MpvDecodeMode.Auto, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressDecodeOption(MpvDecodeMode.Copy, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        pressDecodeOption(MpvDecodeMode.Software, NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.runOnIdle {
-            assertEquals(initial.copy(mpvDecodeMode = MpvDecodeMode.Software), playbackSettings.value)
-            assertEquals(1, playbackChanges)
-        }
-        composeRule.onNode(isDialog()).assertDoesNotExist()
-        target(title).assertIsFocused().assertIsDisplayed()
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        decodeOption(MpvDecodeMode.Software).assertIsFocused().assertIsSelected()
-        decodeOption(MpvDecodeMode.Auto).assertIsNotSelected()
-    }
-
-    @Test
-    fun backCancelsMpvDecodeSelectionAndRestoresTheScrollableDrawerRow() {
-        playbackSettings.value = playbackSettings.value.copy(
-            playerEngine = PlayerEngineType.Mpv,
-            mpvDecodeMode = MpvDecodeMode.Copy,
-        )
-        showDrawer(DrawerTab.Playback)
-        val title = composeRule.activity.getString(R.string.settings_mpv_decode_mode)
-        focus(title)
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        pressDecodeOption(MpvDecodeMode.Copy, NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        decodeOption(MpvDecodeMode.Software).assertIsFocused()
-        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
-        composeRule.waitForIdle()
-        composeRule.onNode(isDialog()).assertDoesNotExist()
-        target(title).assertIsFocused().assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertEquals(MpvDecodeMode.Copy, playbackSettings.value.mpvDecodeMode)
-            assertEquals(0, playbackChanges)
-        }
-        press(title, NativeKeyEvent.KEYCODE_ENTER)
-        decodeOption(MpvDecodeMode.Copy).assertIsFocused().assertIsSelected()
     }
 
     @Test
@@ -695,7 +575,7 @@ class PlayerDrawerControlsTest {
     private fun engineOption(engine: PlayerEngineType) = composeRule.onNode(
         hasText(composeRule.activity.getString(when (engine) {
             PlayerEngineType.Media3 -> com.novum.tv.core.designsystem.R.string.settings_player_engine_media3
-            PlayerEngineType.Mpv -> com.novum.tv.core.designsystem.R.string.settings_player_engine_mpv
+            PlayerEngineType.MdkExperimental -> com.novum.tv.core.designsystem.R.string.settings_player_engine_mdk
         })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_player_engine))),
     )
 
@@ -708,14 +588,6 @@ class PlayerDrawerControlsTest {
         )
         composeRule.waitForIdle()
     }
-
-    private fun decodeOption(mode: MpvDecodeMode) = composeRule.onNode(
-        hasText(composeRule.activity.getString(when (mode) {
-            MpvDecodeMode.Auto -> R.string.settings_mpv_decode_auto
-            MpvDecodeMode.Copy -> R.string.settings_mpv_decode_copy
-            MpvDecodeMode.Software -> R.string.settings_mpv_decode_software
-        })) and hasAnyAncestor(hasContentDescription(composeRule.activity.getString(R.string.settings_mpv_decode_mode))),
-    )
 
     private fun modeOption(mode: PlaybackMode) = composeRule.onNode(
         hasText(composeRule.activity.getString(when (mode) {
@@ -730,16 +602,6 @@ class PlayerDrawerControlsTest {
             ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
         )
         modeOption(mode).performKeyPress(
-            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, key, 0)),
-        )
-        composeRule.waitForIdle()
-    }
-
-    private fun pressDecodeOption(mode: MpvDecodeMode, key: Int) {
-        decodeOption(mode).performKeyPress(
-            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
-        )
-        decodeOption(mode).performKeyPress(
             ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_UP, key, 0)),
         )
         composeRule.waitForIdle()

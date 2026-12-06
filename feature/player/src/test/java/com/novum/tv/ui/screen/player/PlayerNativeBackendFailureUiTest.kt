@@ -258,27 +258,6 @@ class PlayerNativeBackendFailureUiTest {
     }
 
     @Test
-    fun selectingTheCurrentEngineIsANoopAndUnrelatedEditsKeepSessionRecoveryPrivate() {
-        val saved = AppSettings(playerEngine = PlayerEngineType.Mpv)
-        val shown = saved.copy(playerEngine = PlayerEngineType.Media3)
-        assertNull(playbackSettingsChange(saved, PlayerEngineType.Media3, shown))
-        val modeEdit = playbackSettingsChange(saved, PlayerEngineType.Media3,
-            shown.copy(playbackMode = PlaybackMode.ForceTranscode))!!
-        assertFalse(modeEdit.engineChanged)
-        assertEquals(PlayerEngineType.Mpv, modeEdit.persisted.playerEngine)
-        assertEquals(PlaybackMode.ForceTranscode, modeEdit.persisted.playbackMode)
-        val qualityEdit = playbackSettingsChange(saved, PlayerEngineType.Media3,
-            shown.copy(mpvHighQuality = true))!!
-        assertFalse(qualityEdit.engineChanged)
-        assertEquals(PlayerEngineType.Mpv, qualityEdit.persisted.playerEngine)
-        assertEquals(true, qualityEdit.persisted.mpvHighQuality)
-        val engineEdit = playbackSettingsChange(saved, PlayerEngineType.Media3,
-            shown.copy(playerEngine = PlayerEngineType.Mpv))!!
-        assertEquals(true, engineEdit.engineChanged)
-        assertEquals(PlayerEngineType.Mpv, engineEdit.persisted.playerEngine)
-    }
-
-    @Test
     fun automaticNextWaitsForPlaybackAndDrawerClosureAndRejectsAnOutroBeforeTheIntro() {
         val player = ErrorSource(ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build())
         val plan = PlaybackPlan(

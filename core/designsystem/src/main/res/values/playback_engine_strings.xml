@@ -2,7 +2,7 @@
 <resources>
     <string name="settings_player_engine">播放内核</string>
     <string name="settings_player_engine_media3">Media3（默认）</string>
-    <string name="settings_player_engine_mpv">MPV</string>
+    <string name="settings_player_engine_mdk">MDK / FVP（实验）</string>
     <string name="settings_playback_mode">播放模式</string>
     <string name="settings_playback_mode_local">本地直连</string>
     <string name="settings_playback_mode_auto">智能转码</string>
@@ -11,16 +11,6 @@
     <string name="settings_bitrate_mbps">%1$d Mbps</string>
     <string name="settings_parallel_buffering">并行缓冲</string>
     <string name="settings_frame_rate_matching">匹配视频刷新率</string>
-    <string name="settings_mpv_high_quality">MPV 画质增强</string>
-    <string name="settings_mpv_decode_mode">MPV 解码路径</string>
-    <string name="settings_mpv_decode_auto">自动（硬解优先）</string>
-    <string name="settings_mpv_decode_copy">兼容硬解（回拷）</string>
-    <string name="settings_mpv_decode_software">软件解码</string>
-    <string name="settings_mpv_video_output">MPV 视频输出</string>
-    <string name="settings_mpv_output_gpu">GPU（默认）</string>
-    <string name="settings_mpv_output_direct">Direct 直出（实验）</string>
-    <string name="settings_mpv_direct_hint">实验性 MediaCodec 直出，独立于 GPU 解码路径设置；兼容性因设备和片源而异。切换后将重建播放内核。</string>
-    <string name="settings_mpv_direct_quality_unavailable">Direct 直出不应用 GPU 画质增强；已保存的画质偏好将在 GPU 输出时生效。</string>
     <string name="player_stats_video_output">视频输出</string>
     <string name="player_stats_source_fps">容器帧率</string>
     <string name="player_stats_source_fps_fmt">%1$.2f fps</string>
@@ -42,9 +32,10 @@
     <string name="player_transcode_unavailable_local">服务器转码不可用，已自动切换为本地直连播放</string>
     <string name="player_dv5_unsupported">当前电视不支持单层杜比视界，画面可能偏色，可尝试切换内核或开启服务器转码</string>
     <string name="player_try_ffmpeg_video">正在使用 FFmpeg 视频软解重试</string>
-    <string name="player_native_subtitle_style_unavailable">当前内核使用原生字幕样式；切换 Media3 或 MPV 可调节字号和高度</string>
+    <string name="player_native_subtitle_style_unavailable">当前内核使用原生字幕样式；切换 Media3 可调节字号和高度</string>
     <string name="player_native_backend_unavailable_title">播放内核暂无法响应</string>
     <string name="player_native_backend_timeout_hint">播放内核响应超时，重试将使用 Media3 继续播放</string>
     <string name="player_native_backend_unavailable_hint">播放内核暂无法响应，重试将使用 Media3 继续播放</string>
     <string name="player_failure_return">返回</string>
+    <string name="player_native_audio_controls_unavailable">当前实验内核暂不支持音频直通与延迟调节</string>
 </resources>

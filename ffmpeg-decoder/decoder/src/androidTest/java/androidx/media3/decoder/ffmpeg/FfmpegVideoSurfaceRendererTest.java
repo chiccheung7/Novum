@@ -107,7 +107,7 @@ public final class FfmpegVideoSurfaceRendererTest {
     }
   }
 
-  @Test(timeout = 60_000) public void unknownMatrixUsesCodedDimensionsRatherThanSarDisplayWidth() {
+  @Test(timeout = 60_000) public void unspecifiedMatrixUsesCodedDimensionsRatherThanSarDisplayWidth() {
     try (Session session = new Session(); ImageReader sd = sink(97, 49);
         ImageReader hd = sink(1281, 17)) {
       assertPixels(sd, session.render(sd, YUV420, 65, 49, 97, UNSPECIFIED,
@@ -147,8 +147,9 @@ public final class FfmpegVideoSurfaceRendererTest {
     try (Session session = new Session(); ImageReader reader = sink(64, 48)) {
       assertPixels(reader, session.render(reader, YUV420, 64, 48, 64, BT601,
           RANGE_LIMITED, false, CHROMA_CENTER), 64, 48);
-      // RGB, high bit depth, invalid geometry, HDR variants, invalid stride, and missing output.
-      for (int invalid = 0; invalid < 10; invalid++) {
+      // RGB/high depth layouts, geometry/HDR/stride/output, and explicit unsupported matrices.
+      // Every rejection occurs after a successful draw on this same renderer and native window.
+      for (int invalid = 0; invalid < 15; invalid++) {
         nativeReject(session.handle, reader.getSurface(), invalid);
         assertPixels(reader, session.render(reader, YUV420, 64, 48, 64, BT709,
             RANGE_FULL, false, CHROMA_CENTER), 64, 48);

@@ -41,6 +41,12 @@ public final class FfmpegVideoConversionCacheTest {
   @Test public void yuvjFormatsRemainFullRangeAcrossMetadataChangesForBothOutputs() {
     assertNull(nativeRunChecks(6));
   }
+  @Test public void explicitUnsupportedMatricesRejectWithoutWritingOrPoisoningCachedOutputs() {
+    assertNull(nativeRunChecks(7));
+  }
+  @Test public void explicitRgbMatrixKeepsRealRgbPixelsAndCpuConversionsSupported() {
+    assertNull(nativeRunChecks(8));
+  }
 
   private static native String nativeRunChecks(int test);
 }

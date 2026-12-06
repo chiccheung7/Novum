@@ -41,7 +41,9 @@ ASS/SSA 的设备能力声明固定为外挂字幕（External），由本地 lib
 
 该 AAR 已包含 `libass.so`、`libasskt.so` 和 `libc++_shared.so`，覆盖 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`。无需再同时引入 `ass:0.5.1`，也不要用任意 `pickFirst` 隐藏其他依赖携带的同名 STL 冲突。已对下载的 AAR 检查：两个 64 位 ABI 的所有 ELF LOAD 段为 16 KB 对齐；两个 32 位 ABI 为 4 KB，不能宣称四种 ABI 都使用 16 KB ELF。APK 打包还须单独验证 zipalign 和实际安装。
 
-日常 Gradle / Docker 构建使用 Maven 中的预编译原生 AAR，因此默认 Docker `dev` 镜像**不新增 NDK 要求**。原生库重建是独立流程，不应与可选 FFmpeg 的 NDK 版本混用。上游稳定标签声明 NDK `28.1.13356709`、CMake `3.22.1`，其原生工程 SDK 为 36；这些是独立原生重建的配置，App SDK 仍以本仓库代码为准。
+当前组合应用经过校验的构建变换保留 ass-kt 的 `libass.so`/`libasskt.so`，移除其旧 `libc++_shared.so`；Flutter/FVP 提供唯一的 NDK 28.2 共享 C++ runtime，并移除 FVP 内同名 libass。MDK 运行时使用保留的 libass C API。变换校验上游固定输入，不使用 `pickFirst`；符号覆盖验证的边界与最终 APK 校验方法见 [原生库归属](native-runtime.md)。实际 ASS 渲染仍需在两个内核上分别验收。
+
+libass 适配层构建使用 Maven 中的预编译原生 AAR，不单独重建 libass。Flutter/FVP 模块构建的 NDK 需求另见 [模块说明](../mdk-flutter/README.md)，不能据此推定整个应用无需 NDK。原生库重建是独立流程，不应与可选 FFmpeg 的 NDK 版本混用。上游稳定标签声明 NDK `28.1.13356709`、CMake `3.22.1`，其原生工程 SDK 为 36；这些是独立原生重建的配置，App SDK 仍以本仓库代码为准。
 
 ## 许可与完整源码
 

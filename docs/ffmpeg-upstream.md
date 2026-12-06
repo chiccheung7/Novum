@@ -25,7 +25,7 @@ FFmpeg 固定下载官方 `6.0.1` 归档，SHA-256 为
 AV1 开发依赖使用 VideoLAN 官方 `dav1d-1.5.5.tar.xz`，SHA-256
 `ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e`；
 上游标签 commit 为 `6c7bee685677fd997a431302be4fea8ea4017606`。
-它通过 FFmpeg 6.0.1 自带的 `libdav1d` wrapper 接入，不导入 MPV 的 FFmpeg 头文件或共享其动态库。
+它通过 FFmpeg 6.0.1 自带的 `libdav1d` wrapper 接入，静态私有链接于本扩展。
 Dav1d 归档内原始 `COPYING` 为 BSD-2-Clause，已原文保留在
 [`ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt`](../ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt)。
 Meson `1.12.1` wheel 仅用于构建，固定 SHA-256
@@ -47,9 +47,9 @@ Meson `1.12.1` wheel 仅用于构建，固定 SHA-256
 - [Android 16 KB 页大小支持](https://developer.android.com/guide/practices/page-sizes)：检查最终共享库和 APK，而非只修改构建标志。
 
 本轮还直接检查了源码归档内 `libavcodec/avcodec.h`、`libavutil/frame.h`、
-`libswscale/swscale.h`，以及 NDK 26.3 的头文件和 MPV 二进制导出版本。
-MPV 的 FFmpeg 与本扩展主版本不同，不能混用头文件、库或帧对象。
+`libswscale/swscale.h`，以及 NDK 26.3 的头文件。
+不同主版本的 FFmpeg 不能混用头文件、库或帧对象。
 
 包装层保留 Apache-2.0 版权声明；FFmpeg 静态库按实际 configure 结果和
 [LGPL 原件](../ffmpeg-decoder/LICENSE_FFMPEG_LGPLv2.1.txt) 分发。
-这不替代 MPV、libass 等依赖各自的许可要求；见 [第三方声明](third-party-notices.md)。
+这不替代 libass 等依赖各自的许可要求；见 [第三方声明](third-party-notices.md)。

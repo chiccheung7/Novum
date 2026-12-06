@@ -34,7 +34,7 @@ data class DeviceCapabilities(
  */
 interface CapabilityProvider {
 
-    /** 当前设备能力快照（实现应缓存，探测本身有 IO 成本）。 */
+    /** 当前设备能力快照；昂贵的编解码器枚举可缓存，音频路由等可变能力不能永久缓存。 */
     val capabilities: DeviceCapabilities
 
     /**

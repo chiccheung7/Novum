@@ -12,11 +12,14 @@
 | [FFmpeg 音视频扩展](ffmpeg.md) | 固定 6.0.1/SHA-256 的可选 AAR 构建、SDR 视频边界、版本对齐和许可 |
 | [FFmpeg 上游来源](ffmpeg-upstream.md) | 导入的 Media3 包装层与原生构建参考 |
 | [播放架构与多内核](playback-engines.md) | 本地/转码策略、热切换、ARM 分包、原生来源与验证范围 |
+| [Media3 增强](media3-enhancements.md) | 当前音频路由、直通、offload、字幕和视频边界 |
+| [MDK / Flutter 接入](mdk-evaluation.md) | 实验架构、构建与能力边界 |
+| [MDK 免费 key 申请](mdk-key-request.md) | 申请入口、项目信息和中英文模板 |
 | [libass 字幕渲染](libass.md) | 原生 ASS/SSA 管道、Media3 对齐、硬件解码隔离、完整源码与许可 |
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
-| [0.2.24 发布说明](releases/v0.2.24.md) | 三播放内核、真实 FFmpeg 视频软解与播放设置同步 |
+| [0.2.24 发布说明](releases/v0.2.24.md) | 真实 FFmpeg 视频软解与播放设置同步 |
 | [0.2.23 发布说明](releases/v0.2.23.md) | 播放器、详情页、搜索与字幕体验调整 |
 | [0.2.22 发布说明](releases/v0.2.22.md) | ASS 字幕高度与避让、逐作品播放标记及快进步长 |
 | [0.2.21 发布说明](releases/v0.2.21.md) | 电视端交互与浏览体验优化 |
@@ -27,3 +30,5 @@
 构建版本以代码为准：应用版本见 [`gradle/libs.versions.toml`](../gradle/libs.versions.toml)，Gradle 版本及校验值见 [`gradle-wrapper.properties`](../gradle/wrapper/gradle-wrapper.properties)，SDK 和安装版本编号见 [`app/build.gradle.kts`](../app/build.gradle.kts)。
 
 本机 D 盘盘点、删除清单与维护结果放在 `docs/local/`，由 Git 忽略，不属于新机器开发前置条件。现有测试生成的截图、SDK、密钥与发布 APK 也不属于维护文档，不迁入公共文档目录。
+
+- [原生库归属与验证](native-runtime.md)：共享字幕库、C++ runtime 的固定来源及 APK 校验。

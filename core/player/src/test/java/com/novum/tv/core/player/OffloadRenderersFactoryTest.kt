@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import java.lang.reflect.Proxy
@@ -63,6 +66,31 @@ class OffloadRenderersFactoryTest {
             } finally {
                 sink.release()
             }
+        }
+    }
+
+    @Test
+    fun offloadUsesRealTrackSelectionPreferenceAndPreservesLanguageAndPcmFallback() {
+        val context = RuntimeEnvironment.getApplication()
+        for ((capable, passthrough) in listOf(true to true, true to false, false to true)) {
+            var parameters = TrackSelectionParameters.Builder(context).setPreferredAudioLanguage("en").build()
+            val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, arguments ->
+                when (method.name) {
+                    "getTrackSelectionParameters" -> parameters
+                    "setTrackSelectionParameters" -> { parameters = arguments[0] as TrackSelectionParameters; null }
+                    else -> error("Unexpected Player call: ${method.name}")
+                }
+            } as Player
+            OffloadRenderersFactory(context, offloadCapable = capable, passthrough = passthrough)
+                .configureAudioOffload(player)
+            val preference = parameters.audioOffloadPreferences
+            assertEquals(if (capable && passthrough) AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+                else AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED, preference.audioOffloadMode)
+            // REQUIRED would drop non-offload-compatible tracks instead of decoding normally.
+            assertTrue(preference.audioOffloadMode != AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_REQUIRED)
+            assertFalse(preference.isGaplessSupportRequired)
+            assertTrue(preference.isSpeedChangeSupportRequired)
+            assertEquals(listOf("en"), parameters.preferredAudioLanguages)
         }
     }
 

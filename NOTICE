@@ -19,7 +19,7 @@ Copyright 2018-2025, VideoLAN and dav1d authors. All rights reserved.
 The original copyright, conditions and disclaimer are retained in
 ffmpeg-decoder/LICENSE_DAV1D_BSD2.txt and the APK asset
 licenses/DAV1D-BSD-2-Clause.txt. This notice does not change the separate
-FFmpeg, MPV or other third-party license scopes.
+FFmpeg or other third-party license scopes.
 
 This project incorporates the MIT-licensed Media3 subtitle adapter from
 peerless2012/libass-android v0.5.1, adapted locally for the project's Media3
@@ -30,27 +30,19 @@ The native shared library also incorporates FriBidi (LGPL 2.1 or later),
 FreeType (FTL), HarfBuzz, Fontconfig, Expat, libunibreak and dlg. These libass
 dependency license texts, including the LLVM and historical runtime texts from
 the libass source bundle, are retained under docs/licenses and packaged with
-the application. The shared C++ runtime now comes from the paired MPV cohort;
-the older texts do not establish the newer runtime's complete provenance.
+the application. The shared C++ runtime and every native dependency retain their own
+license and provenance requirements.
 The MIT wrapper does not remove the native LGPL obligations. See
 docs/libass.md for pinned source material and shared-library rebuilding.
 
 Portions of this software are copyright 1996-2024 The FreeType Project
 (www.freetype.org). All rights reserved.
 
-The optional engine selected at runtime does not change which libraries are packaged.
-This development build incorporates the MPVLib/MPVNode bridge adapted from
-Riteshp2001/mpvlibAndroid Fongmi 1.1.9, producer commit
-7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e, under MIT.
-Copyright (c) 2016 Ilya Zhuravlev
-Copyright (c) 2016 sfan5 <sfan5@live.de>
-The bridge license is retained in docs/licenses/mpvlibAndroid-MIT.txt.
-Its paired native artifact is mpvlib-fongmi-1.1.9.aar, SHA-256
-53d7a08481576b9796f9b99bbd98da157eed2b8d31aedce80b14ac24113302f2.
-The MIT bridge license does not cover the entire native bundle. The producer's
-FFmpeg recipe enables GPL and version3; libmpv and all bundled dependencies
-retain their own licenses. Complete resolved native source and license materials
-remain to be collected before distribution. A pinned artifact hash is not a
-substitute for corresponding source or a complete license inventory.
-See docs/mpvrx-integration.md and docs/third-party-notices.md for provenance,
-artifact verification, source gaps and distribution boundaries.
+The experimental video backend embeds Flutter 3.50.0 and FVP 0.40.0
+(BSD-3-Clause), and uses the separate MDK Android SDK 0.40.1.
+Copyright 2022 Wang Bin (FVP); copyright 2016-2025 WangBin (MDK).
+The actual Flutter application dependency notices are included in
+flutter_assets/NOTICES.Z; the FVP, Flutter and MDK notices are also
+retained under assets/licenses and docs/licenses. MDK's published
+free usage categories do not relicense its binaries as Apache-2.0 or
+BSD. See docs/mdk-key-request.md and docs/third-party-notices.md.

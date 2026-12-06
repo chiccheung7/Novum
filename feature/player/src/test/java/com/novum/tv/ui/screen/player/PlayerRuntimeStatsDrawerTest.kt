@@ -46,7 +46,7 @@ class PlayerRuntimeStatsDrawerTest {
     private var densityPx = 1f
 
     @Test fun unknownIsNotReportedAsZeroAndMeasuredZeroIsVisibleAtLargeFontSize() {
-        val stats = PlayerLiveStats().apply { engineType = PlayerEngineType.Mpv }
+        val stats = PlayerLiveStats().apply { engineType = PlayerEngineType.MdkExperimental }
         compose.setContent {
             rootView = LocalView.current.rootView
             val density = LocalDensity.current

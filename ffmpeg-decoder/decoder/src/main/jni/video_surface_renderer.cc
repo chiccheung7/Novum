@@ -47,7 +47,8 @@ bool layoutFor(const AVFrame* frame, Layout* layout) {
       || frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67
       || frame->color_primaries == AVCOL_PRI_BT2020 || frame->colorspace == AVCOL_SPC_BT2020_CL
       || frame->colorspace == AVCOL_SPC_BT2020_NCL
-      || av_frame_get_side_data(frame, AV_FRAME_DATA_DOVI_METADATA)) return false;
+      || av_frame_get_side_data(frame, AV_FRAME_DATA_DOVI_METADATA)
+      || VideoConversionCache::matrixFor(frame) < 0) return false;
   const auto format = static_cast<AVPixelFormat>(frame->format);
   const bool jpeg = format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P
       || format == AV_PIX_FMT_YUVJ444P;

@@ -34,9 +34,9 @@ class PlayerNetworkRecoveryTest {
             assertSame(unavailable, playbackNativeBackendUnavailable(wrapped))
             assertNull(playbackNetworkError(wrapped))
         }
-        val ordinaryTimeout = PlaybackException("MPV native operation timed out", null,
+        val ordinaryTimeout = PlaybackException("MDK native operation timed out", null,
             PlaybackException.ERROR_CODE_TIMEOUT)
-        val decoder = PlaybackException("MPV native operation timed out", null,
+        val decoder = PlaybackException("MDK native operation timed out", null,
             PlaybackException.ERROR_CODE_DECODING_FAILED)
         assertNull(playbackNativeBackendUnavailable(ordinaryTimeout))
         assertNull(playbackNativeBackendUnavailable(decoder))

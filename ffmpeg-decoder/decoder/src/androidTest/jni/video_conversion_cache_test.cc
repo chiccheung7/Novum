@@ -1,5 +1,6 @@
 // Copyright 2026 Novum contributors. Licensed under the Apache License, Version 2.0.
 #include <jni.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <stdexcept>
@@ -297,6 +298,62 @@ void runChecks(int test) {
           }
         }
       }
+      break;
+    }
+    case 7: {
+      for (auto target : {AV_PIX_FMT_RGBA, AV_PIX_FMT_YUV420P}) {
+        const auto original = matchesFresh(cache, source.frame, 64, 48, target);
+        SwsContext* context = target == AV_PIX_FMT_RGBA ? Access::rgba(cache) : Access::yuv(cache);
+        Frame output(target, 64, 48);
+        for (auto matrix : {AVCOL_SPC_YCGCO, AVCOL_SPC_RESERVED, AVCOL_SPC_RGB,
+                             AVCOL_SPC_BT2020_NCL, AVCOL_SPC_BT2020_CL,
+                             AVCOL_SPC_SMPTE2085, AVCOL_SPC_CHROMA_DERIVED_NCL,
+                             AVCOL_SPC_CHROMA_DERIVED_CL, AVCOL_SPC_ICTCP,
+                             static_cast<AVColorSpace>(255)}) {
+          // Same pixels, size and cached converter: only metadata becomes unsupported.
+          source.frame->colorspace = matrix;
+          // Use visible pixels as the oracle, rather than inspecting a duplicated whitelist.
+          for (int plane = 0; plane < 4 && output.frame->data[plane]; ++plane) {
+            const int height = plane && target == AV_PIX_FMT_YUV420P ? 24 : 48;
+            std::fill(output.frame->data[plane], output.frame->data[plane]
+                + output.frame->linesize[plane] * height, uint8_t{0xa5});
+          }
+          const auto untouched = output.packed();
+          check(cache->scale(source.frame, 64, 48, target, output.frame->data,
+              output.frame->linesize) == AVERROR(ENOSYS),
+              "Explicit unsupported matrices must report unsupported, not infer from size");
+          check(output.packed() == untouched, "Rejected matrix must not modify output pixels");
+          check((target == AV_PIX_FMT_RGBA ? Access::rgba(cache) : Access::yuv(cache)) == context,
+              "Rejected metadata must not discard a usable cached converter");
+        }
+        source.frame->colorspace = AVCOL_SPC_SMPTE170M;
+        check(matchesFresh(cache, source.frame, 64, 48, target) == original,
+            "A valid frame must still convert after rejected metadata");
+        source.frame->colorspace = AVCOL_SPC_UNSPECIFIED;
+        check(matchesFresh(cache, source.frame, 64, 48, target) == original,
+            "Absent SD metadata must preserve the BT601 fallback");
+        source.frame->colorspace = AVCOL_SPC_SMPTE170M;
+      }
+      break;
+    }
+    case 8: {
+      Frame rgb(AV_PIX_FMT_RGB24, 64, 48);
+      rgb.fill();
+      rgb.frame->colorspace = AVCOL_SPC_RGB;
+      Frame output(AV_PIX_FMT_RGBA, 64, 48);
+      check(cache->scale(rgb.frame, 64, 48, AV_PIX_FMT_RGBA, output.frame->data,
+          output.frame->linesize) == 48, "Real RGB pixels must retain the CPU RGBA path");
+      for (int y = 0; y < 48; ++y) for (int x = 0; x < 64; ++x) {
+        const uint8_t* input = rgb.frame->data[0] + y * rgb.frame->linesize[0] + 3 * x;
+        const uint8_t* actual = output.frame->data[0] + y * output.frame->linesize[0] + 4 * x;
+        check(input[0] == actual[0] && input[1] == actual[1] && input[2] == actual[2]
+            && actual[3] == 255, "RGB matrix metadata must not reinterpret RGB as YUV");
+      }
+      // RGB->YUV uses the size-selected output matrix; metadata absence must agree.
+      const auto rgbYuv = matchesFresh(cache, rgb.frame, 64, 48, AV_PIX_FMT_YUV420P);
+      rgb.frame->colorspace = AVCOL_SPC_UNSPECIFIED;
+      check(matchesFresh(cache, rgb.frame, 64, 48, AV_PIX_FMT_YUV420P) == rgbYuv,
+          "RGB target YUV matrix must remain stable for explicit RGB and absent metadata");
       break;
     }
     default: throw std::runtime_error("Unknown native test");

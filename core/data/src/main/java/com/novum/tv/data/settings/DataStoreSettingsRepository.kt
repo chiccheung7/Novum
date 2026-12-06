@@ -46,9 +46,6 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.MaxStreamingBitrate] = next.maxStreamingBitrate
             preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
             preferences[SettingsKeys.ParallelBuffering] = next.parallelBuffering
-            preferences[SettingsKeys.MpvHighQuality] = next.mpvHighQuality
-            preferences[SettingsKeys.MpvDecodeMode] = next.mpvDecodeMode.name
-            preferences[SettingsKeys.MpvVideoOutput] = next.mpvVideoOutput.name
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough
             preferences[SettingsKeys.SubtitleEnabled] = next.subtitleEnabledByDefault
             preferences[SettingsKeys.SubtitleLanguage] = next.subtitleLanguage
@@ -95,9 +92,6 @@ private object SettingsKeys {
     val MaxStreamingBitrate = longPreferencesKey("max_streaming_bitrate")
     val FrameRateMatching = booleanPreferencesKey("frame_rate_matching")
     val ParallelBuffering = booleanPreferencesKey("parallel_buffering")
-    val MpvHighQuality = booleanPreferencesKey("mpv_high_quality")
-    val MpvDecodeMode = stringPreferencesKey("mpv_decode_mode")
-    val MpvVideoOutput = stringPreferencesKey("mpv_video_output")
     val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
     val SubtitleEnabled = booleanPreferencesKey("subtitle_enabled")
     val SubtitleLanguage = stringPreferencesKey("subtitle_language")
@@ -146,11 +140,6 @@ private fun Preferences.toAppSettings(): AppSettings {
         maxStreamingBitrate = this[SettingsKeys.MaxStreamingBitrate] ?: defaults.maxStreamingBitrate,
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
         parallelBuffering = this[SettingsKeys.ParallelBuffering] ?: defaults.parallelBuffering,
-        mpvHighQuality = this[SettingsKeys.MpvHighQuality] ?: defaults.mpvHighQuality,
-        mpvDecodeMode = MpvDecodeMode.entries.firstOrNull { it.name == this[SettingsKeys.MpvDecodeMode] }
-            ?: defaults.mpvDecodeMode,
-        mpvVideoOutput = MpvVideoOutput.entries.firstOrNull { it.name == this[SettingsKeys.MpvVideoOutput] }
-            ?: defaults.mpvVideoOutput,
         audioPassthrough = this[SettingsKeys.AudioPassthrough] ?: defaults.audioPassthrough,
         subtitleEnabledByDefault = this[SettingsKeys.SubtitleEnabled]
             ?: defaults.subtitleEnabledByDefault,

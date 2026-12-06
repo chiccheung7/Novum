@@ -11,14 +11,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.novum.tv.core.player.DirectRenderingView
-import com.novum.tv.core.player.DirectVideoScaleMode
 import com.novum.tv.core.player.IEmbyPlayerEngine
 
 internal fun matchingFrameRate(enabled: Boolean, frameRate: Float?, playbackSpeed: Float = 1f): Float {
     val source = frameRate?.takeIf { enabled && it.isFinite() && it in 1f..240f } ?: return 0f
     if (!playbackSpeed.isFinite() || playbackSpeed <= 0f) return 0f
     return (source * playbackSpeed).takeIf { it.isFinite() && it in 1f..240f } ?: 0f
+}
+
+internal fun VideoScaleMode.nativeAspectMode(): String = when (this) {
+    VideoScaleMode.Fit -> "fit"
+    VideoScaleMode.Stretch -> "fill"
+    VideoScaleMode.Crop -> "zoom"
 }
 
 /** Video always stays on a hardware SurfaceView, including when changing engines. */
@@ -34,16 +38,12 @@ internal fun EngineVideoSurface(
     modifier: Modifier = Modifier,
 ) {
     val rate = matchingFrameRate(frameRateMatching, frameRate, playbackSpeed)
-    if (engine?.usesDirectRendering == true) {
+    if (engine?.ownsVideoView == true) {
         key(engine) {
             AndroidView(
-                factory = { context -> DirectRenderingView(context, engine) },
-                update = { view -> view.update(when (scaleMode) {
-                    VideoScaleMode.Fit -> DirectVideoScaleMode.Fit
-                    VideoScaleMode.Crop -> DirectVideoScaleMode.Crop
-                    VideoScaleMode.Stretch -> DirectVideoScaleMode.Stretch
-                }, rate) },
-                onRelease = DirectRenderingView::release,
+                factory = { context -> requireNotNull(engine.createVideoView(context)) },
+                update = { engine.updateVideoView(scaleMode.nativeAspectMode(), rate) },
+                onRelease = { engine.detachVideoView() },
                 modifier = modifier,
             )
         }

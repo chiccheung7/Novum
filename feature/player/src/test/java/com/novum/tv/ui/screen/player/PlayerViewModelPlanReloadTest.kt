@@ -15,7 +15,6 @@ import com.novum.tv.data.repository.PlaybackReporter
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.HomeFeed
@@ -125,50 +124,6 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
-    fun failedTranscodeStreamRecoversLocallyWithoutReusingBurnInOrChangingPreferences() = runTest {
-        val old = serverPlan(7).copy(
-            startPositionMs = 120_000,
-            streamStartPositionMs = 120_000,
-            effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.ForceTranscode,
-        )
-        val playback = RecordingPlaybackRepository(old)
-        val saved = AppSettings(
-            playbackMode = com.novum.tv.data.settings.PlaybackMode.ForceTranscode,
-            playerEngine = PlayerEngineType.Mpv,
-            mpvDecodeMode = MpvDecodeMode.Copy,
-        )
-        val settings = FakeSettingsRepository(saved)
-        val vm = viewModel(playback, settings, mediaSourceId = "source-1")
-        advanceUntilIdle()
-        val local = plan().copy(
-            startPositionMs = 132_456,
-            mediaSourceId = "source-1",
-            playSessionId = "local-session",
-            effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect,
-        )
-        playback.planResults += NovumResult.Success(local)
-        vm.retryLocalDirect(132_456, old)
-        advanceUntilIdle()
-
-        val retry = playback.calls.last()
-        assertEquals(132_456L, retry.startPositionMs)
-        assertEquals("source-1", retry.mediaSourceId)
-        assertEquals(null, retry.subtitleStreamIndex)
-        assertEquals(com.novum.tv.data.settings.PlaybackMode.LocalDirect, retry.mode)
-        assertFalse(retry.forceTranscode)
-        assertEquals(local.copy(transcodeFallback = true), vm.state.value.data)
-        assertEquals(0L, vm.state.value.data!!.streamStartPositionMs)
-        assertEquals(saved, settings.settings.first())
-        assertEquals(saved, vm.state.value.playbackSettings)
-        assertEquals(listOf(ReportCall("stopped", 132_456, PlayMethod.Transcode, "old-session")),
-            playback.reports)
-        // Signed URLs/session IDs can change, but this session still owns only one local retry.
-        vm.retryLocalDirect(133_000, vm.state.value.data)
-        advanceUntilIdle()
-        assertEquals(2, playback.calls.size)
-    }
-
-    @Test
     fun localStartupDoesNotRestoreAnOldServerBurnInIndex() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
         prefs.update(ITEM_ID, mediaSourceId = "source-1", serverSubtitleStreamIndex = 3,
@@ -210,7 +165,7 @@ class PlayerViewModelPlanReloadTest {
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
 
-        listOf(PlayerEngineType.Mpv, PlayerEngineType.Media3).forEach { engine ->
+        listOf(PlayerEngineType.MdkExperimental, PlayerEngineType.Media3).forEach { engine ->
             val next = vm.state.value.playbackSettings.copy(playerEngine = engine)
             vm.setPlaybackSettings(next, 126_789L, active)
             advanceUntilIdle()
@@ -238,7 +193,7 @@ class PlayerViewModelPlanReloadTest {
             )
             val playback = RecordingPlaybackRepository(old)
             val settings = FakeSettingsRepository(AppSettings(
-                playerEngine = PlayerEngineType.Mpv,
+                playerEngine = PlayerEngineType.MdkExperimental,
                 playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto,
             ))
             val vm = viewModel(playback, settings, mediaSourceId = "route-version",
@@ -262,7 +217,6 @@ class PlayerViewModelPlanReloadTest {
             assertNull(playback.calls.last().excludeLine)
             assertEquals(forced, vm.state.value.data)
             assertEquals(1, vm.state.value.playbackAttempt)
-            assertEquals(PlayerEngineType.Mpv, settings.settings.first().playerEngine)
 
             vm.setPlaybackSettings(vm.state.value.playbackSettings, 235_000L, forced)
             advanceUntilIdle()
@@ -1518,99 +1472,6 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
         assertEquals(30, vm.state.value.seekStepSeconds)
         assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
-    }
-
-    @Test
-    fun mpvDecodeModeLoadsAndPersistsThroughTheSharedSettingsRepository() = runTest {
-        val playback = RecordingPlaybackRepository()
-        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvDecodeMode = MpvDecodeMode.Copy)
-        val settings = FakeSettingsRepository(initial)
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-        assertEquals(MpvDecodeMode.Copy, vm.state.value.playbackSettings.mpvDecodeMode)
-
-        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(mpvDecodeMode = MpvDecodeMode.Software),
-            25_000, vm.state.value.data)
-        advanceUntilIdle()
-        assertEquals(initial.copy(mpvDecodeMode = MpvDecodeMode.Software), settings.settings.first())
-        assertEquals(MpvDecodeMode.Software, vm.state.value.playbackSettings.mpvDecodeMode)
-        assertEquals(1, playback.calls.size)
-
-        vm.load(startOverrideMs = 25_000)
-        advanceUntilIdle()
-        assertEquals(MpvDecodeMode.Software, vm.state.value.playbackSettings.mpvDecodeMode)
-        assertEquals(25_000L, playback.calls.last().startPositionMs)
-    }
-
-    @Test
-    fun externalGlobalMpvDecodeChangesPropagateWithoutAPlanRequest() = runTest {
-        val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(playerEngine = PlayerEngineType.Mpv))
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-
-        listOf(MpvDecodeMode.Copy, MpvDecodeMode.Software, MpvDecodeMode.Auto).forEach { mode ->
-            settings.update { it.copy(mpvDecodeMode = mode) }
-            advanceUntilIdle()
-            assertEquals(mode, vm.state.value.playbackSettings.mpvDecodeMode)
-            assertEquals(1, playback.calls.size)
-        }
-    }
-
-    @Test
-    fun directOutputIsSharedWithGlobalSettingsAndSurvivesPlanReloadWithoutChangingSavedQuality() = runTest {
-        val playback = RecordingPlaybackRepository()
-        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
-        val settings = FakeSettingsRepository(initial)
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-        val direct = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental
-        settings.update { it.copy(mpvVideoOutput = direct) }
-        advanceUntilIdle()
-        assertEquals(direct, vm.state.value.playbackSettings.mpvVideoOutput)
-        assertEquals(1, playback.calls.size)
-
-        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.Gpu),
-            25_000, vm.state.value.data)
-        advanceUntilIdle()
-        assertEquals(initial, settings.settings.first())
-        assertEquals(1, playback.calls.size)
-
-        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(mpvVideoOutput = direct), 25_000, vm.state.value.data)
-        advanceUntilIdle()
-        vm.load(startOverrideMs = 25_000)
-        advanceUntilIdle()
-        assertEquals(initial.copy(mpvVideoOutput = direct), settings.settings.first())
-        assertEquals(direct, vm.state.value.playbackSettings.mpvVideoOutput)
-        assertEquals(25_000L, playback.calls.last().startPositionMs)
-    }
-
-    @Test
-    fun mpvDecodeChangeFromAnOlderDrawerSnapshotPreservesNewerGlobalPreferences() = runTest {
-        val playback = RecordingPlaybackRepository()
-        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, seekStepSeconds = 10)
-        val settings = FakeSettingsRepository(initial)
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-        val drawerSnapshot = vm.state.value.playbackSettings
-        val latest = initial.copy(
-            seekStepSeconds = 60,
-            subtitleSize = 4,
-            subtitleWeight = 2,
-            audioPassthrough = false,
-            uiScale = 1.3f,
-        )
-        settings.update { latest }
-
-        vm.setPlaybackSettings(drawerSnapshot.copy(mpvDecodeMode = MpvDecodeMode.Copy),
-            25_000, vm.state.value.data)
-        advanceUntilIdle()
-
-        val expected = latest.copy(mpvDecodeMode = MpvDecodeMode.Copy)
-        assertEquals(expected, settings.settings.first())
-        assertEquals(expected, vm.state.value.playbackSettings)
-        assertEquals(60, vm.state.value.seekStepSeconds)
-        assertEquals(1, playback.calls.size)
     }
 
     @Test

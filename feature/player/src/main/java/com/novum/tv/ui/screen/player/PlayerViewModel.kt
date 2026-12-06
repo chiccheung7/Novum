@@ -228,8 +228,6 @@ class PlayerViewModel @Inject constructor(
     private var subtitleWeightAdopted = false
     private var subtitleOffsetAdopted = false
     private var seekStepAdopted = false
-    private var mpvDecodeModeAdopted = false
-    private var mpvVideoOutputAdopted = false
     private var parallelBufferingAdopted = false
     private var markerSkipSettingsAdopted = false
 
@@ -636,22 +634,7 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { logger.w(TAG, "Seek step settings could not be observed", it) }
         }
-        viewModelScope.launch {
-            runCatchingSuspend {
-                settings.settings.map { it.mpvDecodeMode }.distinctUntilChanged().collect { mode ->
-                    mpvDecodeModeAdopted = true
-                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(mpvDecodeMode = mode)) }
-                }
-            }.onFailure { logger.w(TAG, "MPV decode settings could not be observed", it) }
-        }
-        viewModelScope.launch {
-            runCatchingSuspend {
-                settings.settings.map { it.mpvVideoOutput }.distinctUntilChanged().collect { output ->
-                    mpvVideoOutputAdopted = true
-                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(mpvVideoOutput = output)) }
-                }
-            }.onFailure { logger.w(TAG, "MPV output settings could not be observed", it) }
-        }
+
         viewModelScope.launch {
             runCatchingSuspend {
                 settings.settings.map { it.parallelBuffering }.distinctUntilChanged().collect { enabled ->
@@ -866,8 +849,6 @@ class PlayerViewModel @Inject constructor(
                             playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
-                                mpvDecodeMode = if (mpvDecodeModeAdopted) it.playbackSettings.mpvDecodeMode else snapshot?.mpvDecodeMode ?: com.novum.tv.data.settings.MpvDecodeMode.Auto,
-                                mpvVideoOutput = if (mpvVideoOutputAdopted) it.playbackSettings.mpvVideoOutput else snapshot?.mpvVideoOutput ?: com.novum.tv.data.settings.MpvVideoOutput.Gpu,
                                 autoSkipIntro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipIntro else snapshot?.autoSkipIntro ?: true,
                                 autoSkipOutro = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipOutro else snapshot?.autoSkipOutro ?: true,
                             ),
@@ -1252,9 +1233,7 @@ class PlayerViewModel @Inject constructor(
                 settings.update { current -> current.copy(
                     playerEngine = next.playerEngine, playbackMode = next.playbackMode,
                     maxStreamingBitrate = next.maxStreamingBitrate,
-                    frameRateMatching = next.frameRateMatching, mpvHighQuality = next.mpvHighQuality,
-                    mpvDecodeMode = next.mpvDecodeMode,
-                    mpvVideoOutput = next.mpvVideoOutput,
+                    frameRateMatching = next.frameRateMatching,
                     parallelBuffering = next.parallelBuffering,
                     autoSkipIntro = next.autoSkipIntro,
                     autoSkipOutro = next.autoSkipOutro,

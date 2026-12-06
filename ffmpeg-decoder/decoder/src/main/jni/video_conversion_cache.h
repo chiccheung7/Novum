@@ -32,8 +32,19 @@ class VideoConversionCache final {
       case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
       case AVCOL_SPC_BT470BG:
       case AVCOL_SPC_SMPTE170M: return SWS_CS_ITU601;
-      default: return frame->width >= 1280 || frame->height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+      case AVCOL_SPC_RGB: {
+        const auto* pixel = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
+        // RGB pixels need no source YUV matrix; this selects the target matrix for RGB->YUV.
+        // An RGB matrix attached to YUV pixels is inconsistent, not missing metadata.
+        if (!pixel || !(pixel->flags & AV_PIX_FMT_FLAG_RGB)) return AVERROR(ENOSYS);
+        break;
+      }
+      case AVCOL_SPC_UNSPECIFIED: break;
+      // sws_getCoefficients silently substitutes its default for unknown values. Only absent
+      // metadata may use our size fallback; explicit YCgCo/derived/reserved matrices may not.
+      default: return AVERROR(ENOSYS);
     }
+    return frame->width >= 1280 || frame->height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
   }
 
   int scale(const AVFrame* frame, int width, int height, AVPixelFormat targetFormat,
@@ -43,6 +54,10 @@ class VideoConversionCache final {
     if (!pixel || (targetFormat != AV_PIX_FMT_RGBA && targetFormat != AV_PIX_FMT_YUV420P)) {
       return AVERROR(EINVAL);
     }
+    const int matrix = matrixFor(frame);
+    // Recheck each frame, including same-sized metadata changes and retained older frames.
+    // Reject before allocating/reconfiguring a context or modifying caller-owned output.
+    if (matrix < 0) return matrix;
     Entry& entry = targetFormat == AV_PIX_FMT_RGBA ? rgba_ : yuv_;
     // Receive/YUV conversion and rendering of older frames run on different threads.
     std::lock_guard<std::mutex> guard(entry.mutex);
@@ -86,7 +101,7 @@ class VideoConversionCache final {
           width, height, targetFormat, SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
     }
     if (!entry.context) return AVERROR(ENOMEM);
-    const int* table = sws_getCoefficients(matrixFor(frame));
+    const int* table = sws_getCoefficients(matrix);
     // Metadata can change without a size/format change. Unchanged details are cheap in FFmpeg.
     const int configured = sws_setColorspaceDetails(entry.context, table,
         fullRange, table, targetFormat == AV_PIX_FMT_RGBA,

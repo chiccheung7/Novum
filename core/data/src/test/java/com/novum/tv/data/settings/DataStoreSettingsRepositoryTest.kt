@@ -66,9 +66,6 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(140_000_000L, settings.maxStreamingBitrate)
         assertTrue(settings.frameRateMatching)
         assertTrue(settings.parallelBuffering)
-        assertFalse(settings.mpvHighQuality)
-        assertEquals(MpvDecodeMode.Auto, settings.mpvDecodeMode)
-        assertEquals(MpvVideoOutput.Gpu, settings.mpvVideoOutput)
         assertTrue(settings.autoSkipIntro)
         assertTrue(settings.autoSkipOutro)
     }
@@ -79,25 +76,19 @@ class DataStoreSettingsRepositoryTest {
         val repository = DataStoreSettingsRepository(dataStore)
         repository.update { it.copy(
             playbackMode = PlaybackMode.ForceTranscode,
-            playerEngine = PlayerEngineType.Mpv,
+            playerEngine = PlayerEngineType.MdkExperimental,
             maxStreamingBitrate = 20_000_000L,
             frameRateMatching = false,
             parallelBuffering = false,
-            mpvHighQuality = true,
-            mpvDecodeMode = MpvDecodeMode.Copy,
-            mpvVideoOutput = MpvVideoOutput.DirectExperimental,
         ) }
         repository.update { it.copy(subtitleSize = 3) }
 
         val saved = DataStoreSettingsRepository(dataStore).settings.first()
         assertEquals(PlaybackMode.ForceTranscode, saved.playbackMode)
-        assertEquals(PlayerEngineType.Mpv, saved.playerEngine)
+        assertEquals(PlayerEngineType.MdkExperimental, saved.playerEngine)
         assertEquals(20_000_000L, saved.maxStreamingBitrate)
         assertFalse(saved.frameRateMatching)
         assertFalse(saved.parallelBuffering)
-        assertTrue(saved.mpvHighQuality)
-        assertEquals(MpvDecodeMode.Copy, saved.mpvDecodeMode)
-        assertEquals(MpvVideoOutput.DirectExperimental, saved.mpvVideoOutput)
     }
 
     @Test
@@ -108,45 +99,6 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(PlaybackMode.Auto, repository.settings.first().playbackMode)
         repository.update { it.copy(playbackMode = PlaybackMode.LocalDirect) }
         assertEquals(PlaybackMode.LocalDirect, DataStoreSettingsRepository(dataStore).settings.first().playbackMode)
-    }
-
-    @Test
-    fun mpvDecodeModeSurvivesClosingAndReopeningTheDataStoreFile() = runTest {
-        val writerJob = SupervisorJob()
-        try {
-            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
-            MpvDecodeMode.entries.forEach { mode ->
-                repository.update { it.copy(mpvDecodeMode = mode, playerEngine = PlayerEngineType.Mpv) }
-                assertEquals(mode, repository.settings.first().mpvDecodeMode)
-            }
-            repository.update { it.copy(seekStepSeconds = 30) }
-        } finally {
-            writerJob.cancelAndJoin()
-        }
-        val reopened = createRepository().settings.first()
-        assertEquals(MpvDecodeMode.Software, reopened.mpvDecodeMode)
-        assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
-        assertEquals(30, reopened.seekStepSeconds)
-    }
-
-    @Test
-    fun mpvVideoOutputIsIndependentAndSurvivesReopeningTheDataStoreFile() = runTest {
-        val writerJob = SupervisorJob()
-        try {
-            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
-            MpvVideoOutput.entries.forEach { output ->
-                repository.update { it.copy(mpvVideoOutput = output, mpvDecodeMode = MpvDecodeMode.Software, mpvHighQuality = true) }
-                val value = repository.settings.first()
-                assertEquals(output, value.mpvVideoOutput)
-                assertEquals(MpvDecodeMode.Software, value.mpvDecodeMode)
-                assertTrue(value.mpvHighQuality)
-            }
-            repository.update { it.copy(subtitleSize = 3) }
-        } finally { writerJob.cancelAndJoin() }
-        val value = createRepository().settings.first()
-        assertEquals(MpvVideoOutput.DirectExperimental, value.mpvVideoOutput)
-        assertEquals(MpvDecodeMode.Software, value.mpvDecodeMode)
-        assertTrue(value.mpvHighQuality)
     }
 
     @Test
@@ -188,16 +140,12 @@ class DataStoreSettingsRepositoryTest {
         dataStore.edit {
             it[stringPreferencesKey("playback_mode")] = "FutureMode"
             it[stringPreferencesKey("player_engine")] = "RemovedEngine"
-            it[stringPreferencesKey("mpv_decode_mode")] = "FutureDecoder"
-            it[stringPreferencesKey("mpv_video_output")] = "FutureOutput"
             it[longPreferencesKey("max_streaming_bitrate")] = Long.MAX_VALUE
         }
         val repository = DataStoreSettingsRepository(dataStore)
         val stored = repository.settings.first()
         assertEquals(PlaybackMode.LocalDirect, stored.playbackMode)
         assertEquals(PlayerEngineType.Media3, stored.playerEngine)
-        assertEquals(MpvDecodeMode.Auto, stored.mpvDecodeMode)
-        assertEquals(MpvVideoOutput.Gpu, stored.mpvVideoOutput)
         assertEquals(MAX_STREAMING_BITRATE, stored.maxStreamingBitrate)
         repository.update { it.copy(maxStreamingBitrate = -1L) }
         assertEquals(MIN_STREAMING_BITRATE, repository.settings.first().maxStreamingBitrate)
@@ -235,7 +183,7 @@ class DataStoreSettingsRepositoryTest {
         val writerScope = CoroutineScope(coroutineContext + writerJob)
         try {
             val repository = writerScope.createRepository()
-            repository.update { it.copy(seekStepSeconds = 15, playerEngine = PlayerEngineType.Mpv) }
+            repository.update { it.copy(seekStepSeconds = 15, playerEngine = PlayerEngineType.MdkExperimental) }
             repository.update { it.copy(audioPassthrough = false) }
         } finally {
             writerJob.cancelAndJoin()
@@ -243,7 +191,7 @@ class DataStoreSettingsRepositoryTest {
 
         val reopened = createRepository().settings.first()
         assertEquals(15, reopened.seekStepSeconds)
-        assertEquals(PlayerEngineType.Mpv, reopened.playerEngine)
+        assertEquals(PlayerEngineType.MdkExperimental, reopened.playerEngine)
         assertFalse(reopened.audioPassthrough)
     }
 
@@ -255,14 +203,12 @@ class DataStoreSettingsRepositoryTest {
                 it[stringPreferencesKey("player_engine")] = legacyName
                 it[stringPreferencesKey("playback_mode")] = PlaybackMode.ForceTranscode.name
                 it[intPreferencesKey("seek_step_seconds")] = 30
-                it[stringPreferencesKey("mpv_decode_mode")] = MpvDecodeMode.Copy.name
                 it[booleanPreferencesKey("audio_passthrough")] = false
             }
             val repository = DataStoreSettingsRepository(dataStore)
             val before = repository.settings.first()
             assertEquals(PlayerEngineType.Media3, before.playerEngine)
             assertEquals(PlaybackMode.ForceTranscode, before.playbackMode)
-            assertEquals(MpvDecodeMode.Copy, before.mpvDecodeMode)
             assertEquals(30, before.seekStepSeconds)
             assertFalse(before.audioPassthrough)
             repository.update { it.copy(subtitleSize = 3) }
@@ -273,12 +219,28 @@ class DataStoreSettingsRepositoryTest {
 
     @Test
     fun engineNamesRemainExplicitAndOnlySupportedChoicesAreExposed() {
-        assertEquals(listOf("Media3", "Mpv"), PlayerEngineType.entries.map { it.name })
+        assertEquals(listOf("Media3", "MdkExperimental"), PlayerEngineType.entries.map { it.name })
         assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName(null))
         assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("LibVlc"))
         assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("unknown"))
         assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("Media3"))
-        assertEquals(PlayerEngineType.Mpv, PlayerEngineType.fromStoredName("Mpv"))
+        assertEquals(PlayerEngineType.MdkExperimental, PlayerEngineType.fromStoredName("MdkExperimental"))
+    }
+
+    @Test
+    fun retiredEngineFallsBackAndExperimentalMdkPersistsAfterReopening() = runTest {
+        val writerJob = SupervisorJob()
+        try {
+            val store = CoroutineScope(coroutineContext + writerJob).createDataStore()
+            store.edit { it[stringPreferencesKey("player_engine")] = "RetiredEngine" }
+            val repository = DataStoreSettingsRepository(store)
+            assertEquals(PlayerEngineType.Media3, repository.settings.first().playerEngine)
+            repository.update { it.copy(playerEngine = PlayerEngineType.MdkExperimental) }
+            repository.update { it.copy(seekStepSeconds = 30) }
+        } finally { writerJob.cancelAndJoin() }
+        val reopened = createRepository().settings.first()
+        assertEquals(PlayerEngineType.MdkExperimental, reopened.playerEngine)
+        assertEquals(30, reopened.seekStepSeconds)
     }
 
     @Test

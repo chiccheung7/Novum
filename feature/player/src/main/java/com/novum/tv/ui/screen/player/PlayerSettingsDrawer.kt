@@ -66,8 +66,6 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.MpvDecodeMode
-import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
@@ -118,7 +116,7 @@ internal enum class DrawerTab(
     Playback(R.string.player_drawer_playback),
 }
 
-private enum class PlaybackSelection { Engine, Mode, MpvDecode, MpvOutput }
+private enum class PlaybackSelection { Engine, Mode }
 
 /**
  * 一条可切换的轨道选项。
@@ -231,6 +229,8 @@ internal fun PlayerSettingsDrawer(
     /** 字幕字号切换回调（OK 循环档位，立即生效并持久化）。 */
     onSubtitleSizeChanged: (Int) -> Unit = {},
     subtitleStyleSupported: Boolean = true,
+    audioDelaySupported: Boolean = true,
+    passthroughSupported: Boolean = true,
     subtitleWeight: Int = 1,
     onSubtitleWeightChanged: (Int) -> Unit = {},
     /** 字幕抬升档位（0=默认居中，1/2 上移，3/4 下移）。 */
@@ -494,6 +494,8 @@ internal fun PlayerSettingsDrawer(
                             audioTracks = audioTracks,
                             passthrough = passthrough,
                             audioDelayMs = audioDelayMs,
+                            audioDelaySupported = audioDelaySupported,
+                            passthroughSupported = passthroughSupported,
                             onAudioDelayChanged = onAudioDelayChanged,
                             onSelectAudio = onSelectAudio,
                             onTogglePassthrough = onTogglePassthrough,
@@ -1289,6 +1291,8 @@ private fun AudioTab(
     audioTracks: List<TrackOption>,
     passthrough: Boolean,
     audioDelayMs: Long,
+    audioDelaySupported: Boolean,
+    passthroughSupported: Boolean,
     onAudioDelayChanged: (Long) -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
     onTogglePassthrough: () -> Unit,
@@ -1298,8 +1302,9 @@ private fun AudioTab(
         HintRow(stringResource(R.string.player_drawer_no_audio_operations))
         return
     }
-    // 页签已是「音轨」；「音频直通」这块的小标题也与开关自己的文案重复
-    NovumSwitchRow(
+    // Only show operations implemented by the active backend.
+    if (!passthroughSupported && !audioDelaySupported) HintRow(stringResource(R.string.player_native_audio_controls_unavailable))
+    if (passthroughSupported) NovumSwitchRow(
         text = stringResource(R.string.player_drawer_passthrough),
         checked = passthrough,
         onCheckedChange = { onTogglePassthrough() },
@@ -1307,7 +1312,7 @@ private fun AudioTab(
     )
     // 音频延迟（音画同步微调）：PCM 路径生效（直通 bitstream 不经处理器）
     // 左右键无级 ±100ms（OK 保留循环兼容）；是否生效见「画质」tab 的「音频输出」行
-    DrawerRow(
+    if (audioDelaySupported) DrawerRow(
         label = stringResource(R.string.player_drawer_audio_delay),
         value = formatDelay(audioDelayMs),
         selected = audioDelayMs != 0L,
@@ -1358,11 +1363,11 @@ private fun PlaybackSettingsTab(
         onAdjustFocus = onAdjustFocus,
     )
     val engineTitle = stringResource(R.string.settings_player_engine)
-    val engines = listOf(PlayerEngineType.Media3, PlayerEngineType.Mpv)
+    val engines = listOf(PlayerEngineType.Media3, PlayerEngineType.MdkExperimental)
     val engineOptions = engines.map { engine ->
         stringResource(when (engine) {
             PlayerEngineType.Media3 -> R.string.settings_player_engine_media3
-            PlayerEngineType.Mpv -> R.string.settings_player_engine_mpv
+            PlayerEngineType.MdkExperimental -> R.string.settings_player_engine_mdk
         })
     }
     DrawerSelectionList(
@@ -1439,58 +1444,7 @@ private fun PlaybackSettingsTab(
         onCheckedChange = { onChange(settings.copy(autoSkipOutro = it)) },
         consumeAtBoundary = true,
     )
-    if (settings.playerEngine == PlayerEngineType.Mpv) {
-        DrawerSelectionList(
-            label = stringResource(R.string.settings_mpv_video_output),
-            options = listOf(
-                stringResource(R.string.settings_mpv_output_gpu),
-                stringResource(R.string.settings_mpv_output_direct),
-            ),
-            selectedIndex = settings.mpvVideoOutput.ordinal,
-            expanded = expandedSelection == PlaybackSelection.MpvOutput,
-            restoreFocus = selectionFocusReturn == PlaybackSelection.MpvOutput,
-            onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvOutput else null) },
-            onSelect = { index ->
-                if (index != settings.mpvVideoOutput.ordinal) {
-                    onChange(settings.copy(mpvVideoOutput = MpvVideoOutput.entries[index]))
-                }
-            },
-        )
-        if (settings.mpvVideoOutput == MpvVideoOutput.DirectExperimental) {
-            Text(
-                text = stringResource(R.string.settings_mpv_direct_hint) + "\n" + stringResource(R.string.settings_mpv_direct_quality_unavailable),
-                style = NovumType.Caption,
-                color = NovumPalette.PaperMuted,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-        } else {
-            val decodeTitle = stringResource(R.string.settings_mpv_decode_mode)
-            val decodeOptions = listOf(
-                stringResource(R.string.settings_mpv_decode_auto),
-                stringResource(R.string.settings_mpv_decode_copy),
-                stringResource(R.string.settings_mpv_decode_software),
-            )
-            DrawerSelectionList(
-                label = decodeTitle,
-                options = decodeOptions,
-                selectedIndex = settings.mpvDecodeMode.ordinal,
-                expanded = expandedSelection == PlaybackSelection.MpvDecode,
-                restoreFocus = selectionFocusReturn == PlaybackSelection.MpvDecode,
-                onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.MpvDecode else null) },
-                onSelect = { index ->
-                    if (index != settings.mpvDecodeMode.ordinal) {
-                        onChange(settings.copy(mpvDecodeMode = MpvDecodeMode.entries[index]))
-                    }
-                },
-            )
-            NovumSwitchRow(
-                text = stringResource(R.string.settings_mpv_high_quality),
-                checked = settings.mpvHighQuality,
-                onCheckedChange = { onChange(settings.copy(mpvHighQuality = it)) },
-                consumeAtBoundary = true,
-            )
-        }
-    }
+
 }
 
 /** An inline listbox shares the drawer's scrolling and focus boundary. */
@@ -1595,7 +1549,7 @@ private fun QualityTab(
         val unknown = stringResource(R.string.player_info_unknown)
         InfoLine(R.string.player_stats_engine, when (stats.engineType) {
             PlayerEngineType.Media3 -> "Media3"
-            PlayerEngineType.Mpv -> "MPV"
+            PlayerEngineType.MdkExperimental -> "MDK / FVP"
             null -> unknown
         })
         InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)

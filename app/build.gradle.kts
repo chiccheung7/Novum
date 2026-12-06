@@ -91,7 +91,7 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // The pinned MPV cohort is the sole libc++ owner; ass-kt is filtered before
+            // The selected native runtime supplies libc++; ass-kt is filtered before
             // packaging. Duplicate native runtimes must fail rather than pick arbitrarily.
             // Compose / DataStore 依赖的预编译 .so 无对应符号表，显式保留以避免打包期 strip 告警
             keepDebugSymbols += "**/libandroidx.graphics.path.so"

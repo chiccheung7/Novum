@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -25,7 +26,6 @@ import androidx.media3.datasource.DataSource
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.model.PlaybackPlan
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,7 +49,6 @@ internal data class NativeSnapshot(
     val tracks: List<NativeTrack> = emptyList(),
     val failure: PlaybackException? = null,
     val runtimeStats: EngineRuntimeStats = EngineRuntimeStats.EMPTY,
-    val directRendering: DirectRenderingSnapshot? = null,
 )
 
 internal interface NativeBackend {
@@ -61,14 +60,13 @@ internal interface NativeBackend {
     fun setVolume(volume: Float)
     fun setVideoSurface(surface: Surface?)
     fun setSurfaceSize(width: Int, height: Int) = Unit
-    fun setDirectRenderingTargets(targets: DirectRenderingTargets) = Unit
-    fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) = onRetired()
-    fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) = Unit
     fun selectTrack(type: Int, id: String?)
     fun setAudioDelayMs(delayMs: Long)
     fun setSubtitleDelayMs(delayMs: Long)
     fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) = Unit
-    fun setHighQuality(enabled: Boolean) = Unit
+    fun createVideoView(context: Context): android.view.View? = null
+    fun updateVideoView(aspect: String, frameRate: Float) = Unit
+    fun detachVideoView() = Unit
     fun snapshot(): NativeSnapshot
     fun stop()
     fun release()
@@ -85,30 +83,27 @@ internal class NativePlayerEngine(
 ) : SimpleBasePlayer(Looper.getMainLooper()), IEmbyPlayerEngine {
     override val player: Player get() = this
     override val rendersSubtitles = true
-    override val supportsSubtitleStyle: Boolean get() = type == PlayerEngineType.Mpv
-    override val usesDirectRendering = type == PlayerEngineType.Mpv && options.mpvVideoOutput == MpvVideoOutput.DirectExperimental
-    private var directTargets: DirectRenderingTargets? = null
-    private var directScaleMode = DirectVideoScaleMode.Fit
-    private var retiredDirectGeneration = Long.MIN_VALUE
-    override fun directRenderingSnapshot(): DirectRenderingSnapshot? =
-        if (usesDirectRendering) nativeState.directRendering else null
-    override fun setDirectRenderingTargets(targets: DirectRenderingTargets) {
-        if (closed || !usesDirectRendering || targets.generation <= retiredDirectGeneration ||
-            targets.generation < (directTargets?.generation ?: Long.MIN_VALUE)) return
-        directTargets = targets
-        backend?.setDirectRenderingTargets(targets)
+    override val supportsSubtitleStyle: Boolean get() = false
+    override val supportsAudioDelay = false
+    override val supportsPassthrough = false
+    override val ownsVideoView = true
+    override fun createVideoView(context: Context): android.view.View? = try {
+        ensureBackend().createVideoView(context)
+    } catch (_: LinkageError) {
+        transportFailure = PlaybackException("MDK runtime is unavailable",
+            NativeBackendUnavailableException(NativeBackendUnavailableException.Reason.RuntimeUnavailable),
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+        invalidateState()
+        android.widget.FrameLayout(context)
+    } catch (_: Exception) {
+        transportFailure = PlaybackException("MDK video host could not start",
+            NativeBackendUnavailableException(NativeBackendUnavailableException.Reason.RuntimeUnavailable),
+            PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        invalidateState()
+        android.widget.FrameLayout(context)
     }
-    override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
-        retiredDirectGeneration = maxOf(retiredDirectGeneration, generation)
-        if (directTargets?.generation == generation) directTargets = null
-        val native = backend
-        if (native == null) onRetired() else native.retireDirectRenderingTargets(generation, onRetired)
-    }
-    override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) {
-        if (closed || !usesDirectRendering || directScaleMode == mode) return
-        directScaleMode = mode
-        backend?.setDirectVideoScaleMode(mode)
-    }
+    override fun updateVideoView(aspect: String, frameRate: Float) { backend?.updateVideoView(aspect, frameRate) }
+    override fun detachVideoView() { backend?.detachVideoView() }
     override fun runtimeStats(): EngineRuntimeStats =
         if (closed || !prepared || transportFailure != null || nativeState.failure != null) EngineRuntimeStats.EMPTY else nativeState.runtimeStats
     private val handler = Handler(Looper.getMainLooper())
@@ -148,13 +143,15 @@ internal class NativePlayerEngine(
     private var audioDelayMs = 0L
     private var subtitleDelayMs = 0L
     private var subtitleStyle = Triple(2, 1, 0)
-    private var highQuality = options.highQuality
     private var proxy: NativeMediaProxy? = null
     internal fun transportSnapshot(): NativeMediaProxy.Snapshot? = proxy?.snapshot()
     private var attempt = 0L
     private fun newProxy(): NativeMediaProxy {
         val generation = attempt
-        return NativeMediaProxy(transportFactory) { error ->
+        return NativeMediaProxy(transportFactory, onOptionalSubtitleError = {
+            // Neither the upstream exception message nor the route may enter logcat.
+            Log.w("NovumNative", "Optional external subtitle transport unavailable")
+        }) { error ->
             handler.post {
                 if (!closed && generation == attempt) {
                     transportFailure = PlaybackException("Protected native media request failed", error, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
@@ -188,6 +185,13 @@ internal class NativePlayerEngine(
 
     init {
         handler.post(tick)
+    }
+
+    private fun ensureBackend(): NativeBackend = backend ?: backendFactory().also {
+        backend = it
+        it.changed = {
+            if (!closed && eventRefreshQueued.compareAndSet(false, true)) handler.post(eventRefresh)
+        }
     }
 
     private fun refresh() {
@@ -263,28 +267,19 @@ internal class NativePlayerEngine(
         transportFailure = null
         prepared = true
         try {
-            val native = backend ?: backendFactory().also {
-                backend = it
-                it.changed = {
-                    if (!closed && eventRefreshQueued.compareAndSet(false, true)) handler.post(eventRefresh)
-                }
-                if (usesDirectRendering) {
-                    it.setDirectVideoScaleMode(directScaleMode)
-                    if (retiredDirectGeneration != Long.MIN_VALUE) {
-                        it.retireDirectRenderingTargets(retiredDirectGeneration) {}
-                    }
-                    directTargets?.let(it::setDirectRenderingTargets)
-                } else it.setVideoSurface(holder?.surface?.takeIf { surface -> surface.isValid }
-                    ?: (videoOutput as? Surface)?.takeIf { surface -> surface.isValid })
-                it.setAudioDelayMs(audioDelayMs)
-                it.setSubtitleDelayMs(subtitleDelayMs)
-                it.setSubtitleStyle(subtitleStyle.first, subtitleStyle.second, subtitleStyle.third)
-                it.setHighQuality(highQuality)
-                holder?.surfaceFrame?.let { frame -> it.setSurfaceSize(frame.width(), frame.height()) }
-            }
+            val native = ensureBackend()
+            native.setAudioDelayMs(audioDelayMs)
+            native.setSubtitleDelayMs(subtitleDelayMs)
             val transport = proxy ?: newProxy().also { proxy = it }
             if (desiredPlaying) requestAudioFocus()
-            native.load(item, transport::route, startPosition, desiredPlaying && !focusSuppressed)
+            val config = requireNotNull(item.localConfiguration)
+            val externalSubtitles = config.subtitleConfigurations.mapTo(mutableSetOf()) { it.uri }
+            native.load(item, { uri ->
+                // MediaItem explicitly identifies external subtitle requests. A main-media
+                // URI always remains required, even if also present in malformed subtitle metadata.
+                transport.route(uri, if (uri != config.uri && uri in externalSubtitles)
+                    NativeMediaRole.OptionalSubtitle else NativeMediaRole.RequiredMedia)
+            }, startPosition, desiredPlaying && !focusSuppressed)
             native.setSpeed(speed.speed)
             nativeState = NativeSnapshot(positionMs = startPosition, state = Player.STATE_BUFFERING)
             sampledAt = SystemClock.elapsedRealtime()
@@ -344,7 +339,6 @@ internal class NativePlayerEngine(
     }
 
     override fun handleSetVideoOutput(videoOutput: Any): ListenableFuture<*> {
-        if (usesDirectRendering) return done()
         detachSurface()
         this.videoOutput = videoOutput
         holder = when (videoOutput) { is SurfaceView -> videoOutput.holder; is SurfaceHolder -> videoOutput; else -> null }
@@ -363,15 +357,10 @@ internal class NativePlayerEngine(
         holder?.removeCallback(surfaceCallback)
         holder = null
         videoOutput = null
-        if (!usesDirectRendering) backend?.setVideoSurface(null)
+        backend?.setVideoSurface(null)
     }
 
     override fun setAudioDelayMs(delayMs: Long) { if (!closed) { audioDelayMs = delayMs; backend?.setAudioDelayMs(delayMs) } }
-    override fun setHighQuality(enabled: Boolean) {
-        if (closed || highQuality == enabled) return
-        highQuality = enabled
-        backend?.setHighQuality(enabled)
-    }
     override fun setSubtitleDelayMs(delayMs: Long) { if (!closed) { subtitleDelayMs = delayMs; backend?.setSubtitleDelayMs(delayMs) } }
     override fun setSubtitleStyle(sizeLevel: Int, weightLevel: Int, offsetLevel: Int) {
         if (closed) return

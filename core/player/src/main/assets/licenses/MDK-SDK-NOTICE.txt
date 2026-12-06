@@ -1,0 +1,24 @@
+MDK SDK for Android 0.40.1
+Copyright (c) 2016-2025 WangBin (the author of QtAV)
+Contact: wbsecg1 at gmail.com
+
+The pinned Android SDK README states:
+Free for opensource softwares, non-commercial softwares, flutter, QtAV donors and contributors.
+
+The SDK is a separate third-party binary component. Novum's Apache-2.0
+license and FVP's BSD license do not license the MDK binary itself.
+Use and redistribution remain subject to the author's applicable terms.
+Novum uses a real Flutter/FVP module and does not extract the FVP key
+for independent native use. See docs/mdk-key-request.md for the request
+to confirm Flutter add-to-app scope and obtain a project-specific key.
+
+SDK archive:
+https://github.com/wang-bin/mdk-sdk/releases/download/v0.40.1/mdk-sdk-android.7z
+SHA-256: 80079993f308bcd0afb5b34421e9f4034dcefb6d901d0f31e23b8508d694630f
+Official license category description:
+https://github.com/wang-bin/mdk-sdk#license
+
+This notice records the SDK README attribution and published usage
+categories. It is not a replacement license or an assertion that all
+SDK dependencies have the same license. The MDK FFmpeg runtime is
+separate from Novum's Media3 FFmpeg extension.

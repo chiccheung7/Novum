@@ -42,12 +42,10 @@ import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.PlayerEngineOptions
 import com.novum.tv.core.player.memoryAwareLoadControl
 import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.core.player.OffloadRenderersFactory
 import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.core.player.LibassSession
-import com.novum.tv.core.player.MpvDeviceCompatibility
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
@@ -104,18 +102,6 @@ fun PlayerScreen(
     // network recovery retains its per-player retry budget.
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
-    val mpvVideoOutput = if (effectiveEngine == PlayerEngineType.Mpv) state.playbackSettings.mpvVideoOutput else MpvVideoOutput.Gpu
-    val mpvHighQuality = effectiveEngine == PlayerEngineType.Mpv && mpvVideoOutput == MpvVideoOutput.Gpu && state.playbackSettings.mpvHighQuality
-    // Keep the requested mode in settings/UI. The verified TCL device stays on compatible
-    // copy-back in Auto, so HQ changes update scaling without re-entering zero-copy.
-    val mpvDecodeMode = if (effectiveEngine == PlayerEngineType.Mpv) {
-        MpvDeviceCompatibility.effectiveDecodeMode(
-            requested = state.playbackSettings.mpvDecodeMode,
-            model = Build.MODEL,
-            board = Build.BOARD,
-        )
-    } else com.novum.tv.data.settings.MpvDecodeMode.Auto
-
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
     // offload 能力位进 remember key：能力位就绪即重建播放器
@@ -128,7 +114,7 @@ fun PlayerScreen(
     val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, mpvDecodeMode, mpvVideoOutput, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
+        effectiveEngine, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
         failureRetryGeneration) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -182,9 +168,6 @@ fun PlayerScreen(
             options = PlayerEngineOptions(
                 passthrough = state.audioPassthrough,
                 subtitlesEnabled = state.subtitlesEnabled,
-                highQuality = mpvHighQuality,
-                mpvDecodeMode = mpvDecodeMode,
-                mpvVideoOutput = mpvVideoOutput,
             ),
             createMedia3 = {
                 (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
@@ -194,6 +177,7 @@ fun PlayerScreen(
                         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true,
                     )
+                    renderers.configureAudioOffload(this)
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 }
             },
@@ -203,9 +187,7 @@ fun PlayerScreen(
     }
     val engine = playback.first
     val player = engine.player
-    LaunchedEffect(engine, mpvHighQuality) {
-        engine.setHighQuality(mpvHighQuality)
-    }
+
     LaunchedEffect(engine, state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel) {
         engine.setSubtitleStyle(state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel)
     }

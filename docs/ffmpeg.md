@@ -49,7 +49,7 @@ HDR/PQ/HLG、BT.2020、Dolby Vision、12-bit、高 profile 和非 4:2:0 均不�
 绕过显示边界。
 这不新增 Media3 demuxer，也不保证低端电视可实时软解 AV1 4K/高帧率。
 
-本轮已通过 29 项扩展 JVM 测试（原 18 项及新增 11 项 AV1 能力门控），以及 API 35
+该 AV1 阶段已通过 29 项扩展 JVM 测试（原 18 项及新增 11 项 AV1 能力门控），以及 API 35
 x86_64 的 30 项真实原生/集成测试（原 23 项及新增 7 项 AV1），均无失败或跳过。
 新增样片检查 8/10-bit 的逐帧输出、PTS/EOS、flush 和持帧跨 codec 释放；明确断言
 8-bit 实际使用 EGL、10-bit 使用 RGBA CPU 输出。另对未在 Media3 Format 声明相应信息的
@@ -59,6 +59,25 @@ PQ、HLG、12-bit、High/4:4:4、YCgCo 样片验证原生拒绝，不把缺失 m
 双 ARM 生产 AAR 已重新构建；上述逐帧与播放器用例运行在模拟器，不代表已完成 ARM 电视
 的实时性、功耗或长播验收。本开发能力不能反推到已发布的 `v0.2.26`；下文保留的此前版本
 测试记录也不替代本轮 AV1 记录。
+
+## 所有视频编码的逐帧矩阵检查（0.2.29-dev）
+
+颜色矩阵检查现覆盖所有 FFmpeg 视频解码结果。显式的 YCgCo、保留值、未知值、派生矩阵，
+以及 YUV 像素配 RGB 矩阵的矛盾标记均会被拒绝；只有未指定矩阵时才按画面尺寸推断。
+真实 RGB 像素仍可走已有 CPU 转换。检查在输出分配、转换缓存更新及 Surface 写入前执行，
+因此同一解码器中只改变矩阵、不改变分辨率，也不能沿用上一帧的转换配置。
+这项变更防止错误颜色显示，没有新增 YCgCo、HDR 或 BT.2020 显示支持。
+
+2026-12-06 独立工程重新运行 29 项 JVM 测试和 API 35 x86_64 的 34 项原生/集成测试，
+均无失败或跳过。新增真实 AVC 用例在缺少容器 ColorInfo 的同一解码器中，先解码并回读
+BT.709 绿色画面，再送入同尺寸 YCgCo SPS/PPS/IDR；Surface 与 YUV 两种输出都必须抛出
+`Unsupported decoded video color matrix`。现有 AV1 拒绝用例保持通过，测试素材来源和
+固定编码器见 `decoder/src/androidTest/assets/color-matrix/` 的 manifest 与生成脚本。
+
+双 ARM 生产 AAR 已重建并接入主工程，SHA-256 为
+`03bd78902071bad6ab037b1ee7631974847d1fd8ad184ea4575ab84c57125ab9`，
+16,991,327 字节；Java 类与 consumer rules 未变，未包含测试 JNI 或 x86 库。
+两个 ARM 库的 LOAD 段均按 16KB 对齐。模拟器结果不构成 ARM 电视的性能或长播结论。
 
 ## 帧时钟与资源所有权
 
@@ -195,13 +214,12 @@ FFmpeg 指纹同时纳入该 ABI 的 dav1d 指纹和静态库哈希，因此不�
 
 CMake 将 JNI、EGL 输出源码及 avcodec/avutil/swresample/swscale/dav1d 静态库合入
 唯一的 `libffmpegJNI.so`，使用静态 C++ runtime，
-并隐藏归档导出符号。JNI 只通过 Java/C 接口交换数据，避免向 MPV 传递 C++ 对象。
+并隐藏归档导出符号。JNI 只通过 Java/C 接口交换数据，不向其他内核传递 C++ 对象。
 本开发分支不另外打包 `libdav1d.so`，也不向其它内核共享本扩展的 dav1d/FFmpeg 对象。
 JNI 共享库链接显式使用 16 KB 最大页大小；仍需核对最终 APK 内 ELF 和 ZIP 对齐。
 
-MPV 发行包内的 FFmpeg 是独立动态库。本轮实测其 `libavcodec.so` 导出版本为
-`LIBAVCODEC_63`，本扩展固定 FFmpeg 6.0.1 的 libavcodec major 为 `60`。
-不能用 MPV 的 av*.so 替换这里的静态库，也不能跨这两套 ABI 交换 AVFrame/AVCodecContext。
+本扩展固定 FFmpeg 6.0.1，libavcodec major 为 `60`。
+不能用其他内核的共享库替换这里的静态库，也不能跨不同 ABI 交换 AVFrame/AVCodecContext。
 `jniLibs.pickFirsts` 只解决文件重名，不能使不同主版本 FFmpeg 的结构体 ABI 兼容。
 
 静态库已就绪时，独立 AAR 构建与 JVM 验证命令为：
@@ -251,5 +269,5 @@ Dav1d 按实际归档 `COPYING` 保留 BSD-2-Clause 原件，见
 如在对应源包附其 wheel，应保留 wheel 内的许可。
 后续含 AV1 的发行源包还需附固定 dav1d/Meson 归档、交叉构建脚本和对应配置，不能复用
 `v0.2.26` 的无 AV1 FFmpeg 源包来代表新增依赖。
-集成 MPV 的应用整体还包含其单独的许可义务，不能据此 FFmpeg 配置将整个 APK 描述为纯 LGPL。
+应用整体还包含其他组件各自的许可义务，不能据此 FFmpeg 配置将整个 APK 描述为纯 LGPL。
 详见 [第三方声明](third-party-notices.md)。

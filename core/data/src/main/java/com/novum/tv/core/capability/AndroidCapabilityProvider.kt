@@ -4,13 +4,13 @@ import android.app.ActivityManager
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.view.Display
-import com.novum.tv.core.data.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -19,15 +19,14 @@ import javax.inject.Singleton
  * 基于系统 API 的能力探测实现。
  *
  * 探测策略（全部走公开 API，不依赖机型白名单）：
- * - **音频直通**：API 29+ 用 `AudioTrack.isDirectPlaybackSupported` 逐个编码问输出链路；
+ * - **音频直通**：API 33+ 读取 direct bitstream 能力位，API 29–32 使用 TV direct 探测；
  *   低版本无法可靠判断，一律视为不支持（宁可让服务端转 AAC，也不要出现「选中杜比却没声」）。
- * - **音频 offload**：Media3 1.11 起没有显式开关，改为按格式自动协商；
- *   这里用「压缩音频能否直通」作为能力标记，供界面展示与排查。
+ * - **音频 offload**：独立查询当前 AudioFormat 的 DSP 能力，不从直通能力推断。
  * - **视频解码**：枚举 `MediaCodecList` 的硬件解码器，映射成 Emby 认识的编码名。
  * - **HDR**：读默认显示器的 `HdrCapabilities`。
  *
- * 结果在首次访问时计算并缓存：探测会枚举编解码器，属于几十毫秒级开销，
- * 不能放在每次播放的路径上。
+ * 视频解码器枚举、显示和内存信息在首次访问时缓存；音频路由每次读取快照时重查，
+ * 避免 HDMI / 功放切换后，下一次协商仍沿用旧链路能力。实际曲目的格式仍由 AudioSink 门控。
  *
  * @param context 应用上下文。
  */
@@ -36,27 +35,17 @@ class AndroidCapabilityProvider @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : CapabilityProvider {
 
-    override val capabilities: DeviceCapabilities by lazy {
-        detect().also { caps ->
-            // 能力直接决定「直连还是转码」，出问题时第一现场就是这条日志
-            if (BuildConfig.DEBUG) {
-                android.util.Log.d(
-                    "NovumCapability",
-                    "audioPassthrough=${caps.audioPassthrough} video=${caps.videoCodecs} " +
-                        "hevcMain10=${caps.supportsHevcMain10} hdr=${caps.supportsHdr} " +
-                        "dv=${caps.supportsDolbyVision} lowRam=${caps.isLowRam}",
-                )
-            }
-        }
-    }
+    private val snapshots = RouteAwareDeviceCapabilities(
+        device = ::detectDevice,
+        audio = ::detectAudioOutput,
+    )
 
-    /** 一次性探测全部能力。 */
-    private fun detect(): DeviceCapabilities {
-        val passthrough = detectPassthrough()
+    override val capabilities: DeviceCapabilities get() = snapshots.capabilities
+
+    /** Cache expensive codec enumeration; route-dependent audio is merged separately. */
+    private fun detectDevice(): DeviceCapabilities {
         val video = detectVideoDecoders()
         return DeviceCapabilities(
-            audioPassthrough = passthrough,
-            supportsAudioOffload = passthrough.isNotEmpty(),
             videoCodecs = video.codecs,
             supportsHevcMain10 = video.supportsHevcMain10,
             supportsHdr = detectHdr(),
@@ -67,29 +56,31 @@ class AndroidCapabilityProvider @Inject constructor(
         )
     }
 
-    /**
-     * 探测可直通的音频编码。
-     *
-     * 用 5.1 / 48kHz 的格式去问，是因为立体声探测会漏掉只支持多声道直通的设备。
-     */
+    /** Representative surround probes, never a guarantee for every channel/rate/profile. */
     @Suppress("DEPRECATION")
-    private fun detectPassthrough(): Set<String> {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptySet()
-        val supported = linkedSetOf<String>()
-        PASSTHROUGH_ENCODINGS.forEach { (name, encoding) ->
-            val ok = runCatching {
-                AudioTrack.isDirectPlaybackSupported(
-                    AudioFormat.Builder()
-                        .setEncoding(encoding)
-                        .setSampleRate(PROBE_SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_5POINT1)
-                        .build(),
-                    DIRECT_PLAYBACK_ATTRIBUTES,
+    private fun detectAudioOutput(): AudioOutputCapabilities {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return AudioOutputCapabilities()
+        return probeAudioOutputCapabilities(PASSTHROUGH_ENCODINGS) { encoding ->
+            val format = AudioFormat.Builder()
+                .setEncoding(encoding)
+                .setSampleRate(PROBE_SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_5POINT1)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                // Unlike isDirectPlaybackSupported(), these flags distinguish bitstream
+                // passthrough from compressed DSP offload on modern Android outputs.
+                audioOutputSupportFromDirectFlags(AudioManager.getDirectPlaybackSupport(format, DIRECT_PLAYBACK_ATTRIBUTES))
+            } else {
+                // API 29-32 cannot separate every direct mode. This follows Media3's
+                // TV surround probe; offload is still queried independently.
+                AudioEncodingSupport(
+                    passthrough = AudioTrack.isDirectPlaybackSupported(format, DIRECT_PLAYBACK_ATTRIBUTES),
+                    offload = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        AudioManager.getPlaybackOffloadSupport(format, DIRECT_PLAYBACK_ATTRIBUTES) != AudioManager.PLAYBACK_OFFLOAD_NOT_SUPPORTED
+                    } else AudioManager.isOffloadedPlaybackSupported(format, DIRECT_PLAYBACK_ATTRIBUTES),
                 )
-            }.getOrDefault(false)
-            if (ok) supported += name
+            }
         }
-        return supported
     }
 
     /** 枚举硬件解码器，映射为 Emby 使用的编码名。 */
@@ -150,13 +141,15 @@ class AndroidCapabilityProvider @Inject constructor(
          * 需要探测的直通编码。
          *
          * 只探测压缩格式：PCM 类编码走解码器即可，不涉及「功放解不解得开」的问题。
-         * `dtshd` 用 DTS 的名义声明，服务端与功放都按 DTS 家族处理。
+         * DTS-HD 用 DTS 家族名声明，实际轨道仍由 Media3 的编码/profile/channel 能力检查。
          */
         val PASSTHROUGH_ENCODINGS: List<Pair<String, Int>> = listOf(
             "ac3" to AudioFormat.ENCODING_AC3,
             "eac3" to AudioFormat.ENCODING_E_AC3,
             // minSdk 24 起 ENCODING_DTS 恒定可用，无需再判版本
             "dts" to AudioFormat.ENCODING_DTS,
+            "dts" to AudioFormat.ENCODING_DTS_HD,
+            "truehd" to AudioFormat.ENCODING_DOLBY_TRUEHD,
         )
 
         /** MIME → Emby 编码名。 */
@@ -202,3 +195,39 @@ private fun MediaCodecInfo.isHardwareDecoder(): Boolean =
         val lower = name.lowercase()
         !lower.contains("google") && !lower.contains("software") && !lower.contains("sw.")
     }
+
+/** Preserve fixed device information while each negotiation sees the current audio route. */
+internal class RouteAwareDeviceCapabilities(
+    device: () -> DeviceCapabilities,
+    private val audio: () -> AudioOutputCapabilities,
+) : CapabilityProvider {
+    private val fixed by lazy(device)
+    override val capabilities: DeviceCapabilities
+        get() {
+            val current = audio()
+            return fixed.copy(audioPassthrough = current.passthrough, supportsAudioOffload = current.offload)
+        }
+}
+
+internal data class AudioEncodingSupport(val passthrough: Boolean = false, val offload: Boolean = false)
+internal data class AudioOutputCapabilities(val passthrough: Set<String> = emptySet(), val offload: Boolean = false)
+
+internal fun audioOutputSupportFromDirectFlags(flags: Int) = AudioEncodingSupport(
+    passthrough = flags and AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED != 0,
+    offload = flags and AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED != 0,
+)
+
+/** A broken vendor response for one encoding must not discard the other probe results. */
+internal fun probeAudioOutputCapabilities(
+    encodings: List<Pair<String, Int>>,
+    probe: (Int) -> AudioEncodingSupport,
+): AudioOutputCapabilities {
+    val passthrough = linkedSetOf<String>()
+    var offload = false
+    encodings.forEach { (codec, encoding) ->
+        val support = runCatching { probe(encoding) }.getOrDefault(AudioEncodingSupport())
+        if (support.passthrough) passthrough += codec
+        offload = offload || support.offload
+    }
+    return AudioOutputCapabilities(passthrough, offload)
+}

@@ -41,8 +41,8 @@ internal fun resolvePlaybackRecovery(
     networkRetryUsed: Boolean = false,
     nativeBackendUnavailable: Boolean = false,
 ): PlaybackRecoveryAction {
-    // A stalled/full worker cannot be repaired by replacing the stream or asking the
-    // server to encode it. Keep decoder/network recovery budgets for their own errors.
+    // A missing or unresponsive Flutter host cannot be repaired by replacing the stream
+    // or asking the server to encode it. Keep their recovery budgets for those errors.
     if (nativeBackendUnavailable) return PlaybackRecoveryAction.ShowBackendUnavailable
     val currentMethod = if (fallbackUsed) plan.fallbackMethod ?: PlayMethod.Transcode else plan.method
     if (networkError !is NovumError.Unauthorized && currentMethod == PlayMethod.Transcode &&

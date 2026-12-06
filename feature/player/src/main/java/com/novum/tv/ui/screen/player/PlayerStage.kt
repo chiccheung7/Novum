@@ -1070,7 +1070,7 @@ internal fun PlayerStage(
             val boxAspect = maxWidth / maxHeight
             val videoAspect = videoAspectRatio
             val surfaceModifier = when {
-                engine?.usesDirectRendering == true -> Modifier.fillMaxSize()
+                engine?.ownsVideoView == true -> Modifier.fillMaxSize()
                 videoAspect == null -> Modifier.fillMaxSize()
                 scaleMode == VideoScaleMode.Stretch -> Modifier
                     .aspectRatio(videoAspect)
@@ -1282,6 +1282,8 @@ internal fun PlayerStage(
                 subtitleSize = subtitleSize,
                 onSubtitleSizeChanged = onSubtitleSizeChanged,
                 subtitleStyleSupported = engine?.supportsSubtitleStyle != false,
+                audioDelaySupported = engine?.supportsAudioDelay != false,
+                passthroughSupported = engine?.supportsPassthrough != false,
                 subtitleWeight = subtitleWeight,
                 onSubtitleWeightChanged = onSubtitleWeightChanged,
                 subtitleOffsetLevel = subtitleOffsetLevel,

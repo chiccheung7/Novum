@@ -23,3 +23,7 @@ FreeType 必需声明：Portions of this software are copyright © 1996–2024 T
 FreeType、Fontconfig 使用各自上游的 GitHub 镜像获取相同 commit 的源码；原始仓库分别为 freedesktop.org 的 FreeType 和 Fontconfig。完整源包保留源文件及测试资源自带的其他许可；本目录针对分发的运行时依赖，不授予上游字体/测试数据额外权利。
 
 本项目不引入 Nextlib GPL-3.0 实现。但运行时含静态合并到 `libass.so` 的 LGPL FriBidi；仍须提供完整对应原生源码和可重建/替换共享库材料，详见 [libass 集成说明](../libass.md)。许可原文随源码和 APK 一起保留，发布时还应随 Release 附完整原生源包。
+
+## 实验内核
+
+[Flutter-BSD-3-Clause.txt](Flutter-BSD-3-Clause.txt) 来自固定 Flutter 3.50.0 的根 LICENSE；[FVP-BSD-3-Clause.txt](FVP-BSD-3-Clause.txt) 来自 pub.dev FVP 0.40.0 的 LICENSE。[MDK-SDK-NOTICE.txt](MDK-SDK-NOTICE.txt) 记录固定 SDK 0.40.1 的版权及官方使用类别，属于来源声明；不能替代 SDK 的适用条款或所含依赖的原许可。参见 [第三方声明](../third-party-notices.md)。

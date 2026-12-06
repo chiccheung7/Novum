@@ -10,7 +10,7 @@
 
 ## FFmpeg 音视频解码扩展：可重建源码与历史 Release 的差异
 
-当前源码在 `ffmpeg-decoder/` 收录了 Media3 FFmpeg 扩展的可重建工程：以 Media3 1.11.1 包装层为基础，补充 SDR 视频解码/JNI，固定官方 FFmpeg 6.0.1 归档并校验 SHA-256，默认构建两个 ARM ABI。构建产物 `app/libs/media3-ffmpeg-decoder.aar` 不入库；放入该路径后由 App 的渲染器工厂消费。未重建 AAR 时，新增源码不会自动进入应用；应用还可使用单独集成的 MPV 内核。构建脚本、音视频解码器、视频显示限制和许可边界见 [扩展说明](ffmpeg.md)。
+当前源码在 `ffmpeg-decoder/` 收录了 Media3 FFmpeg 扩展的可重建工程：以 Media3 1.11.1 包装层为基础，补充 SDR 视频解码/JNI，固定官方 FFmpeg 6.0.1 归档并校验 SHA-256，默认构建两个 ARM ABI。构建产物 `app/libs/media3-ffmpeg-decoder.aar` 不入库；放入该路径后由 App 的渲染器工厂消费。未重建 AAR 时，新增源码不会自动进入应用。构建脚本、音视频解码器、视频显示限制和许可边界见 [扩展说明](ffmpeg.md)。
 
 v0.2.6 的发布 APK 使用从源码重建的扩展，历史记录将 `release/6.0` 源码快照标识为 6.0.2；该分支快照标识不应当作本轮已校验的官方发布归档版本。该历史构建启用 `ac3`、`eac3`、`truehd`、`dca` 解码器，使用 NDK `26.3.11579264`、CMake `3.22.1`，四个 ABI 的 JNI 均显式采用 16 KB ELF 段对齐。对应 FFmpeg 源码快照随该版本 Release 以 `Novum-0.2.6-ffmpeg-source.tar.gz` 提供，包装层及完整构建脚本位于同一 Release 标签的 `ffmpeg-decoder/`；历史产物以该 Release 对应源码和 `SHA256SUMS` 为准，不用当前 6.0.1 构建反推。
 
@@ -38,7 +38,7 @@ BSD-2-Clause；原文见 [LICENSE_DAV1D_BSD2.txt](../ffmpeg-decoder/LICENSE_DAV1
 固定 dav1d/Meson 下载输入、原许可、交叉构建配置和本地修改；此前 `v0.2.26` 的 FFmpeg
 源包不含该新增依赖。精确构建、输出范围与验证边界见 [扩展说明](ffmpeg.md)。
 
-Dav1d 的 BSD 许可不替代 FFmpeg 的 LGPL 分发要求，也不改变组合 APK 中 MPV 等组件各自的许可。
+Dav1d 的 BSD 许可不替代 FFmpeg 的 LGPL 分发要求，也不改变组合 APK 中其他组件各自的许可。
 
 ## libass 原生字幕与 Media3 适配器
 
@@ -46,9 +46,17 @@ Dav1d 的 BSD 许可不替代 FFmpeg 的 LGPL 分发要求，也不改变组合 
 
 原生 AAR 并非整体 MIT：libass 0.17.4 是 ISC，FreeType 选择 FTL，Fontconfig、HarfBuzz、Expat、libunibreak、dlg 及 LLVM runtime 各有原许可；**FriBidi 是 LGPL 2.1+，静态合入共享的 libass.so，相关源码提供及重建/替换义务仍然适用**。许可全文见 [licenses](licenses/README.md)，完整原生源包生成、固定哈希与替换流程见 [libass 说明](libass.md)。不能只提供 GitHub 网址或 MIT 包装层许可证来替代对应原生源码和重建材料。
 
-当前 MPV 集成使用经过 SHA-256 限定的 Gradle transform，仅从固定 `ass-kt:0.5.1` AAR 去除四个 ABI 的旧 `libc++_shared.so`，其 Kotlin/class、字幕 JNI 和其他资源保留。共享 C++ runtime 由配套的 MPV 原生库提供。上述许可和 libass 源码提供义务继续适用；旧 libass 源包内的 LLVM 许可及编译器信息不能用来解释新 MPV cohort 的 runtime 来源，也不能据此认定联合加载已经验证。
-
 Portions of this software are copyright © 1996–2024 The FreeType Project (www.freetype.org). All rights reserved.
+
+## Flutter/FVP 与 MDK
+
+实验内核通过真实的 Flutter add-to-app 模块调用 FVP；未将 Flutter 插件中的 key 提取给原生 API 使用。固定版本为 Flutter `3.50.0`（commit `ab2912035e160d9cad6306df307576da6128ebdb`）、FVP `0.40.0`、MDK Android SDK `0.40.1`。Dart 间接依赖由 `mdk-flutter/pubspec.lock` 固定，生成的 AAR/Maven 仓库不入源码库。重建入口见 [模块说明](../mdk-flutter/README.md)。
+
+Flutter 与 FVP 保留 BSD-3-Clause 原件：[Flutter](licenses/Flutter-BSD-3-Clause.txt)、[FVP](licenses/FVP-BSD-3-Clause.txt)。实际 Dart 运行时依赖的许可证由 Flutter 收集到应用中的 `flutter_assets/NOTICES.Z`；这不替代原生 SDK 依赖的许可核验。
+
+MDK 是单独的二进制 SDK，不能把 FVP 的 BSD 或 Novum 的 Apache-2.0 套用于 MDK。固定 SDK README 列出开源、非商业、Flutter、QtAV 捐赠者及贡献者的免费使用类别；[官方仓库](https://github.com/wang-bin/mdk-sdk#license) 说明可联系作者申请开源项目 key，Flutter 用户已有内置 key。混合宿主适用范围及项目 key 申请材料见 [申请资料](mdk-key-request.md)，SDK 归档与声明见 [MDK notice](licenses/MDK-SDK-NOTICE.txt)。本项目尚未获得作者针对混合宿主的单独书面确认。
+
+MDK 的 `libffmpeg.so` 与 Media3 扩展私有静态链接的 FFmpeg 是两套独立产物，版本、配置及源码材料不能互相代替。正式发布含 MDK 的 APK 前，必须核实其对应 FFmpeg 构建配置、完整对应源码和再分发材料；不能复用 Media3 的 FFmpeg 源包代表它。
 
 ## Maven 依赖
 
@@ -59,31 +67,3 @@ AndroidX、Kotlin、Media3、Hilt、Retrofit、OkHttp、Coil 和其他通过 Gra
 ```
 
 发布 APK 时还需要保留这些依赖要求的版权及许可材料；本文件不是依赖许可证的替代品，也不代表 FFmpeg AAR 的分发核验已完成。
-
-## MPV 播放内核
-
-当前开发分支参考 [mpvRx](https://github.com/Riteshp2001/mpvRx)，采用
-`Riteshp2001/mpvlibAndroid` 的 Fongmi `1.1.9` 产物及配套桥接源码，替换旧的
-mpv-android `2026-09-17` 来源。`core/player/src/main/java/is/xyz/mpv/MPVLib.kt`
-与 `MPVNode.kt` 适配自固定 producer
-[`7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e`](https://github.com/Riteshp2001/mpvlibAndroid/tree/7f733aa5ab7cfae6d91ff5f91378f47d3aad6c4e)，
-保留 `is.xyz.mpv` 包名；producer 根许可为 MIT，原文见
-[mpvlibAndroid-MIT.txt](licenses/mpvlibAndroid-MIT.txt)。该版权、许可和免责声明继续适用于桥接层的本地修改。
-
-固定原生产物为 `mpvlib-fongmi-1.1.9.aar`，SHA-256 为
-`53d7a08481576b9796f9b99bbd98da157eed2b8d31aedce80b14ac24113302f2`。
-下载地址、双 ARM 提取和整套库清单固定在 `core/player/build.gradle.kts`；不使用标准版
-`mpvlib-1.1.9.aar` 或标准 tag 的源码替代 Fongmi producer。实际元数据标识 mpv
-`0.42.0-dev-gc81f7df04-dirty`、FFmpeg `9.1-fongmi`、libplacebo `7.403.0`、NDK `r30`。
-
-**桥接层的 MIT 不等于整包 MIT。** 固定 producer 的 FFmpeg recipe 明确启用
-`gpl` 与 `version3`，对应 libmpv、FFmpeg、libass 及传递依赖各自的原许可仍然适用。
-该 AAR 未附独立 LICENSE/NOTICE、完整依赖 resolved SHA receipt 或对应源包；producer
-会解析移动分支，不能仅用 producer commit 或版本字符串证明完整原生依赖闭包。
-正式分发前还需收齐精确依赖源码、补丁、构建配置、许可与版权文本，并核实 Fongmi 额外
-AV3A/AVS3 输入的来源和许可。此处只记录已核验的桥接来源与二进制身份，未宣称分发材料齐备。
-
-包含新增 GPL 组件的组合 APK 不应继续标为“纯 Apache-2.0 发行包”。
-自有源文件继续保留原版权与许可，第三方源文件与二进制按其原许可分发。
-构建成功只验证工程集成，不表示发行材料已经齐备。详细来源、JNI 与共享 C++ runtime
-边界见 [mpvRx 集成记录](mpvrx-integration.md)。

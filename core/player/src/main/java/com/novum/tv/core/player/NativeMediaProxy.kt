@@ -10,12 +10,20 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+internal enum class NativeMediaRole { RequiredMedia, OptionalSubtitle }
 
 /**
  * Native engines receive only opaque loopback URLs. Every upstream request, including HLS
@@ -25,16 +33,40 @@ import java.util.concurrent.atomic.AtomicBoolean
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class NativeMediaProxy(
     private val factory: DataSource.Factory,
+    private val optionalRequestTimeoutMs: Long = 3_000,
+    private val onOptionalSubtitleError: (IOException) -> Unit = {},
     private val onError: (IOException) -> Unit,
 ) : Closeable {
+    private data class Route(val uri: Uri, val role: NativeMediaRole) {
+        val unavailable = AtomicBoolean()
+        val failureReported = AtomicBoolean()
+    }
+    private class SourceLease(val source: DataSource) {
+        private val closing = AtomicBoolean()
+        fun close() {
+            // DataSource implementations need not support concurrent or repeated close.
+            if (closing.compareAndSet(false, true)) source.close()
+        }
+    }
     private val lifecycleLock = Any()
     private val closed = AtomicBoolean()
-    private val sources = ConcurrentHashMap<String, Uri>()
-    private val paths = ConcurrentHashMap<String, String>()
-    private val activeSources = ConcurrentHashMap.newKeySet<DataSource>()
+    private val sources = ConcurrentHashMap<String, Route>()
+    private val paths = ConcurrentHashMap<Route, String>()
+    private val activeSources = ConcurrentHashMap.newKeySet<SourceLease>()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
-    private val workers = Executors.newFixedThreadPool(4) { task ->
+    // Every admitted client gets a worker; a long video response must not leave an
+    // optional subtitle queued indefinitely before its deadline can be registered.
+    private val workers = Executors.newFixedThreadPool(8) { task ->
         Thread(task, "Novum-native-media").apply { isDaemon = true }
+    }
+    private val cancellations = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8),
+        { task -> Thread(task, "Novum-native-media-cancel").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy()).apply { allowCoreThreadTimeOut(true) }
+    // The pinned JNI bridge serializes asynchronous subtitle commands with Surface
+    // changes and shutdown. Close a stalled optional loopback response before the
+    // five-second native watchdog, and cancel the protected upstream request as well.
+    private val deadlines = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "Novum-native-subtitle-deadline").apply { isDaemon = true }
     }
     private val server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
     private val acceptor = Thread({
@@ -55,20 +87,22 @@ internal class NativeMediaProxy(
         }
     }, "Novum-native-accept").apply { isDaemon = true; start() }
 
-    fun route(uri: Uri): Uri = synchronized(lifecycleLock) {
+    fun route(uri: Uri, role: NativeMediaRole = NativeMediaRole.RequiredMedia): Uri = synchronized(lifecycleLock) {
         if (closed.get()) throw IOException("The native media transport is closed")
         require(uri.scheme in setOf("http", "https")) { "Native playback requires an HTTP(S) source" }
-        val path = paths.getOrPut(uri.toString()) {
+        val entry = Route(uri, role)
+        val path = paths.getOrPut(entry) {
             val extension = uri.lastPathSegment?.substringAfterLast('.', "")
                 ?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }?.let { ".$it" }.orEmpty()
-            "/${UUID.randomUUID()}$extension".also { sources[it] = uri }
+            "/${UUID.randomUUID()}$extension".also { sources[it] = entry }
         }
         Uri.parse("http://127.0.0.1:${server.localPort}$path")
     }
 
     /** Scalar lifecycle evidence; no original URL or opaque route is exposed. */
     internal fun snapshot(): Snapshot = synchronized(lifecycleLock) {
-        Snapshot(closed.get(), server.isClosed, !acceptor.isAlive, workers.isTerminated,
+        Snapshot(closed.get(), server.isClosed, !acceptor.isAlive,
+            workers.isTerminated && deadlines.isTerminated && cancellations.isTerminated,
             clients.size, activeSources.size, sources.size)
     }
 
@@ -83,18 +117,54 @@ internal class NativeMediaProxy(
     )
 
     private fun serve(client: Socket) {
-        var source: DataSource? = null
+        var source: SourceLease? = null
         var headersSent = false
         var upstreamReadFailed = false
+        var role = NativeMediaRole.RequiredMedia
+        var routeEntry: Route? = null
+        val cancelled = AtomicBoolean()
+        val completed = AtomicBoolean()
+        val requestSource = AtomicReference<SourceLease?>()
+        var deadline: ScheduledFuture<*>? = null
+        fun reportOptional(error: IOException) {
+            val entry = routeEntry ?: return
+            entry.unavailable.set(true)
+            if (!closed.get() && entry.failureReported.compareAndSet(false, true)) onOptionalSubtitleError(error)
+        }
         try {
             if (closed.get()) return
-            client.use { socket ->
+            run {
+                val socket = client
                 val input = socket.getInputStream().buffered()
                 val request = readHttpLine(input)?.split(' ') ?: return
                 if (request.size != 3 || request[0] !in setOf("GET", "HEAD")) {
                     respond(socket, "405 Method Not Allowed"); return
                 }
-                val uri = sources[request[1]] ?: run { respond(socket, "404 Not Found"); return }
+                val entry = sources[request[1]] ?: run { respond(socket, "404 Not Found"); return }
+                val uri = entry.uri
+                routeEntry = entry
+                role = entry.role
+                // A failed optional fetch stays unavailable for this playback attempt.
+                // Native retries must not extend the subtitle command's network wait.
+                if (role == NativeMediaRole.OptionalSubtitle && entry.unavailable.get()) {
+                    respond(socket, "502 Bad Gateway"); return
+                }
+                if (role == NativeMediaRole.OptionalSubtitle) {
+                    deadline = try { deadlines.schedule({
+                        if (completed.compareAndSet(false, true)) {
+                            cancelled.set(true)
+                            // Socket closure releases native player even if a foreign DataSource's
+                            // close implementation misbehaves. Never hold lifecycleLock here.
+                            runCatching { client.close() }
+                            reportOptional(SocketTimeoutException("Optional subtitle request exceeded its budget"))
+                            requestSource.get()?.let(::cancelSource)
+                        }
+                    }, optionalRequestTimeoutMs, TimeUnit.MILLISECONDS) }
+                    catch (error: RejectedExecutionException) {
+                        if (closed.get()) return
+                        throw IOException("Subtitle deadline worker unavailable", error)
+                    }
+                }
                 val headers = mutableMapOf<String, String>()
                 var bytes = 0
                 while (true) {
@@ -114,15 +184,20 @@ internal class NativeMediaProxy(
                 range?.second?.let { spec.setLength(it - start + 1) }
                 if (request[0] == "HEAD") spec.setHttpMethod(DataSpec.HTTP_METHOD_HEAD)
                 val opened = factory.createDataSource()
-                source = opened
+                val lease = SourceLease(opened)
+                source = lease
+                requestSource.set(lease)
                 val registered = synchronized(lifecycleLock) {
-                    if (closed.get()) false else { activeSources += opened; true }
+                    if (closed.get() || cancelled.get()) false else { activeSources += lease; true }
                 }
                 // A factory can return after release has already closed the old worker's
                 // client. Never open a fresh authenticated upstream request in that case.
-                if (!registered || closed.get()) return
+                if (!registered || closed.get() || cancelled.get()) return
                 val length = opened.open(spec.build())
-                if (closed.get()) return
+                if (closed.get() || cancelled.get()) return
+                if (role == NativeMediaRole.OptionalSubtitle && length > MAX_SUBTITLE_BYTES) {
+                    throw IOException("Optional subtitle response exceeds budget")
+                }
                 val response = opened.responseHeaders
                 fun header(name: String): String? = response.entries.firstOrNull { it.key.equals(name, true) }?.value?.firstOrNull()
                 val type = header("Content-Type")?.substringBefore(';')?.trim().orEmpty()
@@ -145,7 +220,11 @@ internal class NativeMediaProxy(
                         if (body.size() + read > 2 * 1024 * 1024) throw IOException("HLS manifest exceeds budget")
                         body.write(buffer, 0, read)
                     }
-                    val rewritten = rewriteNativeHls(body.toString("UTF-8"), resolved.toString()) { route(Uri.parse(it)).toString() }
+                    // Manifest dependencies remain required; optional external subtitle
+                    // registration must never downgrade video, segments or keys.
+                    val rewritten = rewriteNativeHls(body.toString("UTF-8"), resolved.toString()) {
+                        route(Uri.parse(it), NativeMediaRole.RequiredMedia).toString()
+                    }
                         .toByteArray(Charsets.UTF_8)
                     output.write(("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n" +
                         "Content-Length: ${rewritten.size}\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
@@ -173,10 +252,16 @@ internal class NativeMediaProxy(
                     headersSent = true
                     if (request[0] != "HEAD") {
                         val buffer = ByteArray(64 * 1024)
-                        while (!closed.get() && !socket.isClosed) {
+                        var delivered = 0L
+                        while (!closed.get() && !socket.isClosed && !cancelled.get()) {
                             val read = try { opened.read(buffer, 0, buffer.size) }
                                 catch (error: IOException) { upstreamReadFailed = true; throw error }
                             if (read == C.RESULT_END_OF_INPUT) break
+                            delivered += read
+                            if (role == NativeMediaRole.OptionalSubtitle && delivered > MAX_SUBTITLE_BYTES) {
+                                upstreamReadFailed = true
+                                throw IOException("Optional subtitle response exceeds budget")
+                            }
                             output.write(buffer, 0, read)
                         }
                     }
@@ -187,10 +272,12 @@ internal class NativeMediaProxy(
             // Seeking closes a previous local connection normally. Distinguish socket writes
             // from upstream reads, so a broken upstream stream retains its original cause.
             if (!closed.get() && (!headersSent || upstreamReadFailed)) {
+                if (role == NativeMediaRole.OptionalSubtitle) reportOptional(error) else onError(error)
                 runCatching { respond(client, "502 Bad Gateway") }
-                onError(error)
             }
         } finally {
+            completed.set(true)
+            deadline?.cancel(false)
             source?.let { activeSources -= it; runCatching { it.close() } }
             clients -= client
             runCatching { client.close() }
@@ -206,8 +293,18 @@ internal class NativeMediaProxy(
             clients.toList() to activeSources.toList()
         }
         retiring.first.forEach { client -> runCatching { client.close() }; clients -= client }
-        retiring.second.forEach { runCatching { it.close() } }
+        retiring.second.forEach(::cancelSource)
+        deadlines.shutdownNow()
         workers.shutdownNow()
+        cancellations.shutdown()
+    }
+
+    private fun cancelSource(source: SourceLease) {
+        // Closing an arbitrary DataSource can block. The deadline dispatcher and UI
+        // must stay free to revoke other native sockets; actual sources are still
+        // closed again by their serving worker's finally block.
+        try { cancellations.execute { runCatching { source.close() } } }
+        catch (_: RejectedExecutionException) { /* Serving worker retains ownership. */ }
     }
 
     private fun respond(socket: Socket, status: String) {
@@ -223,6 +320,10 @@ internal class NativeMediaProxy(
             line.write(byte)
         }
         throw IOException("HTTP line exceeds budget")
+    }
+
+    companion object {
+        private const val MAX_SUBTITLE_BYTES = 8L * 1024 * 1024
     }
 }
 

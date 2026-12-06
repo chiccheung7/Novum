@@ -11,9 +11,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.MpvVideoOutput
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +33,7 @@ class NativePlayerEngineTest {
 
     @Test fun nativeConstructionIsDeferredUntilPrepareAndMissingAbiBecomesPlayerError() {
         var attempts = 0
-        val engine = NativePlayerEngine(PlayerEngineType.Mpv, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions()) {
+        val engine = NativePlayerEngine(PlayerEngineType.MdkExperimental, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions()) {
             attempts++
             throw UnsatisfiedLinkError("test ABI is intentionally absent")
         }
@@ -106,7 +110,7 @@ class NativePlayerEngineTest {
         val backend = FakeBackend()
         val engine = engine(backend)
         val measured = EngineRuntimeStats(decoderName = "h264", decoderMode = VideoDecoderMode.Hardware,
-            hardwareDecoder = "mediacodec-copy", droppedFrames = 7, decoderDroppedFrames = 2, cacheAheadMs = 12_000)
+            hardwareDecoder = "AMediaCodec", droppedFrames = 7, decoderDroppedFrames = 2, cacheAheadMs = 12_000)
         try {
             assertEquals(EngineRuntimeStats.EMPTY, engine.runtimeStats())
             engine.setMediaItem(MediaItem.fromUri("https://private.invalid/movie?api_key=never-in-stats"))
@@ -151,71 +155,60 @@ class NativePlayerEngineTest {
         } finally { engine.release() }
     }
 
-    private fun engine(backend: FakeBackend) = NativePlayerEngine(
-        PlayerEngineType.Mpv, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions(),
-    ) { backend }
-
-    @Test fun qualityToggleKeepsMediaTimelineAndPausedIntentWithoutRecreatingBackend() {
+    @Test fun externalSubtitleFailureKeepsReadyVideoAndNeverUsesItsSuffixForClassification() {
         val backend = FakeBackend()
-        var creations = 0
-        val engine = NativePlayerEngine(PlayerEngineType.Mpv, context,
-            { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions()) { creations++; backend }
+        val source = ByteArrayDataSource(byteArrayOf(0))
+        val engine = NativePlayerEngine(PlayerEngineType.MdkExperimental, context, { object : DataSource by source {
+            override fun open(dataSpec: DataSpec): Long = throw IOException("private source URL must not be logged")
+        } }, PlayerEngineOptions()) { backend }
+        val video = Uri.parse("https://emby.invalid/video.srt")
+        val subtitle = Uri.parse("https://emby.invalid/download?api_key=private")
         try {
-            engine.setHighQuality(true) // Before prepare: the latest preference must survive deferred construction.
-            val item = MediaItem.fromUri("https://fixture.invalid/quality.mp4")
-            engine.setMediaItem(item, 42_000)
-            engine.playWhenReady = false
+            engine.setMediaItem(MediaItem.Builder().setUri(video).setSubtitleConfigurations(listOf(
+                MediaItem.SubtitleConfiguration.Builder(subtitle).setMimeType(MimeTypes.APPLICATION_SUBRIP).build(),
+            )).build())
             engine.prepare()
-            assertEquals(listOf(true), backend.qualities)
-            engine.setHighQuality(false)
-            engine.setHighQuality(false)
-            assertEquals(listOf(true, false), backend.qualities)
-            assertEquals(1, creations)
-            assertEquals(1, backend.loads)
-            assertSame(item, backend.item)
-            assertEquals(42_000, backend.time)
-            assertFalse(backend.playing)
-            assertFalse(backend.released)
+            backend.current = NativeSnapshot(state = Player.STATE_READY)
+            backend.changed()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(502, responseCode(backend.route!!(subtitle)))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull("An optional external subtitle must not poison the playing video", engine.playerError)
+            assertEquals(Player.STATE_READY, engine.playbackState)
+            assertEquals(502, responseCode(backend.route!!(video)))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(androidx.media3.common.PlaybackException.ERROR_CODE_IO_UNSPECIFIED, engine.playerError?.errorCode)
         } finally { engine.release() }
-        engine.setHighQuality(true)
-        assertEquals(listOf(true, false), backend.qualities)
     }
 
-    @Test fun directTargetsAndScaleSurviveDeferredPrepareAndLateRetirementAfterRelease() {
+    @Test fun aMainMediaUriDuplicatedInSubtitleMetadataStillRemainsRequired() {
         val backend = FakeBackend()
-        var creations = 0
-        val engine = NativePlayerEngine(PlayerEngineType.Mpv, context, { ByteArrayDataSource(byteArrayOf()) },
-            PlayerEngineOptions(mpvVideoOutput = MpvVideoOutput.DirectExperimental)) { creations++; backend }
-        assertTrue(engine.usesDirectRendering)
-        engine.setDirectVideoScaleMode(DirectVideoScaleMode.Crop)
-        engine.setDirectRenderingTargets(DirectRenderingTargets(1, videoWidth = 1920, videoHeight = 1080))
-        assertEquals(0, creations)
-        engine.retireDirectRenderingTargets(1) {}
-        engine.setDirectRenderingTargets(DirectRenderingTargets(1)) // Retired callbacks cannot resurrect a target.
-        engine.setDirectRenderingTargets(DirectRenderingTargets(2, videoWidth = 1280, videoHeight = 720))
-        engine.setMediaItem(MediaItem.fromUri("https://fixture.invalid/direct.mp4"), 42_000)
-        engine.playWhenReady = false
-        engine.prepare()
-        assertEquals(1, creations)
-        assertEquals(listOf(2L), backend.directTargets.map { it.generation })
-        assertEquals(listOf(DirectVideoScaleMode.Crop), backend.directModes)
-        assertEquals(42_000, backend.time)
-        assertFalse(backend.playing)
-        val snapshot = DirectRenderingSnapshot(2, DirectRenderingPhase.Active, 8589934593L, 12884901889L)
-        backend.current = NativeSnapshot(directRendering = snapshot)
-        backend.changed()
-        shadowOf(Looper.getMainLooper()).idle()
-        val reads = backend.snapshotCount
-        repeat(50) { assertEquals(snapshot, engine.directRenderingSnapshot()) }
-        assertEquals(reads, backend.snapshotCount)
-        engine.release()
-        var acknowledged = false
-        backend.retireNow = false
-        engine.retireDirectRenderingTargets(2) { acknowledged = true }
-        assertFalse(acknowledged) // Existing backend, even after engine.close, owns the native barrier.
-        backend.retired?.invoke()
-        assertTrue(acknowledged)
+        val source = ByteArrayDataSource(byteArrayOf(0))
+        val engine = NativePlayerEngine(PlayerEngineType.MdkExperimental, context, { object : DataSource by source {
+            override fun open(dataSpec: DataSpec): Long = throw IOException("fixture unavailable")
+        } }, PlayerEngineOptions()) { backend }
+        val uri = Uri.parse("https://emby.invalid/resource")
+        try {
+            engine.setMediaItem(MediaItem.Builder().setUri(uri).setSubtitleConfigurations(listOf(
+                MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(MimeTypes.APPLICATION_SUBRIP).build(),
+            )).build())
+            engine.prepare()
+            assertEquals(502, responseCode(backend.route!!(uri)))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNotNull(engine.playerError)
+        } finally { engine.release() }
     }
+
+    private fun responseCode(uri: Uri): Int {
+        val connection = URL(uri.toString()).openConnection() as HttpURLConnection
+        connection.connectTimeout = 1_000
+        connection.readTimeout = 2_000
+        return try { connection.responseCode } finally { connection.disconnect() }
+    }
+
+    private fun engine(backend: FakeBackend) = NativePlayerEngine(
+        PlayerEngineType.MdkExperimental, context, { ByteArrayDataSource(byteArrayOf()) }, PlayerEngineOptions(),
+    ) { backend }
 
     private class FakeBackend : NativeBackend {
         override var changed: () -> Unit = {}
@@ -227,19 +220,10 @@ class NativePlayerEngineTest {
         var released = false
         var snapshotCount = 0
         val selected = mutableListOf<Pair<Int, String?>>()
-        val qualities = mutableListOf<Boolean>()
         var loads = 0
-        val directTargets = mutableListOf<DirectRenderingTargets>()
-        val directModes = mutableListOf<DirectVideoScaleMode>()
-        var retireNow = true
-        var retired: (() -> Unit)? = null
-        override fun setDirectRenderingTargets(targets: DirectRenderingTargets) { directTargets += targets }
-        override fun setDirectVideoScaleMode(mode: DirectVideoScaleMode) { directModes += mode }
-        override fun retireDirectRenderingTargets(generation: Long, onRetired: () -> Unit) {
-            if (retireNow) onRetired() else retired = onRetired
-        }
+        var route: ((Uri) -> Uri)? = null
         override fun load(item: MediaItem, route: (Uri) -> Uri, positionMs: Long, play: Boolean) {
-            this.item = item; time = positionMs; playing = play; loads++
+            this.item = item; this.route = route; time = positionMs; playing = play; loads++
         }
         override fun play(value: Boolean) { playing = value }
         override fun seek(positionMs: Long) { time = positionMs }
@@ -249,7 +233,6 @@ class NativePlayerEngineTest {
         override fun selectTrack(type: Int, id: String?) { selected += type to id }
         override fun setAudioDelayMs(delayMs: Long) = Unit
         override fun setSubtitleDelayMs(delayMs: Long) = Unit
-        override fun setHighQuality(enabled: Boolean) { qualities += enabled }
         override fun snapshot(): NativeSnapshot { snapshotCount++; return current }
         override fun stop() { playing = false }
         override fun release() { released = true }

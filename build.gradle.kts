@@ -32,7 +32,7 @@ plugins {
     alias(libs.plugins.android.test) apply false
 }
 
-/** Keep ass-kt's code/JNI intact; the pinned MPV cohort owns the newer shared C++ runtime. */
+/** Keep ass-kt's code/JNI/libass intact; FVP's audited NDK runtime has sole C++ ownership. */
 @CacheableTransform
 abstract class AssKtWithoutBundledCxx : TransformAction<TransformParameters.None> {
     @get:InputArtifact
@@ -56,7 +56,7 @@ abstract class AssKtWithoutBundledCxx : TransformAction<TransformParameters.None
         }
         val removed = mutableSetOf<String>()
         ZipFile(input).use { source ->
-            ZipOutputStream(outputs.file("ass-kt-0.5.1-mpv-cxx.aar").outputStream()).use { target ->
+            ZipOutputStream(outputs.file("ass-kt-0.5.1-external-cxx.aar").outputStream()).use { target ->
                 source.entries().asSequence().forEach { entry ->
                     if (entry.name.matches(Regex("jni/[^/]+/libc\\+\\+_shared\\.so"))) {
                         removed += entry.name
@@ -75,8 +75,7 @@ abstract class AssKtWithoutBundledCxx : TransformAction<TransformParameters.None
     }
 }
 
-// Dependency-level attributes travel with ass-kt into :app / native instrumentation.
-// Register the transform in each consuming project, not just :libass-media.
+// The dependency attribute travels with ass-kt into the app and native tests.
 val assKtExternalCxx = Attribute.of("com.novum.ass-kt.external-cxx", Boolean::class.javaObjectType)
 subprojects {
     dependencies {
@@ -88,6 +87,51 @@ subprojects {
             to.attribute(ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE, "aar")
                 .attribute(assKtExternalCxx, true)
         }
+    }
+}
+
+/** FVP is rebuilt without duplicate libass; reject stale or unreviewed native inputs early. */
+abstract class VerifyFvpNativeArtifact : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val artifactFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        ZipFile(artifactFile.get().asFile).use { source ->
+            val entries = source.entries().asSequence().filter { it.name.endsWith(".so") }.toList()
+            val expected = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").flatMap { abi ->
+                setOf("libc++_shared.so", "libffmpeg.so", "libfvp.so", "libmdk.so").map { "jni/$abi/$it" }
+            }.toSet()
+            check(entries.size == expected.size && entries.map { it.name }.toSet() == expected) {
+                "Unexpected FVP native inventory; rebuild tools/build-fvp.ps1 or tools/build-fvp.sh. " +
+                    "The plugin AAR must exclude its duplicate libass."
+            }
+            // Only the SDK's precompiled libraries are pinned here. FVP and its C++
+            // runtime are built from pinned source/NDK and checked against this build at APK audit.
+            val inventory = entries.filter { it.name.substringAfterLast("/") in setOf("libmdk.so", "libffmpeg.so") }
+                .sortedBy { it.name }.joinToString("") { entry ->
+                    val hash = MessageDigest.getInstance("SHA-256").digest(source.getInputStream(entry).use { it.readBytes() })
+                        .joinToString("") { "%02x".format(it) }
+                    "${entry.name}=$hash\n"
+                }
+            val hash = MessageDigest.getInstance("SHA-256").digest(inventory.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            check(hash == "d0e0bdb912f8da5bb3826c4d3c20554e685ff47e82cd2d93a99a84517513f014") {
+                "Unreviewed MDK 0.40.1 native binaries: $hash"
+            }
+        }
+    }
+}
+
+val verifyFvpNativeArtifact = tasks.register<VerifyFvpNativeArtifact>("verifyFvpNativeArtifact") {
+    artifactFile.set(layout.projectDirectory.file(
+        "mdk-flutter/build/host/outputs/repo/com/mediadevkit/fvp/fvp_release/1.0/fvp_release-1.0.aar",
+    ))
+}
+project(":core:player") {
+    plugins.withId("com.android.library") {
+        tasks.named("preBuild") { dependsOn(verifyFvpNativeArtifact) }
     }
 }
 

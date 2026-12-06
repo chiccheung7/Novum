@@ -40,8 +40,6 @@ import com.novum.tv.BuildConfig
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.MpvDecodeMode
-import com.novum.tv.data.settings.MpvVideoOutput
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
@@ -269,7 +267,7 @@ private fun SettingsMenuRow(
 }
 
 /** 偏好浮层种类（字幕/音轨共用浮层结构；画质独立选项）。 */
-private enum class LangPrefKind { Subtitle, Audio, Quality, Engine, Mode, MpvDecode, MpvOutput }
+private enum class LangPrefKind { Subtitle, Audio, Quality, Engine, Mode,   }
 
 /** 偏好选项：资源标签与持久化值。 */
 private data class PrefOption(val value: String, val labelRes: Int)
@@ -314,7 +312,7 @@ private val QUALITY_OPTIONS = listOf(
 
 private val ENGINE_OPTIONS = listOf(
     PrefOption(PlayerEngineType.Media3.name, R.string.settings_player_engine_media3),
-    PrefOption(PlayerEngineType.Mpv.name, R.string.settings_player_engine_mpv),
+    PrefOption(PlayerEngineType.MdkExperimental.name, R.string.settings_player_engine_mdk),
 )
 
 private val MODE_OPTIONS = listOf(
@@ -323,16 +321,9 @@ private val MODE_OPTIONS = listOf(
     PrefOption(PlaybackMode.ForceTranscode.name, R.string.settings_playback_mode_force),
 )
 
-private val MPV_DECODE_OPTIONS = listOf(
-    PrefOption(MpvDecodeMode.Auto.name, R.string.settings_mpv_decode_auto),
-    PrefOption(MpvDecodeMode.Copy.name, R.string.settings_mpv_decode_copy),
-    PrefOption(MpvDecodeMode.Software.name, R.string.settings_mpv_decode_software),
-)
 
-private val MPV_OUTPUT_OPTIONS = listOf(
-    PrefOption(MpvVideoOutput.Gpu.name, R.string.settings_mpv_output_gpu),
-    PrefOption(MpvVideoOutput.DirectExperimental.name, R.string.settings_mpv_output_direct),
-)
+
+
 
 /** 字幕语言偏好展示名：命中选项用其标签，未设置显示「默认」。 */
 @Composable
@@ -395,8 +386,6 @@ private fun SectionContent(
                 LangPrefKind.Quality -> stringResource(R.string.settings_pref_quality)
                 LangPrefKind.Engine -> stringResource(R.string.settings_player_engine)
                 LangPrefKind.Mode -> stringResource(R.string.settings_playback_mode)
-                LangPrefKind.MpvDecode -> stringResource(R.string.settings_mpv_decode_mode)
-                LangPrefKind.MpvOutput -> stringResource(R.string.settings_mpv_video_output)
             }
             val prefOptions: List<PrefOption> = when (kind) {
                 LangPrefKind.Subtitle -> SUBTITLE_LANG_OPTIONS
@@ -404,8 +393,6 @@ private fun SectionContent(
                 LangPrefKind.Quality -> QUALITY_OPTIONS
                 LangPrefKind.Engine -> ENGINE_OPTIONS
                 LangPrefKind.Mode -> MODE_OPTIONS
-                LangPrefKind.MpvDecode -> MPV_DECODE_OPTIONS
-                LangPrefKind.MpvOutput -> MPV_OUTPUT_OPTIONS
             }
             val prefCurrent: String = when (kind) {
                 LangPrefKind.Subtitle -> settings.subtitleLanguage
@@ -413,8 +400,6 @@ private fun SectionContent(
                 LangPrefKind.Quality -> settings.versionStrategy
                 LangPrefKind.Engine -> settings.playerEngine.name
                 LangPrefKind.Mode -> settings.playbackMode.name
-                LangPrefKind.MpvDecode -> settings.mpvDecodeMode.name
-                LangPrefKind.MpvOutput -> settings.mpvVideoOutput.name
             }
             OptionPrefDialog(
                 title = prefTitle,
@@ -427,8 +412,6 @@ private fun SectionContent(
                         LangPrefKind.Quality -> viewModel.setVersionStrategy(value)
                         LangPrefKind.Engine -> viewModel.setPlayerEngine(PlayerEngineType.fromStoredName(value))
                         LangPrefKind.Mode -> viewModel.setPlaybackMode(PlaybackMode.valueOf(value))
-                        LangPrefKind.MpvDecode -> viewModel.setMpvDecodeMode(MpvDecodeMode.valueOf(value))
-                        LangPrefKind.MpvOutput -> viewModel.setMpvVideoOutput(MpvVideoOutput.valueOf(value))
                     }
                     langPrefDialog = null
                 },
@@ -555,37 +538,14 @@ private fun SectionContent(
                         checked = settings.parallelBuffering,
                         onCheckedChange = viewModel::setParallelBuffering,
                     )
-                    if (settings.playerEngine == PlayerEngineType.Mpv) {
-                        SettingRow(
-                            label = stringResource(R.string.settings_mpv_video_output),
-                            value = stringResource(MPV_OUTPUT_OPTIONS.first { it.value == settings.mpvVideoOutput.name }.labelRes),
-                            onAction = { langPrefDialog = LangPrefKind.MpvOutput },
+
+                    if (settings.playerEngine == PlayerEngineType.Media3) {
+                        NovumSwitchRow(
+                            text = stringResource(R.string.settings_audio_passthrough),
+                            checked = settings.audioPassthrough,
+                            onCheckedChange = viewModel::setAudioPassthrough,
                         )
-                        if (settings.mpvVideoOutput == MpvVideoOutput.DirectExperimental) {
-                            Text(
-                                text = stringResource(R.string.settings_mpv_direct_hint) + "\n" + stringResource(R.string.settings_mpv_direct_quality_unavailable),
-                                style = NovumType.Caption,
-                                color = NovumPalette.PaperMuted,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                            )
-                        } else {
-                            SettingRow(
-                                label = stringResource(R.string.settings_mpv_decode_mode),
-                                value = stringResource(MPV_DECODE_OPTIONS.first { it.value == settings.mpvDecodeMode.name }.labelRes),
-                                onAction = { langPrefDialog = LangPrefKind.MpvDecode },
-                            )
-                            NovumSwitchRow(
-                                text = stringResource(R.string.settings_mpv_high_quality),
-                                checked = settings.mpvHighQuality,
-                                onCheckedChange = viewModel::setMpvHighQuality,
-                            )
-                        }
                     }
-                    NovumSwitchRow(
-                        text = stringResource(R.string.settings_audio_passthrough),
-                        checked = settings.audioPassthrough,
-                        onCheckedChange = viewModel::setAudioPassthrough,
-                    )
                     NovumSwitchRow(
                         text = stringResource(R.string.settings_auto_skip_intro),
                         checked = settings.autoSkipIntro,

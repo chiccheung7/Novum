@@ -57,15 +57,15 @@ void closeFrame(VideoFrame* frame) {
   frame->conversion->release();
   delete frame;
 }
-int matrixFor(const AVFrame* frame) {
-  return VideoConversionCache::matrixFor(frame);
-}
 int scale(VideoFrame* decoded, AVPixelFormat targetFormat, uint8_t* const target[4],
           const int strides[4]) {
   return decoded->conversion->scale(decoded->frame, decoded->width, decoded->height,
       targetFormat, target, strides);
 }
 void renderCpu(JNIEnv* env, VideoFrame* frame, ANativeWindow* window) {
+  if (VideoConversionCache::matrixFor(frame->frame) < 0) {
+    fail(env, "Unsupported decoded video color matrix"); return;
+  }
   int result = ANativeWindow_setBuffersGeometry(window, frame->width, frame->height, WINDOW_FORMAT_RGBA_8888);
   ANativeWindow_Buffer buffer{};
   if (result == 0) result = ANativeWindow_lock(window, &buffer, nullptr);
@@ -176,19 +176,19 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeReceive(
   const AVPixFmtDescriptor* pixel = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(frame->format));
   // Codec strings/color metadata can be absent or wrong. Enforce the AV1 contract on actual
   // decoded pixels too; dav1d's wider profile/12-bit capability is not our display guarantee.
-  const bool av1MatrixSupported = frame->colorspace == AVCOL_SPC_UNSPECIFIED
-      || frame->colorspace == AVCOL_SPC_BT709 || frame->colorspace == AVCOL_SPC_FCC
-      || frame->colorspace == AVCOL_SPC_BT470BG || frame->colorspace == AVCOL_SPC_SMPTE170M
-      || frame->colorspace == AVCOL_SPC_SMPTE240M;
+  const int matrix = VideoConversionCache::matrixFor(frame);
   if (ctx->codec->codec_id == AV_CODEC_ID_AV1
       && ((ctx->codec->profile != FF_PROFILE_UNKNOWN && ctx->codec->profile != FF_PROFILE_AV1_MAIN)
           || (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUV420P10LE)
-          || !av1MatrixSupported)) {
+          || matrix < 0)) {
     av_frame_free(&frame); fail(env, "AV1 requires supported SDR matrices and Main profile 8/10-bit 4:2:0"); return -1;
   }
   if (result < 0 || !pixel || (pixel->flags & AV_PIX_FMT_FLAG_HWACCEL) || frame->width < 1 || frame->height < 1
       || frame->width > 4096 || frame->height > 4096 || static_cast<int64_t>(frame->width) * frame->height > kMaxPixels) {
     av_frame_free(&frame); fail(env, "Unsupported decoded video frame"); return -1;
+  }
+  if (matrix < 0) {
+    av_frame_free(&frame); fail(env, "Unsupported decoded video color matrix"); return -1;
   }
   int width = frame->width;
   AVRational sar = frame->sample_aspect_ratio;
@@ -216,7 +216,7 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoDecoder_nativeReceive(
     const int uvStride = (width + 1) / 2;
     jmethodID initYuv = env->GetMethodID(cls, "initForYuvFrame", "(IIIII)Z");
     bool ready = env->CallBooleanMethod(output, initYuv, width, frame->height, width, uvStride,
-        matrixFor(frame) == SWS_CS_ITU709 ? 2 : 1);
+        matrix == SWS_CS_ITU709 ? 2 : 1);
     if (!ready || env->ExceptionCheck()) { closeFrame(decoded); fail(env, "YUV output allocation failed"); return -1; }
     jobject buffer = env->GetObjectField(output, env->GetFieldID(cls, "data", "Ljava/nio/ByteBuffer;"));
     auto* y = static_cast<uint8_t*>(env->GetDirectBufferAddress(buffer));
@@ -269,6 +269,9 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoSurface_nativeRender(
   auto* output = reinterpret_cast<SurfaceOutput*>(outputHandle);
   auto* frame = reinterpret_cast<VideoFrame*>(frameHandle);
   if (!output || !frame) { fail(env, "Video output released"); return 0; }
+  if (VideoConversionCache::matrixFor(frame->frame) < 0) {
+    fail(env, "Unsupported decoded video color matrix"); return 0;
+  }
   ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
   if (!window) { if (!env->ExceptionCheck()) fail(env, "Video surface unavailable"); return 0; }
   if (window != output->window) {

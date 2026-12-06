@@ -328,6 +328,11 @@ Java_androidx_media3_decoder_ffmpeg_FfmpegVideoSurfaceRendererTest_nativeReject(
       case 7: frame.value->colorspace = AVCOL_SPC_BT2020_CL; break;
       case 8: frame.value->linesize[0] = 1; break;
       case 9: break; // Missing output exercises validation before touching EGL.
+      case 10: frame.value->colorspace = AVCOL_SPC_YCGCO; break;
+      case 11: frame.value->colorspace = AVCOL_SPC_RGB; break; // Inconsistent with YUV pixels.
+      case 12: frame.value->colorspace = AVCOL_SPC_RESERVED; break;
+      case 13: frame.value->colorspace = static_cast<AVColorSpace>(255); break;
+      case 14: frame.value->colorspace = AVCOL_SPC_CHROMA_DERIVED_NCL; break;
       default: throw std::runtime_error("Unknown rejection fixture");
     }
     Window window(env, surface);

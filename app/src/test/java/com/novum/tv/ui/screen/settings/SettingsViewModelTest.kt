@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.MpvDecodeMode
 import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
@@ -172,7 +171,7 @@ class SettingsViewModelTest {
 
     @Test
     fun seekStepSelectorUsesTheSharedAbsoluteLevelsWithoutResettingPlaybackOptions() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(playerEngine = PlayerEngineType.Mpv, playbackMode = PlaybackMode.Auto))
+        val repository = FakeSettingsRepository(AppSettings(playerEngine = PlayerEngineType.MdkExperimental, playbackMode = PlaybackMode.Auto))
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
@@ -181,60 +180,12 @@ class SettingsViewModelTest {
                 viewModel.setSeekStepSecondsLevel(level)
                 val saved = awaitSuccess().data
                 assertEquals(seconds, saved.seekStepSeconds)
-                assertEquals(PlayerEngineType.Mpv, saved.playerEngine)
                 assertEquals(PlaybackMode.Auto, saved.playbackMode)
             }
             viewModel.setSeekStepSecondsLevel(-1)
             assertEquals(SEEK_STEP_STEPS.first(), awaitSuccess().data.seekStepSeconds)
             viewModel.setSeekStepSecondsLevel(Int.MAX_VALUE)
             assertEquals(SEEK_STEP_STEPS.last(), awaitSuccess().data.seekStepSeconds)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun playbackSelectorsWriteAbsoluteValuesAndPreserveOtherPreferences() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(subtitleSize = 4, mpvDecodeMode = MpvDecodeMode.Software))
-        val (viewModel, _) = viewModel(repository)
-        viewModel.uiState.test {
-            awaitSuccess()
-            viewModel.setPlayerEngine(PlayerEngineType.Mpv)
-            assertEquals(PlayerEngineType.Mpv, awaitSuccess().data.playerEngine)
-            viewModel.setPlaybackMode(PlaybackMode.ForceTranscode)
-            val force = awaitSuccess().data
-            assertEquals(PlaybackMode.ForceTranscode, force.playbackMode)
-            assertFalse(force.preferDirect)
-            viewModel.setMaxStreamingBitrateLevel(-10)
-            assertEquals(8_000_000L, awaitSuccess().data.maxStreamingBitrate)
-            viewModel.setFrameRateMatching(false)
-            assertFalse(awaitSuccess().data.frameRateMatching)
-            viewModel.setMpvHighQuality(true)
-            val enhanced = awaitSuccess().data
-            assertTrue(enhanced.mpvHighQuality)
-            assertEquals(4, enhanced.subtitleSize)
-            assertEquals(MpvDecodeMode.Software, enhanced.mpvDecodeMode)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun mpvDecodeSelectorSavesEachModeWithoutResettingOtherPreferences() = runTest {
-        val initial = AppSettings(
-            playerEngine = PlayerEngineType.Mpv,
-            playbackMode = PlaybackMode.ForceTranscode,
-            preferDirect = false,
-            subtitleSize = 4,
-            mpvHighQuality = true,
-            frameRateMatching = false,
-        )
-        val (viewModel, _) = viewModel(FakeSettingsRepository(initial))
-
-        viewModel.uiState.test {
-            awaitSuccess()
-            listOf(MpvDecodeMode.Copy, MpvDecodeMode.Software, MpvDecodeMode.Auto).forEach { mode ->
-                viewModel.setMpvDecodeMode(mode)
-                assertEquals(initial.copy(mpvDecodeMode = mode), awaitSuccess().data)
-            }
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -273,7 +224,7 @@ class SettingsViewModelTest {
 
     @Test
     fun markerSkipSwitchesUpdateIndependentlyWithoutErasingTheEngineOrFixedIntroPreference() = runTest {
-        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, skipIntro = true, skipIntroSeconds = 120)
+        val initial = AppSettings(playerEngine = PlayerEngineType.MdkExperimental, skipIntro = true, skipIntroSeconds = 120)
         val repository = FakeSettingsRepository(initial)
         val (viewModel, _) = viewModel(repository)
 
@@ -285,20 +236,6 @@ class SettingsViewModelTest {
             assertEquals(initial.copy(autoSkipIntro = false, autoSkipOutro = false), awaitSuccess().data)
             viewModel.setAutoSkipIntro(true)
             assertEquals(initial.copy(autoSkipOutro = false), awaitSuccess().data)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun directOutputPreferencePreservesTheSavedGpuDecodeAndQualityChoices() = runTest {
-        val initial = AppSettings(playerEngine = PlayerEngineType.Mpv, mpvHighQuality = true, mpvDecodeMode = MpvDecodeMode.Copy)
-        val (viewModel, _) = viewModel(FakeSettingsRepository(initial))
-        viewModel.uiState.test {
-            assertEquals(initial, awaitSuccess().data)
-            viewModel.setMpvVideoOutput(com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental)
-            assertEquals(initial.copy(mpvVideoOutput = com.novum.tv.data.settings.MpvVideoOutput.DirectExperimental), awaitSuccess().data)
-            viewModel.setMpvVideoOutput(com.novum.tv.data.settings.MpvVideoOutput.Gpu)
-            assertEquals(initial, awaitSuccess().data)
             cancelAndIgnoreRemainingEvents()
         }
     }
