@@ -550,30 +550,70 @@ class MdkVideoRoot extends StatelessWidget {
             if (size.width <= 0 || size.height <= 0) {
               return const SizedBox.expand();
             }
-            final ratio = switch (bridge.aspect) {
-              '16:9' => 16 / 9,
-              '4:3' => 4 / 3,
-              _ => size.aspectRatio,
-            };
-            return ClipRect(
-              child: SizedBox.expand(
-                child: FittedBox(
-                  fit: bridge.aspect == 'fill'
-                      ? BoxFit.fill
-                      : bridge.aspect == 'zoom'
-                      ? BoxFit.cover
-                      : BoxFit.contain,
-                  child: SizedBox(
-                    width: size.height * ratio,
-                    height: size.height,
-                    child: VideoPlayer(current, key: ValueKey(current)),
-                  ),
-                ),
-              ),
+            return MdkVideoViewport(
+              sourceSize: size,
+              aspect: bridge.aspect,
+              child: VideoPlayer(current, key: ValueKey(current)),
             );
           },
         ),
       ),
     ),
+  );
+}
+
+/// Gives the Android platform view its actual on-screen layout dimensions.
+///
+/// A FittedBox around a source-sized SurfaceView scales Flutter's layer, while
+/// the native surface can retain its unscaled size. Keep the native view in
+/// viewport coordinates instead; its full-resolution buffer is managed by FVP.
+class MdkVideoViewport extends StatelessWidget {
+  const MdkVideoViewport({
+    super.key,
+    required this.sourceSize,
+    required this.aspect,
+    required this.child,
+  });
+
+  final Size sourceSize;
+  final String aspect;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final viewport = constraints.biggest;
+      if (!viewport.isFinite ||
+          viewport.isEmpty ||
+          !sourceSize.isFinite ||
+          sourceSize.isEmpty) {
+        return const SizedBox.shrink();
+      }
+      final ratio = switch (aspect) {
+        '16:9' => 16 / 9,
+        '4:3' => 4 / 3,
+        _ => sourceSize.aspectRatio,
+      };
+      final fitWidth = aspect == 'zoom'
+          ? ratio < viewport.aspectRatio
+          : ratio > viewport.aspectRatio;
+      final display = aspect == 'fill'
+          ? viewport
+          : fitWidth
+          ? Size(viewport.width, viewport.width / ratio)
+          : Size(viewport.height * ratio, viewport.height);
+      return ClipRect(
+        child: SizedBox.expand(
+          child: OverflowBox(
+            alignment: Alignment.center,
+            minWidth: display.width,
+            maxWidth: display.width,
+            minHeight: display.height,
+            maxHeight: display.height,
+            child: child,
+          ),
+        ),
+      );
+    },
   );
 }

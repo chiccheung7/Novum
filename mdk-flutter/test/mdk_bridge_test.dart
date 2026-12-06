@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:novum_mdk_flutter/mdk_bridge.dart';
 import 'package:video_player/video_player.dart';
@@ -117,6 +118,102 @@ void main() {
     expect(bridge.snapshot()['bufferedPositionMs'], isNull);
     expect(bridge.snapshot()['decoderName'], isNull);
     expect(bridge.snapshot()['droppedFrames'], isNull);
+  });
+
+  testWidgets('4K platform view is laid out at viewport size without scaling', (
+    tester,
+  ) async {
+    const surface = Key('native-video-surface');
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 640,
+            height: 360,
+            child: MdkVideoViewport(
+              sourceSize: Size(3840, 2160),
+              aspect: 'fit',
+              child: SizedBox.expand(key: surface),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byKey(surface)), const Size(640, 360));
+    expect(find.byType(FittedBox), findsNothing);
+    expect(find.byType(Transform), findsNothing);
+  });
+
+  testWidgets('forced ratios size and center the native view in the viewport', (
+    tester,
+  ) async {
+    const surface = Key('native-video-surface');
+    const viewport = Key('video-viewport');
+    for (final aspect in ['4:3', '16:9', 'fill']) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              key: viewport,
+              width: 640,
+              height: 360,
+              child: MdkVideoViewport(
+                sourceSize: const Size(3840, 2160),
+                aspect: aspect,
+                child: const SizedBox.expand(key: surface),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.getSize(find.byKey(surface)),
+        aspect == '4:3' ? const Size(480, 360) : const Size(640, 360),
+      );
+      expect(
+        tester.getCenter(find.byKey(surface)),
+        tester.getCenter(find.byKey(viewport)),
+      );
+    }
+  });
+
+  testWidgets('contain and cover use real bounds for a wide 4K frame', (
+    tester,
+  ) async {
+    const surface = Key('native-video-surface');
+    const viewport = Key('video-viewport');
+    for (final aspect in ['fit', 'zoom', 'fill']) {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              key: viewport,
+              width: 640,
+              height: 360,
+              child: MdkVideoViewport(
+                sourceSize: const Size(3840, 1600),
+                aspect: aspect,
+                child: const SizedBox.expand(key: surface),
+              ),
+            ),
+          ),
+        ),
+      );
+      final size = tester.getSize(find.byKey(surface));
+      expect(size.width, closeTo(aspect == 'zoom' ? 864 : 640, 0.001));
+      expect(size.height, closeTo(aspect == 'fit' ? 640 / 2.4 : 360, 0.001));
+      expect(
+        tester.getCenter(find.byKey(surface)),
+        tester.getCenter(find.byKey(viewport)),
+      );
+      expect(tester.getSize(find.byKey(viewport)), const Size(640, 360));
+      expect(find.byType(ClipRect), findsOneWidget);
+      expect(find.byType(FittedBox), findsNothing);
+      expect(find.byType(Transform), findsNothing);
+    }
   });
 
   test(
