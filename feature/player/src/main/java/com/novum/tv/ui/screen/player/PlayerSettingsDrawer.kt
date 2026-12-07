@@ -107,6 +107,7 @@ internal enum class DrawerTab(
 
     /** 弹幕（UHDNOW 原生能力；开关/渲染参数/匹配与手动搜索）。 */
     Danmaku(R.string.player_drawer_danmaku),
+    WatchParty(R.string.party_title),
 
     Audio(R.string.player_drawer_audio),
     Quality(R.string.player_drawer_quality),
@@ -178,6 +179,8 @@ internal class PlayerLiveStats {
 @Composable
 internal fun PlayerSettingsDrawer(
     visible: Boolean,
+    watchPartyAvailable: Boolean = false,
+    onPartyOpenMedia: (String, String) -> Unit = { _, _ -> },
     initialTab: DrawerTab,
     onTabsFocusChanged: (Boolean) -> Unit,
     /** 抽屉容器修饰符（右侧滑入层的对齐锚点等）。 */
@@ -379,6 +382,7 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.entries
                             .filter { tab -> tab != DrawerTab.Versions || versions.size > 1 }
                             .filter { tab -> tab != DrawerTab.Playback || playbackSettings != null }
+                            .filter { tab -> tab != DrawerTab.WatchParty || watchPartyAvailable }
                             .forEach { tab ->
                             NovumChip(
                                 label = stringResource(tab.labelRes),
@@ -421,6 +425,10 @@ internal fun PlayerSettingsDrawer(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     when (currentTab) {
+                        DrawerTab.WatchParty -> WatchPartyPanel(
+                            createAssetId = plan.mediaSourceId,
+                            onOpenMedia = { item, asset, _ -> onPartyOpenMedia(item, asset) },
+                        )
                         DrawerTab.Episodes -> EpisodesTab(
                             episodes = episodes,
                             currentEpisodeId = currentEpisodeId,

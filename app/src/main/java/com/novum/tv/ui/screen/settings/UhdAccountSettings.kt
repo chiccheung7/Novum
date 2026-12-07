@@ -1,9 +1,15 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -17,6 +23,7 @@ import com.novum.tv.data.repository.UhdFeaturesRepository
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
@@ -54,14 +61,18 @@ class UhdAccountViewModel @Inject constructor(private val repository: UhdFeature
 internal fun UhdAccountSettings(viewModel: UhdAccountViewModel = hiltViewModel()) {
     if (!viewModel.available) return
     val state by viewModel.state.collectAsStateWithLifecycle()
+    UhdAccountContent(state, onRefresh = viewModel::refresh)
+}
+
+@Composable
+internal fun UhdAccountContent(state: NativeAccountState, onRefresh: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
-        Text(stringResource(R.string.uhd_account_title), style = NovumType.Section, color = NovumPalette.Paper)
         val subscription = state.subscription
         val traffic = state.traffic
         val plan = subscription?.get("plan") as? JsonObject
         AccountSection(stringResource(R.string.uhd_account_usage_section)) {
             AccountInfo(stringResource(R.string.uhd_account_plan), plan?.value("name") ?: if (state.loading) stringResource(R.string.uhd_loading) else "—")
-            AccountInfo(stringResource(R.string.uhd_account_expires), subscription?.value("expires_at") ?: "—")
+            AccountInfo(stringResource(R.string.uhd_account_expires), formatAccountDateTime(subscription?.value("expires_at")))
             val used = traffic?.long("used_bytes")
             val limit = traffic?.long("limit_bytes")
             AccountInfo(stringResource(R.string.uhd_account_traffic), when {
@@ -69,7 +80,7 @@ internal fun UhdAccountSettings(viewModel: UhdAccountViewModel = hiltViewModel()
                 traffic != null -> "${gib(used)} / ${gib(limit)}"
                 else -> "—"
             })
-            AccountInfo(stringResource(R.string.uhd_account_traffic_updated), traffic?.value("updated_at") ?: "—")
+            AccountInfo(stringResource(R.string.uhd_account_traffic_updated), formatAccountDateTime(traffic?.value("updated_at")))
         }
         AccountSection(stringResource(R.string.uhd_account_device_section)) {
             AccountInfo(stringResource(R.string.uhd_account_video_limit), subscription?.value("active_video_delivery_limit") ?: "—")
@@ -79,18 +90,25 @@ internal fun UhdAccountSettings(viewModel: UhdAccountViewModel = hiltViewModel()
         }
         state.error?.let { Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger) }
         AccountSection(stringResource(R.string.uhd_account_status_section)) {
-            AccountInfo(stringResource(R.string.uhd_account_checked), state.checkedAt ?: "—")
-            SettingRow(label = stringResource(R.string.uhd_account_refresh_label), value = if (state.loading) stringResource(R.string.uhd_updating) else stringResource(R.string.uhd_refresh), onAction = viewModel::refresh)
+            AccountInfo(stringResource(R.string.uhd_account_checked), formatAccountDateTime(state.checkedAt))
         }
-        UhdTeamSettings()
-        UhdCollectionSettings()
+        SettingRow(label = stringResource(R.string.uhd_account_refresh_label), value = if (state.loading) stringResource(R.string.uhd_updating) else stringResource(R.string.uhd_refresh), onAction = onRefresh)
     }
 }
 
 @Composable
 private fun AccountSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxWidth().novumGlassPanel().padding(horizontal = 18.dp, vertical = 14.dp),
+        // Read-only blocks also need focus targets on TV: otherwise DPAD jumps over the
+        // subscription information to the actions below and cannot scroll back through it.
+        modifier = Modifier.fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = title }
+            .focusable()
+            .novumGlassPanel()
+            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Large)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(title, style = NovumType.Caption, color = NovumPalette.Accent)
@@ -100,9 +118,9 @@ private fun AccountSection(title: String, content: @Composable ColumnScope.() ->
 
 @Composable
 private fun AccountInfo(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = NovumType.Body, color = NovumPalette.PaperMuted)
-        Text(value, style = NovumType.Body, color = NovumPalette.Paper)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(label, style = NovumType.Body, color = NovumPalette.PaperMuted, modifier = Modifier.weight(0.42f))
+        Text(value, style = NovumType.Body, color = NovumPalette.Paper, modifier = Modifier.weight(0.58f))
     }
 }
 

@@ -8,6 +8,7 @@ import com.novum.tv.data.text.MediaStrings
  */
 object FakeMediaStrings : MediaStrings {
     override fun recentBroadcastsTitle(): String = "近期热播"
+    override fun hotRecommendationsTitle(): String = "热播推荐"
     override fun typeMovie(): String = "电影"
     override fun typeSeries(): String = "剧集"
     override fun typeEpisode(): String = "分集"

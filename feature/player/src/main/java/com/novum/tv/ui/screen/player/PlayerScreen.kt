@@ -77,8 +77,10 @@ fun PlayerScreen(
     onOpenEpisode: (itemId: String, mediaSourceId: String?, finished: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = hiltViewModel(),
+    watchPartyViewModel: WatchPartyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val party by watchPartyViewModel.state.collectAsStateWithLifecycle()
     // 音画同步微调：音频/字幕延迟毫秒（正=推迟），会话级
     var audioDelayMs by remember { mutableLongStateOf(0L) }
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
@@ -292,6 +294,13 @@ fun PlayerScreen(
     }
 
     val plan = state.data
+    WatchPartyPlayback(
+        repository = watchPartyViewModel.repository, player = player,
+        itemId = viewModel.itemId, plan = plan,
+        onOpenMedia = { id, asset -> onOpenEpisode(id, asset, false) },
+        onChangeVersion = { asset -> viewModel.selectMediaVersion(asset,
+            party.room?.positionMs ?: 0L, player.activePlaybackPlan()) },
+    )
     val subtitlesEnabled = state.subtitlesEnabled
     LaunchedEffect(plan) {
         if (plan?.dolbyVisionWarning == true) {
@@ -417,6 +426,9 @@ fun PlayerScreen(
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
+                    watchPartyAvailable = viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
+                    watchPartyActive = party.room != null,
+                    timelineLocked = party.room != null && (!party.isHost || !party.connected),
                     markerSkipState = markerSkipState,
                     engine = engine,
                     playbackSettings = state.playbackSettings,
@@ -478,6 +490,10 @@ fun PlayerScreen(
                     subtitlesEnabled = subtitlesEnabled,
                     nextEpisodeId = state.nextEpisodeId,
                     onOpenEpisode = { nextId, sourceId, finished ->
+                        if (party.room != null) {
+                            if (party.isHost) watchPartyViewModel.switchItem(nextId, sourceId)
+                            return@PlayerStage
+                        }
                         // 片尾自动切集按自然完成上报；用户中途选集仍上报停止。
                         if (finished) reportFinished() else reportStopped()
                         onOpenEpisode(nextId, sourceId, finished)
@@ -491,7 +507,9 @@ fun PlayerScreen(
                     },
                     selectedVersionId = plan.mediaSourceId,
                     onSelectVersion = { sourceId ->
-                        viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
+                        if (party.room != null) {
+                            if (party.isHost) watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
+                        } else viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
                     versionSwitching = state.versionSwitching,
                     versionStrategy = state.versionStrategy,

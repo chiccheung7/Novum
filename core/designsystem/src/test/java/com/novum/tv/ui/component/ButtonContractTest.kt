@@ -29,7 +29,7 @@ class ButtonContractTest {
                 cursor = start + 1
                 val open = start + "NovumButton".length
                 val args = balancedArguments(text, open) ?: continue
-                val fixedWidth = Regex("""\.(width|size|weight)\(""").containsMatchIn(args)
+                val fixedWidth = hasExplicitWidth(args)
                 if (fixedWidth && !args.contains("centerContent = true")) {
                     val line = text.substring(0, start).count { it == '\n' } + 1
                     offenders += "${file.relativeTo(projectRoot)}:$line"
@@ -57,7 +57,7 @@ class ButtonContractTest {
                 cursor = start + 1
                 val open = start + "NovumButton".length
                 val args = balancedArguments(text, open) ?: continue
-                val fixedWidth = Regex("""\.(width|size|weight)\(""").containsMatchIn(args)
+                val fixedWidth = hasExplicitWidth(args)
                 if (!fixedWidth && args.contains("centerContent = true")) {
                     val line = text.substring(0, start).count { it == '\n' } + 1
                     offenders += "${file.relativeTo(projectRoot)}:$line"
@@ -158,6 +158,10 @@ class ButtonContractTest {
     private fun kotlinSources(): List<File> = sourceRoots
         .filter { it.exists() }
         .flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+
+    /** fillMaxWidth deliberately owns the bounded row; centering cannot steal a sibling's width. */
+    private fun hasExplicitWidth(arguments: String): Boolean =
+        Regex("""\.(width|size|weight|fillMaxWidth)\(""").containsMatchIn(arguments)
 
     /**
      * 取出一次完整调用的文本：参数括号 + 紧随其后的尾随 lambda。

@@ -1,64 +1,41 @@
 package com.novum.tv.ui.screen.login
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,22 +44,15 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.ui.common.userMessage
-import com.novum.tv.ui.component.NovumButton
-import com.novum.tv.ui.component.NovumChip
-import com.novum.tv.ui.component.NovumConfirmDialog
-import com.novum.tv.ui.component.NovumOptionListDialog
-import com.novum.tv.ui.component.NovumSafeArea
-import com.novum.tv.ui.component.NovumSwitchInline
-import com.novum.tv.ui.component.NovumTextField
+import com.novum.tv.ui.component.*
 import com.novum.tv.ui.icon.NovumIcons
-import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** A single, centered TV login form with separately editable server components. */
+/** One compact form. Optional server editing and browser authorization expand in place. */
 @Composable
 fun LoginScreen(
     onLoggedIn: () -> Unit,
@@ -90,28 +60,48 @@ fun LoginScreen(
     viewModel: LoginViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val protocolFocus = remember { FocusRequester() }
     val addressFocus = remember { FocusRequester() }
     val portFocus = remember { FocusRequester() }
+    val protocolFocus = remember { FocusRequester() }
+    val serverFocus = remember { FocusRequester() }
     val usernameFocus = remember { FocusRequester() }
     val passwordFocus = remember { FocusRequester() }
     val rememberFocus = remember { FocusRequester() }
     val loginFocus = remember { FocusRequester() }
-    val serviceTabFocus = remember { FocusRequester() }
-    val methodTabFocus = remember { FocusRequester() }
-    val loginBringIntoView = remember { BringIntoViewRequester() }
+    val methodFocus = remember { FocusRequester() }
+    val browserFocus = remember { FocusRequester() }
+    val webFocus = remember { FocusRequester() }
+    val embyFocus = remember { FocusRequester() }
+    val uhdFocus = remember { FocusRequester() }
+    val serviceFocus = if (state.serviceKind == ServiceKind.Emby) embyFocus else uhdFocus
+    val codeLogin = state.serviceKind == ServiceKind.UhdNow && state.uhdUseCode
+    val lastInput = if (codeLogin) usernameFocus else passwordFocus
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val formScroll = rememberScrollState()
+    var serverExpanded by rememberSaveable { mutableStateOf(state.serverInput.address.isBlank()) }
+    var serverEditorTouched by rememberSaveable { mutableStateOf(false) }
+    var webExpanded by rememberSaveable { mutableStateOf(false) }
+    var showProtocols by remember { mutableStateOf(false) }
     var acknowledgedServer by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmationServer by rememberSaveable { mutableStateOf<String?>(null) }
-    var showProtocols by remember { mutableStateOf(false) }
+    var confirmBrowser by rememberSaveable { mutableStateOf(false) }
     var addressWasFocused by remember { mutableStateOf(false) }
-    val codeLogin = state.serviceKind == ServiceKind.UhdNow && state.uhdUseCode
-    val lastInputFocus = if (codeLogin) usernameFocus else passwordFocus
+
+    fun launchBrowser() {
+        val url = viewModel.beginBrowserLogin() ?: return
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: android.content.ActivityNotFoundException) {
+            viewModel.browserUnavailable()
+        } catch (_: SecurityException) {
+            viewModel.browserUnavailable()
+        }
+    }
 
     val submit = {
         keyboard?.hide()
-        // IME text commits and Done can arrive in the same frame. Read the live form.
         viewModel.commitServerInput()
         val current = viewModel.state.value
         val url = current.server.toHttpUrlOrNull()
@@ -120,313 +110,288 @@ fun LoginScreen(
                 current.loginCode.matches(Regex("[0-9]{8}"))
              else current.username.isNotBlank() && current.password.isNotBlank()) &&
             current.serverInput.port.toIntOrNull() in 1..65535
-        if (!current.loading && complete && url.scheme == "http" &&
-            acknowledgedServer != current.server
-        ) {
+        if (!current.loading && complete && url.scheme == "http" && acknowledgedServer != current.server) {
+            confirmBrowser = false
             confirmationServer = current.server
-        } else {
-            viewModel.submit()
-        }
+        } else viewModel.submit()
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(state.prefillComplete) {
+        if (!state.prefillComplete) return@LaunchedEffect
+        if (!serverEditorTouched) serverExpanded = state.serverInput.address.isBlank()
         withFrameNanos { }
-        addressFocus.requestFocus()
+        if (state.serverInput.address.isBlank()) addressFocus.requestFocus() else usernameFocus.requestFocus()
     }
-    LaunchedEffect(state.success) {
-        if (state.success) onLoggedIn()
-    }
+    LaunchedEffect(state.success) { if (state.success) onLoggedIn() }
     LaunchedEffect(state.missingField) {
-        when (state.missingField) {
-            LoginUiState.LoginField.Server -> addressFocus.requestFocus()
-            LoginUiState.LoginField.Port -> portFocus.requestFocus()
-            LoginUiState.LoginField.Username -> usernameFocus.requestFocus()
-            LoginUiState.LoginField.Password -> passwordFocus.requestFocus()
-            LoginUiState.LoginField.Code -> usernameFocus.requestFocus()
-            null -> Unit
+        val target = when (state.missingField) {
+            LoginUiState.LoginField.Server -> { serverExpanded = true; addressFocus }
+            LoginUiState.LoginField.Port -> { serverExpanded = true; portFocus }
+            LoginUiState.LoginField.Username, LoginUiState.LoginField.Code -> usernameFocus
+            LoginUiState.LoginField.Password -> passwordFocus
+            LoginUiState.LoginField.WebAddress -> { webExpanded = true; webFocus }
+            null -> null
         }
+        withFrameNanos { }
+        target?.requestFocus()
     }
 
-    NovumSafeArea(modifier = modifier.imePadding()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 640.dp)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                Row(
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    NovumSafeArea(modifier.imePadding()) {
+        Column(Modifier.fillMaxSize()) {
+            LoginBrand()
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Column(
+                    Modifier.widthIn(max = 600.dp).fillMaxWidth().verticalScroll(formScroll)
+                        .padding(horizontal = 12.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Image(
-                        painter = painterResource(com.novum.tv.R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        modifier = Modifier.size(56.dp),
-                    )
-                    Text(stringResource(R.string.login_wordmark), style = NovumType.Section, color = NovumPalette.Paper)
-                }
-                Text(
-                    text = stringResource(R.string.login_title),
-                    style = NovumType.Section,
-                    color = NovumPalette.Paper,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.focusGroup(),
-                    ) {
-                        ServiceKind.entries.forEach { service ->
-                            NovumChip(
-                                label = if (service == ServiceKind.Emby) "Emby" else "UHDNow",
-                                selected = state.serviceKind == service,
-                                onClick = { if (!state.loading) viewModel.onServiceKindChange(service) },
-                                focusRequester = serviceTabFocus.takeIf { service == state.serviceKind },
-                                modifier = Modifier.fieldNavigation(
-                                    down = if (state.serviceKind == ServiceKind.UhdNow) methodTabFocus else addressFocus,
-                                ),
-                            )
-                        }
-                    }
-                    if (state.serviceKind == ServiceKind.UhdNow) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.focusGroup(),
-                        ) {
-                            NovumChip(
-                                label = stringResource(R.string.login_uhd_code_tab),
-                                selected = state.uhdUseCode,
-                                onClick = { if (!state.loading) viewModel.onUhdMethodChange(true) },
-                                focusRequester = methodTabFocus,
-                                modifier = Modifier.fieldNavigation(up = serviceTabFocus, down = addressFocus),
-                            )
-                            NovumChip(
-                                label = stringResource(R.string.login_uhd_password_tab),
-                                selected = !state.uhdUseCode,
-                                onClick = { if (!state.loading) viewModel.onUhdMethodChange(false) },
-                                modifier = Modifier.fieldNavigation(up = serviceTabFocus, down = addressFocus),
-                            )
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val tabsAboveAddress = if (state.serviceKind == ServiceKind.UhdNow) {
-                            methodTabFocus
-                        } else {
-                            serviceTabFocus
-                        }
-                        Text(
-                            stringResource(R.string.login_server),
-                            style = NovumType.Caption,
-                            color = NovumPalette.PaperMuted,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ProtocolSelector(
-                                protocol = state.serverInput.protocol,
-                                onClick = { keyboard?.hide(); showProtocols = true },
-                                modifier = Modifier
-                                    .width(132.dp)
-                                    .focusRequester(protocolFocus)
-                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, right = addressFocus),
-                            )
-                            NovumTextField(
-                                value = state.serverInput.address,
-                                onValueChange = {
-                                    acknowledgedServer = null
-                                    confirmationServer = null
-                                    viewModel.onServerChange(it)
-                                },
-                                label = stringResource(R.string.login_server),
-                                showLabel = false,
-                                keyboardType = KeyboardType.Uri,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .focusRequester(addressFocus)
-                                    .onFocusChanged {
-                                        if (addressWasFocused && !it.hasFocus) viewModel.commitServerInput()
-                                        addressWasFocused = it.hasFocus
-                                    }
-                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, left = protocolFocus, right = portFocus),
-                                keyboardActions = KeyboardActions(onNext = {
+                    Text(stringResource(R.string.login_minimal_welcome), style = NovumType.Title, color = NovumPalette.Paper)
+                    ServiceTabs(state.serviceKind, !state.loading, {
+                        keyboard?.hide()
+                        viewModel.onServiceKindChange(it)
+                        webExpanded = false
+                        serverExpanded = viewModel.state.value.serverInput.address.isBlank()
+                    }, embyFocus, uhdFocus, if (serverExpanded) addressFocus else serverFocus)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.login_server), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                                if (!serverExpanded) Text(
+                                    state.server.takeIf { it.isNotBlank() } ?: stringResource(R.string.login_server_empty),
+                                    style = NovumType.Caption, color = NovumPalette.Paper,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            LoginLink(
+                                stringResource(if (serverExpanded) R.string.login_collapse_server else R.string.login_edit_server),
+                                enabled = !state.loading, onClick = {
+                                    keyboard?.hide()
                                     viewModel.commitServerInput()
-                                    portFocus.requestFocus()
-                                }),
-                            )
-                            NovumTextField(
-                                value = state.serverInput.port,
-                                onValueChange = {
-                                    acknowledgedServer = null
-                                    confirmationServer = null
-                                    viewModel.onPortChange(it)
+                                    serverEditorTouched = true
+                                    serverExpanded = !serverExpanded
+                                    scope.launch { withFrameNanos { }; if (serverExpanded) addressFocus.requestFocus() else serverFocus.requestFocus() }
                                 },
-                                label = stringResource(R.string.login_port),
-                                showLabel = false,
-                                keyboardType = KeyboardType.Number,
-                                modifier = Modifier
-                                    .width(112.dp)
-                                    .focusRequester(portFocus)
-                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, left = addressFocus),
-                                keyboardActions = KeyboardActions(onNext = { usernameFocus.requestFocus() }),
+                                modifier = Modifier.focusRequester(serverFocus)
+                                    .fieldNavigation(up = serviceFocus, down = if (serverExpanded) addressFocus else usernameFocus),
                             )
                         }
-                    }
-                    if (state.serviceKind == ServiceKind.UhdNow) {
-                        Text(
-                            stringResource(R.string.login_uhd_server_hint),
-                            style = NovumType.Caption,
-                            color = NovumPalette.PaperMuted,
-                        )
+                        if (serverExpanded) {
+                            LoginTextField(
+                                state.serverInput.address, { serverEditorTouched = true; acknowledgedServer = null; viewModel.onServerChange(it) },
+                                stringResource(R.string.login_server), enabled = !state.loading, showLabel = false, keyboardType = KeyboardType.Uri,
+                                modifier = Modifier.focusRequester(addressFocus).onFocusChanged {
+                                    if (addressWasFocused && !it.hasFocus) viewModel.commitServerInput()
+                                    addressWasFocused = it.hasFocus
+                                }.fieldNavigation(up = serviceFocus, down = portFocus),
+                                keyboardActions = KeyboardActions(onNext = { viewModel.commitServerInput(); portFocus.requestFocus() }),
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                ProtocolSelector(state.serverInput.protocol, { keyboard?.hide(); showProtocols = true }, enabled = !state.loading, modifier =
+                                    Modifier.weight(1f).focusRequester(protocolFocus)
+                                        .fieldNavigation(up = addressFocus, down = usernameFocus, right = portFocus))
+                                LoginTextField(state.serverInput.port, { acknowledgedServer = null; viewModel.onPortChange(it) },
+                                    stringResource(R.string.login_port), enabled = !state.loading, showLabel = false, keyboardType = KeyboardType.Number,
+                                    modifier = Modifier.weight(1f).focusRequester(portFocus)
+                                        .fieldNavigation(up = addressFocus, down = usernameFocus, left = protocolFocus),
+                                    keyboardActions = KeyboardActions(onNext = { usernameFocus.requestFocus() }))
+                            }
+                        }
                     }
                     if (codeLogin) {
-                        UhdLoginCodeField(
-                            value = state.loginCode,
-                            onValueChange = viewModel::onLoginCodeChange,
-                            onDone = submit,
-                            modifier = Modifier.focusRequester(usernameFocus)
-                                .fieldNavigation(up = addressFocus, down = rememberFocus),
-                        )
-                        Text(stringResource(R.string.login_uhd_code_hint),
-                            style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.login_uhd_code_description), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                            UhdLoginCodeField(state.loginCode, viewModel::onLoginCodeChange, submit, enabled = !state.loading,
+                                modifier = Modifier.focusRequester(usernameFocus).fieldNavigation(up = serverFocus, down = rememberFocus))
+                            Text(stringResource(R.string.login_uhd_code_hint), style = NovumType.Caption, color = NovumPalette.PaperFaint)
+                        }
                     } else {
-                        NovumTextField(
-                            value = state.username,
-                            onValueChange = viewModel::onUsernameChange,
-                            label = stringResource(R.string.login_username),
-                            modifier = Modifier.focusRequester(usernameFocus)
-                                .fieldNavigation(up = addressFocus, down = passwordFocus),
-                            keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
-                        )
-                        NovumTextField(
-                            value = state.password,
-                            onValueChange = viewModel::onPasswordChange,
-                            label = if (state.serviceKind == ServiceKind.UhdNow) stringResource(R.string.login_uhd_media_password) else stringResource(R.string.login_password),
-                            isPassword = true,
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done,
-                            modifier = Modifier.focusRequester(passwordFocus)
-                                .fieldNavigation(up = usernameFocus, down = rememberFocus),
-                            keyboardActions = KeyboardActions(onDone = { submit() }),
-                        )
+                        LoginTextField(state.username, viewModel::onUsernameChange, stringResource(R.string.login_username), enabled = !state.loading,
+                            modifier = Modifier.focusRequester(usernameFocus).fieldNavigation(up = serverFocus, down = passwordFocus),
+                            keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }))
+                        LoginTextField(state.password, viewModel::onPasswordChange, stringResource(R.string.login_password), enabled = !state.loading,
+                            isPassword = true, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done,
+                            modifier = Modifier.focusRequester(passwordFocus).fieldNavigation(up = usernameFocus, down = rememberFocus),
+                            keyboardActions = KeyboardActions(onDone = { submit() }))
                     }
-                }
-                val errorText = when (state.missingField) {
-                    LoginUiState.LoginField.Server -> stringResource(R.string.login_error_server)
-                    LoginUiState.LoginField.Port -> stringResource(R.string.login_error_port)
-                    LoginUiState.LoginField.Username -> stringResource(R.string.login_error_username)
-                    LoginUiState.LoginField.Password -> stringResource(R.string.login_error_password)
-                    LoginUiState.LoginField.Code -> stringResource(R.string.login_uhd_code_invalid)
-                    null -> state.networkError?.userMessage()
-                }
-                if (errorText != null) {
-                    Text(
-                        errorText,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        style = NovumType.Caption,
-                        color = NovumPalette.Danger,
+                    val errorText = when (state.missingField) {
+                        LoginUiState.LoginField.Server -> stringResource(R.string.login_error_server)
+                        LoginUiState.LoginField.Port -> stringResource(R.string.login_error_port)
+                        LoginUiState.LoginField.Username -> stringResource(R.string.login_error_username)
+                        LoginUiState.LoginField.Password -> stringResource(R.string.login_error_password)
+                        LoginUiState.LoginField.Code -> stringResource(R.string.login_uhd_code_invalid)
+                        LoginUiState.LoginField.WebAddress -> stringResource(R.string.login_browser_invalid_web)
+                        null -> state.networkError?.userMessage()
+                    } ?: if (state.browserUnavailable) stringResource(R.string.login_browser_unavailable) else null
+                    if (errorText != null) Text(errorText, style = NovumType.Caption, color = NovumPalette.Danger,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    LoginRemember(
+                        text = stringResource(R.string.login_remember_state), checked = state.remember,
+                        onCheckedChange = viewModel::onRememberChange, enabled = !state.loading,
+                        modifier = Modifier.fillMaxWidth().focusRequester(rememberFocus).fieldNavigation(up = lastInput, down = loginFocus),
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    NovumSwitchInline(
-                        text = stringResource(R.string.login_remember),
-                        checked = state.remember,
-                        onCheckedChange = viewModel::onRememberChange,
-                        focusRequester = rememberFocus,
-                        labelSpacing = 16.dp,
-                        modifier = Modifier.width(176.dp).fieldNavigation(up = lastInputFocus),
-                    )
-                    NovumButton(
-                        onClick = submit,
-                        enabled = !state.loading,
-                        centerContent = true,
-                        modifier = Modifier.width(NovumDimens.ButtonWidth)
-                            .focusRequester(loginFocus)
-                            .fieldNavigation(up = lastInputFocus, left = rememberFocus)
-                            .bringIntoViewRequester(loginBringIntoView)
-                            .onFocusChanged {
-                                if (it.isFocused) scope.launch { loginBringIntoView.bringIntoView() }
-                            },
-                    ) {
-                        Text(
-                            stringResource(if (state.loading) R.string.login_action_loading else R.string.login_action),
-                            style = NovumType.ButtonLg,
-                        )
+                    NovumButton(onClick = submit, enabled = !state.loading, centerContent = true,
+                        modifier = Modifier.fillMaxWidth().focusRequester(loginFocus)
+                            .fieldNavigation(up = rememberFocus, down = if (state.serviceKind == ServiceKind.UhdNow) methodFocus else null)) {
+                        Text(stringResource(if (state.loading) R.string.login_action_loading else R.string.login_action), style = NovumType.ButtonLg)
+                    }
+                    if (state.serviceKind == ServiceKind.UhdNow) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LoginLink(stringResource(if (state.uhdUseCode) R.string.login_use_password else R.string.login_use_code),
+                                enabled = !state.loading, onClick = {
+                                    keyboard?.hide()
+                                    methodFocus.requestFocus()
+                                    viewModel.onUhdMethodChange(!state.uhdUseCode)
+                                    scope.launch { withFrameNanos { }; usernameFocus.requestFocus() }
+                                }, modifier = Modifier.weight(1f).focusRequester(methodFocus)
+                                    .fieldNavigation(up = loginFocus, right = browserFocus, down = if (webExpanded) webFocus else null))
+                            LoginLink(stringResource(R.string.login_browser_authorize), enabled = !state.loading, onClick = {
+                                webExpanded = !webExpanded
+                                scope.launch { withFrameNanos { }; if (webExpanded) webFocus.requestFocus() }
+                            }, modifier = Modifier.weight(1f).focusRequester(browserFocus)
+                                .fieldNavigation(up = loginFocus, left = methodFocus, down = if (webExpanded) webFocus else null))
+                        }
+                        if (webExpanded) {
+                            LoginTextField(state.webBase, viewModel::onWebBaseChange, stringResource(R.string.login_browser_web_address), enabled = !state.loading,
+                                keyboardType = KeyboardType.Uri, modifier = Modifier.focusRequester(webFocus))
+                            Text(stringResource(R.string.login_browser_web_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                            if (state.browserWaiting) {
+                                Text(stringResource(R.string.login_browser_waiting), style = NovumType.Caption, color = NovumPalette.Paper)
+                                LoginLink(stringResource(R.string.login_browser_cancel), viewModel::cancelBrowserLogin)
+                            } else NovumButton(onClick = {
+                                keyboard?.hide()
+                                viewModel.commitServerInput()
+                                val current = viewModel.state.value
+                                if (current.server.toHttpUrlOrNull()?.scheme == "http" && acknowledgedServer != current.server) {
+                                    confirmBrowser = true
+                                    confirmationServer = current.server
+                                } else launchBrowser()
+                            }, enabled = !state.loading) { Text(stringResource(R.string.login_browser_continue), style = NovumType.ButtonLg) }
+                            Text(stringResource(R.string.login_browser_fallback), style = NovumType.Caption, color = NovumPalette.PaperFaint)
+                        }
                     }
                 }
             }
         }
     }
-
-    if (showProtocols) {
-        val protocols = listOf("https", "http")
-        NovumOptionListDialog(
-            title = stringResource(R.string.login_server),
-            options = protocols.map { it.uppercase() },
-            selectedIndex = protocols.indexOf(state.serverInput.protocol),
-            width = 320.dp,
-            onSelect = {
-                acknowledgedServer = null
-                confirmationServer = null
-                viewModel.onProtocolChange(protocols[it])
-                showProtocols = false
-            },
-            onDismiss = { showProtocols = false },
-        )
-    }
-    val pendingServer = confirmationServer
-    if (pendingServer != null && pendingServer == state.server) {
-        NovumConfirmDialog(
-            title = stringResource(R.string.login_cleartext_title),
-            message = stringResource(R.string.login_cleartext_message),
-            confirmText = stringResource(R.string.login_cleartext_confirm),
-            cancelText = stringResource(R.string.login_cleartext_cancel),
+    if (showProtocols) NovumOptionListDialog(
+        title = stringResource(R.string.login_protocol), selectedIndex = if (state.serverInput.protocol == "https") 0 else 1,
+        options = listOf("HTTPS", "HTTP"),
+        onSelect = { acknowledgedServer = null; viewModel.onProtocolChange(if (it == 0) "https" else "http"); showProtocols = false },
+        onDismiss = { showProtocols = false },
+    )
+    confirmationServer?.let { pending ->
+        NovumConfirmDialog(title = stringResource(R.string.login_cleartext_title), message = stringResource(R.string.login_cleartext_message),
+            confirmText = stringResource(R.string.login_cleartext_confirm), cancelText = stringResource(R.string.login_cleartext_cancel),
             onConfirm = {
                 confirmationServer = null
-                if (viewModel.state.value.server == pendingServer) {
-                    acknowledgedServer = pendingServer
-                    viewModel.submit()
+                if (viewModel.state.value.server == pending) {
+                    acknowledgedServer = pending
+                    if (confirmBrowser) launchBrowser() else viewModel.submit()
                 }
-            },
-            onCancel = { confirmationServer = null },
-        )
+            }, onCancel = { confirmationServer = null })
     }
 }
 
 @Composable
-private fun ProtocolSelector(protocol: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun LoginBrand() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Image(painterResource(com.novum.tv.R.drawable.ic_launcher_foreground), null, Modifier.size(40.dp))
+        Text(stringResource(R.string.login_wordmark), style = NovumType.Section, color = NovumPalette.Paper)
+    }
+}
+
+@Composable
+private fun ServiceTabs(service: ServiceKind, enabled: Boolean, onSelect: (ServiceKind) -> Unit,
+                        embyFocus: FocusRequester, uhdFocus: FocusRequester, down: FocusRequester) {
+    Row(Modifier.fillMaxWidth().clip(NovumShapes.Card).background(NovumPalette.Surface).padding(4.dp)
+        .selectableGroup().focusGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        ServiceKind.entries.forEach { item ->
+            var focused by remember { mutableStateOf(false) }
+            val selected = service == item
+            val focus = if (item == ServiceKind.Emby) embyFocus else uhdFocus
+            Row(Modifier.weight(1f).heightIn(min = 52.dp).focusRequester(focus).fieldNavigation(down = down)
+                .onFocusChanged { focused = it.isFocused; if (it.isFocused && enabled && !selected) onSelect(item) }
+                .clip(NovumShapes.Card).background(when { focused -> NovumPalette.Paper; selected -> NovumPalette.RowSelected; else -> Color.Transparent })
+                .selectable(selected, enabled = enabled, role = Role.Tab, onClick = { focus.requestFocus(); onSelect(item) })
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                Image(painterResource(if (item == ServiceKind.Emby) com.novum.tv.R.drawable.emby_service_logo else com.novum.tv.R.drawable.uhdnow_service_logo),
+                    null, Modifier.size(24.dp), colorFilter = if (focused) ColorFilter.tint(NovumPalette.Ink) else null)
+                Text(if (item == ServiceKind.Emby) "Emby" else "UHDNow", style = NovumType.BodyStrong,
+                    color = if (focused) NovumPalette.Ink else if (selected) NovumPalette.Paper else NovumPalette.PaperMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     var focused by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .heightIn(min = 58.dp)
-            .clip(NovumShapes.Card)
-            .background(NovumPalette.Surface)
-            .border(
-                if (focused) 2.dp else 1.dp,
-                if (focused) NovumPalette.Paper else NovumPalette.ControlOutline,
-                NovumShapes.Card,
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(protocol.uppercase(), modifier = Modifier.weight(1f), style = NovumType.Body, color = NovumPalette.Paper)
-        Icon(
-            NovumIcons.ChevronDown,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-            tint = NovumPalette.PaperMuted,
-        )
+    Box(modifier.heightIn(min = 44.dp).clip(NovumShapes.Card)
+        .background(if (focused) NovumPalette.Paper else Color.Transparent)
+        .onFocusChanged { focused = it.isFocused }.clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center) {
+        Text(text, style = NovumType.Caption, color = if (focused) NovumPalette.Ink else NovumPalette.PaperMuted)
+    }
+}
+
+@Composable
+private fun LoginRemember(text: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    var focused by remember { mutableStateOf(false) }
+    Row(modifier.heightIn(min = 48.dp).clip(NovumShapes.Card)
+        .background(if (focused) NovumPalette.Paper else Color.Transparent)
+        .onFocusChanged { focused = it.isFocused }
+        .semantics { contentDescription = text }
+        .onPreviewKeyEvent {
+            when {
+                !enabled || it.type != KeyEventType.KeyDown -> false
+                it.key == Key.DirectionLeft && checked -> { onCheckedChange(false); true }
+                it.key == Key.DirectionRight && !checked -> { onCheckedChange(true); true }
+                else -> false
+            }
+        }.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+        .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(22.dp).clip(NovumShapes.Card)
+            .border(1.dp, if (focused) NovumPalette.Ink else NovumPalette.PaperMuted, NovumShapes.Card), contentAlignment = Alignment.Center) {
+            if (checked) Icon(NovumIcons.Check, null, Modifier.size(18.dp), tint = if (focused) NovumPalette.Ink else NovumPalette.Paper)
+        }
+        Text(text, style = NovumType.Caption, color = if (focused) NovumPalette.Ink else NovumPalette.Paper)
+    }
+}
+
+@Composable
+private fun ProtocolSelector(protocol: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    var focused by remember { mutableStateOf(false) }
+    Row(modifier.heightIn(min = 58.dp).clip(NovumShapes.Card)
+        .background(if (focused) NovumPalette.Paper else NovumPalette.Surface)
+        .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Card).onFocusChanged { focused = it.isFocused }
+        .clickable(enabled = enabled, onClick = onClick).padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(protocol.uppercase(), Modifier.weight(1f), style = NovumType.Body, color = if (focused) NovumPalette.Ink else NovumPalette.Paper)
+        Icon(NovumIcons.ChevronDown, null, Modifier.size(18.dp), tint = if (focused) NovumPalette.Ink else NovumPalette.PaperMuted)
+    }
+}
+
+@Composable
+private fun LoginTextField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true,
+                           showLabel: Boolean = true, isPassword: Boolean = false,
+                           keyboardType: KeyboardType = KeyboardType.Text, imeAction: ImeAction = ImeAction.Next,
+                           keyboardActions: KeyboardActions = KeyboardActions.Default) {
+    var focused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    Column(modifier.fillMaxWidth()) {
+        if (showLabel) Text(label, Modifier.padding(bottom = 6.dp), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+        BasicTextField(value, onValueChange, enabled = enabled, singleLine = true,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.clip(NovumShapes.Card)
+                .background(if (focused) NovumPalette.Paper else NovumPalette.Surface)
+                .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Card).onFocusChanged { focused = it.isFocused }
+                .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionCenter) keyboard?.show(); false }
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            textStyle = NovumType.Body.copy(color = if (focused) NovumPalette.Ink else NovumPalette.Paper),
+            cursorBrush = SolidColor(if (focused) NovumPalette.Ink else NovumPalette.Paper),
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType), keyboardActions = keyboardActions)
     }
 }
 
@@ -437,6 +402,7 @@ private fun UhdLoginCodeField(
     onValueChange: (String) -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf(TextFieldValue()) }
@@ -446,6 +412,7 @@ private fun UhdLoginCodeField(
     val progressDescription = stringResource(R.string.login_uhd_code_progress, value.length)
     BasicTextField(
         value = editor,
+        enabled = enabled,
         onValueChange = { input ->
             val digits = input.text.filter { it in '0'..'9' }.take(8)
             fun digitOffset(offset: Int) = input.text.take(offset).count { it in '0'..'9' }
@@ -466,20 +433,12 @@ private fun UhdLoginCodeField(
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 74.dp)
+            .heightIn(min = 64.dp)
             .onFocusChanged { focused = it.isFocused }
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) NovumPalette.Paper else NovumPalette.ControlOutline,
-                shape = NovumShapes.Card,
-            )
-            .clip(NovumShapes.Card)
-            .background(NovumPalette.Surface)
             .semantics {
                 contentDescription = codeDescription
                 stateDescription = progressDescription
-            }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            },
         decorationBox = { innerTextField ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -487,13 +446,14 @@ private fun UhdLoginCodeField(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 repeat(8) { index ->
+                    if (index == 4) Spacer(Modifier.width(8.dp))
                     val filled = index < value.length
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(56.dp)
+                            .heightIn(min = 64.dp)
                             .clip(NovumShapes.Card)
-                            .background(if (filled) NovumPalette.RowSelected else NovumPalette.Glass)
+                            .background(if (focused && index == activeCell) NovumPalette.Paper else if (filled) NovumPalette.RowSelected else NovumPalette.Glass)
                             .border(
                                 width = if (focused && index == activeCell) 2.dp else 1.dp,
                                 color = if (focused && index == activeCell) {
@@ -504,9 +464,9 @@ private fun UhdLoginCodeField(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = value.getOrNull(index)?.toString().orEmpty(),
+                            text = value.getOrNull(index)?.toString() ?: "–",
                             style = NovumType.Section,
-                            color = NovumPalette.Paper,
+                            color = if (focused && index == activeCell) NovumPalette.Ink else NovumPalette.Paper,
                         )
                     }
                 }

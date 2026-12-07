@@ -8,8 +8,8 @@
     <!-- 登录 -->
     <string name="login_title">登录</string>
     <string name="login_wordmark">NOVUM</string>
+    <string name="login_welcome">让精彩，\n即刻开场。</string>
     <string name="login_server">服务器地址</string>
-    <string name="login_uhd_server_hint">需填写 UHDNow API 地址以校验登录码；登录后会测量各线路的 API 响应延迟。</string>
     <string name="login_port">端口</string>
     <string name="login_username">用户名</string>
     <string name="login_password">密码</string>
@@ -282,6 +282,8 @@
     <string name="settings_group_account">账号</string>
     <string name="settings_connection">用户名</string>
     <string name="settings_connection_unknown">未登录</string>
+    <string name="settings_account_id">账户 ID</string>
+    <string name="settings_connection_signed_in">已登录</string>
     <string name="settings_logout">退出登录</string>
     <string name="settings_logout_action">退出</string>
     <string name="settings_logout_confirm_title">退出登录？</string>

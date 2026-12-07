@@ -1,0 +1,31 @@
+<resources>
+    <string name="party_title">同播</string>
+    <string name="party_description">与朋友一起观看，各自使用自己的账户和线路。播放影片后可创建房间，分享 8 位邀请码。</string>
+    <string name="party_create">用当前影片创建房间</string>
+    <string name="party_invite_label">8 位房间邀请码</string>
+    <string name="party_invite_value">邀请码  %1$s</string>
+    <string name="party_join">加入房间</string>
+    <string name="party_connecting">正在连接…</string>
+    <string name="party_connected">已连接</string>
+    <string name="party_reconnecting">连接中，播放已暂停…</string>
+    <string name="party_host_controls">你是房主，可控制播放、暂停、进度和视频版本。新成员加入时会暂停对齐，确认后恢复播放。</string>
+    <string name="party_member_controls">正在跟随房主。音量、音轨、字幕和线路可独立调整。</string>
+    <string name="party_open_player">进入同播播放</string>
+    <string name="party_member_online">%1$s · 在线</string>
+    <string name="party_member_offline">%1$s · 离线</string>
+    <string name="party_leave">退出同播房间</string>
+    <string name="party_end">结束所有人的同播</string>
+    <string name="party_lock">锁定房间，暂停新成员加入</string>
+    <string name="party_unlock">解锁房间</string>
+    <string name="party_transfer">移交房主给 %1$s</string>
+    <string name="party_kick">移出 %1$s</string>
+    <string name="party_control_locked">播放进度由房主控制</string>
+    <string name="party_error_login">登录已变化，请重新加入房间</string>
+    <string name="party_error_permission">当前账户没有观看或操作权限</string>
+    <string name="party_error_closed">房间已结束或邀请码无效</string>
+    <string name="party_error_conflict">房间已满、已锁定，或账户已加入其他房间</string>
+    <string name="party_error_limit">操作过于频繁，请稍后重试</string>
+    <string name="party_error_removed">你已离开此房间</string>
+    <string name="party_error_replaced">同一账户已在其他设备接管同播</string>
+    <string name="party_error_network">同播连接或操作失败，请稍后重试</string>
+</resources>

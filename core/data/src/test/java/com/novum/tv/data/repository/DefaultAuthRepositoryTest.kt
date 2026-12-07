@@ -17,6 +17,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.UserDto
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.SessionStore
+import com.novum.tv.data.remote.uhd.UhdNowClient
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
@@ -32,6 +33,9 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response as OkHttpResponse
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +58,35 @@ class DefaultAuthRepositoryTest {
         override val default = dispatcher
         override val io = dispatcher
         override val main = dispatcher
+    }
+
+    @Test
+    fun codeLoginDoesNotBorrowARememberedUsernameFromAnotherAccount() = runTest(dispatcher) {
+        val holder = SessionHolder()
+        val store = FakeSessionStore()
+        val requests = CopyOnWriteArrayList<String>()
+        val client = UhdNowClient(Json, holder, OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.encodedPath
+            val data = when {
+                request.url.encodedPath.endsWith("/login/code") ->
+                    """{"token":"new-code-session","expires_at":"2027-01-01T00:00:00Z"}"""
+                request.url.encodedPath.endsWith("/subscriptions/me") -> """{"user_id":"actual-account"}"""
+                else -> error("Unexpected authentication request")
+            }
+            OkHttpResponse.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"ok":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings, client)
+
+        val result = repository.loginUhd("https://media.example", "previous-user", "old-password", "04281753", remember = true)
+
+        assertTrue(result is NovumResult.Success)
+        assertEquals("actual-account", holder.userId)
+        assertEquals("", holder.userName)
+        assertEquals("", store.saved?.userName)
+        assertEquals(null, store.rememberedPassword)
+        assertEquals(listOf("/api/v1/stream/login/code", "/api/v1/stream/subscriptions/me"), requests.toList())
     }
 
     @Test

@@ -40,11 +40,15 @@ data class LoginUiState(
     val networkError: NovumError? = null,
     val missingField: LoginField? = null,
     val success: Boolean = false,
+    val webBase: String = "",
+    val browserWaiting: Boolean = false,
+    val browserUnavailable: Boolean = false,
+    val prefillComplete: Boolean = false,
 ) {
     val server: String get() = serverInput.withAddress(serverInput.address).url
 
     /** 本地必填校验字段。 */
-    enum class LoginField { Server, Port, Username, Password, Code }
+    enum class LoginField { Server, Port, Username, Password, Code, WebAddress }
 }
 
 /**
@@ -58,6 +62,7 @@ data class LoginUiState(
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val authRepository: AuthRepository,
+    private val browserAuthorization: UhdBrowserAuthorization? = null,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(LoginUiState())
@@ -74,6 +79,41 @@ class LoginViewModel @Inject constructor(
     private var prefilledPasswordIdentity: CredentialIdentity? = null
 
     init {
+        browserAuthorization?.let { authorization ->
+            _state.update { it.copy(webBase = authorization.rememberedWebBase, browserWaiting = authorization.waiting) }
+            viewModelScope.launch {
+                authorization.result.collect { result ->
+                    if (result == null) return@collect
+                    when (val received = authorization.takeResult()) {
+                        is UhdBrowserAuthorization.Result.Code -> {
+                            // A cold callback may arrive before the saved Emby form finishes loading.
+                            // Bind the form to this authorization's identity before any suspension.
+                            serviceEdited = true
+                            serverEdited = true
+                            usernameEdited = true
+                            passwordEdited = true
+                            rememberEdited = true
+                            prefilledPasswordIdentity = null
+                            _state.update { it.copy(
+                                serviceKind = ServiceKind.UhdNow,
+                                serverInput = LoginServerInput().withAddress(received.apiBase),
+                                remember = received.remember,
+                                username = "", password = "", loginCode = "", uhdUseCode = true,
+                                loading = true, browserWaiting = false, missingField = null, networkError = null,
+                            ) }
+                            // The authorization request owns its original API and remember choice.
+                            val exchanged = authRepository.loginUhd(received.apiBase, "", "", received.code, received.remember)
+                            when (exchanged) {
+                                is NovumResult.Success -> _state.update { it.copy(loading = false, success = true, loginCode = "") }
+                                is NovumResult.Failure -> _state.update { it.copy(loading = false, networkError = exchanged.error) }
+                            }
+                        }
+                        UhdBrowserAuthorization.Result.Cancelled -> _state.update { it.copy(browserWaiting = false) }
+                        null -> Unit
+                    }
+                }
+            }
+        }
         // 预填上次登录的服务器地址：电视上用遥控器重输域名成本很高
         viewModelScope.launch {
             val lastService = runCatchingSuspend { authRepository.lastServiceKind() }.getOrDefault(ServiceKind.Emby)
@@ -96,6 +136,7 @@ class LoginViewModel @Inject constructor(
                     password = if (serverEdited || usernameEdited || passwordEdited) current.password
                         else if (remember) lastPassword.orEmpty() else "",
                     remember = remember,
+                    prefillComplete = true,
                 )
             }
             if (canPrefillPassword && _state.value.remember && !lastPassword.isNullOrEmpty()) {
@@ -106,6 +147,7 @@ class LoginViewModel @Inject constructor(
 
     fun onServiceKindChange(value: ServiceKind) {
         if (_state.value.loading || _state.value.serviceKind == value) return
+        cancelBrowserLogin()
         serviceEdited = true
         serverEdited = true
         usernameEdited = true
@@ -121,18 +163,23 @@ class LoginViewModel @Inject constructor(
 
     fun onUhdMethodChange(useCode: Boolean) {
         if (_state.value.loading || _state.value.uhdUseCode == useCode) return
+        cancelBrowserLogin()
         _state.update { it.copy(uhdUseCode = useCode, loginCode = "", password = "", missingField = null, networkError = null) }
         prefilledPasswordIdentity = null
     }
 
     fun onLoginCodeChange(value: String) {
+        if (_state.value.loading) return
         _state.update { it.copy(loginCode = value, missingField = null, networkError = null) }
     }
 
     /** 切换「记住登录」。 */
     fun onRememberChange(value: Boolean) {
+        if (_state.value.loading) return
+        if (_state.value.remember != value) cancelBrowserLogin()
         rememberEdited = true
         _state.update { it.copy(remember = value) }
+        if (!value) browserAuthorization?.forgetWebBase()
         // Unchecking is immediate: stored token/password are deleted while form values stay filled.
         viewModelScope.launch { runCatchingSuspend { authRepository.setRememberCredentials(value) } }
     }
@@ -169,9 +216,11 @@ class LoginViewModel @Inject constructor(
     }
 
     private fun updateServerInput(transform: (LoginServerInput) -> LoginServerInput) {
+        if (_state.value.loading) return
         serverEdited = true
         val serverInput = transform(_state.value.serverInput)
         val server = serverInput.withAddress(serverInput.address).url
+        if (server != _state.value.server) cancelBrowserLogin()
         val clearPrefilledPassword = prefilledPasswordIdentity?.let { it.server != server } == true
         if (clearPrefilledPassword) prefilledPasswordIdentity = null
         _state.update {
@@ -186,6 +235,7 @@ class LoginViewModel @Inject constructor(
 
     /** 用户名变化。 */
     fun onUsernameChange(value: String) {
+        if (_state.value.loading) return
         usernameEdited = true
         val clearPrefilledPassword = prefilledPasswordIdentity?.let { it.username != value } == true
         if (clearPrefilledPassword) prefilledPasswordIdentity = null
@@ -201,6 +251,7 @@ class LoginViewModel @Inject constructor(
 
     /** 密码变化。 */
     fun onPasswordChange(value: String) {
+        if (_state.value.loading) return
         passwordEdited = true
         // Once edited explicitly, the password belongs to the user's current form input.
         prefilledPasswordIdentity = null
@@ -210,6 +261,7 @@ class LoginViewModel @Inject constructor(
     /** 提交登录。 */
     fun submit() {
         if (_state.value.loading) return
+        cancelBrowserLogin()
         commitServerInput()
         val current = _state.value
         val codeLogin = current.serviceKind == ServiceKind.UhdNow && current.uhdUseCode
@@ -250,5 +302,42 @@ class LoginViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun onWebBaseChange(value: String) {
+        if (_state.value.loading) return
+        cancelBrowserLogin()
+        _state.update { it.copy(webBase = value, missingField = null, browserUnavailable = false) }
+    }
+
+    fun beginBrowserLogin(): String? {
+        if (_state.value.loading) return null
+        commitServerInput()
+        val current = _state.value
+        val api = current.server.toHttpUrlOrNull()
+        if (current.serverInput.port.toIntOrNull() !in 1..65535 || api == null ||
+            api.username.isNotEmpty() || api.password.isNotEmpty() || api.query != null || api.fragment != null) {
+            _state.update { it.copy(missingField = LoginUiState.LoginField.Server) }
+            return null
+        }
+        val web = current.webBase.trim().toHttpUrlOrNull()
+        if (web == null || web.scheme != "https" || web.username.isNotEmpty() || web.password.isNotEmpty() ||
+            web.query != null || web.fragment != null) {
+            _state.update { it.copy(missingField = LoginUiState.LoginField.WebAddress) }
+            return null
+        }
+        val url = runCatching { browserAuthorization?.begin(current.server, web.toString(), current.remember) }.getOrNull()
+        _state.update { it.copy(browserWaiting = url != null, browserUnavailable = url == null, missingField = null) }
+        return url
+    }
+
+    fun browserUnavailable() {
+        cancelBrowserLogin()
+        _state.update { it.copy(browserUnavailable = true) }
+    }
+
+    fun cancelBrowserLogin() {
+        browserAuthorization?.cancel()
+        _state.update { it.copy(browserWaiting = false) }
     }
 }

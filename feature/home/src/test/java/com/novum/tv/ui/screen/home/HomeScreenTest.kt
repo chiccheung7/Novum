@@ -95,7 +95,11 @@ class HomeScreenTest {
     }
 
     /** 顶栏 + 内容的标准测试挂载（首页真实结构：顶栏是列表 item 0）。 */
-    private fun mountWithTopBar(feed: HomeFeed, onNavigateTab: (NovumNavTab) -> Unit = {}) {
+    private fun mountWithTopBar(
+        feed: HomeFeed,
+        onNavigateTab: (NovumNavTab) -> Unit = {},
+        nativeFeatures: Boolean = false,
+    ) {
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
@@ -104,6 +108,7 @@ class HomeScreenTest {
                     onPlay = {},
                     onOpenLibrary = { _, _ -> },
                     onNavigateTab = onNavigateTab,
+                    showCalendar = nativeFeatures,
                 )
             }
         }
@@ -141,6 +146,24 @@ class HomeScreenTest {
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("搜索").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("设置").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("同播").assertDoesNotExist()
+    }
+
+    @Test
+    fun nativeHomeOffersWatchPartyNavigation() {
+        val received = mutableListOf<NovumNavTab>()
+        mountWithTopBar(emptyFeed, onNavigateTab = received::add, nativeFeatures = true)
+        composeRule.onNodeWithContentDescription("同播").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.WatchParty), received) }
+    }
+
+    @Test
+    fun heroDisplaysEnrichedSeriesSynopsis() {
+        mountContent(emptyFeed.copy(hero = listOf(HomeEntry(
+            id = "series", title = "剧集", type = "Series", overview = "整部剧集的故事简介",
+        ))))
+        composeRule.onNodeWithText("整部剧集的故事简介").assertIsDisplayed()
     }
 
     @Test

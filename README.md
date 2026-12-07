@@ -2,7 +2,11 @@
 
 Novum 是面向 **Android TV 7.0 / API 24 及以上设备**的开源 Emby 与 UHDNow 客户端，使用 Kotlin、Jetpack Compose for TV 与 Media3。浏览、搜索、收藏、详情、选集和播放器均围绕电视遥控器设计。
 
-登录页可选择 Emby 或 UHDNow。Emby 使用服务器地址和账号登录；UHDNow 使用 API 地址和八位登录码或媒体客户端账号密码登录。登录后，UHDNow 自动播放线路优先采用 API 延迟较低的可用线路，也可以在设置中手动锁定。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)，源码版本与安装构建编号分别见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 和 [`app/build.gradle.kts`](app/build.gradle.kts)。
+登录页可选择 Emby 或 UHDNow，服务器地址可折叠修改。Emby 使用服务器地址和账号登录；UHDNow 使用 API 地址和八位登录码、账号密码或同设备浏览器网页授权登录。网页地址与 API 地址分别配置；电视没有浏览器时，可在手机网页生成登录码后输入。登录后，UHDNow 自动播放线路优先采用 API 延迟较低的可用线路，也可以在设置中手动锁定。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)，源码版本与安装构建编号分别见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 和 [`app/build.gradle.kts`](app/build.gradle.kts)。
+
+UHDNow 首页 Hero 从“全库追新”选取，并补取电影或整剧简介；该列表在首页显示为“热播推荐”，排在“继续观看”之后。首页“同播”入口可凭邀请码加入房间，播放器抽屉可创建房间。房主控制片源和时间轴，各成员沿用自己的线路、音轨和字幕。内置弹幕支持自动匹配和手动选择。
+
+播放设置提供一键下载测速，每次读取 32 MiB 并计入服务端流量，支持取消。多线程缓冲默认开启，对满足 Range 与文件一致性校验的视频使用最多三路预读，不符合条件时自动顺序读取。
 
 播放器现已统一为 AndroidX Media3；Emby 播放计划只请求本地直连或转封装直通，客户端不请求服务器转码。字幕轨由 Media3 本地管理，ASS/SSA 使用 libass 本地渲染。
 

@@ -19,6 +19,7 @@ import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runCurrent
@@ -72,6 +73,29 @@ class SettingsViewModelTest {
     fun loggedOutSessionHasNoAccountLabel() = runTest {
         val (viewModel, _) = viewModel(FakeSettingsRepository())
         assertEquals("", viewModel.sessionLabel.value)
+        assertFalse(viewModel.loggedIn)
+        assertFalse(viewModel.sessionLabelIsId)
+    }
+
+    @Test
+    fun codeLoginUsesTheAccountIdWithoutClaimingTheSessionIsLoggedOut() = runTest {
+        val holder = SessionHolder().apply {
+            update(Session("https://media.example", "test-token", "account-123", "", "UHDNow", "device-1", ServiceKind.UhdNow))
+        }
+        val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder)
+        assertEquals("account-123", viewModel.sessionLabel.value)
+        assertTrue(viewModel.sessionLabelIsId)
+        assertTrue(viewModel.loggedIn)
+    }
+
+    @Test
+    fun aTemporaryAccountLookupFailureDoesNotMakeAnAuthenticatedSessionLoggedOut() = runTest {
+        val holder = SessionHolder().apply {
+            update(Session("https://media.example", "test-token", "", "", "UHDNow", "device-1", ServiceKind.UhdNow))
+        }
+        val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder)
+        assertTrue(viewModel.loggedIn)
+        assertFalse(viewModel.sessionLabelIsId)
     }
 
     @Test

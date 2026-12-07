@@ -19,6 +19,14 @@ class ParallelBufferPolicyTest {
         assertFalse(canParallelBuffer(plan, "https://media.example/subtitle.srt"))
     }
 
+    @Test fun uhdExtensionlessDeliveryAssetUsesTheSameBoundedParallelPath() {
+        val video = "https://delivery.example/play/video/01JABCDEF0123456789ABCDEFJ"
+        val native = plan.copy(url = video, authorizationOrigin = "https://delivery.example", accountNamespace = "account")
+        assertTrue(canParallelBuffer(native, video))
+        assertFalse(canParallelBuffer(native, "https://delivery.example/play/subtitle/01JABCDEF0123456789ABCDEFJ"))
+        assertFalse(canParallelBuffer(native, "https://different.example/play/video/01JABCDEF0123456789ABCDEFJ"))
+    }
+
     @Test fun remuxUnknownDurationAndNonFileSourcesStaySequential() {
         assertFalse(canParallelBuffer(plan.copy(method = PlayMethod.DirectStream), url))
         assertFalse(canParallelBuffer(plan.copy(durationMs = null), url))

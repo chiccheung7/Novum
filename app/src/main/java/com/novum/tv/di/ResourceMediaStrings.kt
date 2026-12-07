@@ -17,6 +17,7 @@ class ResourceMediaStrings @Inject constructor(
 ) : MediaStrings {
 
     override fun recentBroadcastsTitle(): String = context.getString(R.string.home_row_recent_broadcasts)
+    override fun hotRecommendationsTitle(): String = context.getString(R.string.home_row_hot_recommendations)
 
     override fun typeMovie(): String = context.getString(R.string.media_type_movie)
 

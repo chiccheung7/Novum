@@ -52,6 +52,7 @@ class UhdMediaRepository @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CursorState>?): Boolean = size > 16
     }
     private var cursorOwner: SessionSnapshot? = null
+    private val heroOverviews = UhdHeroOverviews(client, sessions)
     override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation { identity ->
         collections(identity, libraryModes.mode(identity)).map { it.library(identity.server) }
     }
@@ -184,19 +185,22 @@ class UhdMediaRepository @Inject constructor(
     override suspend fun feed(): NovumResult<HomeFeed> = operation { identity ->
         val rawLibraries = collections(identity, libraryModes.mode(identity))
         val libraries = rawLibraries.map { it.library(identity.server) }
+        val heroSourceId = libraries.firstOrNull { it.isRecentUpdatesSource }?.id
         val latest = rawLibraries.mapNotNull { library ->
             val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
                 mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
             val entries = result.rows("items").map { it.homeEntry(identity.server) }
             entries.takeIf { it.isNotEmpty() }?.let {
-                HomeLatestRow(UhdMediaId.encode("collection", library.requiredText("id")), library.requiredText("name"), it)
+                val id = UhdMediaId.encode("collection", library.requiredText("id"))
+                HomeLatestRow(id, if (id == heroSourceId) strings.hotRecommendationsTitle() else library.requiredText("name"), it)
             }
-        }
+        }.let { rows -> rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId } }
         val states = client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject()
         val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
             states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.id }
-        val source = latest.firstOrNull { row -> libraries.any { it.id == row.libraryId && it.isRecentUpdatesSource } } ?: latest.firstOrNull()
-        HomeFeed(hero = source?.items?.filter { it.backdropUrl != null }?.take(12).orEmpty(),
+        val source = latest.firstOrNull { it.libraryId == heroSourceId }
+        val hero = source?.items?.filter { it.backdropUrl != null }?.distinctBy { it.id }?.take(12).orEmpty()
+        HomeFeed(hero = heroOverviews.enrich(hero, identity),
             resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,
             nextUp = null, latest = latest)
     }

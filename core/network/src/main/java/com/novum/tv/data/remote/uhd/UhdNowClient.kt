@@ -115,6 +115,9 @@ class UhdNowClient(
     suspend fun put(path: String, body: JsonObject, identity: UhdIdentity = capture()): JsonElement =
         request("PUT", path, emptyMap(), body, identity)
 
+    suspend fun patch(path: String, body: JsonObject, identity: UhdIdentity = capture()): JsonElement =
+        request("PATCH", path, emptyMap(), body, identity)
+
     suspend fun delete(path: String, identity: UhdIdentity = capture()): JsonElement =
         request("DELETE", path, emptyMap(), null, identity)
 

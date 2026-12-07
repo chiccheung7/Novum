@@ -93,7 +93,7 @@ class DefaultAuthRepository @Inject constructor(
                     .getOrNull().orEmpty()
                 val value = Session(
                     server = server.toString().trimEnd('/'), token = auth.token,
-                    userId = userId, userName = username, serverName = "UHDNow",
+                    userId = userId, userName = if (code == null) username else "", serverName = "UHDNow",
                     deviceId = sessionStore.deviceId(), serviceKind = ServiceKind.UhdNow,
                     expiresAt = auth.expiresAt,
                 )

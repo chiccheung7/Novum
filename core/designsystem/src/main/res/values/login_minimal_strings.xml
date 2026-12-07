@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_protocol">连接协议</string>
+    <string name="login_minimal_welcome">欢迎回来</string>
+    <string name="login_remember_state">记住登录状态</string>
+    <string name="login_edit_server">修改</string>
+    <string name="login_collapse_server">收起</string>
+    <string name="login_server_empty">设置服务器地址</string>
+    <string name="login_use_password">使用账号密码登录</string>
+    <string name="login_use_code">使用登录码登录</string>
+    <string name="login_browser_authorize">网页授权登录</string>
+    <string name="login_browser_web_address">UHDNow 网页地址</string>
+    <string name="login_browser_continue">在浏览器中继续</string>
+    <string name="login_browser_waiting">等待网页授权，可在浏览器确认后返回</string>
+    <string name="login_browser_cancel">取消网页授权</string>
+    <string name="login_browser_fallback">电视没有浏览器时，请在手机网页生成登录码后输入</string>
+    <string name="login_browser_invalid_web">请输入有效的 HTTPS 网页地址</string>
+    <string name="login_browser_unavailable">无法打开浏览器，请使用手机网页生成的登录码</string>
+    <string name="login_browser_web_hint">填写平时登录 UHDNow 的网页地址</string>
+</resources>

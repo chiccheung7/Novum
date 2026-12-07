@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_parallel_buffering">并行缓冲</string>
+    <string name="settings_parallel_buffering">多线程缓冲</string>
     <string name="settings_frame_rate_matching">匹配视频刷新率</string>
     <string name="player_stats_video_output">视频输出</string>
     <string name="player_stats_source_fps">容器帧率</string>

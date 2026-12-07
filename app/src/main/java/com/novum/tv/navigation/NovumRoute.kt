@@ -31,6 +31,9 @@ data object LibrariesRoute
 @Serializable
 data object CalendarRoute
 
+@Serializable
+data object WatchPartyRoute
+
 /** 收藏列表路由。 */
 @Serializable
 data object FavoritesRoute

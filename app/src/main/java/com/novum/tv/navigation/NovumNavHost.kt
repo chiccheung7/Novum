@@ -39,6 +39,7 @@ import com.novum.tv.ui.screen.search.SearchScreen
 import com.novum.tv.ui.screen.search.SearchCategory
 import com.novum.tv.ui.screen.settings.SettingsScreen
 import com.novum.tv.ui.screen.calendar.CalendarScreen
+import com.novum.tv.ui.screen.watchparty.WatchPartyScreen
 
 /**
  * 应用的唯一导航图。
@@ -71,6 +72,7 @@ fun NovumNavHost(
             NovumNavTab.Favorites -> FavoritesRoute
             NovumNavTab.Libraries -> LibrariesRoute
             NovumNavTab.Calendar -> CalendarRoute
+            NovumNavTab.WatchParty -> WatchPartyRoute
             NovumNavTab.Search -> SearchRoute
             NovumNavTab.Settings -> SettingsRoute
         }
@@ -146,6 +148,21 @@ fun NovumNavHost(
             CalendarScreen(
                 onOpenDetail = { navController.navigate(DetailRoute(it)) },
                 onBack = { navController.popBackStack() },
+            )
+        }
+        composable<WatchPartyRoute>(
+            enterTransition = { tabEnterTransition(this) },
+            popEnterTransition = { tabEnterTransition(this) },
+            popExitTransition = { tabExitTransition(this) },
+        ) {
+            WatchPartyScreen(
+                onBack = { navController.popBackStack() },
+                onOpenMedia = { itemId, assetId, positionMs ->
+                    navController.navigate(PlayerRoute(itemId, positionMs, assetId)) {
+                        popUpTo<WatchPartyRoute> { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
             )
         }
         // 详情页进入时缩放淡入，返回时对称缩小淡出；其余方向使用默认淡入淡出。
@@ -280,6 +297,7 @@ private fun NavDestination.tabIndex(): Int? {
         FavoritesRoute::class,
         LibrariesRoute::class,
         CalendarRoute::class,
+        WatchPartyRoute::class,
         SearchRoute::class,
         SettingsRoute::class,
     )

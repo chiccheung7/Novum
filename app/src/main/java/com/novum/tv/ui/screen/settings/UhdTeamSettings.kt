@@ -3,11 +3,17 @@ package com.novum.tv.ui.screen.settings
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -26,21 +32,27 @@ import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import java.time.Instant
 import java.time.OffsetDateTime
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 
-private enum class TeamPage { Entry, Credentials, Overview, Members, Member, Create, Edit, Password, Traffic, Settings, Covers }
+private enum class TeamPage { Credentials, Overview, Members, Member, Create, Edit, Password, Traffic, Settings, Covers }
 private class TeamConfirmation(val title: String, val message: String, val confirm: String, val action: () -> Unit)
 
-/** Self-contained account subpage; the playback account and its navigation are never replaced. */
+/** Independent settings section; the playback account and its navigation are never replaced. */
 @Composable
-internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
+internal fun UhdTeamSettings(
+    viewModel: UhdTeamViewModel = hiltViewModel(),
+    onPageChanged: () -> Unit = {},
+) {
     val resources = LocalResources.current
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var page by remember { mutableStateOf(TeamPage.Entry) }
+    var page by remember { mutableStateOf(TeamPage.Overview) }
+    var contentFocused by remember { mutableStateOf(false) }
+    val visiblePage = if (page == TeamPage.Overview && !state.authorization.connected) TeamPage.Credentials else page
     var afterSuccess by remember { mutableStateOf<TeamPage?>(null) }
     var confirmation by remember { mutableStateOf<TeamConfirmation?>(null) }
     fun navigate(target: TeamPage) { if (!state.loading) { viewModel.clearFeedback(); page = target } }
@@ -50,11 +62,12 @@ internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
             TeamPage.Member, TeamPage.Create -> TeamPage.Members
             TeamPage.Edit, TeamPage.Password, TeamPage.Traffic -> TeamPage.Member
             TeamPage.Members, TeamPage.Settings, TeamPage.Covers, TeamPage.Credentials ->
-                if (state.authorization.connected) TeamPage.Overview else TeamPage.Entry
-            else -> TeamPage.Entry
+                TeamPage.Overview
+            else -> TeamPage.Overview
         }
     }
-    BackHandler(enabled = page != TeamPage.Entry && confirmation == null) { back() }
+    BackHandler(enabled = page != TeamPage.Overview && confirmation == null && contentFocused) { back() }
+    LaunchedEffect(visiblePage) { onPageChanged() }
     LaunchedEffect(state.loading, state.notice, state.error) {
         if (!state.loading && afterSuccess != null) {
             if (state.error == null && state.notice != null) page = afterSuccess!!
@@ -62,7 +75,7 @@ internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
         }
     }
     LaunchedEffect(state.authorization.connected) {
-        if (!state.authorization.connected && page != TeamPage.Entry) page = TeamPage.Credentials
+        if (!state.authorization.connected) page = TeamPage.Overview
     }
     LaunchedEffect(page, state.authorization.connected) {
         if (page == TeamPage.Members && state.authorization.connected) {
@@ -70,48 +83,45 @@ internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
             if (ready.authorization.connected && ready.membersNeedRefresh) viewModel.members()
         }
     }
-    if (page == TeamPage.Entry) {
-        SettingRow(resources.getString(R.string.uhd_team_title), when {
-            state.authorization.connected -> resources.getString(R.string.uhd_team_connected_open)
-            state.authorization.hasCredential -> resources.getString(R.string.uhd_team_reconnect)
-            else -> resources.getString(R.string.uhd_team_connect_credential)
-        }, { navigate(if (state.authorization.connected) TeamPage.Overview else TeamPage.Credentials) })
-        return
-    }
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TeamHeading(when (page) {
-            TeamPage.Credentials -> resources.getString(R.string.uhd_team_connect_title)
-            TeamPage.Members -> resources.getString(R.string.uhd_team_members)
-            TeamPage.Member -> resources.getString(R.string.uhd_team_member_detail)
-            TeamPage.Create -> resources.getString(R.string.uhd_team_create_member_title)
-            TeamPage.Edit -> resources.getString(R.string.uhd_team_edit_member_title)
-            TeamPage.Password -> resources.getString(R.string.uhd_team_set_password_title)
-            TeamPage.Traffic -> resources.getString(R.string.uhd_team_correct_traffic)
-            TeamPage.Settings -> resources.getString(R.string.uhd_team_unified_settings)
-            TeamPage.Covers -> resources.getString(R.string.uhd_team_covers)
-            else -> resources.getString(R.string.uhd_team_title)
-        })
-        SettingRow(resources.getString(R.string.uhd_team_back), resources.getString(R.string.uhd_team_parent_page), { back() })
+    Column(
+        Modifier.fillMaxWidth().onFocusChanged { contentFocused = it.hasFocus }.padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (page != TeamPage.Overview) {
+            TeamHeading(when (visiblePage) {
+                TeamPage.Credentials -> resources.getString(R.string.uhd_team_connect_title)
+                TeamPage.Members -> resources.getString(R.string.uhd_team_members)
+                TeamPage.Member -> resources.getString(R.string.uhd_team_member_detail)
+                TeamPage.Create -> resources.getString(R.string.uhd_team_create_member_title)
+                TeamPage.Edit -> resources.getString(R.string.uhd_team_edit_member_title)
+                TeamPage.Password -> resources.getString(R.string.uhd_team_set_password_title)
+                TeamPage.Traffic -> resources.getString(R.string.uhd_team_correct_traffic)
+                TeamPage.Settings -> resources.getString(R.string.uhd_team_unified_settings)
+                TeamPage.Covers -> resources.getString(R.string.uhd_team_covers)
+                else -> resources.getString(R.string.uhd_team_title)
+            })
+            SettingRow(resources.getString(R.string.uhd_team_back), resources.getString(R.string.uhd_team_parent_page), { back() })
+        }
         if (state.loading) TeamNote(resources.getString(R.string.uhd_team_processing))
         state.error?.let { Text(it, style = NovumType.Caption, color = NovumPalette.Danger) }
         state.notice?.let { TeamNote(it) }
         val team = state.team
         val member = state.member
-        when (page) {
+        when (visiblePage) {
             TeamPage.Credentials -> TeamSection(resources.getString(R.string.uhd_team_credential_section)) {
                 TeamCredentialForm(state, onConnect = { base, key ->
                     afterSuccess = TeamPage.Overview; viewModel.connect(base, key)
                 }, onClear = {
                     confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_clear_title), resources.getString(R.string.uhd_team_clear_message), resources.getString(R.string.uhd_team_clear)) {
-                        afterSuccess = TeamPage.Entry; viewModel.disconnect(clear = true)
+                        afterSuccess = TeamPage.Overview; viewModel.disconnect(clear = true)
                     }
                 })
             }
             TeamPage.Overview -> {
                 if (team == null) TeamButton(resources.getString(R.string.uhd_team_load_overview), !state.loading, viewModel::refresh)
                 else {
-                    TeamSection(resources.getString(R.string.uhd_team_overview)) {
-                        TeamInfo(resources.getString(R.string.uhd_team_owner_expiry), team.teamText("expires_at"))
+                    TeamSection(resources.getString(R.string.uhd_team_overview), readOnly = true) {
+                        TeamInfo(resources.getString(R.string.uhd_team_owner_expiry), formatAccountDateTime(team.teamText("expires_at")))
                         TeamInfo(resources.getString(R.string.uhd_team_occupied_slots), "${team.teamLong("member_count")} / ${if (team.teamLong("member_limit") == 0L) resources.getString(R.string.uhd_team_unlimited) else team.teamLong("member_limit")}")
                         TeamInfo(resources.getString(R.string.uhd_team_traffic_period), "${gib(team.teamLong("traffic_used_bytes"))} / ${gib(team.teamLong("traffic_limit_bytes"))}")
                         TeamInfo(resources.getString(R.string.uhd_team_renew_day), team.teamLong("renew_day").toString())
@@ -131,7 +141,7 @@ internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
                     TeamInfo(resources.getString(R.string.uhd_team_api_address), state.authorization.baseUrl)
                     TeamInfo(resources.getString(R.string.uhd_team_credential), resources.getString(R.string.uhd_team_credential_mask))
                     SettingRow(resources.getString(R.string.uhd_team_update_credential), resources.getString(R.string.uhd_team_replace_verified), { navigate(TeamPage.Credentials) })
-                    SettingRow(resources.getString(R.string.uhd_team_disconnect), resources.getString(R.string.uhd_team_keep_credential), { afterSuccess = TeamPage.Entry; viewModel.disconnect() })
+                    SettingRow(resources.getString(R.string.uhd_team_disconnect), resources.getString(R.string.uhd_team_keep_credential), { afterSuccess = TeamPage.Overview; viewModel.disconnect() })
                 }
             }
             TeamPage.Members -> TeamSection(resources.getString(R.string.uhd_team_member_filter_section)) {
@@ -139,7 +149,7 @@ internal fun UhdTeamSettings(viewModel: UhdTeamViewModel = hiltViewModel()) {
                     onMore = { viewModel.members(append = true) }, onOpen = { row -> navigate(TeamPage.Member); viewModel.member(row) })
             }
             TeamPage.Member -> if (member != null) {
-                TeamSection(resources.getString(R.string.uhd_team_member_overview)) { TeamMemberInfo(member) }
+                TeamSection(resources.getString(R.string.uhd_team_member_overview), readOnly = true) { TeamMemberInfo(member) }
                 TeamSection(resources.getString(R.string.uhd_team_member_actions)) {
                     SettingRow(resources.getString(R.string.uhd_team_edit_member), resources.getString(R.string.uhd_team_changed_fields_only), { navigate(TeamPage.Edit) })
                     SettingRow(resources.getString(R.string.uhd_team_set_password), resources.getString(R.string.uhd_team_revoke_sessions_hint), { navigate(TeamPage.Password) })
@@ -243,7 +253,7 @@ private fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery, 
     if (state.membersNeedRefresh) return
     TeamNote(resources.getString(R.string.uhd_team_members_loaded, state.members.size))
     state.members.forEach { member -> SettingRow(member.teamText("username"),
-        resources.getString(R.string.uhd_team_member_summary, member.teamText("expires_at"), gib(member.teamLong("traffic_used_bytes"))), { if (!state.loading) onOpen(member) }) }
+        resources.getString(R.string.uhd_team_member_summary, formatAccountDateTime(member.teamText("expires_at")), gib(member.teamLong("traffic_used_bytes"))), { if (!state.loading) onOpen(member) }) }
     if (state.members.isEmpty() && !state.loading) TeamNote(resources.getString(R.string.uhd_team_members_empty))
     if (state.nextCursor != null) TeamButton(resources.getString(R.string.uhd_team_more_members), !state.loading, onMore)
 }
@@ -251,7 +261,7 @@ private fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery, 
 @Composable private fun TeamMemberInfo(member: JsonObject) {
     val resources = LocalResources.current
     TeamInfo(resources.getString(R.string.uhd_team_username), member.teamText("username"))
-    TeamInfo(resources.getString(R.string.uhd_team_expiry), member.teamText("expires_at"))
+    TeamInfo(resources.getString(R.string.uhd_team_expiry), formatAccountDateTime(member.teamText("expires_at")))
     TeamInfo(resources.getString(R.string.uhd_team_current_traffic), "${gib(member.teamLong("traffic_used_bytes"))} / ${gib(member.teamLong("traffic_limit_bytes"))}")
     TeamInfo(resources.getString(R.string.uhd_team_renew_day), member.teamLong("renew_day").toString())
     TeamInfo(resources.getString(R.string.uhd_team_simultaneous_playback), member.teamLong("active_video_delivery_limit").let { if (it == 0L) resources.getString(R.string.uhd_team_unlimited) else it.toString() })
@@ -342,9 +352,15 @@ private fun TeamUnifiedForm(original: JsonObject, enabled: Boolean, onUnchanged:
 @Composable private fun TeamHeading(value: String) = Text(value, style = NovumType.Section, color = NovumPalette.Paper)
 @Composable private fun TeamNote(value: String) = Text(value, style = NovumType.Caption, color = NovumPalette.PaperMuted)
 @Composable
-private fun TeamSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun TeamSection(title: String, readOnly: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxWidth().novumGlassPanel().padding(horizontal = 18.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth()
+            .then(if (readOnly) Modifier.onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = title }.focusable() else Modifier)
+            .novumGlassPanel()
+            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Large)
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(title, style = NovumType.Caption, color = NovumPalette.Accent)

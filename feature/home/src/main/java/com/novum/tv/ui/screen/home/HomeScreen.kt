@@ -468,6 +468,7 @@ fun HomeContent(
                         current = NovumNavTab.Home,
                         onNavigateTab = onNavigateTab,
                         showCalendar = showCalendar,
+                        showWatchParty = showCalendar,
                     )
                 }
             }

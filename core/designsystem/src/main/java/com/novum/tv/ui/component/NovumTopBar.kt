@@ -39,6 +39,7 @@ fun NovumTopBar(
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
     showCalendar: Boolean = false,
+    showWatchParty: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -71,6 +72,13 @@ fun NovumTopBar(
                 label = "日历",
                 current = current,
                 target = NovumNavTab.Calendar,
+                onNavigateTab = onNavigateTab,
+            )
+            if (showWatchParty) NovumTopIcon(
+                icon = NovumIcons.WatchParty,
+                label = stringResource(R.string.top_nav_watch_party),
+                current = current,
+                target = NovumNavTab.WatchParty,
                 onNavigateTab = onNavigateTab,
             )
             NovumTopIcon(
@@ -120,6 +128,7 @@ enum class NovumNavTab {
     Favorites,
     Libraries,
     Calendar,
+    WatchParty,
     Search,
     Settings,
 }

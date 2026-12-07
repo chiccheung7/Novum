@@ -147,7 +147,7 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
 
     /** 当前播放条目 id（剧集为具体分集）。 */
-    private val itemId: String = savedStateHandle.toRoute<PlayerRoute>().itemId
+    internal val itemId: String = savedStateHandle.toRoute<PlayerRoute>().itemId
 
     /** 路由起播位置覆盖：详情页「从头播放」传 0；null 走默认续播/片头跳过规则。 */
     private val routeStartMs: Long? = savedStateHandle.toRoute<PlayerRoute>().startPositionMs

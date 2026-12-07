@@ -126,6 +126,9 @@ import com.novum.tv.ui.theme.NovumShapes
 @Composable
 internal fun PlayerStage(
     player: Player,
+    watchPartyAvailable: Boolean = false,
+    watchPartyActive: Boolean = false,
+    timelineLocked: Boolean = false,
     audioDelayMs: Long,
     onAudioDelayChanged: (Long) -> Unit,
     subtitleDelayMs: Long,
@@ -237,6 +240,9 @@ internal fun PlayerStage(
     var scaleMode by remember { mutableStateOf(VideoScaleMode.Fit) }
     var speedPickerVisible by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val partyControlLocked = stringResource(R.string.party_control_locked)
+    val timelineLockedLive by rememberUpdatedState(timelineLocked)
+    val watchPartyActiveLive by rememberUpdatedState(watchPartyActive)
 
     // 控制层状态
     var controlsVisible by remember { mutableStateOf(true) }
@@ -325,7 +331,7 @@ internal fun PlayerStage(
     val nextEpisodeIdLive by rememberUpdatedState(nextEpisodeId)
     val introEndMsLive by rememberUpdatedState(introEndMs)
     val outroStartMsLive by rememberUpdatedState(outroStartMs)
-    val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false)
+    val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false && !watchPartyActive)
     val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
@@ -591,7 +597,7 @@ internal fun PlayerStage(
             AutoNextPlaybackSample(
                 positionMs = position.longValue,
                 durationMs = duration.longValue,
-                canAdvance = playWhenReady && !buffering &&
+                canAdvance = playWhenReady && !buffering && !watchPartyActiveLive &&
                     playbackState in setOf(Player.STATE_READY, Player.STATE_ENDED) &&
                     !drawerVisible && !playbackFailedLive,
                 ended = playbackState == Player.STATE_ENDED,
@@ -721,6 +727,7 @@ internal fun PlayerStage(
      * @param deltaMs 相对位移。
      */
     fun seekBy(deltaMs: Long) {
+        if (timelineLockedLive) { notice = partyControlLocked; return }
         scrubTarget = playbackSeekTarget(player.mediaPositionMs(), scrubTarget, deltaMs, duration.longValue)
         interactionTick++
     }
@@ -780,13 +787,14 @@ internal fun PlayerStage(
     fun activate(item: ControlItem) {
         when (item) {
             ControlItem.PlayPause -> {
-                if (player.playWhenReady) player.pause() else player.play()
+                if (timelineLockedLive) notice = partyControlLocked
+                else if (player.playWhenReady) player.pause() else player.play()
             }
 
             ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekStepSeconds * 1_000L))
             ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekStepSeconds * 1_000L))
 
-            ControlItem.Speed -> speedPickerVisible = true
+            ControlItem.Speed -> if (timelineLockedLive) { notice = partyControlLocked } else { speedPickerVisible = true }
 
             // 画面比例：OK 循环 适应 → 拉伸 → 裁剪
             ControlItem.Scale -> {
@@ -930,7 +938,8 @@ internal fun PlayerStage(
 
                 when (command) {
                     PlayerCommand.TogglePlay -> {
-                        if (player.playWhenReady) player.pause() else player.play()
+                        if (timelineLockedLive) notice = partyControlLocked
+                        else if (player.playWhenReady) player.pause() else player.play()
                         peekControls()
                     }
 
@@ -1152,6 +1161,8 @@ internal fun PlayerStage(
         // 文字显示不全」根治——根因 = 根级死区吞掉极端行的收尾补滚）
         NovumNoScrollDeadZone {
             PlayerSettingsDrawer(
+                watchPartyAvailable = watchPartyAvailable,
+                onPartyOpenMedia = { item, asset -> onOpenEpisode(item, asset, false) },
                 visible = drawerVisible,
                 onClose = { handleBackKey() },
                 playbackSettings = playbackSettings,

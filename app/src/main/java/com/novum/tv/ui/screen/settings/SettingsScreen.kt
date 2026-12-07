@@ -70,6 +70,7 @@ import kotlinx.coroutines.withContext
 /** 设置分区。 */
 enum class SettingsSection(val labelRes: Int) {
     Account(R.string.settings_group_account),
+    Team(R.string.uhd_team_title),
     Appearance(R.string.settings_group_appearance),
     Playback(R.string.settings_group_playback),
     Subtitle(R.string.settings_group_subtitle),
@@ -112,6 +113,8 @@ fun SettingsScreen(
     // 升级后 savedState 可能残留已删除/重命名的分区名，不能直接 valueOf 崩页面
     val selectedSection = runCatching { SettingsSection.valueOf(if (selected == "Home") "Appearance" else selected) }
         .getOrDefault(SettingsSection.Account)
+        .takeUnless { it == SettingsSection.Team && !viewModel.nativeFeaturesAvailable }
+        ?: SettingsSection.Account
     LaunchedEffect(selectedSection) {
         if (selectedSection == SettingsSection.Playback) linePickerViewModel.ensureLoaded()
     }
@@ -197,7 +200,9 @@ fun SettingsScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        SettingsSection.entries.forEach { section ->
+                        SettingsSection.entries.filter { section ->
+                            section != SettingsSection.Team || viewModel.nativeFeaturesAvailable
+                        }.forEach { section ->
                             SettingsMenuRow(
                                 label = stringResource(section.labelRes),
                                 selected = section == selectedSection,
@@ -441,11 +446,13 @@ private fun SectionContent(
         ) {
             when (section) {
                 SettingsSection.Account -> {
-                    if (viewModel.nativeFeaturesAvailable) UhdAccountSettings()
                     InfoRow(
-                        label = stringResource(R.string.settings_connection),
-                        value = sessionLabel.ifBlank { stringResource(R.string.settings_connection_unknown) },
+                        label = stringResource(if (viewModel.sessionLabelIsId) R.string.settings_account_id else R.string.settings_connection),
+                        value = sessionLabel.ifBlank {
+                            stringResource(if (viewModel.loggedIn) R.string.settings_connection_signed_in else R.string.settings_connection_unknown)
+                        },
                     )
+                    if (viewModel.nativeFeaturesAvailable) UhdAccountSettings()
                     SettingRow(
                         label = stringResource(R.string.settings_logout),
                         value = if (loggingOut) {
@@ -455,6 +462,12 @@ private fun SectionContent(
                         },
                         onAction = { if (!loggingOut) confirmLogout = true },
                     )
+                }
+
+                SettingsSection.Team -> {
+                    if (viewModel.nativeFeaturesAvailable) {
+                        UhdTeamSettings(onPageChanged = { scope.launch { scrollState.scrollTo(0) } })
+                    }
                 }
 
                 SettingsSection.Appearance -> {
@@ -469,7 +482,8 @@ private fun SectionContent(
                         levelCount = UI_SCALE_STEPS.size,
                         onLevelChange = viewModel::setUiScaleLevel,
                     )
-                    HomeRecommendationSettings(settings, viewModel)
+                    if (!viewModel.nativeFeaturesAvailable) HomeRecommendationSettings(settings, viewModel)
+                    if (viewModel.nativeFeaturesAvailable) UhdCollectionSettings()
                 }
 
                 SettingsSection.Playback -> {
@@ -481,6 +495,7 @@ private fun SectionContent(
                         },
                         onAction = onOpenLinePicker,
                     )
+                    if (viewModel.nativeFeaturesAvailable) UhdSpeedTestSettings()
                     SettingRow(
                         label = stringResource(R.string.settings_pref_quality),
                         value = strategyLabel(settings.versionStrategy),

@@ -1,0 +1,197 @@
+package com.novum.tv.data.repository.uhd
+
+import com.novum.tv.core.dispatcher.DispatcherProvider
+import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.result.NovumResult
+import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.uhd.UhdMediaId
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.repository.UhdLibraryModeStore
+import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.session.Session
+import com.novum.tv.model.HomeEntry
+import com.novum.tv.testing.FakeMediaStrings
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UhdHeroOverviewsTest {
+    @Test
+    fun wholeLibraryRecentUpdatesSuppliesHeroAndTheFirstRowAfterResume() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"other","name":"电影"},{"id":"collection","name":"★ 全库追新 ★"}]}"""
+            request.url.encodedPath.endsWith("/library/collections/other/items") ->
+                """{"items":[{"id":"unrelated","type":"movie","title":"Other","fanart_url":"/other.jpg"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"watching","item_type":"movie","title":"Watching","position_ms":10000}],"next_up":[]}"""
+            else -> homeResponse(request)
+        } }
+
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+
+        assertEquals(listOf("Movie", "Series"), feed.hero.map { it.title })
+        assertEquals(listOf("热播推荐", "电影"), feed.latest.map { it.libraryName })
+        assertEquals("Watching", feed.resume!!.items.single().title)
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/movies/unrelated") })
+    }
+
+    @Test
+    fun missingWholeLibraryRecentUpdatesDoesNotUseAnUnrelatedCollectionForHero() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"collection","name":"电影"}]}"""
+            else -> homeResponse(request)
+        } }
+
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+
+        assertTrue(feed.hero.isEmpty())
+        assertEquals("电影", feed.latest.single().libraryName)
+        assertTrue(fixture.requests.none { it.url.encodedPath.contains("/movies/") || it.url.encodedPath.contains("/tv/") })
+    }
+
+    @Test
+    fun feedLoadsMovieAndWholeSeriesDescriptionsOmittedFromMediaSummary() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/movies/movie") -> """{"description":"电影简介"}"""
+            request.url.encodedPath.endsWith("/tv/series") -> """{"description":"整部剧集的简介"}"""
+            else -> homeResponse(request)
+        } }
+        val repository = fixture.repository()
+
+        val feed = (repository.feed() as NovumResult.Success).value
+
+        assertEquals(listOf("电影简介", "整部剧集的简介"), feed.hero.map { it.overview })
+        assertEquals(listOf("Movie", "Series"), feed.hero.map { it.type })
+        assertTrue("列表摘要仍保持轻量，不把详情请求扩展到所有分库行", feed.latest.single().items.all { it.overview == null })
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/assets") || it.url.encodedPath.endsWith("/credits") })
+        val again = (repository.feed() as NovumResult.Success).value
+        assertEquals(feed.hero, again.hero)
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/movies/movie") })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/tv/series") })
+    }
+
+    @Test
+    fun episodeHeroUsesSeriesSynopsisAndKeepsItsPlaybackTarget() = runBlocking {
+        val fixture = Fixture { request ->
+            assertEquals("/api/v1/stream/tv/series", request.url.encodedPath)
+            """{"description":"整剧简介，不泄露单集情节"}"""
+        }
+        val episode = HomeEntry(
+            id = UhdMediaId.encode("episode", "episode"),
+            title = "剧集名称",
+            type = "Episode",
+            seriesId = UhdMediaId.encode("tv", "series"),
+            overview = "单集剧情",
+            backdropUrl = "https://access.example/series.jpg",
+        )
+
+        val result = UhdHeroOverviews(fixture.client, fixture.sessions)
+            .enrich(listOf(episode), fixture.client.capture(fixture.sessions.capture())).single()
+
+        assertEquals("整剧简介，不泄露单集情节", result.overview)
+        assertEquals(episode.id, result.id)
+        assertEquals(episode.seriesId, result.seriesId)
+        assertEquals(episode.backdropUrl, result.backdropUrl)
+    }
+
+    @Test
+    fun synopsisFailuresKeepTheOtherHomeContentAvailable() = runBlocking {
+        val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/tv/series")) 503 else 200 }) { request ->
+            when {
+                request.url.encodedPath.endsWith("/movies/movie") -> """{"description":"电影简介"}"""
+                request.url.encodedPath.endsWith("/tv/series") -> "{}"
+                else -> homeResponse(request)
+            }
+        }
+
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+
+        assertEquals(2, feed.hero.size)
+        assertEquals("电影简介", feed.hero[0].overview)
+        assertNull(feed.hero[1].overview)
+        assertEquals(2, feed.latest.single().items.size)
+    }
+
+    @Test
+    fun rejectedSessionDuringSynopsisLoadingDoesNotReturnProtectedHomeContent() = runBlocking {
+        val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/tv/series")) 401 else 200 }) { request ->
+            when {
+                request.url.encodedPath.endsWith("/movies/movie") -> "{}"
+                request.url.encodedPath.endsWith("/tv/series") -> "{}"
+                else -> homeResponse(request)
+            }
+        }
+
+        val failure = fixture.repository().feed() as NovumResult.Failure
+
+        assertTrue(failure.error is NovumError.Unauthorized)
+    }
+
+    @Test
+    fun cacheNeverReusesAnotherAccountsSynopsisForTheSameMediaId() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") ->
+                """{"description":"${request.url.host} 简介"}"""
+            else -> homeResponse(request)
+        } }
+        val repository = fixture.repository()
+        val first = (repository.feed() as NovumResult.Success).value
+        fixture.sessions.update(Session("https://next.example", "next-fixture", "", "", "", "device", ServiceKind.UhdNow))
+
+        val next = (repository.feed() as NovumResult.Success).value
+
+        assertTrue(first.hero.all { it.overview == "access.example 简介" })
+        assertTrue(next.hero.all { it.overview == "next.example 简介" })
+        assertEquals(2, fixture.requests.count { it.url.encodedPath.endsWith("/tv/series") })
+    }
+
+    private class Fixture(status: (Request) -> Int = { 200 }, payload: (Request) -> String) {
+        val sessions = SessionHolder().apply {
+            update(Session("https://access.example", "fixture-credential", "", "", "", "device", ServiceKind.UhdNow))
+        }
+        val requests = CopyOnWriteArrayList<Request>()
+        private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            val code = status(request)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("fixture")
+                .body("{\"ok\":${code == 200},\"data\":${payload(request)}}".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = UhdNowClient(Json, sessions, transport)
+        fun repository(): UhdMediaRepository {
+            val dispatchers = object : DispatcherProvider {
+                override val io = Dispatchers.Unconfined
+                override val main = Dispatchers.Unconfined
+                override val default = Dispatchers.Unconfined
+            }
+            return UhdMediaRepository(client, sessions, UhdLibraryModeStore(client, sessions), dispatchers, FakeMediaStrings)
+        }
+    }
+
+    private companion object {
+        fun homeResponse(request: Request): String = when {
+            request.url.encodedPath.endsWith("/me/library") ->
+                """{"collections":[],"preferences":{"mode":"normal","normal_collection_ids":null}}"""
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"collection","name":"全库追新"}]}"""
+            request.url.encodedPath.endsWith("/library/collections/collection/items") ->
+                """{"items":[{"id":"movie","type":"movie","title":"Movie","fanart_url":"/movie.jpg"},{"id":"series","type":"tv","title":"Series","fanart_url":"/series.jpg"}]}"""
+            request.url.encodedPath.endsWith("/me/playback-states") -> """{"resume":[],"next_up":[]}"""
+            else -> error("Unexpected endpoint ${request.url.encodedPath}")
+        }
+    }
+}
