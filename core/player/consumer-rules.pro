@@ -1,1 +1,1 @@
-# Flutter embedding and plugin consumer rules are supplied by their AAR dependencies.
+# No additional consumer rules are required by the Media3 player module.

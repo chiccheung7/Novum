@@ -34,6 +34,21 @@ class ConsentTest(unittest.TestCase):
     def test_expected_live_owned_button(self):
         self.assertEqual((60, 50), tcast.agree_position(consent(), "Novum"))
 
+    def test_tcl_generic_push_prompt_with_spaced_button(self):
+        xml = consent(label="正在发起应用推送，同意后将接收应用并进行安装", button="同 意")
+        self.assertEqual((60, 50), tcast.agree_position(xml, "Novum Player Test"))
+
+    def test_tcast_focus_accepts_overlay_and_activity(self):
+        for component in (tcast.TCAST_PACKAGE, tcast.TCAST_PACKAGE + "/.MainActivity"):
+            self.assertTrue(tcast.tcast_has_focus("  mCurrentFocus=Window{abc u0 " + component + "}"))
+
+    def test_other_focus_and_focused_app_only_are_rejected(self):
+        for output in ("mCurrentFocus=Window{abc u0 " + tcast.TCAST_PACKAGE + ".other}",
+                       "mCurrentFocus=Window{abc u0 other.app/.MainActivity}",
+                       "mFocusedApp=ActivityRecord{abc u0 " + tcast.TCAST_PACKAGE + "}",
+                       "mCurrentFocus=null", ""):
+            self.assertFalse(tcast.tcast_has_focus(output))
+
     def test_generic_agree_in_another_app_is_never_tapped(self):
         self.assertIsNone(tcast.agree_position(consent(package="com.tcl.cyberui"), "Novum"))
 
@@ -112,6 +127,13 @@ class InstallResultTest(unittest.TestCase):
 
 
 class MainResultTest(unittest.TestCase):
+    def test_missing_device_address_exits_before_using_adb(self):
+        output = io.StringIO()
+        with patch.object(tcast.subprocess, "run", side_effect=AssertionError("ADB must not run")), \
+                contextlib.redirect_stderr(output):
+            self.assertEqual(2, tcast.main([]))
+        self.assertIn("<电视 IP>", output.getvalue())
+
     def run_install(self, stage, match_hash, network_env=None, adb_missing=False, device_abis=None):
         class FakeSocket:
             install = None
@@ -163,7 +185,7 @@ class MainResultTest(unittest.TestCase):
             with patch.dict(os.environ, env, clear=True), \
                     patch.object(tcast, "__file__", str(root / "tools/tcast/tcast_push.py")), \
                     patch.object(tcast.subprocess, "run", side_effect=adb), \
-                    patch.object(tcast, "discover_lan_host", return_value="192.168.5.23"), \
+                    patch.object(tcast, "discover_lan_host", return_value="192.0.2.23"), \
                     patch.object(tcast.socket, "create_connection", return_value=FakeSocket()) as control, \
                     patch.object(tcast.http.server, "HTTPServer") as server, \
                     patch.object(tcast.time, "sleep"), contextlib.redirect_stdout(output):
@@ -192,10 +214,10 @@ class MainResultTest(unittest.TestCase):
     def test_default_lan_binds_selected_interface_and_never_requests_reverse(self):
         code, output, commands, server, control = self.run_install("5", True)
         self.assertEqual(0, code)
-        self.assertEqual(("192.168.5.23", 8765), server.args[0])
-        self.assertEqual(("192.168.5.23", 0), control.kwargs["source_address"])
+        self.assertEqual(("192.0.2.23", 8765), server.args[0])
+        self.assertEqual(("192.0.2.23", 0), control.kwargs["source_address"])
         self.assertIn("network=lan", output)
-        self.assertIn("download=http://192.168.5.23:8765/Novum-", output)
+        self.assertIn("download=http://192.0.2.23:8765/Novum-", output)
         self.assertIn("HTTP summary:", output)
         self.assertFalse(any("reverse" in command or "connect" in command or "devices" in command for command in commands))
 
@@ -209,11 +231,11 @@ class MainResultTest(unittest.TestCase):
         self.assertTrue(any(command[-3:] == ["reverse", "--remove", "tcp:8766"] for command in commands))
 
     def test_explicit_lan_host_used_by_server_control_and_download_url(self):
-        code, output, commands, server, control = self.run_install("5", True, {"TV_SERVE_HOST": "192.168.5.99"})
+        code, output, commands, server, control = self.run_install("5", True, {"TV_SERVE_HOST": "192.0.2.99"})
         self.assertEqual(0, code)
-        self.assertEqual(("192.168.5.99", 8765), server.args[0])
-        self.assertEqual(("192.168.5.99", 0), control.kwargs["source_address"])
-        self.assertIn("download=http://192.168.5.99:8765/Novum-", output)
+        self.assertEqual(("192.0.2.99", 8765), server.args[0])
+        self.assertEqual(("192.0.2.99", 0), control.kwargs["source_address"])
+        self.assertIn("download=http://192.0.2.99:8765/Novum-", output)
 
     def test_unavailable_adb_does_not_prevent_lan_install_but_result_remains_unverified(self):
         code, output, commands, server, control = self.run_install("5", False, adb_missing=True)
@@ -310,31 +332,31 @@ class DefaultApkTest(unittest.TestCase):
 
 class NetworkChoiceTest(unittest.TestCase):
     def test_default_uses_tv_route_and_lan(self):
-        route = Mock(return_value="192.168.5.23")
-        network = tcast.transfer_network("192.168.5.25", {}, route)
+        route = Mock(return_value="192.0.2.23")
+        network = tcast.transfer_network("192.0.2.25", {}, route)
         self.assertFalse(network["use_adb_reverse"])
-        self.assertEqual("192.168.5.23", network["bind_host"])
+        self.assertEqual("192.0.2.23", network["bind_host"])
         self.assertEqual(network["bind_host"], network["download_host"])
-        route.assert_called_once_with("192.168.5.25")
+        route.assert_called_once_with("192.0.2.25")
 
     def test_explicit_host_does_not_probe_a_different_route(self):
         route = Mock(side_effect=AssertionError("Do not override explicit interface"))
-        network = tcast.transfer_network("192.168.5.25", {"TV_SERVE_HOST": "192.168.5.23"}, route)
-        self.assertEqual("192.168.5.23", network["control_source"])
+        network = tcast.transfer_network("192.0.2.25", {"TV_SERVE_HOST": "192.0.2.23"}, route)
+        self.assertEqual("192.0.2.23", network["control_source"])
         route.assert_not_called()
 
     def test_reverse_requires_opt_in(self):
-        network = tcast.transfer_network("192.168.5.25", {"TV_USE_ADB_REVERSE": "1"}, lambda _: "192.168.5.23")
+        network = tcast.transfer_network("192.0.2.25", {"TV_USE_ADB_REVERSE": "1"}, lambda _: "192.0.2.23")
         self.assertTrue(network["use_adb_reverse"])
         self.assertEqual("127.0.0.1", network["bind_host"])
         self.assertEqual("127.0.0.1", network["download_host"])
-        self.assertEqual("192.168.5.23", network["control_source"])
+        self.assertEqual("192.0.2.23", network["control_source"])
 
     def test_ambiguous_modes_invalid_flags_and_non_interface_hosts_are_rejected(self):
-        for env in ({"TV_USE_ADB_REVERSE": "yes"}, {"TV_USE_ADB_REVERSE": "1", "TV_SERVE_HOST": "192.168.5.23"},
+        for env in ({"TV_USE_ADB_REVERSE": "yes"}, {"TV_USE_ADB_REVERSE": "1", "TV_SERVE_HOST": "192.0.2.23"},
                     *({"TV_SERVE_HOST": h} for h in ("0.0.0.0", "127.0.0.1", "localhost", "::1", "224.0.0.1", "255.255.255.255"))):
             with self.subTest(env=env), self.assertRaises(ValueError):
-                tcast.transfer_network("192.168.5.25", env, lambda _: "192.168.5.23")
+                tcast.transfer_network("192.0.2.25", env, lambda _: "192.0.2.23")
 
 
 class HttpTransferTest(unittest.TestCase):

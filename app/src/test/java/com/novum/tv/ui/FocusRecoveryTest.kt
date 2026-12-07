@@ -175,7 +175,7 @@ class FocusRecoveryTest {
         // 设置写回仍是 Success；用户已进入右栏时，快照变化不能重跑页面首焦。
         composeRule.onNode(hasText("退出登录") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.runOnIdle { snapshots.tryEmit(AppSettings(preferDirect = false)) }
+        composeRule.runOnIdle { snapshots.tryEmit(AppSettings(parallelBuffering = false)) }
         composeRule.waitForIdle()
 
         composeRule.onNode(hasText("退出登录") and hasClickAction()).assertIsFocused()

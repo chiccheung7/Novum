@@ -13,6 +13,7 @@ import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.remote.emby.UserDataUpdateDto
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
@@ -87,6 +88,7 @@ class DefaultMediaRepository @Inject constructor(
         searchTerm: String?,
         includeItemTypes: String?,
     ): NovumResult<MediaPage> = withSession { owner ->
+        if (parentId?.startsWith("uhd.") == true) return@withSession failureOf(NovumError.Unauthorized())
         val server = owner.server
         val userId = owner.userId
         if (server.isBlank() || userId.isBlank()) {
@@ -114,6 +116,7 @@ class DefaultMediaRepository @Inject constructor(
     }
 
     override suspend fun detail(itemId: String): NovumResult<MediaDetail> = withSession { owner ->
+        if (isNativeId(itemId)) return@withSession failureOf(NovumError.Unauthorized())
         val server = owner.server
         val userId = owner.userId
         if (server.isBlank() || userId.isBlank()) {
@@ -130,6 +133,7 @@ class DefaultMediaRepository @Inject constructor(
     /** 人物全部作品：按 PersonIds 过滤，并按首播日期和年份倒序。 */
     override suspend fun personWorks(personId: String): NovumResult<List<MediaItem>> =
         withSession { owner ->
+            if (isNativeId(personId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
@@ -168,6 +172,7 @@ class DefaultMediaRepository @Inject constructor(
     /** 人物搜索只映射服务器 `/Persons` 响应，不查询本地索引或派生本地候选。 */
     override suspend fun searchPersons(query: String, limit: Int): List<PersonRef> {
         val owner = sessionHolder.capture()
+        if (owner.serviceKind != ServiceKind.Emby) return emptyList()
         val people = withContext(dispatchers.io) {
             val server = owner.server
             val userId = owner.userId
@@ -193,7 +198,7 @@ class DefaultMediaRepository @Inject constructor(
                 when (result) {
                     is NovumResult.Success -> result.value.take(limit)
                     is NovumResult.Failure -> {
-                        logger.w(TAG, "服务器人物搜索失败：$keyword")
+                        logger.w(TAG, "服务器人物搜索失败")
                         emptyList()
                     }
                 }
@@ -204,6 +209,7 @@ class DefaultMediaRepository @Inject constructor(
 
     override suspend fun seasons(seriesId: String): NovumResult<List<Season>> =
         withSession { owner ->
+            if (isNativeId(seriesId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
@@ -220,6 +226,7 @@ class DefaultMediaRepository @Inject constructor(
 
     override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> =
         withSession { owner ->
+            if (isNativeId(seriesId) || isNativeId(seasonId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
@@ -246,6 +253,7 @@ class DefaultMediaRepository @Inject constructor(
      */
     override suspend fun seasonCast(seriesId: String, seasonId: String): NovumResult<List<CastMember>> =
         withSession { owner ->
+            if (isNativeId(seriesId) || isNativeId(seasonId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
@@ -269,6 +277,7 @@ class DefaultMediaRepository @Inject constructor(
 
     override suspend fun seriesNextUp(seriesId: String): NovumResult<Episode?> =
         withSession { owner ->
+            if (isNativeId(seriesId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
             if (server.isBlank() || userId.isBlank()) {
@@ -506,7 +515,9 @@ class DefaultMediaRepository @Inject constructor(
     private suspend fun <T> withItemMutation(
         itemId: String,
         block: suspend (SessionSnapshot) -> NovumResult<T>,
-    ): NovumResult<T> = withSession { owner ->
+    ): NovumResult<T> {
+        if (isNativeId(itemId)) return failureOf(NovumError.Unauthorized())
+        return withSession { owner ->
         val gate = synchronized(mutationGates) {
             if (sessionHolder.capture() !== owner) {
                 null
@@ -531,6 +542,7 @@ class DefaultMediaRepository @Inject constructor(
                 }
             }
         }
+        }
     }
 
     /** Capture before IO dispatch so a queued action cannot silently move to a different account. */
@@ -538,6 +550,7 @@ class DefaultMediaRepository @Inject constructor(
         block: suspend (SessionSnapshot) -> NovumResult<T>,
     ): NovumResult<T> {
         val owner = sessionHolder.capture()
+        if (owner.serviceKind != ServiceKind.Emby) return failureOf(NovumError.Unauthorized())
         // Navigation can resume Home/Detail before the previous player's final HTTP
         // report finishes. Read after all reports already registered for this account.
         playbackSync.awaitReports(owner)
@@ -560,6 +573,8 @@ class DefaultMediaRepository @Inject constructor(
         failureOf(throwable.toNovumError())
     }
 }
+
+private fun isNativeId(value: String?): Boolean = value?.startsWith("uhd.") == true
 
 /**
  * NextUp 条目是否适合放进「继续观看」行。

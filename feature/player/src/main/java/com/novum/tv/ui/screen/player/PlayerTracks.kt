@@ -13,14 +13,13 @@ import com.novum.tv.core.player.subtitleLabel
 import com.novum.tv.model.PlaybackPlan
 import java.util.Locale
 
-/** Reset the TEXT gate for every plan: a previous burned-in stream must not mute a direct retry. */
+/** Reset the TEXT gate for every plan so an earlier local subtitle choice cannot leak. */
 internal fun applySubtitleEnabledState(
     player: Player,
-    burnedIn: Boolean,
     remembered: ItemPlaybackPrefsStore.ItemPrefs?,
     enabledByDefault: Boolean,
 ): Boolean {
-    val disabled = burnedIn || remembered?.subtitleDisabled == true ||
+    val disabled = remembered?.subtitleDisabled == true ||
         (!enabledByDefault && remembered?.subtitleTrack == null)
     if ((C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes) != disabled) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -31,9 +30,7 @@ internal fun applySubtitleEnabledState(
 
 /** The media item's tag follows actual playback, including fallback and same-player plan replacement. */
 internal fun currentSubtitleLabel(player: Player): String {
-    val plan = player.currentMediaItem?.localConfiguration?.tag as? PlaybackPlan
-    return if (plan?.serverSubtitleSelection == true && plan.serverSubtitleStreamIndex == -1) "关闭"
-        else plan?.burnedInSubtitleLabel ?: player.subtitleLabel()
+    return player.subtitleLabel()
 }
 
 internal fun canSelectTrack(player: Player, option: TrackOption, isText: Boolean): Boolean {

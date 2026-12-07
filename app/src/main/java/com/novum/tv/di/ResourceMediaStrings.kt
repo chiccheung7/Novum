@@ -64,4 +64,27 @@ class ResourceMediaStrings @Inject constructor(
     }
 
     override fun danmuRateLimited(): String = context.getString(R.string.danmu_rate_limited)
+
+    override fun danmuHttpError(code: Int): String = when (code) {
+        401 -> context.getString(R.string.danmu_credentials_expired)
+        403 -> context.getString(R.string.danmu_access_denied)
+        404 -> context.getString(R.string.danmu_route_or_resource_missing)
+        502 -> context.getString(R.string.danmu_upstream_bad_gateway)
+        503 -> context.getString(R.string.danmu_service_unavailable)
+        504 -> context.getString(R.string.danmu_upstream_timeout)
+        else -> context.getString(R.string.error_server, code)
+    }
+
+    override fun danmuRateLimited(seconds: Long): String =
+        context.getString(R.string.danmu_rate_limited_wait, seconds)
+
+    override fun uhdInvalidServer(): String = context.getString(R.string.uhd_auth_invalid_server)
+    override fun uhdInvalidLoginCode(): String = context.getString(R.string.uhd_auth_invalid_code)
+    override fun uhdLoginError(status: Int, useCode: Boolean): String = when (status) {
+        401 -> if (useCode) context.getString(R.string.uhd_auth_expired_code) else context.getString(R.string.uhd_auth_wrong_password)
+        403 -> context.getString(R.string.uhd_auth_forbidden)
+        409 -> context.getString(R.string.uhd_auth_session_limit)
+        429 -> context.getString(R.string.uhd_auth_rate_limited)
+        else -> context.getString(R.string.uhd_auth_unavailable)
+    }
 }

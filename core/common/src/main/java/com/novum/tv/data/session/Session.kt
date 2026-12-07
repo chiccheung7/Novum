@@ -1,10 +1,13 @@
 package com.novum.tv.data.session
 
+/** The wire protocol is explicit; a Stream token is never an Emby or Team credential. */
+enum class ServiceKind { Emby, UhdNow }
+
 /**
  * 登录会话。
  *
- * @param server 规范化后的服务器地址（不含尾部斜杠），例如 `http://192.168.5.26:8096`。
- * @param token Emby 访问令牌。
+ * @param server 规范化后的服务器地址（不含尾部斜杠），例如 `http://tv.example:8096`。
+ * @param token 当前服务的访问令牌。
  * @param userId 用户 id。
  * @param userName 用户名。
  * @param serverName 服务器展示名，可能为空。
@@ -17,4 +20,10 @@ data class Session(
     val userName: String,
     val serverName: String,
     val deviceId: String,
-)
+    val serviceKind: ServiceKind = ServiceKind.Emby,
+    val expiresAt: String? = null,
+    /** Stable sign-in origin, retained when a playback access line changes. */
+    val accountServer: String = server,
+) {
+    override fun toString(): String = "Session(redacted, serviceKind=$serviceKind)"
+}

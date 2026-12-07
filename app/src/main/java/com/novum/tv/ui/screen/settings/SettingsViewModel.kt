@@ -13,11 +13,9 @@ import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.PlaybackMode
-import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.homeHeroSourceIdFor
@@ -66,6 +64,8 @@ class SettingsViewModel @Inject constructor(
     private val appUpdater: AppUpdater = AppUpdater(appContext),
     private val mediaRepository: MediaRepository? = null,
 ) : ViewModel() {
+
+    val nativeFeaturesAvailable: Boolean get() = sessionHolder.capture().serviceKind == ServiceKind.UhdNow
 
     val updateState = appUpdater.state
     fun checkForUpdate() = appUpdater.check()
@@ -156,24 +156,6 @@ class SettingsViewModel @Inject constructor(
     /** 重新订阅设置流；用于错误态的「重试」。 */
     fun reload() {
         reloadTrigger.tryEmit(Unit)
-    }
-
-    /** 切换「优先直连播放」。 */
-    fun setPreferDirect(enabled: Boolean) {
-        update { it.copy(preferDirect = enabled, playbackMode = if (enabled) PlaybackMode.LocalDirect else PlaybackMode.Auto) }
-        toastPref(R.string.settings_prefer_direct, enabled)
-    }
-
-    fun setPlaybackMode(mode: PlaybackMode) {
-        update { it.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode) }
-    }
-
-    fun setPlayerEngine(engine: PlayerEngineType) {
-        update { it.copy(playerEngine = engine) }
-    }
-
-    fun setMaxStreamingBitrateLevel(level: Int) {
-        update { it.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[level.coerceIn(0, STREAMING_BITRATE_STEPS.lastIndex)]) }
     }
 
     fun setFrameRateMatching(enabled: Boolean) {

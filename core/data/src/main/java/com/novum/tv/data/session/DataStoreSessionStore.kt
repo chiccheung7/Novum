@@ -53,16 +53,26 @@ class DataStoreSessionStore @Inject constructor(
         serverName: String,
         rememberedPassword: String?,
     ) {
-        val encryptedToken = secretCipher.encrypt(token)
+        saveSession(Session(server, token, userId, userName, serverName, deviceId()), rememberedPassword)
+    }
+
+    override suspend fun saveSession(value: Session, rememberedPassword: String?) {
+        val encryptedToken = secretCipher.encrypt(value.token)
         val encryptedPassword = rememberedPassword?.let(secretCipher::encrypt)
         dataStore.edit { preferences ->
-            preferences[SessionKeys.Server] = server
+            preferences[SessionKeys.Server] = value.server
             preferences[SessionKeys.Token] = encryptedToken
-            preferences[SessionKeys.UserId] = userId
-            preferences[SessionKeys.UserName] = userName
-            preferences[SessionKeys.ServerName] = serverName
-            preferences[SessionKeys.LastUsername] = userName
-            preferences[SessionKeys.RememberCredentials] = encryptedPassword != null
+            preferences[SessionKeys.UserId] = value.userId
+            preferences[SessionKeys.UserName] = value.userName
+            preferences[SessionKeys.ServerName] = value.serverName
+            preferences[SessionKeys.LastUsername] = value.userName
+            preferences[SessionKeys.ServiceKind] = value.serviceKind.name
+            preferences[SessionKeys.AccountServer] = value.accountServer
+            val expiry = value.expiresAt
+            if (expiry == null) preferences.remove(SessionKeys.ExpiresAt)
+            else preferences[SessionKeys.ExpiresAt] = expiry
+            // A login code is consumed once and must never be stored as a password.
+            preferences[SessionKeys.RememberCredentials] = value.serviceKind == ServiceKind.UhdNow || encryptedPassword != null
             if (encryptedPassword == null) {
                 preferences.remove(SessionKeys.RememberedPassword)
             } else {
@@ -74,10 +84,17 @@ class DataStoreSessionStore @Inject constructor(
         }
     }
 
-    override suspend fun saveIdentity(server: String, username: String) {
+    override suspend fun lastServiceKind(): ServiceKind = dataStore.data.first().let {
+        runCatching { ServiceKind.valueOf(it[SessionKeys.ServiceKind].orEmpty()) }.getOrDefault(ServiceKind.Emby)
+    }
+
+    override suspend fun saveIdentity(server: String, username: String) = saveIdentity(server, username, ServiceKind.Emby)
+
+    override suspend fun saveIdentity(server: String, username: String, serviceKind: ServiceKind) {
         dataStore.edit { preferences ->
             preferences[SessionKeys.Server] = server
             preferences[SessionKeys.LastUsername] = username
+            preferences[SessionKeys.ServiceKind] = serviceKind.name
             // 未选择记住凭证：确保不残留 token 或密码。
             preferences.clearSessionAndSecrets()
             preferences[SessionKeys.RememberCredentials] = false
@@ -174,6 +191,9 @@ private object SessionKeys {
     val UserName = stringPreferencesKey("session_uname")
     val ServerName = stringPreferencesKey("session_sname")
     val DeviceId = stringPreferencesKey("session_device_id")
+    val ServiceKind = stringPreferencesKey("session_service_kind")
+    val ExpiresAt = stringPreferencesKey("session_expires_at")
+    val AccountServer = stringPreferencesKey("session_account_server")
     val RememberedPassword = stringPreferencesKey("session_password_ciphertext")
     val RememberCredentials = booleanPreferencesKey("session_remember_credentials")
     /** 「记住登录」关闭时也保留的用户名，仅用于预填；不参与会话判定。 */
@@ -187,7 +207,9 @@ private fun Preferences.toSession(secretCipher: SessionSecretCipher): Session? {
     if (!secretCipher.isEncrypted(storedToken)) return null
     val token = secretCipher.decrypt(storedToken).orEmpty()
     val userId = this[SessionKeys.UserId].orEmpty()
-    if (server.isBlank() || token.isBlank() || userId.isBlank()) return null
+    val kind = runCatching { ServiceKind.valueOf(this[SessionKeys.ServiceKind].orEmpty()) }
+        .getOrDefault(ServiceKind.Emby)
+    if (server.isBlank() || token.isBlank() || (kind == ServiceKind.Emby && userId.isBlank())) return null
     return Session(
         server = server,
         token = token,
@@ -195,6 +217,9 @@ private fun Preferences.toSession(secretCipher: SessionSecretCipher): Session? {
         userName = this[SessionKeys.UserName].orEmpty(),
         serverName = this[SessionKeys.ServerName].orEmpty(),
         deviceId = this[SessionKeys.DeviceId].orEmpty(),
+        serviceKind = kind,
+        expiresAt = this[SessionKeys.ExpiresAt],
+        accountServer = this[SessionKeys.AccountServer] ?: server,
     )
 }
 
@@ -209,6 +234,8 @@ private fun androidx.datastore.preferences.core.MutablePreferences.clearSession(
     remove(SessionKeys.UserId)
     remove(SessionKeys.UserName)
     remove(SessionKeys.ServerName)
+    remove(SessionKeys.ExpiresAt)
+    remove(SessionKeys.AccountServer)
     if (!preserveRememberedPassword || this[SessionKeys.RememberCredentials] != true) {
         remove(SessionKeys.RememberedPassword)
     }

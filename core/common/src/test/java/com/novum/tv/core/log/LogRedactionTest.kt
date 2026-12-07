@@ -53,7 +53,7 @@ class LogRedactionTest {
         val safe = LogRedaction.redact("connect to http://alice:s3cr3t@demo.example.com:8096/emby")
 
         assertFalse(safe.contains("s3cr3t"))
-        assertTrue(safe.contains("alice"))
+        assertFalse(safe.contains("alice"))
         assertTrue(safe.contains("demo.example.com"))
     }
 

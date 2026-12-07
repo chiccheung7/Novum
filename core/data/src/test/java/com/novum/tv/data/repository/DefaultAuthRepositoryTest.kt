@@ -39,6 +39,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
 import retrofit2.Response
+import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.EmbyApiStub
 
 /**
@@ -60,12 +61,12 @@ class DefaultAuthRepositoryTest {
         val optedOutStore = object : SessionStore by FakeSessionStore() {
             override suspend fun shouldRememberCredentials(): Boolean = false
         }
-        val optedOut = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), optedOutStore, SessionHolder(), dispatchers)
+        val optedOut = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), optedOutStore, SessionHolder(), dispatchers, FakeMediaStrings)
         assertFalse(optedOut.shouldRememberCredentials())
         val failingStore = object : SessionStore by FakeSessionStore() {
             override suspend fun shouldRememberCredentials(): Boolean = throw IOException("read failed")
         }
-        val fallback = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), failingStore, SessionHolder(), dispatchers)
+        val fallback = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), failingStore, SessionHolder(), dispatchers, FakeMediaStrings)
         assertTrue(fallback.shouldRememberCredentials())
     }
 
@@ -78,12 +79,13 @@ class DefaultAuthRepositoryTest {
             sessionStore = store,
             sessionHolder = SessionHolder(),
             dispatchers = dispatchers,
+            strings = FakeMediaStrings,
         )
 
-        val result = repository.login("192.168.5.26", "kid", "pw", remember = true)
+        val result = repository.login("192.0.2.26", "kid", "pw", remember = true)
 
         assertTrue(result is NovumResult.Success)
-        assertEquals("http://192.168.5.26:8096", (result as NovumResult.Success<Session>).value.server)
+        assertEquals("http://192.0.2.26:8096", (result as NovumResult.Success<Session>).value.server)
         assertEquals("token-1", store.saved?.token)
         assertEquals("我的影院", store.saved?.serverName)
         assertEquals("pw", store.rememberedPassword)
@@ -114,7 +116,7 @@ class DefaultAuthRepositoryTest {
             }
             val clients = EmbyClientFactory(Json { ignoreUnknownKeys = true }, holder)
             val store = FakeSessionStore()
-            val repository = DefaultAuthRepository(clients, store, holder, dispatchers)
+            val repository = DefaultAuthRepository(clients, store, holder, dispatchers, FakeMediaStrings)
 
             assertTrue(repository.login(baseUrl, "new-user", "pw", remember = true) is NovumResult.Success)
             clients.api(baseUrl).publicInfo()
@@ -140,15 +142,16 @@ class DefaultAuthRepositoryTest {
             sessionStore = store,
             sessionHolder = holder,
             dispatchers = dispatchers,
+            strings = FakeMediaStrings,
         )
 
-        val result = repository.login("192.168.5.26", "kid", "pw", remember = false)
+        val result = repository.login("192.0.2.26", "kid", "pw", remember = false)
 
         assertTrue(result is NovumResult.Success)
         // 不落盘会话：回到本机会被判为未登录
         assertEquals(null, store.saved)
         // 但仍记住服务器+用户名供预填
-        assertEquals("http://192.168.5.26:8096", store.identityServer)
+        assertEquals("http://192.0.2.26:8096", store.identityServer)
         assertTrue(store.identityUsername.isNotBlank())
         assertEquals(null, store.rememberedPassword)
         // 本次内存会话照常建立，播放立即可用
@@ -163,6 +166,7 @@ class DefaultAuthRepositoryTest {
             sessionStore = FakeSessionStore(),
             sessionHolder = SessionHolder(),
             dispatchers = dispatchers,
+            strings = FakeMediaStrings,
         )
 
         val result = repository.login("tv.local", "kid", "pw")
@@ -179,9 +183,10 @@ class DefaultAuthRepositoryTest {
             sessionStore = FakeSessionStore(),
             sessionHolder = SessionHolder(),
             dispatchers = dispatchers,
+            strings = FakeMediaStrings,
         )
 
-        val result = repository.login("192.168.5.26", "kid", "bad")
+        val result = repository.login("192.0.2.26", "kid", "bad")
 
         assertTrue(result is NovumResult.Failure)
         assertTrue((result as NovumResult.Failure).error is NovumError.Unauthorized)
@@ -194,6 +199,7 @@ class DefaultAuthRepositoryTest {
             sessionStore = FakeSessionStore(),
             sessionHolder = SessionHolder(),
             dispatchers = dispatchers,
+            strings = FakeMediaStrings,
         )
 
         val result = repository.login("   ", "kid", "pw")
@@ -211,6 +217,7 @@ class DefaultAuthRepositoryTest {
             store,
             holder,
             dispatchers,
+            FakeMediaStrings,
         )
         val login = async { repository.login("https://tv.local", "kid", "pw", remember = true) }
         runCurrent()
@@ -233,6 +240,7 @@ class DefaultAuthRepositoryTest {
             store,
             holder,
             dispatchers,
+            FakeMediaStrings,
         )
         val login = async { repository.login("https://tv.local", "kid", "pw", remember = true) }
         runCurrent()
@@ -258,7 +266,7 @@ class DefaultAuthRepositoryTest {
             }
         }
         val holder = SessionHolder()
-        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers)
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
         val login = async { repository.login("https://tv.local", "kid", "pw", remember = true) }
         saveCommitted.await()
 
@@ -286,6 +294,7 @@ class DefaultAuthRepositoryTest {
             store,
             holder,
             dispatchers,
+            FakeMediaStrings,
         )
         val first = async { repository.login("https://first.local", "first", "pw", remember = true) }
         runCurrent()
@@ -312,7 +321,7 @@ class DefaultAuthRepositoryTest {
             }
         }
         val holder = SessionHolder().apply { update(oldSession) }
-        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers)
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
         val restore = async { repository.restore() }
         loaded.await()
 
@@ -337,7 +346,7 @@ class DefaultAuthRepositoryTest {
             }
         }
         val holder = SessionHolder()
-        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers)
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
         val login = async { repository.login("https://tv.local", "kid", "pw", remember = true) }
         saveCommitted.await()
 
@@ -362,7 +371,7 @@ class DefaultAuthRepositoryTest {
             }
         }
         val holder = SessionHolder().apply { update(oldSession) }
-        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers)
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
         val logout = async { repository.logout() }
         cleared.await()
 

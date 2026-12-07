@@ -39,10 +39,7 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.novum.tv.core.player.PlayerEngineFactory
 import com.novum.tv.core.player.Http2RecoveryDataSource
 import com.novum.tv.core.player.ParallelRangeDataSource
-import com.novum.tv.core.player.PlayerEngineOptions
 import com.novum.tv.core.player.memoryAwareLoadControl
-import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.PlaybackMode
 import com.novum.tv.core.player.OffloadRenderersFactory
 import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.core.player.LibassSession
@@ -87,7 +84,6 @@ fun PlayerScreen(
     var subtitleDelayMs by remember { mutableLongStateOf(0L) }
     val context = LocalContext.current
     val playbackView = LocalView.current
-    val transcodeFallbackNotice = stringResource(R.string.player_transcode_unavailable_local)
     val unsupportedDvNotice = stringResource(R.string.player_dv5_unsupported)
     val ffmpegVideoNotice = stringResource(R.string.player_try_ffmpeg_video)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -95,13 +91,11 @@ fun PlayerScreen(
     val continuity = remember(viewModel) { PlaybackContinuity() }
     val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
     val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
-    var sessionEngineOverride by remember(viewModel) { mutableStateOf<PlayerEngineType?>(null) }
     var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
     var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
     // Only a deliberate retry after a final failure gets a fresh player. Automatic
     // network recovery retains its per-player retry budget.
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
-    val effectiveEngine = sessionEngineOverride ?: state.playbackSettings.playerEngine
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
     // offload 能力位进 remember key：能力位就绪即重建播放器
@@ -114,7 +108,7 @@ fun PlayerScreen(
     val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
     val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
-        effectiveEngine, preferSoftwareVideo, state.playbackSettings.parallelBuffering,
+        preferSoftwareVideo, state.playbackSettings.parallelBuffering,
         failureRetryGeneration) {
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -130,7 +124,9 @@ fun PlayerScreen(
             }
             // PlaybackInfo URLs may omit api_key; authenticate only requests to the
             // active Emby origin and strip credentials on cross-origin redirects.
-            .addEmbySessionAuthentication(viewModel.sessionHolder)
+            .addEmbySessionAuthentication(viewModel.sessionHolder,
+                uhdDeliveryOrigin = { activeBufferPlan.get()?.authorizationOrigin },
+                uhdAccountNamespace = { activeBufferPlan.get()?.accountNamespace })
             .addCleartextOriginGuard(viewModel.sessionHolder)
             .addPlanMediaUrlReuse(mediaRoute)
             .build()
@@ -157,18 +153,11 @@ fun PlayerScreen(
             preferSoftwareVideo = preferSoftwareVideo,
             audioDelayMs = { audioDelayMs },
         )
-        val subtitles = if (effectiveEngine == PlayerEngineType.Media3) LibassSession.createIfAvailable() else null
+        val subtitles = LibassSession.createIfAvailable()
         continuity.prepareReplacement { previous ->
             if (previous.activePlaybackPlan() != null) trackContinuity.capture(previous)
         }
         val engine = PlayerEngineFactory.create(
-            type = effectiveEngine,
-            context = context,
-            dataSourceFactory = dataSourceFactory,
-            options = PlayerEngineOptions(
-                passthrough = state.audioPassthrough,
-                subtitlesEnabled = state.subtitlesEnabled,
-            ),
             createMedia3 = {
                 (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
                     ?: builder.setRenderersFactory(renderers)
@@ -188,13 +177,6 @@ fun PlayerScreen(
     val engine = playback.first
     val player = engine.player
 
-    LaunchedEffect(engine, state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel) {
-        engine.setSubtitleStyle(state.subtitleSize, state.subtitleWeight, state.subtitleOffsetLevel)
-    }
-    LaunchedEffect(engine, audioDelayMs, subtitleDelayMs) {
-        engine.setAudioDelayMs(audioDelayMs)
-        engine.setSubtitleDelayMs(subtitleDelayMs)
-    }
     DisposableEffect(player, lifecycleOwner, playbackView) {
         val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
             continuity.onPlaybackIntent(player, intent)
@@ -258,9 +240,9 @@ fun PlayerScreen(
                 // 手动切轨后的回调可能早于下一帧重组，直接读取同步更新的恢复快照。
                 val rememberedPrefs = viewModel.state.value.rememberedPrefs
                 if (trackContinuity.restore(player)) return
-                val textEnabled = applySubtitleEnabledState(player,
-                    burnedIn = activePlan?.serverSubtitleSelection == true || activePlan?.burnedInSubtitleLabel != null,
-                    remembered = rememberedPrefs, enabledByDefault = viewModel.state.value.subtitlesEnabled)
+                val textEnabled = applySubtitleEnabledState(
+                    player, remembered = rememberedPrefs, enabledByDefault = viewModel.state.value.subtitlesEnabled,
+                )
                 // 条目记忆优先（手动改过的字幕/音轨起播即恢复），未命中回落语言偏好
                 if (textEnabled) {
                     val subtitleRemembered = applyRememberedSubtitle(player, rememberedPrefs)
@@ -293,7 +275,7 @@ fun PlayerScreen(
                     displayWidth / height
                 }.coerceIn(0.5f, 4f)
                 // 画面比例排查：解码器实际上报值全量落日志
-                // 供 logcat 拉取定位《信号》变形问题；Release 自动静默
+                // 调试构建记录画面尺寸，便于排查比例异常。
                 if (BuildConfig.DEBUG) {
                     android.util.Log.i(
                         VIDEO_LOG_TAG,
@@ -304,12 +286,6 @@ fun PlayerScreen(
                     )
                 }
             }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    player.activePlaybackPlan()?.let(viewModel::onSubtitleStreamReady)
-                }
-            }
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
@@ -318,9 +294,6 @@ fun PlayerScreen(
     val plan = state.data
     val subtitlesEnabled = state.subtitlesEnabled
     LaunchedEffect(plan) {
-        if (plan?.transcodeFallback == true) {
-            android.widget.Toast.makeText(context, transcodeFallbackNotice, android.widget.Toast.LENGTH_LONG).show()
-        }
         if (plan?.dolbyVisionWarning == true) {
             android.widget.Toast.makeText(context, unsupportedDvNotice, android.widget.Toast.LENGTH_LONG).show()
         }
@@ -358,8 +331,7 @@ fun PlayerScreen(
 
     LaunchedEffect(player, plan, subtitlesEnabled, state.playbackAttempt) {
         if (plan != null) {
-            applySubtitleEnabledState(player, plan.serverSubtitleSelection || plan.burnedInSubtitleLabel != null,
-                viewModel.state.value.rememberedPrefs, subtitlesEnabled)
+            applySubtitleEnabledState(player, viewModel.state.value.rememberedPrefs, subtitlesEnabled)
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
             }
@@ -398,21 +370,18 @@ fun PlayerScreen(
         onDispose { player.removeListener(listener) }
     }
 
-    /**
-     * 收尾位置：决定服务端怎么记账。
-     *
-     * - `finished = true`（自动连播、片尾浮钮、自然播完）→ 上报完整时长：本集
-     *   判为已看，NextUp 前进到下一集；
-     * - `finished = false` 但已在该集最后 5% → 同样按看完上报（片尾处手动退出
-     *   多半就是看完了，按 92% 上报会一直留在「看到一半」）；
-     * - 其余 → 实际位置，避免把半集误标成已看。
-     */
-    val reportStopped: (finished: Boolean) -> Unit = { finished ->
+    /** User exits and mid-play episode changes use the stopped event and preserve position. */
+    val reportStopped: () -> Unit = {
         checkpoints.capture(player)
-        checkpoints.reportStopped(finished, viewModel::onStopped)
+        checkpoints.reportStopped(viewModel::onStopped)
+    }
+    /** Natural end, autoplay, or the end-of-episode button use the provider's finished event. */
+    val reportFinished: () -> Unit = {
+        checkpoints.capture(player)
+        checkpoints.reportFinished(viewModel::onFinished)
     }
     BackHandler(enabled = plan == null) {
-        reportStopped(false)
+        reportStopped()
         onBack()
     }
 
@@ -440,7 +409,7 @@ fun PlayerScreen(
                     failureRetryGeneration++
                 },
                 onReturn = {
-                    reportStopped(false)
+                    reportStopped()
                     onBack()
                 },
             )
@@ -450,22 +419,15 @@ fun PlayerScreen(
                     player = player,
                     markerSkipState = markerSkipState,
                     engine = engine,
-                    playbackSettings = state.playbackSettings.copy(playerEngine = effectiveEngine),
+                    playbackSettings = state.playbackSettings,
                     onPlaybackSettingsChanged = { settings ->
-                        playbackSettingsChange(state.playbackSettings, effectiveEngine, settings)?.let { change ->
-                            if (change.engineChanged) {
-                                sessionEngineOverride = settings.playerEngine
-                                preferSoftwareVideo = false
-                                softwareVideoTried = false
-                            }
-                            viewModel.setPlaybackSettings(change.persisted, player.mediaPositionMs(), player.activePlaybackPlan())
-                        }
+                        viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
-                    onTryLocalEngine = {
+                    onTrySoftwareVideo = {
                         val failure = player.playerError
                         val format = (failure as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat
                             ?: (player as? ExoPlayer)?.videoFormat
-                        if (effectiveEngine == PlayerEngineType.Media3 && !softwareVideoTried &&
+                        if (!softwareVideoTried &&
                             isHardwareVideoDecoderFailure(failure) && FfmpegVideoSupport.supports(format)
                         ) {
                             softwareVideoTried = true
@@ -473,15 +435,6 @@ fun PlayerScreen(
                             android.widget.Toast.makeText(context, ffmpegVideoNotice, android.widget.Toast.LENGTH_SHORT).show()
                             true
                         } else false
-                    },
-                    onRequestLocalDirect = { position -> viewModel.retryLocalDirect(position, player.activePlaybackPlan()) },
-                    onUseMedia3 = {
-                        // The failure checkpoint captured continuity before the old
-                        // native player cleared its media item. Reuse that handoff
-                        // without fetching a new plan or changing global settings.
-                        preferSoftwareVideo = false
-                        softwareVideoTried = false
-                        sessionEngineOverride = PlayerEngineType.Media3
                     },
                     audioDelayMs = audioDelayMs,
                     onAudioDelayChanged = { audioDelayMs = it },
@@ -525,9 +478,8 @@ fun PlayerScreen(
                     subtitlesEnabled = subtitlesEnabled,
                     nextEpisodeId = state.nextEpisodeId,
                     onOpenEpisode = { nextId, sourceId, finished ->
-                        // 换集 = 本集结束：必须先上报停止再替换播放页，否则服务端
-                        // 收不到结束位置（该集停在"看到一半"，NextUp 不前进）
-                        reportStopped(finished)
+                        // 片尾自动切集按自然完成上报；用户中途选集仍上报停止。
+                        if (finished) reportFinished() else reportStopped()
                         onOpenEpisode(nextId, sourceId, finished)
                     },
                     episodes = state.episodes,
@@ -544,15 +496,14 @@ fun PlayerScreen(
                     versionSwitching = state.versionSwitching,
                     versionStrategy = state.versionStrategy,
                     onExit = {
-                        reportStopped(false)
+                        reportStopped()
                         onBack()
                     },
                     onPlaybackCompleted = {
-                        reportStopped(true)
+                        reportFinished()
                         onBack()
                     },
-                    onMethodChanged = viewModel::onMethodChanged,
-                    onRequestTranscode = viewModel::retryWithTranscode,
+                    onPlaybackFinished = reportFinished,
                     onRetryPlayback = { position, active -> viewModel.retryPlayback(position, active) },
                     onRetryFailedPlayback = { position, active ->
                         viewModel.retryPlayback(position, active, showLoading = true)
@@ -561,12 +512,6 @@ fun PlayerScreen(
                     playbackAttempt = state.playbackAttempt,
                     onPlaybackFailed = { checkpoint ->
                         checkpoints.save(checkpoint)
-                        continuity.prepareReplacement(trackContinuity::capture)
-                    },
-                    onNativeBackendFailed = { checkpoint ->
-                        checkpoints.save(checkpoint)
-                        // stopFailedPlayback clears the item immediately after
-                        // this callback; capture time, pause intent and tracks now.
                         continuity.prepareReplacement(trackContinuity::capture)
                     },
                     audioPassthrough = state.audioPassthrough,
@@ -587,36 +532,10 @@ fun PlayerScreen(
                     danmu = state.danmu,
                     danmuActions = rememberDanmuActions(viewModel),
                     danmuSearchPrefill = state.title,
-                    onSelectServerSubtitle = { index ->
-                        viewModel.selectServerSubtitle(index, player.mediaPositionMs(), player.activePlaybackPlan())
-                    },
-                    subtitleSwitching = state.subtitleSwitching || state.versionSwitching,
-                    subtitleSwitchError = state.subtitleSwitchError?.userMessage(),
-                    onSubtitleSwitchFailed = viewModel::onSubtitleStreamFailed,
-                    onRebuildServerStream = { position -> viewModel.seekServerStream(position, player.activePlaybackPlan()) },
                 )
             }
         }
     }
-}
-
-/** A session recovery override must survive unrelated edits without becoming a global preference. */
-internal data class PlaybackSettingsChange(
-    val persisted: com.novum.tv.data.settings.AppSettings,
-    val engineChanged: Boolean,
-)
-
-internal fun playbackSettingsChange(
-    saved: com.novum.tv.data.settings.AppSettings,
-    effectiveEngine: PlayerEngineType,
-    next: com.novum.tv.data.settings.AppSettings,
-): PlaybackSettingsChange? {
-    if (next == saved.copy(playerEngine = effectiveEngine)) return null
-    val engineChanged = next.playerEngine != effectiveEngine
-    return PlaybackSettingsChange(
-        persisted = if (engineChanged) next else next.copy(playerEngine = saved.playerEngine),
-        engineChanged = engineChanged,
-    )
 }
 
 /** 字幕日志标签。 */

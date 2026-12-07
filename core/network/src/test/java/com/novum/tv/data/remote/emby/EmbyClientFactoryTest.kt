@@ -107,7 +107,7 @@ class EmbyClientFactoryTest {
     }
 
     @Test
-    fun redirectToAnotherOriginDropsTokenButKeepsTheClientDescription() = runBlocking {
+    fun redirectToAnotherOriginDropsAllSessionHeaders() = runBlocking {
         RecordingServer().use { destination ->
             RecordingServer(redirectTo = "${destination.url}/System/Info/Public").use { origin ->
                 val holder = SessionHolder().apply { update(session(origin.url, "fixture-account-secret")) }
@@ -124,8 +124,7 @@ class EmbyClientFactoryTest {
                 val redirected = destination.requests.single()
                 assertNull(redirected.token)
                 assertNull(redirected.authorization)
-                assertTrue(redirected.clientDescription.orEmpty().contains("Client=\"Novum\""))
-                assertFalse(redirected.clientDescription.orEmpty().contains("fixture-account-secret"))
+                assertNull(redirected.clientDescription)
             }
         }
     }

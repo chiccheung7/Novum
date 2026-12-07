@@ -11,7 +11,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import com.novum.tv.core.player.IEmbyPlayerEngine
 
 internal fun matchingFrameRate(enabled: Boolean, frameRate: Float?, playbackSpeed: Float = 1f): Float {
     val source = frameRate?.takeIf { enabled && it.isFinite() && it in 1f..240f } ?: return 0f
@@ -19,13 +18,7 @@ internal fun matchingFrameRate(enabled: Boolean, frameRate: Float?, playbackSpee
     return (source * playbackSpeed).takeIf { it.isFinite() && it in 1f..240f } ?: 0f
 }
 
-internal fun VideoScaleMode.nativeAspectMode(): String = when (this) {
-    VideoScaleMode.Fit -> "fit"
-    VideoScaleMode.Stretch -> "fill"
-    VideoScaleMode.Crop -> "zoom"
-}
-
-/** Video always stays on a hardware SurfaceView, including when changing engines. */
+/** Media3 video stays on a hardware SurfaceView with explicit frame-rate matching. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun EngineVideoSurface(
@@ -33,22 +26,9 @@ internal fun EngineVideoSurface(
     frameRateMatching: Boolean,
     frameRate: Float?,
     playbackSpeed: Float = 1f,
-    engine: IEmbyPlayerEngine? = null,
-    scaleMode: VideoScaleMode = VideoScaleMode.Fit,
     modifier: Modifier = Modifier,
 ) {
     val rate = matchingFrameRate(frameRateMatching, frameRate, playbackSpeed)
-    if (engine?.ownsVideoView == true) {
-        key(engine) {
-            AndroidView(
-                factory = { context -> requireNotNull(engine.createVideoView(context)) },
-                update = { engine.updateVideoView(scaleMode.nativeAspectMode(), rate) },
-                onRelease = { engine.detachVideoView() },
-                modifier = modifier,
-            )
-        }
-        return
-    }
     // An unknown server frame rate keeps Media3's decoder-based estimation available.
     // Disabling matching always takes ownership so its previous hint is cleared.
     val ownsHint = !frameRateMatching || rate > 0f

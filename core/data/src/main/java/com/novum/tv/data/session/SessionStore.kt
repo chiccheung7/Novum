@@ -34,11 +34,21 @@ interface SessionStore {
         rememberedPassword: String? = null,
     )
 
+    /** Preserve the explicit protocol without changing existing Emby store implementations. */
+    suspend fun saveSession(value: Session, rememberedPassword: String? = null) = save(
+        value.server, value.token, value.userId, value.userName, value.serverName, rememberedPassword,
+    )
+
+    suspend fun lastServiceKind(): ServiceKind = ServiceKind.Emby
+
     /**
      * 只保存服务器与用户名（「记住登录」关闭时）：供登录页预填，不落盘 token。
      * 下次启动因无 token 仍进登录页，但地址/账号已填好。
      */
     suspend fun saveIdentity(server: String, username: String)
+
+    /** Preserve the form's provider choice even when its token must not be stored. */
+    suspend fun saveIdentity(server: String, username: String, serviceKind: ServiceKind) = saveIdentity(server, username)
 
     /** 清除会话（退出登录），保留设备 id、服务器地址与设置。 */
     suspend fun clear()

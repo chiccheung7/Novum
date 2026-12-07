@@ -4,12 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EngineSurfaceTest {
-    @Test fun nativeScaleModesMatchTheFlutterBridgeContract() {
-        assertEquals("fit", VideoScaleMode.Fit.nativeAspectMode())
-        assertEquals("fill", VideoScaleMode.Stretch.nativeAspectMode())
-        assertEquals("zoom", VideoScaleMode.Crop.nativeAspectMode())
-    }
-
     @Test fun disabledMatchingClearsPreviousHint() {
         assertEquals(0f, matchingFrameRate(false, 23.976f))
     }

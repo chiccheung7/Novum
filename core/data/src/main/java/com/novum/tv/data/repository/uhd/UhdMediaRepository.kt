@@ -1,0 +1,286 @@
+package com.novum.tv.data.repository.uhd
+
+import com.novum.tv.core.dispatcher.DispatcherProvider
+import com.novum.tv.core.result.NovumResult
+import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.SessionSnapshot
+import com.novum.tv.data.remote.uhd.UhdHttpException
+import com.novum.tv.data.remote.uhd.UhdIdentity
+import com.novum.tv.data.remote.uhd.UhdMediaId
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.repository.UhdLibraryModeStore
+import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.text.MediaStrings
+import com.novum.tv.model.CastMember
+import com.novum.tv.model.Episode
+import com.novum.tv.model.HOME_ROW_RESUME
+import com.novum.tv.model.HomeFeed
+import com.novum.tv.model.HomeLatestRow
+import com.novum.tv.model.HomeRow
+import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaItem
+import com.novum.tv.model.MediaLibrary
+import com.novum.tv.model.MediaPage
+import com.novum.tv.model.Season
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/** The native provider reuses UI domain models, never the Emby ID or response format. */
+class UhdMediaRepository @Inject constructor(
+    private val client: UhdNowClient,
+    private val sessions: SessionHolder,
+    private val libraryModes: UhdLibraryModeStore,
+    private val dispatchers: DispatcherProvider,
+    private val strings: MediaStrings,
+) : MediaRepository {
+    private data class CursorSource(val path: String, val queries: Map<String, String?>)
+    private data class Checkpoint(val source: Int, val cursor: String?)
+    private class CursorState {
+        val mutex = Mutex()
+        val checkpoints = sortedMapOf(0 to Checkpoint(0, null))
+        var end: Int? = null
+    }
+    private val cursorStates = object : LinkedHashMap<String, CursorState>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CursorState>?): Boolean = size > 16
+    }
+    private var cursorOwner: SessionSnapshot? = null
+    override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation { identity ->
+        collections(identity, libraryModes.mode(identity)).map { it.library(identity.server) }
+    }
+
+    override suspend fun items(parentId: String?, startIndex: Int, limit: Int, sortBy: String, ascending: Boolean,
+        filters: String?, searchTerm: String?, includeItemTypes: String?): NovumResult<MediaPage> = operation { identity ->
+        require(startIndex >= 0 && limit in 1..100)
+        val type = when (includeItemTypes) { "Movie" -> "movie"; "Series" -> "tv"; else -> null }
+        if (!searchTerm.isNullOrBlank()) {
+            val mode = libraryModes.mode(identity)
+            val response = client.get("library/search", mapOf("q" to searchTerm, "type" to type, "limit" to "100", "mode" to mode), identity).asObject()
+            val rows = response.rows("items")
+            // Keyword results have an explicit truncation flag, never an estimated total.
+            val page = rows.drop(startIndex).take(limit)
+            return@operation MediaPage(page.map { it.mediaItem(identity.server) }, rows.size, page.size,
+                hasMore = false, totalIsExact = !response.flag("truncated"))
+        }
+        val queries = mapOf("type" to type, "sort_by" to sortName(sortBy), "sort_order" to if (ascending) "asc" else "desc")
+        val sources = if (filters == "IsFavorite") {
+            (type?.let(::listOf) ?: listOf("movie", "tv")).map { favoriteType ->
+                CursorSource("me/favorites", mapOf("type" to favoriteType))
+            }
+        } else if (parentId != null) {
+            val ref = uhdRef(parentId, "collection")
+            listOf(CursorSource(nativePath("library", "collections", ref.rawId, "items"), queries))
+        } else {
+            collections(identity, libraryModes.mode(identity)).map { collection ->
+                CursorSource(nativePath("library", "collections", collection.requiredText("id"), "items"), queries)
+            }
+        }
+        cursorPage(sources, startIndex, limit, identity)
+    }
+
+    override suspend fun detail(itemId: String): NovumResult<MediaDetail> = operation { identity ->
+        val ref = uhdRef(itemId, "movie", "tv", "episode")
+        val data = client.get(nativePath(endpoint(ref.kind), ref.rawId), identity = identity).asObject()
+        val media = if (ref.kind == "episode") data.obj("episode") else data
+        val series = if (ref.kind == "episode") data.obj("series") else null
+        val state = media.obj("user_state")
+        val assets = if (ref.kind == "tv") JsonObject(emptyMap()) else optionalAssets(ref, identity)
+        val videos = assets.rows("videos")
+        val first = videos.firstOrNull()
+        val parentMediaId = series?.requiredText("id") ?: ref.rawId
+        val credits = readAllCursor(nativePath("media", parentMediaId, "credits"), emptyMap(), identity)
+        MediaDetail(
+            id = itemId, title = media.text("title") ?: strings.episodeLabel(media.int("episode_number") ?: 0),
+            type = when (ref.kind) { "tv" -> "Series"; "episode" -> "Episode"; else -> "Movie" },
+            year = (media.int("release_year") ?: series?.int("release_year"))?.takeIf { it > 0 },
+            rating = media.rating() ?: series?.rating(), officialRating = null,
+            runtimeMinutes = media.minutes(), overview = media.text("description"),
+            genres = media.genres().ifEmpty { series?.genres().orEmpty() },
+            posterUrl = media.resource(identity.server, "poster_url") ?: series?.resource(identity.server, "poster_url"),
+            backdropUrl = media.resource(identity.server, "fanart_url") ?: series?.resource(identity.server, "fanart_url"),
+            logoUrl = media.resource(identity.server, "logo_url") ?: series?.resource(identity.server, "logo_url"),
+            videoFormats = listOfNotNull(first?.text("video_range")), videoCodec = first?.text("encoding"),
+            resolution = first?.version()?.resolution,
+            audioFormat = first?.rows("audio_tracks")?.firstOrNull()?.text("codec_name"),
+            isFavorite = state.flag("favorite"), played = state.flag("played"),
+            resumePositionMs = state.long("position_ms") ?: 0, childCount = null,
+            premiereDate = media.text("release_date") ?: media.text("air_date"), status = media.text("status"),
+            cast = credits.map { credit -> CastMember(credit.requiredText("name"), credit.text("character") ?:
+                if (credit.text("role") == "director") strings.roleDirector() else strings.roleActor(),
+                credit.resource(identity.server, "image_url"), UhdMediaId.encode("person", credit.requiredText("person_id"))) },
+            studios = emptyList(), seriesId = series?.let { UhdMediaId.encode("tv", it.requiredText("id")) },
+            seasonIndex = if (ref.kind == "episode") data.obj("season").int("season_number") else null,
+            index = media.int("episode_number"), versions = videos.map { it.version() },
+            audioTracks = first?.rows("audio_tracks")?.map { it.detailTrack() }.orEmpty(),
+            subtitleTracks = first?.rows("subtitle_tracks")?.map { it.detailTrack() }.orEmpty(),
+        )
+    }
+
+    override suspend fun seasons(seriesId: String): NovumResult<List<Season>> = operation { identity ->
+        seasonRows(uhdRef(seriesId, "tv").rawId, identity).map { row ->
+            val index = row.int("season_number") ?: throw SerializationException("UHD season number missing")
+            Season(UhdMediaId.encode("season", row.requiredText("id")), row.text("title") ?: strings.seasonLabel(index), index,
+                row.int("total_episodes"))
+        }
+    }
+
+    override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> = operation { identity ->
+        val series = uhdRef(seriesId, "tv")
+        val selected = seasonId?.let { uhdRef(it, "season").rawId }
+        seasonRows(series.rawId, identity).filter { selected == null || it.text("id") == selected }.flatMap { season ->
+            val sid = season.requiredText("id")
+            val number = season.int("season_number") ?: throw SerializationException("UHD season number missing")
+            val out = mutableListOf<Episode>()
+            var page = 1
+            do {
+                val result = client.get(nativePath("tv", series.rawId, "seasons", sid, "episodes"),
+                    mapOf("page" to page.toString(), "page_size" to "100"), identity).asObject()
+                val rows = result.rows("items")
+                out += rows.map { it.episode(identity.server, number, sid) }
+                if (rows.isEmpty() || page * 100L >= (result.long("total") ?: throw SerializationException("UHD episode total missing"))) break
+                page++
+                check(page <= 10000) { "UHD episode pagination exceeded limit" }
+            } while (true)
+            out
+        }
+    }
+
+    override suspend fun seriesNextUp(seriesId: String): NovumResult<Episode?> = operation { identity ->
+        val series = uhdRef(seriesId, "tv")
+        val state = client.get(nativePath("tv", series.rawId, "playback-state"), identity = identity).asObject()
+        val row = (state["resume"] as? JsonObject) ?: (state["next_up"] as? JsonObject) ?: return@operation null
+        Episode(UhdMediaId.encode("episode", row.requiredText("episode_id")), row.text("title") ?: strings.episodeLabel(row.int("episode_number") ?: 0),
+            row.int("season_number") ?: 0, row.int("episode_number") ?: 0, false, row.long("position_ms") ?: 0,
+            row.minutes(), row.resource(identity.server, "thumb_url"), overview = null,
+            seasonId = UhdMediaId.encode("season", row.requiredText("season_id")))
+    }
+
+    override suspend fun personWorks(personId: String): NovumResult<List<MediaItem>> = operation { identity ->
+        val ref = uhdRef(personId, "person")
+        readAllCursor(nativePath("library", "persons", ref.rawId, "works"), emptyMap(), identity).map { it.mediaItem(identity.server) }
+    }
+
+    override suspend fun setFavorite(itemId: String, favorite: Boolean): NovumResult<Boolean> = operation { identity ->
+        val ref = uhdRef(itemId, "movie", "tv", "person")
+        val result = if (favorite) client.post("me/favorites", stateInput(ref), identity)
+            else client.delete(nativePath("me", "favorites", ref.kind, ref.rawId), identity)
+        result.asObject().flag("favorite")
+    }
+
+    override suspend fun setPlayed(itemId: String, played: Boolean): NovumResult<Boolean> = operation { identity ->
+        val ref = uhdRef(itemId, "movie", "tv", "season", "episode")
+        val result = if (played) client.post("me/played", stateInput(ref), identity)
+            else client.delete(nativePath("me", "played", ref.kind, ref.rawId), identity)
+        result.asObject().flag("played")
+    }
+
+    override suspend fun feed(): NovumResult<HomeFeed> = operation { identity ->
+        val rawLibraries = collections(identity, libraryModes.mode(identity))
+        val libraries = rawLibraries.map { it.library(identity.server) }
+        val latest = rawLibraries.mapNotNull { library ->
+            val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
+                mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
+            val entries = result.rows("items").map { it.homeEntry(identity.server) }
+            entries.takeIf { it.isNotEmpty() }?.let {
+                HomeLatestRow(UhdMediaId.encode("collection", library.requiredText("id")), library.requiredText("name"), it)
+            }
+        }
+        val states = client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject()
+        val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
+            states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.id }
+        val source = latest.firstOrNull { row -> libraries.any { it.id == row.libraryId && it.isRecentUpdatesSource } } ?: latest.firstOrNull()
+        HomeFeed(hero = source?.items?.filter { it.backdropUrl != null }?.take(12).orEmpty(),
+            resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,
+            nextUp = null, latest = latest)
+    }
+
+    private suspend fun optionalAssets(ref: UhdMediaId.Ref, identity: UhdIdentity): JsonObject = try {
+        client.get(nativePath(endpoint(ref.kind), ref.rawId, "assets"), identity = identity).asObject()
+    } catch (error: UhdHttpException) {
+        if (error.status != 404) throw error
+        JsonObject(emptyMap())
+    }
+
+    private suspend fun collections(identity: UhdIdentity, mode: String) =
+        client.get("library/collections", mapOf("mode" to mode), identity).asObject().rows("items")
+    private suspend fun seasonRows(seriesRawId: String, identity: UhdIdentity) =
+        client.get(nativePath("tv", seriesRawId, "seasons"), identity = identity).asObject().rows("items")
+
+    /** Translate the existing offset UI into real opaque cursors, retaining only bounded checkpoints. */
+    private suspend fun cursorPage(sources: List<CursorSource>, start: Int, limit: Int, identity: UhdIdentity): MediaPage {
+        if (sources.isEmpty()) return MediaPage(emptyList(), 0, 0, hasMore = false)
+        val key = sources.joinToString("|") { it.path + it.queries.toSortedMap().toString() }
+        val state = synchronized(cursorStates) {
+            if (cursorOwner !== identity.owner) { cursorStates.clear(); cursorOwner = identity.owner }
+            if (start == 0) cursorStates.remove(key)
+            cursorStates.getOrPut(key) { CursorState() }
+        }
+        return state.mutex.withLock {
+            state.end?.takeIf { start >= it }?.let { return@withLock MediaPage(emptyList(), it, 0, hasMore = false) }
+            val nearest = state.checkpoints.entries.lastOrNull { it.key <= start } ?: state.checkpoints.entries.first()
+            var offset = nearest.key
+            var point = nearest.value
+            val out = mutableListOf<JsonObject>()
+            val seen = mutableSetOf<Checkpoint>()
+            while (point.source < sources.size && out.size < limit) {
+                if (!seen.add(point)) throw SerializationException("UHD cursor did not advance")
+                val source = sources[point.source]
+                val requested = (start.toLong() + limit - offset).coerceIn(1, 100).toInt()
+                val result = client.get(source.path, source.queries + mapOf("limit" to requested.toString(), "cursor" to point.cursor), identity).asObject()
+                val rows = result.rows("items")
+                out += rows.drop((start - offset).coerceAtLeast(0)).take(limit - out.size)
+                offset += rows.size
+                val next = result.text("next_cursor")
+                point = if (next != null) Checkpoint(point.source, next) else Checkpoint(point.source + 1, null)
+                state.checkpoints[offset] = point
+                while (state.checkpoints.size > 200) state.checkpoints.keys.firstOrNull { it != 0 }?.let(state.checkpoints::remove)
+                if (seen.size > 10000) throw SerializationException("UHD pagination exceeded limit")
+            }
+            val more = point.source < sources.size
+            if (!more) state.end = offset
+            MediaPage(out.map { it.mediaItem(identity.server) }, offset, out.size, hasMore = more, totalIsExact = !more)
+        }
+    }
+
+    // Credits/person works are complete-list domain contracts and are collected without an invented count.
+    private suspend fun readAllCursor(path: String, queries: Map<String, String?>, identity: UhdIdentity): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        val seen = mutableSetOf<String>()
+        var cursor: String? = null
+        do {
+            val result = client.get(path, queries + mapOf("limit" to "100", "cursor" to cursor), identity).asObject()
+            out += result.rows("items")
+            cursor = result.text("next_cursor")
+            if (cursor != null && (!seen.add(cursor) || seen.size > 10000)) throw SerializationException("UHD cursor did not advance")
+        } while (cursor != null)
+        return out
+    }
+
+    private fun JsonObject.library(server: String) = MediaLibrary(UhdMediaId.encode("collection", requiredText("id")), requiredText("name"),
+        when (text("media_type")) { "movie" -> "movies"; "tv" -> "tvshows"; else -> null },
+        long("item_count")?.coerceIn(0, Int.MAX_VALUE.toLong())?.toInt(), resource(server, "poster_url"))
+    private fun stateInput(ref: UhdMediaId.Ref) = buildJsonObject { put("item_type", ref.kind); put("item_id", ref.rawId) }
+    private fun sortName(raw: String) = when (raw) { "SortName", "Name" -> "title"; "CommunityRating" -> "rating"; "DateCreated" -> "asset_updated_at"; else -> "release_date" }
+    private fun endpoint(kind: String) = when (kind) { "movie" -> "movies"; "episode" -> "episodes"; else -> "tv" }
+
+    private suspend fun <T> operation(block: suspend (UhdIdentity) -> T): NovumResult<T> = withContext(dispatchers.io) {
+        val owner: SessionSnapshot = sessions.capture()
+        try {
+            if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) throw UhdHttpException(401)
+            val result = block(client.capture(owner))
+            if (sessions.capture() !== owner) throw UhdHttpException(401)
+            NovumResult.Success(result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            NovumResult.Failure(error.toUhdError())
+        }
+    }
+}

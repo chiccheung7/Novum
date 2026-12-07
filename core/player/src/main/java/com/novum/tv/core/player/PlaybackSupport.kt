@@ -26,7 +26,7 @@ fun buildMediaItem(plan: PlaybackPlan, subtitlesEnabled: Boolean): MediaItem {
         .setUri(plan.url)
         .setMediaId(plan.url)
         .setTag(plan)
-    if (plan.subtitles.isNotEmpty() && plan.burnedInSubtitleLabel == null) {
+    if (plan.subtitles.isNotEmpty()) {
         builder.setSubtitleConfigurations(
             plan.subtitles.mapIndexed { index, subtitle ->
                 MediaItem.SubtitleConfiguration.Builder(subtitle.url.toUri())

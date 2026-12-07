@@ -1,0 +1,137 @@
+package com.novum.tv.data.repository.uhd
+
+import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.network.toNovumError
+import com.novum.tv.data.remote.uhd.UhdHttpException
+import com.novum.tv.data.remote.uhd.UhdMediaId
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.model.Episode
+import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.MediaItem
+import com.novum.tv.model.MediaTrackOption
+import com.novum.tv.model.MediaVersionOption
+import java.util.Locale
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+
+internal fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+internal fun JsonObject.requiredText(key: String): String = text(key) ?: throw SerializationException("UHD $key missing")
+internal fun JsonObject.int(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
+internal fun JsonObject.long(key: String): Long? = (get(key) as? JsonPrimitive)?.longOrNull
+internal fun JsonObject.number(key: String): Double? = (get(key) as? JsonPrimitive)?.doubleOrNull
+internal fun JsonObject.flag(key: String): Boolean = (get(key) as? JsonPrimitive)?.booleanOrNull == true
+internal fun JsonObject.obj(key: String): JsonObject = get(key) as? JsonObject ?: JsonObject(emptyMap())
+internal fun JsonObject.rows(key: String): List<JsonObject> = (get(key) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+internal fun JsonElement.asObject(): JsonObject = this as? JsonObject ?: throw SerializationException("UHD object missing")
+internal fun uhdRef(value: String, vararg kinds: String): UhdMediaId.Ref =
+    UhdMediaId.decode(value)?.takeIf { it.kind in kinds } ?: throw IllegalArgumentException("Invalid native media reference")
+internal fun nativePath(vararg segments: String): String = segments.joinToString("/") { UhdNowClient.segment(it) }
+internal fun JsonObject.resource(server: String, key: String): String? = text(key)?.let { UhdNowClient.resolveResource(server, it) }
+internal fun JsonObject.rating(): Float? = number("rating")?.takeIf { it in 0.0..100.0 }?.div(10)?.toFloat()
+internal fun JsonObject.minutes(): Int? = long("duration")?.takeIf { it > 0 }?.div(60)?.coerceAtLeast(1)?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
+internal fun JsonObject.genres(): List<String> = rows("genres").mapNotNull { it.text("name") }
+internal fun Throwable.toUhdError(): NovumError = when (this) {
+    is UhdHttpException -> when (status) {
+        401 -> NovumError.Unauthorized()
+        404 -> NovumError.NotFound()
+        else -> NovumError.Server(status)
+    }
+    is IllegalArgumentException -> NovumError.Parse()
+    else -> toNovumError()
+}
+
+internal fun JsonObject.mediaItem(server: String): MediaItem = MediaItem(
+    id = UhdMediaId.encode(requiredText("type"), requiredText("id")),
+    title = requiredText("title"),
+    type = if (text("type") == "movie") "Movie" else "Series",
+    year = int("release_year")?.takeIf { it > 0 },
+    rating = rating(),
+    imageUrl = resource(server, "poster_url"),
+    subtitle = int("release_year")?.takeIf { it > 0 }?.toString(),
+)
+
+internal fun JsonObject.homeEntry(server: String): HomeEntry {
+    val state = obj("user_state")
+    return HomeEntry(
+        id = UhdMediaId.encode(requiredText("type"), requiredText("id")),
+        title = requiredText("title"),
+        subtitle = int("release_year")?.takeIf { it > 0 }?.toString(),
+        imageUrl = resource(server, "fanart_url") ?: resource(server, "poster_url"),
+        posterUrl = resource(server, "poster_url"),
+        backdropUrl = resource(server, "fanart_url"),
+        logoUrl = resource(server, "logo_url"),
+        overview = text("description"),
+        rating = rating(), year = int("release_year")?.takeIf { it > 0 },
+        type = if (text("type") == "movie") "Movie" else "Series",
+        progress = state.int("progress_pct")?.takeIf { it in 1..99 }?.div(100f),
+        runtimeMinutes = minutes(), genres = genres(),
+        isFavorite = state.flag("favorite"), isPlayed = state.flag("played"),
+    )
+}
+
+internal fun JsonObject.playbackEntry(server: String, nextUp: Boolean): HomeEntry {
+    val episode = requiredText("item_type") == "episode"
+    val position = long("position_ms") ?: 0L
+    val durationMs = (long("duration") ?: 0L) * 1000
+    return HomeEntry(
+        id = UhdMediaId.encode(if (episode) "episode" else "movie", requiredText("item_id")),
+        title = if (episode) text("series_title") ?: requiredText("title") else requiredText("title"),
+        subtitle = if (episode) "S${int("season_number") ?: 0}E${int("episode_number") ?: 0} · ${text("title").orEmpty()}" else null,
+        imageUrl = resource(server, "thumb_url") ?: resource(server, "fanart_url") ?: resource(server, "poster_url"),
+        posterUrl = resource(server, "poster_url"), backdropUrl = resource(server, "fanart_url"),
+        type = if (episode) "Episode" else "Movie",
+        seriesId = if (episode) UhdMediaId.encode("tv", requiredText("media_id")) else null,
+        progress = int("progress_pct")?.takeIf { it in 1..99 }?.div(100f),
+        remainingMinutes = if (position > 0 && durationMs > position) ((durationMs - position) / 60_000).coerceAtLeast(1).toInt() else null,
+        isNextUp = nextUp,
+    )
+}
+
+internal fun JsonObject.episode(server: String, seasonNumber: Int, seasonRawId: String? = null): Episode {
+    val state = obj("user_state")
+    return Episode(
+        id = UhdMediaId.encode("episode", requiredText("id")),
+        title = text("title") ?: "E${int("episode_number") ?: 0}",
+        seasonIndex = seasonNumber, index = int("episode_number") ?: 0,
+        played = state.flag("played"), progressMs = state.long("position_ms") ?: 0L,
+        runtimeMinutes = minutes(), imageUrl = resource(server, "thumb_url"), overview = text("description"),
+        premiereDate = text("air_date"),
+        seasonId = (text("season_id") ?: seasonRawId)?.let { UhdMediaId.encode("season", it) },
+    )
+}
+
+internal fun JsonObject.version(): MediaVersionOption {
+    val resolution = int("resolution") ?: int("height")
+    return MediaVersionOption(
+        sourceId = requiredText("asset_id"), label = text("display_name") ?: text("name"),
+        resolution = resolution?.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else "${it}p" },
+        dynamicRange = text("video_range"),
+        bitrate = (long("bit_rate") ?: long("video_bit_rate"))?.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%.1f Mbps", it / 1_000_000.0) },
+        width = int("width")?.takeIf { it > 0 }, height = int("height")?.takeIf { it > 0 },
+        codec = text("encoding"), container = text("container"), frameRate = frameRate(text("frame_rate")),
+        sizeBytes = long("file_size")?.takeIf { it > 0 }, durationMs = long("duration")?.takeIf { it > 0 }?.times(1000),
+        bitDepth = int("bit_depth"),
+        audioDetails = rows("audio_tracks").map { it.trackLabel() },
+        subtitleDetails = rows("subtitle_tracks").map { it.trackLabel() },
+    )
+}
+
+internal fun JsonObject.trackLabel(): String = listOfNotNull(text("title"), text("language"), text("codec_name"))
+    .distinct().joinToString(" · ").ifBlank { "#${int("index") ?: 0}" }
+internal fun JsonObject.detailTrack(): MediaTrackOption = MediaTrackOption(trackLabel(), text("language"), flag("is_default"))
+internal fun frameRate(raw: String?): Float? {
+    val parts = raw?.split('/') ?: return null
+    val number = if (parts.size == 2) {
+        val denominator = parts[1].toFloatOrNull()?.takeIf { it != 0f } ?: return null
+        (parts[0].toFloatOrNull() ?: return null) / denominator
+    } else raw.toFloatOrNull()
+    return number?.takeIf { it.isFinite() && it > 0 }
+}

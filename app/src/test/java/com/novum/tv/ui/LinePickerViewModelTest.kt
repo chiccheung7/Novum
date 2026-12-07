@@ -6,6 +6,7 @@ import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
@@ -85,7 +86,7 @@ class LinePickerViewModelTest {
     @Test
     fun selectionPersistsUrlNameAndAccountTogether() = runTest {
         val holder = SessionHolder().apply { update(session()) }
-        val previous = AppSettings(preferDirect = false, playbackSpeed = 1.5f)
+        val previous = AppSettings(parallelBuffering = false, playbackSpeed = 1.5f)
         val settings = FakeSettingsRepository(previous)
         val viewModel = viewModel(settings, holder)
 
@@ -136,6 +137,25 @@ class LinePickerViewModelTest {
             previous.copy(pinnedLineUrl = "", pinnedLineName = "", pinnedLineAccountKey = ""),
             settings.settings.first(),
         )
+    }
+
+    @Test
+    fun uhdPinChangesDoNotReplaceTheLastWorkingAccessLine() = runTest {
+        val holder = SessionHolder().apply { update(session().copy(serviceKind = ServiceKind.UhdNow)) }
+        val workingLine = "https://working.example"
+        holder.setUhdAccessLine(holder.capture(), workingLine)
+        val settings = FakeSettingsRepository()
+        val viewModel = viewModel(settings, holder)
+
+        viewModel.select(option)
+        runCurrent()
+        assertEquals(option.baseUrl, settings.settings.first().pinnedLineUrl)
+        assertEquals(workingLine, holder.uhdAccessServer())
+
+        viewModel.select(null)
+        runCurrent()
+        assertEquals("", settings.settings.first().pinnedLineUrl)
+        assertEquals(workingLine, holder.uhdAccessServer())
     }
 
     @Test

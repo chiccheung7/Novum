@@ -1,4 +1,5 @@
 <resources>
     <string name="player_network_buffered">已缓冲 %1$d 秒</string>
-    <string name="line_api_latency">API %1$d ms</string>
+    <string name="line_api_latency">API 延迟 %1$d ms</string>
+    <string name="line_picker_latency_unavailable_hint">暂未测得 API 响应时间，按服务端顺序显示。API 延迟不代表视频带宽。</string>
 </resources>

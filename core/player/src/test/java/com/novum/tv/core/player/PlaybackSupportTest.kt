@@ -27,10 +27,10 @@ import org.robolectric.annotation.Config
 class PlaybackSupportTest {
 
     @Test
-    fun encodedSubtitlesNeverAlsoAttachAnExternalSubtitle() {
-        val plan = plan(listOf(subtitle("s1"))).copy(burnedInSubtitleLabel = "Subtitle 7")
+    fun externalSubtitlesAreAttachedAsLocalMedia3Tracks() {
+        val plan = plan(listOf(subtitle("s1")))
         val item = buildMediaItem(plan, subtitlesEnabled = true)
-        assertTrue(item.localConfiguration?.subtitleConfigurations.isNullOrEmpty())
+        assertEquals(1, item.localConfiguration?.subtitleConfigurations?.size)
         assertEquals(plan, item.localConfiguration?.tag)
     }
 

@@ -35,6 +35,16 @@ class HomeHeroPoolTest {
         assertEquals(HERO_LIMIT, result.map { it.Id }.distinct().size)
     }
 
+    @Test fun blankEnrichedSynopsisKeepsTheUsefulListSynopsis() = runTest {
+        val source = candidate("movie").copy(Overview = "List synopsis")
+
+        val result = select(listOf(source), enrich = { ids ->
+            ids.map { candidate(it).copy(Overview = "   ") }
+        })
+
+        assertEquals("List synopsis", result.single().Overview)
+    }
+
     @Test fun onlyMoviesAndSeriesQualifyAndBothResumeAndNextUpReserveSeriesIdentity() = runTest {
         val resume = ItemDto(Id = "episode-1", Type = "Episode", SeriesId = "series-resume")
         val nextUp = ItemDto(Id = "episode-2", Type = "Episode", SeriesId = "series-next")

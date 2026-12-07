@@ -241,7 +241,7 @@ class DanmuRepositoryParseTest {
     fun extractsFileNameFromWindowsServerPath() {
         val source = com.novum.tv.data.remote.emby.MediaSourceDto(
             Id = "1",
-            Path = """D:\Movies\Fixture (2026)\Fixture.2026.mkv""",
+            Path = """C:\Media\Videos (2026)\Fixture.2026.mkv""",
         )
         assertEquals("Fixture.2026.mkv", source.danmuFileName())
     }

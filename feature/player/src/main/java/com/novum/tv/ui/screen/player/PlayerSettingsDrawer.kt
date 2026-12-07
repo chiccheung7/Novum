@@ -67,9 +67,6 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
-import com.novum.tv.data.settings.PlaybackMode
-import com.novum.tv.data.settings.PlayerEngineType
-import com.novum.tv.data.settings.STREAMING_BITRATE_STEPS
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuSize
@@ -116,7 +113,6 @@ internal enum class DrawerTab(
     Playback(R.string.player_drawer_playback),
 }
 
-private enum class PlaybackSelection { Engine, Mode }
 
 /**
  * 一条可切换的轨道选项。
@@ -163,7 +159,6 @@ internal class PlayerLiveStats {
     /** 解码画面高。 */
     var videoHeight by mutableIntStateOf(0)
 
-    var engineType by mutableStateOf<PlayerEngineType?>(null)
     var runtime by mutableStateOf(com.novum.tv.core.player.EngineRuntimeStats.EMPTY)
 
     /** 缓冲健康：前方已缓冲秒数。 */
@@ -228,9 +223,6 @@ internal fun PlayerSettingsDrawer(
     subtitleSize: Int = 2,
     /** 字幕字号切换回调（OK 循环档位，立即生效并持久化）。 */
     onSubtitleSizeChanged: (Int) -> Unit = {},
-    subtitleStyleSupported: Boolean = true,
-    audioDelaySupported: Boolean = true,
-    passthroughSupported: Boolean = true,
     subtitleWeight: Int = 1,
     onSubtitleWeightChanged: (Int) -> Unit = {},
     /** 字幕抬升档位（0=默认居中，1/2 上移，3/4 下移）。 */
@@ -249,10 +241,6 @@ internal fun PlayerSettingsDrawer(
     danmuActions: DanmuActions? = null,
     /** 弹幕手动搜索的预填关键词（当前标题）。 */
     danmuSearchPrefill: String = "",
-    /** 服务端字幕流索引；-1 明确关闭，切换后由新播放计划确认选中态。 */
-    onSelectServerSubtitle: (Int) -> Unit = {},
-    subtitleSwitching: Boolean = false,
-    subtitleSwitchError: String? = null,
     /** True only when the selected ASS track has a live native rendering session. */
     libassActive: Boolean = false,
     /** 播放内核与策略共用设置快照，变更由上层按当前进度重建。 */
@@ -287,15 +275,7 @@ internal fun PlayerSettingsDrawer(
         }
         // 内容区独立滚动：标题与 tab 固定在上方，翻到列表底部也能直接切 tab
         val contentScroll = rememberScrollState()
-        var expandedSelection by remember { mutableStateOf<PlaybackSelection?>(null) }
-        var selectionFocusReturn by remember { mutableStateOf<PlaybackSelection?>(null) }
-        fun expandSelection(selection: PlaybackSelection?) {
-            selectionFocusReturn = expandedSelection.takeIf { selection == null }
-            expandedSelection = selection
-        }
-        BackHandler(enabled = visible) {
-            if (expandedSelection != null) expandSelection(null) else onClose()
-        }
+        BackHandler(enabled = visible, onBack = onClose)
         val focusManager = LocalFocusManager.current
         val drawerScope = rememberCoroutineScope()
         // AnimatedVisibility can finish its enter transition after the first frame. Keep
@@ -305,8 +285,6 @@ internal fun PlayerSettingsDrawer(
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
         LaunchedEffect(currentTab) {
             contentScroll.scrollTo(0)
-            expandedSelection = null
-            selectionFocusReturn = null
         }
         LaunchedEffect(versions.size) {
             if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
@@ -352,7 +330,7 @@ internal fun PlayerSettingsDrawer(
                 .onPreviewKeyEvent { event ->
                     if (event.key == Key.Back) {
                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                            if (expandedSelection != null) expandSelection(null) else onClose()
+                            onClose()
                         }
                         return@onPreviewKeyEvent true
                     }
@@ -464,9 +442,7 @@ internal fun PlayerSettingsDrawer(
                         )
 
                         DrawerTab.Subtitle -> SubtitleTab(
-                            plan = plan,
                             libassActive = libassActive,
-                            subtitleStyleSupported = subtitleStyleSupported,
                             textTracks = textTracks,
                             subtitleDelayMs = subtitleDelayMs,
                             onSubtitleDelayChanged = onSubtitleDelayChanged,
@@ -477,9 +453,6 @@ internal fun PlayerSettingsDrawer(
                             subtitleOffsetLevel = subtitleOffsetLevel,
                             onSubtitleOffsetLevelChanged = onSubtitleOffsetLevelChanged,
                             onSelectText = onSelectText,
-                            onSelectServerSubtitle = onSelectServerSubtitle,
-                            subtitleSwitching = subtitleSwitching,
-                            subtitleSwitchError = subtitleSwitchError,
                             onAdjustFocus = ::onAdjustFocus,
                         )
 
@@ -494,8 +467,6 @@ internal fun PlayerSettingsDrawer(
                             audioTracks = audioTracks,
                             passthrough = passthrough,
                             audioDelayMs = audioDelayMs,
-                            audioDelaySupported = audioDelaySupported,
-                            passthroughSupported = passthroughSupported,
                             onAudioDelayChanged = onAudioDelayChanged,
                             onSelectAudio = onSelectAudio,
                             onTogglePassthrough = onTogglePassthrough,
@@ -516,9 +487,6 @@ internal fun PlayerSettingsDrawer(
                                 onChange = onPlaybackSettingsChanged,
                                 onSeekStepSecondsChanged = onSeekStepSecondsChanged,
                                 onAdjustFocus = ::onAdjustFocus,
-                                expandedSelection = expandedSelection,
-                                selectionFocusReturn = selectionFocusReturn,
-                                onExpandSelection = ::expandSelection,
                             )
                             PlaybackMarkerRows(
                                 introEndMs = introEndMs,
@@ -795,8 +763,6 @@ internal fun drawerEpisodeLabel(seasonIndex: Int, episodeIndex: Int, title: Stri
 /** 字幕 tab：字幕延迟微调 + 字幕字号调节 + 字幕高度调节 + 轨道列表（首位「关闭字幕」）。 */
 @Composable
 private fun SubtitleTab(
-    plan: PlaybackPlan,
-    subtitleStyleSupported: Boolean,
     libassActive: Boolean,
     textTracks: List<TrackOption>,
     subtitleDelayMs: Long,
@@ -808,20 +774,8 @@ private fun SubtitleTab(
     subtitleOffsetLevel: Int,
     onSubtitleOffsetLevelChanged: (Int) -> Unit,
     onSelectText: (TrackOption) -> Unit,
-    onSelectServerSubtitle: (Int) -> Unit,
-    subtitleSwitching: Boolean,
-    subtitleSwitchError: String?,
     onAdjustFocus: (Boolean) -> Unit,
 ) {
-    if (plan.serverSubtitleSelection || plan.burnedInSubtitleLabel != null) {
-        ServerSubtitleTracks(
-            plan = plan,
-            switching = subtitleSwitching,
-            error = subtitleSwitchError,
-            onSelect = onSelectServerSubtitle,
-        )
-        return
-    }
     // 布尔语义统一交给开关：开 = 选第一条字幕轨，关 = 选中「关闭字幕」。
     val offOption = textTracks.firstOrNull { it.id == TEXT_OFF_ID }
     val tracks = textTracks.filter { it.id != TEXT_OFF_ID }
@@ -849,7 +803,6 @@ private fun SubtitleTab(
         consumeAtBoundary = true,
         enabled = hasSupportedTrack,
     )
-    if (!subtitleStyleSupported) HintRow(stringResource(R.string.player_native_subtitle_style_unavailable))
     if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
     if (libassActive) HintRow(stringResource(R.string.player_subtitle_libass_hint))
     // 延迟/字号/高度：左右键无级调节（OK 保留原循环作为兼容）
@@ -864,7 +817,7 @@ private fun SubtitleTab(
         onAdjustFocus = onAdjustFocus,
         adjustmentFraction = subtitleDelayMs / 2_000f,
     )
-    if (!bitmapSubtitle && subtitleStyleSupported) {
+    if (!bitmapSubtitle) {
         DrawerRow(
             label = stringResource(R.string.settings_subtitle_size),
             value = stringResource(
@@ -883,7 +836,7 @@ private fun SubtitleTab(
             segmentLevel = subtitleSize - 1,
         )
     }
-    if (!bitmapSubtitle && !libassActive && subtitleStyleSupported) {
+    if (!bitmapSubtitle && !libassActive) {
         DrawerRow(
             label = stringResource(R.string.settings_subtitle_weight),
             value = stringResource(
@@ -899,7 +852,7 @@ private fun SubtitleTab(
             segmentLevel = subtitleWeight,
         )
     }
-    if (!bitmapSubtitle && subtitleStyleSupported) {
+    if (!bitmapSubtitle) {
         // 保留存储值，按实际高度排列控制条：低 → 默认 → 高。
         val heightLevels = listOf(4, 3, 0, 1, 2)
         val heightIndex = heightLevels.indexOf(subtitleOffsetLevel).coerceAtLeast(0)
@@ -933,59 +886,6 @@ private fun SubtitleTab(
             // 但不进焦点链、不显得可操作
             enabled = option.supported && (tracks.size > 1 || !option.selected),
         )
-    }
-}
-
-/** 烧录字幕必须重建服务器播放流，不能通过本地 TEXT 开关伪装切换。 */
-@Composable
-private fun ServerSubtitleTracks(
-    plan: PlaybackPlan,
-    switching: Boolean,
-    error: String?,
-    onSelect: (Int) -> Unit,
-) {
-    val tracks = plan.subtitleTracks.filter { it.index >= 0 }.distinctBy { it.index }
-    val selectedIndex = plan.serverSubtitleStreamIndex ?: plan.burnedInSubtitleIndex
-    val enabled = selectedIndex?.let { it >= 0 } ?: (plan.burnedInSubtitleLabel != null)
-    val selectable = !switching && !plan.mediaSourceId.isNullOrBlank()
-    if (plan.burnedInSubtitleLabel != null) {
-        HintRow(stringResource(R.string.player_subtitle_burned_in))
-        HintRow(stringResource(R.string.player_subtitle_burned_in_hint))
-    }
-    if (switching) HintRow(stringResource(R.string.player_subtitle_switching))
-    error?.takeIf { it.isNotBlank() }?.let { HintRow(it) }
-    if (tracks.isEmpty() && !enabled) {
-        HintRow(stringResource(R.string.player_drawer_no_subtitle))
-        return
-    }
-    if (plan.mediaSourceId.isNullOrBlank()) HintRow(stringResource(R.string.player_drawer_no_subtitle))
-    NovumSwitchRow(
-        text = stringResource(R.string.player_drawer_subtitle_switch),
-        checked = enabled,
-        enabled = selectable && (enabled || tracks.isNotEmpty()),
-        onCheckedChange = { turnOn ->
-            if (selectable) {
-                val targetIndex = if (turnOn) tracks.firstOrNull()?.index else -1
-                if (targetIndex != null && targetIndex != selectedIndex) onSelect(targetIndex)
-            }
-        },
-        consumeAtBoundary = true,
-    )
-    tracks.forEach { option ->
-        val selected = option.index == selectedIndex
-        DrawerRow(
-            label = option.label,
-            value = null,
-            selected = selected,
-            enabled = selectable && !selected,
-            onClick = { if (selectable && !selected) onSelect(option.index) },
-        )
-    }
-    // 缺少服务器轨列表时仍展示实际烧录标签，关闭操作保持可用。
-    if (tracks.isEmpty()) {
-        plan.burnedInSubtitleLabel?.let { label ->
-            DrawerRow(label = label, value = null, selected = true, enabled = false, onClick = {})
-        }
     }
 }
 
@@ -1147,15 +1047,7 @@ private fun DanmakuTab(
         DanmuLoad.Loading -> HintRow(stringResource(R.string.danmu_status_loading))
         DanmuLoad.Unmatched -> HintRow(stringResource(R.string.danmu_status_unmatched))
         is DanmuLoad.Failed -> {
-            // 鉴权失败 = 这台服务器没有弹幕能力（非 UHDNOW），给一句可理解的说明，
-            // 而不是把 401 原文摆给用户看
-            HintRow(
-                if (load.error is NovumError.Unauthorized) {
-                    stringResource(R.string.danmu_unavailable)
-                } else {
-                    load.error.userMessage()
-                },
-            )
+            HintRow(danmuErrorMessage(load.error))
             DrawerRow(
                 label = stringResource(R.string.danmu_retry),
                 value = null,
@@ -1216,7 +1108,7 @@ private fun DanmakuTab(
         }
 
         is DanmuSearch.Failed -> {
-            HintRow(search.error.userMessage())
+            HintRow(danmuErrorMessage(search.error))
             // 搜索失败时只能退回（重试需要重新输入关键词），文案不能写「重试」
             DrawerRow(
                 label = stringResource(R.string.danmu_search_close),
@@ -1244,6 +1136,11 @@ private fun DanmakuTab(
         }
     }
 }
+
+/** Only this repository supplies controlled local Server messages; do not alter global error copy. */
+@Composable
+private fun danmuErrorMessage(error: NovumError): String =
+    (error as? NovumError.Server)?.message?.takeIf { it.isNotBlank() } ?: error.userMessage()
 
 /** 百分比档位（10 档）：把可能带浮点误差的当前值归一到 1..10。 */
 private fun percentLevel(value: Float): Int = (value * 10f).roundToInt().coerceIn(1, 10)
@@ -1291,8 +1188,6 @@ private fun AudioTab(
     audioTracks: List<TrackOption>,
     passthrough: Boolean,
     audioDelayMs: Long,
-    audioDelaySupported: Boolean,
-    passthroughSupported: Boolean,
     onAudioDelayChanged: (Long) -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
     onTogglePassthrough: () -> Unit,
@@ -1302,9 +1197,7 @@ private fun AudioTab(
         HintRow(stringResource(R.string.player_drawer_no_audio_operations))
         return
     }
-    // Only show operations implemented by the active backend.
-    if (!passthroughSupported && !audioDelaySupported) HintRow(stringResource(R.string.player_native_audio_controls_unavailable))
-    if (passthroughSupported) NovumSwitchRow(
+    NovumSwitchRow(
         text = stringResource(R.string.player_drawer_passthrough),
         checked = passthrough,
         onCheckedChange = { onTogglePassthrough() },
@@ -1312,7 +1205,7 @@ private fun AudioTab(
     )
     // 音频延迟（音画同步微调）：PCM 路径生效（直通 bitstream 不经处理器）
     // 左右键无级 ±100ms（OK 保留循环兼容）；是否生效见「画质」tab 的「音频输出」行
-    if (audioDelaySupported) DrawerRow(
+    DrawerRow(
         label = stringResource(R.string.player_drawer_audio_delay),
         value = formatDelay(audioDelayMs),
         selected = audioDelayMs != 0L,
@@ -1342,9 +1235,6 @@ private fun PlaybackSettingsTab(
     onChange: (AppSettings) -> Unit,
     onSeekStepSecondsChanged: (Int) -> Unit,
     onAdjustFocus: (Boolean) -> Unit,
-    expandedSelection: PlaybackSelection?,
-    selectionFocusReturn: PlaybackSelection?,
-    onExpandSelection: (PlaybackSelection?) -> Unit,
 ) {
     val seekLevel = SEEK_STEP_STEPS.indexOfFirst { it >= settings.seekStepSeconds }
         .let { if (it >= 0) it else SEEK_STEP_STEPS.lastIndex }
@@ -1360,64 +1250,6 @@ private fun PlaybackSettingsTab(
         },
         segmentCount = SEEK_STEP_STEPS.size,
         segmentLevel = seekLevel,
-        onAdjustFocus = onAdjustFocus,
-    )
-    val engineTitle = stringResource(R.string.settings_player_engine)
-    val engines = listOf(PlayerEngineType.Media3, PlayerEngineType.MdkExperimental)
-    val engineOptions = engines.map { engine ->
-        stringResource(when (engine) {
-            PlayerEngineType.Media3 -> R.string.settings_player_engine_media3
-            PlayerEngineType.MdkExperimental -> R.string.settings_player_engine_mdk
-        })
-    }
-    DrawerSelectionList(
-        label = engineTitle,
-        options = engineOptions,
-        selectedIndex = engines.indexOf(settings.playerEngine),
-        expanded = expandedSelection == PlaybackSelection.Engine,
-        restoreFocus = selectionFocusReturn == PlaybackSelection.Engine,
-        onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.Engine else null) },
-        onSelect = { index ->
-            engines.getOrNull(index)?.let { engine ->
-                if (engine != settings.playerEngine) onChange(settings.copy(playerEngine = engine))
-            }
-        },
-    )
-    val modeOptions = PlaybackMode.entries.map { mode ->
-        stringResource(when (mode) {
-            PlaybackMode.LocalDirect -> R.string.settings_playback_mode_local
-            PlaybackMode.Auto -> R.string.settings_playback_mode_auto
-            PlaybackMode.ForceTranscode -> R.string.settings_playback_mode_force
-        })
-    }
-    DrawerSelectionList(
-        label = stringResource(R.string.settings_playback_mode),
-        options = modeOptions,
-        selectedIndex = settings.playbackMode.ordinal,
-        expanded = expandedSelection == PlaybackSelection.Mode,
-        restoreFocus = selectionFocusReturn == PlaybackSelection.Mode,
-        onExpandedChange = { onExpandSelection(if (it) PlaybackSelection.Mode else null) },
-        onSelect = { index ->
-            val mode = PlaybackMode.entries[index]
-            if (mode != settings.playbackMode) {
-                onChange(settings.copy(playbackMode = mode, preferDirect = mode != PlaybackMode.ForceTranscode))
-            }
-        },
-    )
-    val bitrateLevel = STREAMING_BITRATE_STEPS.indexOfFirst { it >= settings.maxStreamingBitrate }
-        .let { if (it >= 0) it else STREAMING_BITRATE_STEPS.lastIndex }
-    DrawerRow(
-        label = stringResource(R.string.settings_max_streaming_bitrate),
-        value = stringResource(R.string.settings_bitrate_mbps, settings.maxStreamingBitrate / 1_000_000L),
-        selected = false,
-        onClick = { onChange(settings.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[
-            (bitrateLevel + 1) % STREAMING_BITRATE_STEPS.size
-        ])) },
-        onStep = { direction -> onChange(settings.copy(maxStreamingBitrate = STREAMING_BITRATE_STEPS[
-            (bitrateLevel + direction).coerceIn(0, STREAMING_BITRATE_STEPS.lastIndex)
-        ])) },
-        segmentCount = STREAMING_BITRATE_STEPS.size,
-        segmentLevel = bitrateLevel,
         onAdjustFocus = onAdjustFocus,
     )
     NovumSwitchRow(
@@ -1439,56 +1271,6 @@ private fun PlaybackSettingsTab(
         consumeAtBoundary = true,
     )
 
-}
-
-/** An inline listbox shares the drawer's scrolling and focus boundary. */
-@Composable
-private fun DrawerSelectionList(
-    label: String,
-    options: List<String>,
-    selectedIndex: Int,
-    expanded: Boolean,
-    restoreFocus: Boolean,
-    onExpandedChange: (Boolean) -> Unit,
-    onSelect: (Int) -> Unit,
-) {
-    val rowFocus = remember { FocusRequester() }
-    val optionFocus = remember(options.size) { List(options.size) { FocusRequester() } }
-    if (expanded) {
-        NovumInitialFocus(optionFocus[selectedIndex], key = label)
-    } else if (restoreFocus) {
-        NovumInitialFocus(rowFocus, key = label)
-    }
-    DrawerRow(
-        label = label,
-        value = options[selectedIndex],
-        selected = false,
-        onClick = { onExpandedChange(!expanded) },
-        focusRequester = rowFocus,
-    )
-    if (expanded) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-                .border(1.dp, NovumPalette.Border, NovumShapes.Card)
-                .padding(8.dp)
-                .semantics { contentDescription = label }
-                .selectableGroup(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            options.forEachIndexed { index, option ->
-                DrawerRow(
-                    label = option,
-                    value = null,
-                    selected = selectedIndex == index,
-                    onClick = {
-                        onExpandedChange(false)
-                        onSelect(index)
-                    },
-                    focusRequester = optionFocus[index],
-                )
-            }
-        }
-    }
 }
 
 /**
@@ -1541,11 +1323,7 @@ private fun QualityTab(
     liveStats?.let { stats ->
         val measured = stats.runtime
         val unknown = stringResource(R.string.player_info_unknown)
-        InfoLine(R.string.player_stats_engine, when (stats.engineType) {
-            PlayerEngineType.Media3 -> "Media3"
-            PlayerEngineType.MdkExperimental -> "MDK / FVP"
-            null -> unknown
-        })
+        InfoLine(R.string.player_stats_engine, "Media3")
         InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)
         InfoLine(R.string.player_stats_runtime_codec, measured.videoCodec)
         InfoLine(R.string.player_stats_video_output, measured.videoOutput)

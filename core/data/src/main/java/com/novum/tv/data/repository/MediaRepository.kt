@@ -16,6 +16,8 @@ import com.novum.tv.model.Season
  * 负责媒体库列表、条目详情与首页聚合，以及收藏和观看状态更新。
  */
 interface MediaRepository {
+    /** Native-only UI is exposed by an explicit provider, not inferred from request failures. */
+    fun supportsNativeFeatures(): Boolean = false
 
     /**
      * 当前用户可见的媒体库列表。

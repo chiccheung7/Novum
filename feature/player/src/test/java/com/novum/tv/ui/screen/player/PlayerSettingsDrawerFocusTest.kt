@@ -313,7 +313,7 @@ class PlayerSettingsDrawerFocusTest {
     }
 
     @Test
-    fun longServerSubtitleNameWrapsWithoutRemovingItsDistinguishingSuffix() {
+    fun longLocalSubtitleNameWrapsWithoutRemovingItsDistinguishingSuffix() {
         val subtitleName = "Chinese-English bilingual · Full dialogue, song lyrics and signs · Extended collector edition subtitle"
         composeRule.setContent {
             val density = LocalDensity.current
@@ -322,14 +322,15 @@ class PlayerSettingsDrawerFocusTest {
                     Box(Modifier.fillMaxSize()) {
                         PlayerSettingsDrawer(
                             visible = true, initialTab = DrawerTab.Subtitle, onTabsFocusChanged = {},
-                            modifier = Modifier.align(Alignment.CenterEnd), audioTracks = emptyList(), textTracks = emptyList(),
+                            modifier = Modifier.align(Alignment.CenterEnd), audioTracks = emptyList(),
+                            textTracks = listOf(TrackOption("0:0", subtitleName, selected = true, language = "zh")),
                             passthrough = false,
                             plan = PlaybackPlan(
-                                url = "https://example.test/video", method = PlayMethod.Transcode,
+                                url = "https://example.test/video", method = PlayMethod.DirectPlay,
                                 audioTracks = emptyList(),
                                 subtitleTracks = listOf(com.novum.tv.model.TrackOption(7, subtitleName, "zh")),
                                 subtitles = emptyList(), durationMs = null, startPositionMs = 0,
-                                mediaSourceId = "version", serverSubtitleSelection = true, serverSubtitleStreamIndex = -1,
+                                mediaSourceId = "version",
                             ),
                             subtitle = "", audioLabel = "", subtitleLabel = "",
                             onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},

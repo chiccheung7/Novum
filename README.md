@@ -1,12 +1,12 @@
 # Novum
 
-Novum 是面向 **Android TV 7.0 / API 24 及以上设备**的开源 Emby 客户端，使用 Kotlin、Jetpack Compose for TV 与 Media3。浏览、搜索、收藏、详情、选集和播放器均围绕电视遥控器设计。
+Novum 是面向 **Android TV 7.0 / API 24 及以上设备**的开源 Emby 与 UHDNow 客户端，使用 Kotlin、Jetpack Compose for TV 与 Media3。浏览、搜索、收藏、详情、选集和播放器均围绕电视遥控器设计。
 
-使用前需要自己的 Emby 服务器和账号。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)；源码版本以 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 为准，安装构建编号见 [`app/build.gradle.kts`](app/build.gradle.kts)，本页不硬编码“最新发布版本”。
+登录页可选择 Emby 或 UHDNow。Emby 使用服务器地址和账号登录；UHDNow 使用 API 地址和八位登录码或媒体客户端账号密码登录。登录后，UHDNow 自动播放线路优先采用 API 延迟较低的可用线路，也可以在设置中手动锁定。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)，源码版本与安装构建编号分别见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 和 [`app/build.gradle.kts`](app/build.gradle.kts)。
 
-**当前开发分支增加了 Flutter/FVP 实验内核。** 构建 Android 宿主前，需先按照 [模块说明](mdk-flutter/README.md) 生成本地 Flutter Maven 仓库；Windows 可使用 `tools/build-fvp.ps1`。下述 Docker 环境仅包含 Android 宿主工具链，尚未自动准备 Flutter/NDK 或生成该仓库，不能直接从干净源码完成当前分支的整包构建。Media3 仍是默认内核。
+播放器现已统一为 AndroidX Media3；Emby 播放计划只请求本地直连或转封装直通，客户端不请求服务器转码。字幕轨由 Media3 本地管理，ASS/SSA 使用 libass 本地渲染。
 
-**仓库已提供 Docker 编译开发环境。** 在新机器准备 Docker 后，可由容器安装 JDK 和 Android SDK、执行测试并生成 APK；APK 最终安装到 Android TV 上运行，Emby 服务仍需自行准备。容器没有提供媒体服务、Android 模拟器或电视运行环境。
+**仓库已提供 Docker 编译开发环境。** 容器安装 JDK 和 Android SDK、执行测试并生成 APK。APK 安装到 Android TV 上运行，播放使用你在应用中配置的媒体服务。
 
 ## Docker 快速构建：Windows PowerShell
 
@@ -75,16 +75,17 @@ docker compose run --rm dev clean :app:assembleDebug
 
 ### 5. 安装到电视
 
-ADB 在**宿主机**使用，需要另外安装 Android Platform Tools、连接设备并在电视上授权调试。将 `adb` 加入 PATH 后，在 PowerShell 执行：
+在**宿主机**使用 T-Cast 脚本推送对应电视 ABI 的 APK。电视与宿主机须在可互访的局域网。脚本使用 Platform Tools 识别 T-Cast 弹窗并核对已安装的 APK。先将宿主机的 `ANDROID_HOME` 指向 SDK，再在 PowerShell 执行：
 
 ```powershell
-adb devices
-adb install -r .\docker-output\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
+$env:ADB_PATH = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$tvIp = '192.0.2.10' # 改成电视的实际局域网 IP
+python .\tools\tcast\tcast_push.py $tvIp .\docker-output\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
 ```
 
-多设备时使用 `adb -s 设备序列号 install -r ...` 指定目标。USB 或网络连接方式按设备的调试能力配置；构建容器不负责发现、授权或连接电视。
+32 位电视改用 `app-armeabi-v7a-debug.apk`。T-Cast 通过局域网传输并发起电视安装；本地构建时可把路径换成 `app\build\outputs\apk\debug\` 下的 APK。构建容器不负责发现或连接电视。
 
-容器使用自己的 Debug 签名，与宿主机或正式发布包可能不同；`-r` 不能跨签名覆盖。正式发布应使用维护者保管的签名材料。
+容器使用自己的 Debug 签名，与宿主机或正式发布包可能不同；不同签名不能覆盖安装。正式发布应使用维护者保管的签名材料。
 
 ## 源码、SDK、缓存与配置
 
@@ -155,7 +156,7 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 
 - 媒体库、搜索、收藏、人物作品、电影与季集详情，继续观看及观看状态同步。
 - 首页推荐按媒体库、观看状态和权重抽样；支持媒体版本、音轨与字幕切换、播放线路及网络诊断。
-- 支持 Media3 内核、本地直连 / 智能转码 / 强制转码三种策略及播放中切换。本地直连明确禁止服务端转码；软件解码、位图字幕与 HDR/DV 的实际能力依赖所选内核和设备，不能从宽能力协商声明推定流畅或正确显示。已移除内核的旧设置安全回退为 Media3。
+- Media3 本地播放、媒体版本、音轨与字幕切换；平台硬件解码优先，经过审计并与 Media3 对齐的 FFmpeg 扩展仅作本地解码回退。HDR/DV 与高码率软件解码能力仍取决于设备。
 - 弹幕依赖特定服务端扩展；项目未承诺已验证 Jellyfin 兼容性。应用内更新由用户检查、下载并交给 Android 系统确认安装。
 
 当前仓库的 [Android checks 工作流](.github/workflows/ci.yml) 使用 Ubuntu / JDK 17 直接运行单测、Lint 与 Debug 打包，**没有构建或验收 Docker 镜像**。Docker 配置已有 Bash 语法、YAML 结构和模拟入口检查；容器内安装 SDK、APK / 单测 / Lint 与 FFmpeg 构建仍待具备 Docker 的机器验收。2026-12-03 已在本机完成新版 FFmpeg 两 ARM 及 x86_64 静态库、ARM AAR、扩展单测及 x86_64 真 JNI 仪器化测试；这些结果不替代 Docker 或真实电视性能/HDR 验收。
@@ -165,7 +166,7 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 | 路径 | 职责 |
 | --- | --- |
 | `app/` | 应用入口、导航、登录、媒体库 / 搜索 / 设置及更新 |
-| `core/` | 公共类型、网络、Emby 仓储与持久化、Media3、设计系统和测试辅助 |
+| `core/` | 公共类型、Emby 与 UHDNow 接口、持久化、Media3、设计系统和测试辅助 |
 | `feature/home/`、`feature/detail/`、`feature/player/` | 首页、详情与播放界面 |
 | `benchmark/` | 设备端启动和性能基准 |
 | `ffmpeg-decoder/` | 固定 FFmpeg 6.0.1 的可选音视频软解扩展源码构建工程 |

@@ -49,10 +49,10 @@ class LoginServerInputTest {
 
     @Test
     fun bareHostAndPortAreSplitWithoutChangingProtocol() {
-        val input = LoginServerInput().withAddress("192.168.1.10:9000/emby")
+        val input = LoginServerInput().withAddress("192.0.2.10:9000/emby")
 
-        assertEquals(LoginServerInput("https", "192.168.1.10/emby", "9000"), input)
-        assertEquals("https://192.168.1.10:9000/emby", input.url)
+        assertEquals(LoginServerInput("https", "192.0.2.10/emby", "9000"), input)
+        assertEquals("https://192.0.2.10:9000/emby", input.url)
     }
 
     @Test

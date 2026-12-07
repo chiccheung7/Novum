@@ -91,8 +91,8 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
         jniLibs {
-            // The selected native runtime supplies libc++; ass-kt is filtered before
-            // packaging. Duplicate native runtimes must fail rather than pick arbitrarily.
+            // The pinned ass-kt AAR supplies libc++_shared.so. Duplicate native
+            // providers must fail rather than selecting one by packaging order.
             // Compose / DataStore 依赖的预编译 .so 无对应符号表，显式保留以避免打包期 strip 告警
             keepDebugSymbols += "**/libandroidx.graphics.path.so"
             keepDebugSymbols += "**/libdatastore_shared_counter.so"

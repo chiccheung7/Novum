@@ -4,19 +4,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
 import com.novum.tv.core.error.NovumError
-import com.novum.tv.core.player.buildMediaItem
-import com.novum.tv.core.player.NativeBackendUnavailableException
-import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 
-/** 每次失败只沿恢复链向前走，已经失败的转码不能再次请求同一种转码。 */
+/** Local playback retries one transient network failure, then presents the error. */
 internal enum class PlaybackRecoveryAction {
     RetryPlayback,
-    RequestLocalDirect,
-    UseFallback,
-    RequestTranscode,
     ShowFailure,
-    ShowBackendUnavailable,
 }
 
 /** Software video cannot repair audio, network, extractor or DRM failures. */
@@ -34,43 +27,17 @@ internal fun isHardwareVideoDecoderFailure(error: PlaybackException?): Boolean {
         )
 }
 internal fun resolvePlaybackRecovery(
-    plan: PlaybackPlan,
-    fallbackUsed: Boolean,
-    transcodeRequested: Boolean,
     networkError: NovumError? = null,
     networkRetryUsed: Boolean = false,
-    nativeBackendUnavailable: Boolean = false,
 ): PlaybackRecoveryAction {
-    // A missing or unresponsive Flutter host cannot be repaired by replacing the stream
-    // or asking the server to encode it. Keep their recovery budgets for those errors.
-    if (nativeBackendUnavailable) return PlaybackRecoveryAction.ShowBackendUnavailable
-    val currentMethod = if (fallbackUsed) plan.fallbackMethod ?: PlayMethod.Transcode else plan.method
-    if (networkError !is NovumError.Unauthorized && currentMethod == PlayMethod.Transcode &&
-        !plan.transcodeFallback && (networkError == null || networkError is NovumError.Server)
-    ) return PlaybackRecoveryAction.RequestLocalDirect
-    // A gateway outage says nothing about decoder support. Refresh the same
-    // playback once, then stop rather than falling into a transcode loop.
     if (networkError != null) {
         val retryable = networkError is NovumError.Network ||
             networkError is NovumError.Server && networkError.code in setOf(500, 502, 503, 504)
         return if (retryable && !networkRetryUsed) PlaybackRecoveryAction.RetryPlayback
             else PlaybackRecoveryAction.ShowFailure
     }
-    val localOnly = plan.effectivePlaybackMode == com.novum.tv.data.settings.PlaybackMode.LocalDirect
-    if (plan.fallbackUrl != null && !fallbackUsed && (!localOnly || plan.fallbackMethod != PlayMethod.Transcode)) {
-        return PlaybackRecoveryAction.UseFallback
-    }
-    return if (!localOnly && currentMethod != PlayMethod.Transcode && !transcodeRequested) {
-        PlaybackRecoveryAction.RequestTranscode
-    } else {
-        PlaybackRecoveryAction.ShowFailure
-    }
+    return PlaybackRecoveryAction.ShowFailure
 }
-
-/** Typed native availability errors stay distinct from codec support and transport errors. */
-internal fun playbackNativeBackendUnavailable(error: PlaybackException): NativeBackendUnavailableException? =
-    generateSequence<Throwable>(error) { it.cause }.take(16)
-        .filterIsInstance<NativeBackendUnavailableException>().firstOrNull()
 
 /** Keep actual HTTP statuses separate from local decoder/unsupported-stream failures. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -93,7 +60,7 @@ internal fun Player.preparePlayback(
     startPositionMs: Long = plan.startPositionMs,
 ) {
     val intendedPlayback = playWhenReady
-    setMediaItem(buildMediaItem(plan, subtitlesEnabled), localPlaybackPosition(plan, startPositionMs))
+    setMediaItem(com.novum.tv.core.player.buildMediaItem(plan, subtitlesEnabled), startPositionMs.coerceAtLeast(0L))
     prepare()
     playWhenReady = intendedPlayback
 }
@@ -174,7 +141,7 @@ internal data class PlaybackCheckpoint(
     }
 }
 
-/** Screen-owned: survives Stage removal, and navigation/disposal can finish a session only once. */
+/** Screen-owned: survives Stage removal, and navigation/disposal can terminate a session only once. */
 internal class PlaybackCheckpoints {
     var latest: PlaybackCheckpoint? = null
         private set
@@ -204,7 +171,11 @@ internal class PlaybackCheckpoints {
         return latest
     }
 
-    fun reportStopped(finished: Boolean = false, report: (Long) -> Unit) {
+    fun reportStopped(report: (Long) -> Unit) = reportTerminal(finished = false, report = report)
+
+    fun reportFinished(report: (Long) -> Unit) = reportTerminal(finished = true, report = report)
+
+    private fun reportTerminal(finished: Boolean, report: (Long) -> Unit) {
         val checkpoint = latest ?: return
         if (stopped) return
         stopped = true

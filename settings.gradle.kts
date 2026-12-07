@@ -15,20 +15,6 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven {
-            url = uri("mdk-flutter/build/host/outputs/repo")
-            content {
-                includeGroup("com.novum.tv.novum_mdk_flutter")
-                includeGroup("com.mediadevkit.fvp")
-                includeGroup("com.github.dart_lang.jni")
-                includeGroup("com.github.dart_lang.jni_flutter")
-                includeGroup("io.flutter.plugins.videoplayer")
-            }
-        }
-        maven {
-            url = uri("https://storage.googleapis.com/download.flutter.io")
-            content { includeGroup("io.flutter") }
-        }
         google {
             content {
                 includeGroupByRegex("androidx.*")

@@ -88,6 +88,7 @@ class GridViewModel @Inject constructor(
     private var source: GridSource? = null
     private var startIndex = 0
     private var total = 0
+    private var more: Boolean? = null
     private var loading = false
     private var loadJob: Job? = null
     /** 请求序号：旧请求即使没有被及时取消，也不允许写回状态。 */
@@ -169,7 +170,7 @@ class GridViewModel @Inject constructor(
 
     /** 滚动接近底部时加载下一页。 */
     fun loadMore() {
-        if (loading || startIndex >= total) return
+        if (loading || more == false || (more == null && startIndex >= total)) return
         load(reset = false)
     }
 
@@ -177,6 +178,7 @@ class GridViewModel @Inject constructor(
         this.source = source
         startIndex = 0
         total = 0
+        more = null
         load(reset = true)
     }
 
@@ -197,6 +199,7 @@ class GridViewModel @Inject constructor(
         if (reset && !silent) {
             startIndex = 0
             total = 0
+            more = null
             _totalCount.value = 0
             _state.value = UiState.Loading
         }
@@ -210,17 +213,20 @@ class GridViewModel @Inject constructor(
                             if (seq != requestSeq) return@launch
                             val page = result.value
                             // 缺少 ID 的条目也占用服务器偏移；只有原始空页才代表已到末尾。
-                            val next = if (page.receivedCount == 0) page.total else cursor + page.receivedCount
+                            val next = if (page.receivedCount == 0 && page.hasMore == null) page.total
+                                else cursor + page.receivedCount
+                            val hasMore = page.hasMore ?: (next < page.total)
                             val merged = (existing + page.items).distinctBy { it.id }
                             // 全部被过滤或与已有卡片重复时，UI 没有新卡片触发下一次分页。
                             // 在同一请求内越过这类页面，直到有可显示的内容或到达末尾。
-                            if (merged.size == existing.size && next < page.total) {
+                            if (merged.size == existing.size && hasMore && next > cursor) {
                                 cursor = next
                                 continue
                             }
                             total = page.total
+                            more = hasMore
                             startIndex = next
-                            _totalCount.value = page.total
+                            _totalCount.value = if (page.totalIsExact) page.total else 0
                             _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
                         }
 

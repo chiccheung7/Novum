@@ -37,12 +37,3 @@ docs/libass.md for pinned source material and shared-library rebuilding.
 
 Portions of this software are copyright 1996-2024 The FreeType Project
 (www.freetype.org). All rights reserved.
-
-The experimental video backend embeds Flutter 3.50.0 and FVP 0.40.0
-(BSD-3-Clause), and uses the separate MDK Android SDK 0.40.1.
-Copyright 2022 Wang Bin (FVP); copyright 2016-2025 WangBin (MDK).
-The actual Flutter application dependency notices are included in
-flutter_assets/NOTICES.Z; the FVP, Flutter and MDK notices are also
-retained under assets/licenses and docs/licenses. MDK's published
-free usage categories do not relicense its binaries as Apache-2.0 or
-BSD. See docs/mdk-key-request.md and docs/third-party-notices.md.

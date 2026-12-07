@@ -270,9 +270,11 @@ class SettingsScreenLayoutTest {
         selectSection("播放与续播")
 
         val actionLabel = textBounds("优先视频质量")
-        listOf("播放与续播", "播放线路", "播放内核", "播放模式").forEach { text ->
+        listOf("播放与续播", "播放线路").forEach { text ->
             assertEquals("$text 应与动作行标签同列", actionLabel.left, textBounds(text).left, 0.5f)
         }
+        composeRule.onAllNodesWithText("播放内核").assertCountEquals(0)
+        composeRule.onAllNodesWithText("播放模式").assertCountEquals(0)
         val valueRight = textBounds("默认").right
         val actionRow = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot

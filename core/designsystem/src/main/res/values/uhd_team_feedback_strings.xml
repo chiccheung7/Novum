@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="uhd_team_notice_connected">团队管理权限已验证。</string>
+    <string name="uhd_team_notice_credentials_cleared">团队管理凭证已清除。</string>
+    <string name="uhd_team_notice_disconnected">团队管理已断开；已加密凭证仍保留。</string>
+    <string name="uhd_team_error_cursor">成员列表游标未前进，请刷新。</string>
+    <string name="uhd_team_notice_member_created">成员已创建。</string>
+    <string name="uhd_team_notice_member_updated">成员设置已保存；未修改的配置保持原值。</string>
+    <string name="uhd_team_notice_password_set">密码已设置，该成员全部会话已撤销。</string>
+    <string name="uhd_team_notice_traffic_set">当期已用流量已校正。</string>
+    <string name="uhd_team_notice_member_deleted">成员账号已永久删除。</string>
+    <string name="uhd_team_notice_settings_updated">已应用本次修改的团队统一设置。</string>
+    <string name="uhd_team_error_preview_size">封面图片尺寸不可预览。</string>
+    <string name="uhd_team_error_preview_decode">封面图片无法解析。</string>
+    <string name="uhd_team_notice_cover_reset">已为团队恢复公共封面。</string>
+    <string name="uhd_team_notice_unchanged">没有修改，未发送请求。</string>
+    <string name="uhd_team_error_unauthorized">团队管理凭证无效、到期或类型不支持。请更新平台 API Key；播放登录仍然有效。</string>
+    <string name="uhd_team_error_forbidden">团队管理权限不足，或创建成员时团队订阅已到期。</string>
+    <string name="uhd_team_error_missing">成员不属于当前团队、已不存在，或套餐资源不存在。请刷新。</string>
+    <string name="uhd_team_error_conflict">用户名已存在或成员名额已满。请检查目标与团队名额。</string>
+    <string name="uhd_team_error_unavailable">团队认证服务暂时不可用，请稍后重试。</string>
+    <string name="uhd_team_error_invalid">请检查填写内容。</string>
+    <string name="uhd_team_error_network">团队管理请求失败，请检查地址和网络后重试。</string>
+    <string name="uhd_team_error_rate_limit_wait">团队管理请求过于频繁，请等待 %1$d 秒后重试。</string>
+    <string name="uhd_team_error_rate_limit">团队管理请求过于频繁，请稍后重试。</string>
+    <string name="uhd_team_error_other_http">团队服务返回 HTTP %1$d，请稍后重试。</string>
+</resources>

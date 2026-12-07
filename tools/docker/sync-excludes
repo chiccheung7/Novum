@@ -5,6 +5,7 @@
 **/build/
 **/.cxx/
 .workbuddy/
+docs/local/
 .idea/
 local.properties
 keystore.properties

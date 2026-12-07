@@ -6,7 +6,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * 服务器地址解析与规范化。
  *
  * 用户可能在登录页输入任意形式的地址：
- * `192.168.5.26`、`192.168.5.26:8096`、`http://tv.local`、`https://demo.example.com/`。
+ * `192.0.2.26`、`192.0.2.26:8096`、`http://tv.local`、`https://demo.example.com/`。
  * HTTP 默认 8096，HTTPS 默认 443（标准端口；部分自建 Emby 用 8920，需显式填写），这里统一补齐协议与端口，并去掉尾部斜杠，
  * 保证 Retrofit 的 baseUrl 合法（必须以 `/` 结尾，由调用方拼接）。反代子路径（如 `/emby`）会被保留。
  *
@@ -31,7 +31,7 @@ object ServerAddress {
      * - 非法输入返回空列表。
      *
      * @param raw 用户原始输入。
-     * @return 规范化后的候选地址，例如 `http://192.168.5.26:8096`。
+     * @return 规范化后的候选地址，例如 `http://192.0.2.26:8096`。
      */
     fun candidates(raw: String): List<String> {
         val input = raw.trim().trimEnd('/')

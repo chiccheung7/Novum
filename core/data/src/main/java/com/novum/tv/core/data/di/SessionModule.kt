@@ -6,6 +6,8 @@ import com.novum.tv.data.repository.DefaultMediaRepository
 import com.novum.tv.data.repository.DefaultPlaybackRepository
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
+import com.novum.tv.data.repository.ProviderMediaRepository
+import com.novum.tv.data.repository.ProviderPlaybackRepository
 import com.novum.tv.data.session.DataStoreSessionStore
 import com.novum.tv.data.session.AndroidKeyStoreSessionSecretCipher
 import com.novum.tv.data.session.SessionSecretCipher
@@ -49,7 +51,7 @@ abstract class SessionModule {
      */
     @Binds
     @Singleton
-    abstract fun bindMediaRepository(repository: DefaultMediaRepository): MediaRepository
+    abstract fun bindMediaRepository(repository: ProviderMediaRepository): MediaRepository
 
     /**
      * 播放仓储实现绑定。
@@ -58,5 +60,5 @@ abstract class SessionModule {
      */
     @Binds
     @Singleton
-    abstract fun bindPlaybackRepository(repository: DefaultPlaybackRepository): PlaybackRepository
+    abstract fun bindPlaybackRepository(repository: ProviderPlaybackRepository): PlaybackRepository
 }

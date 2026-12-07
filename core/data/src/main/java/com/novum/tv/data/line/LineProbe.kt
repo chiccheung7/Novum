@@ -5,27 +5,34 @@ import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.session.ServiceKind
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * 一条可用线路。
  *
  * @param baseUrl 线路根地址（含 scheme 与端口，不带尾部斜杠）。
- * @param latencyMs API HEAD 延迟（不是视频吞吐）；未测量或探测失败为 [Long.MAX_VALUE]。
+ * @param latencyMs API 响应延迟（Emby 使用 HEAD；UHDNow 使用已认证的 API GET，不是视频吞吐）；未测量或探测失败为 [Long.MAX_VALUE]。
  * @param name 线路显示名（官方 `data[].name`；递归兜底解析无 name 时为 null，
  *   展示层回退 [shortName]）。
  */
@@ -41,23 +48,30 @@ data class ServerLine(
     val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: shortName
 }
 
+internal data class UhdAccessDomain(val id: String, val line: ServerLine)
+
+internal data class UhdDomainDirectory(val entries: List<UhdAccessDomain>, val discoveryResponse: ServerLine)
+
+internal fun uhdAccessBaseUrl(value: String?): String? = value?.toHttpUrlOrNull()
+    ?.takeIf { it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null }
+    ?.toString()?.trimEnd('/')
+
 /**
- * 多线路探测与测速，支持手动锁线和服务端线路名。
+ * 多线路发现与 API 响应延迟测量，支持手动锁线和服务端线路名。
  *
- * 流程：`GET /System/Ext/ServerDomains`（服务端扩展，官方文档
- * docs.uhdnow.com/partner/emby-ext-domains：返回 `{ ok, data: [{ name, url }] }`，
- * 列表顺序即服务端配置顺序、无优先级字段）→ 结构化提取 `data[].name/url`，
- * 结构不认识时**递归兜底**提取其中所有 http(s) URL → 与当前服务器地址合并 →
- * **并发 HEAD 测速** → 按延迟升序排序。未被当前 HTTP 会话或固定线路授权的 HTTP
+ * Emby 通过 `GET /System/Ext/ServerDomains` 发现线路，并用
+ * `HEAD /System/Info/Public` 测 API 响应时间；UHDNow 通过
+ * `GET /api/v1/stream/playback/domains` 发现线路，并在每个接入域名发起已认证 GET。
+ * Emby 线路响应会结构化提取 `data[].name/url`，不认识时递归兜底提取 http(s) URL。
+ * 两类服务都按 API 响应时间升序排列；这不是视频吞吐测速。未被当前 HTTP 会话或固定线路授权的 HTTP
  * 地址只供线路选择器展示，不探测，也不会进入自动选线结果。
  *
- * [pinnedLine] 非空时排到列表首位且不被 [excludeBaseUrl] 过滤；测速结果仅供展示。
- * 切线只影响媒体流域名，API 鉴权域保持不变。
+ * 在线路列表中，手动锁定的线路置顶。Emby 切换媒体流地址，UHDNow 切换接入地址，
+ * 并在每次播放前从该接入地址解析媒体交付地址。
  *
  * 容错原则：
- * - 接口不存在、401、响应无法解析或网络不可用时，退化为「当前服务器」单线路；
- * - 解析不依赖字段名（兜底路径）：递归扫描任意层级的字符串，凡是以
- *   http(s) 开头的都视为候选线路；
+ * - Emby 线路目录不可用时，回退到当前服务器；
+ * - UHDNow 线路目录不可用时，由调用方处理请求错误；
  * - 结果进程内缓存 [CACHE_TTL_MS]；[invalidate] 供手动切线后强制重探。
  */
 @Singleton
@@ -65,9 +79,15 @@ class LineProbe @Inject constructor(
     private val clients: EmbyApiProvider,
     private val sessionHolder: SessionHolder,
     private val logger: NovumLogger,
+    private val uhdClient: UhdNowClient? = null,
 ) {
 
-    private data class CacheEntry(val at: Long, val lines: List<ServerLine>)
+    private class CacheEntry(val at: Long, owner: SessionSnapshot, val lines: List<ServerLine>) {
+        private val session = WeakReference(owner)
+
+        fun isFresh(owner: SessionSnapshot, now: Long): Boolean =
+            session.get() === owner && now - at < CACHE_TTL_MS
+    }
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
 
@@ -91,10 +111,10 @@ class LineProbe @Inject constructor(
             if (sessionHolder.capture() !== owner) return@withContext emptyList()
             sessionHolder.setPinnedLineCleartextPermission(pinnedLine, key, pinnedLineCleartextConfirmed)
             val now = System.currentTimeMillis()
-            val cached = cache[key]?.takeIf { now - it.at < CACHE_TTL_MS }?.lines
+            val cached = cache[key]?.takeIf { it.isFresh(owner, now) }?.lines
             val base = cached ?: probe(owner)
             if (sessionHolder.capture() !== owner) return@withContext emptyList()
-            if (cached == null) cache[key] = CacheEntry(now, base)
+            if (cached == null && owner.serviceKind != ServiceKind.UhdNow) cache[key] = CacheEntry(now, owner, base)
             val eligible = if (includeUnapprovedHttp) base else base.filter {
                 sessionHolder.isCleartextAllowed(it.baseUrl)
             }
@@ -115,13 +135,75 @@ class LineProbe @Inject constructor(
         sessionHolder.playbackPrefsNamespace()?.let(cache::remove)
     }
 
-    /** 探测 + 测速；任何异常都退化为单线路。 */
+    /** A single discovery also measures the account origin when it is an advertised line. */
+    internal suspend fun discoverUhdDomains(owner: SessionSnapshot): UhdDomainDirectory {
+        val client = checkNotNull(uhdClient)
+        val identity = client.identity(owner.accountServer.ifBlank { owner.server }, owner.token).copy(owner = owner)
+        val started = System.nanoTime()
+        val domains = client.domains(identity)
+        val response = ServerLine(
+            checkNotNull(uhdAccessBaseUrl(identity.server)),
+            ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1L),
+        )
+        val entries = domains.mapNotNull { it as? JsonObject }
+            .sortedBy { (it["sort_order"] as? JsonPrimitive)?.intOrNull ?: 0 }
+            .mapNotNull { row ->
+                val id = (row["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val base = uhdAccessBaseUrl((row["domain"] as? JsonPrimitive)?.contentOrNull)
+                    ?: return@mapNotNull null
+                val name = (row["name"] as? JsonPrimitive)?.contentOrNull
+                UhdAccessDomain(id, ServerLine(base, Long.MAX_VALUE, name))
+            }.distinctBy { it.line.baseUrl }
+        return UhdDomainDirectory(entries, response)
+    }
+
+    /** Rank the currently advertised access lines. Stable sorting preserves server order on ties. */
+    internal suspend fun rankUhdDomains(
+        owner: SessionSnapshot,
+        directory: UhdDomainDirectory,
+        excludeBaseUrl: String? = null,
+    ): List<ServerLine> = withContext(Dispatchers.IO) {
+        val client = uhdClient ?: return@withContext emptyList()
+        val key = owner.playbackPrefsNamespace() ?: return@withContext emptyList()
+        if (owner.serviceKind != ServiceKind.UhdNow || sessionHolder.capture() !== owner) return@withContext emptyList()
+        val candidates = directory.entries.map { it.line }
+        val now = System.currentTimeMillis()
+        val cached = cache[key]?.takeIf { entry ->
+            entry.isFresh(owner, now) &&
+                entry.lines.map { it.baseUrl }.toSet() == candidates.map { it.baseUrl }.toSet()
+        }
+        val measured = directory.discoveryResponse
+        val cachedLatencies = cached?.lines?.associate { it.baseUrl to it.latencyMs }.orEmpty()
+        val ranked = coroutineScope {
+            candidates.filter { it.baseUrl != excludeBaseUrl }.map { line ->
+                async {
+                    val latency = when {
+                        !sessionHolder.isCleartextAllowed(line.baseUrl) -> Long.MAX_VALUE
+                        cachedLatencies.containsKey(line.baseUrl) -> cachedLatencies.getValue(line.baseUrl)
+                        measured.baseUrl == line.baseUrl -> measured.latencyMs
+                        else -> measureUhdLatency(client, owner, line.baseUrl)
+                    }
+                    line.copy(latencyMs = latency)
+                }
+            }.awaitAll().sortedBy { it.latencyMs }
+        }
+        if (sessionHolder.capture() !== owner) return@withContext emptyList()
+        if (ranked.size == candidates.size) cache[key] = CacheEntry(cached?.at ?: now, owner, ranked)
+        ranked
+    }
+
+    /** 发现线路并测量 API 响应时间。 */
     private suspend fun probe(owner: SessionSnapshot): List<ServerLine> {
+        if (owner.serviceKind == ServiceKind.UhdNow) {
+            if (uhdClient == null) return emptyList()
+            return rankUhdDomains(owner, discoverUhdDomains(owner))
+        }
         val server = owner.server
         val discovered = runCatchingSuspend {
             linesFromJson(clients.api(server, owner).serverDomains(), server)
         }.getOrElse {
-            logger.w("LineProbe", "ServerDomains 不可用，退化为单线路: ${it.message}")
+            logger.w("LineProbe", "ServerDomains 不可用，退化为单线路")
             listOf(ServerLine(server.trimEnd('/'), 0L))
         }
         if (discovered.size == 1) {
@@ -139,7 +221,7 @@ class LineProbe @Inject constructor(
                 }
             }.awaitAll()
                 .sortedBy { it.latencyMs }
-                .also { logger.d("LineProbe", "线路排序: " + it.joinToString { l -> "${l.displayName}=${l.latencyMs}ms" }) }
+                .also { logger.d("LineProbe", "线路延迟排序: " + it.joinToString { l -> "${l.latencyMs}ms" }) }
         }
     }
 
@@ -167,6 +249,22 @@ class LineProbe @Inject constructor(
                 connection.disconnect()
             }
         }.getOrDefault(Long.MAX_VALUE)
+    }
+
+    private suspend fun measureUhdLatency(client: UhdNowClient, owner: SessionSnapshot, baseUrl: String): Long {
+        if (!sessionHolder.isCleartextAllowed(baseUrl)) return Long.MAX_VALUE
+        val identity = runCatching { client.identity(baseUrl, owner.token).copy(owner = owner) }.getOrNull()
+            ?: return Long.MAX_VALUE
+        val start = System.nanoTime()
+        return try {
+            withTimeoutOrNull(PROBE_TIMEOUT_MS.toLong()) { client.domains(identity) }
+                ?: return Long.MAX_VALUE
+            ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1L)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Long.MAX_VALUE
+        }
     }
 
     private companion object {

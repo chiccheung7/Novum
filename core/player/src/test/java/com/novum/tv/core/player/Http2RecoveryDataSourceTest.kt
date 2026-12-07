@@ -10,7 +10,6 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InterruptedIOException
-import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -459,35 +458,6 @@ class Http2RecoveryDataSourceTest {
         source.close()
         assertThrows(InterruptedIOException::class.java) { source.open(spec()) }
         assertEquals(0, calls.get())
-    }
-
-    @Test fun nativeProxySeesRecoverySuccessAndReportsExhaustionOnlyOnce() {
-        listOf(false, true).forEach { exhaust ->
-            val failures = CopyOnWriteArrayList<IOException>()
-            val failed = CountDownLatch(1)
-            val sourceFactory = factory({ MemorySource(failAfter = 3) },
-                { MemorySource(failAfter = if (exhaust) 3 else null) })
-            NativeMediaProxy(sourceFactory) { failures += it; failed.countDown() }.use { proxy ->
-                val local = java.net.URI(proxy.route(URI).toString())
-                // HttpURLConnection transparently retries a failed idempotent GET. A raw
-                // socket represents exactly one native request, including exhaustion.
-                Socket(local.host, local.port).use { socket ->
-                    socket.soTimeout = 3_000
-                    socket.getOutputStream().write("GET ${local.rawPath} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
-                    val actual = socket.getInputStream().readBytes()
-                    if (exhaust) {
-                        assertTrue(failed.await(3, TimeUnit.SECONDS))
-                        assertEquals(1, failures.size)
-                        assertTrue(generateSequence<Throwable>(failures.single()) { it.cause }.any { it is StreamResetException })
-                    } else {
-                        val separator = "\r\n\r\n".toByteArray(Charsets.US_ASCII)
-                        val bodyStart = (0..actual.size - separator.size).first { at -> separator.indices.all { actual[at + it] == separator[it] } } + separator.size
-                        assertArrayEquals(BYTES, actual.copyOfRange(bodyStart, actual.size))
-                        assertTrue(failures.isEmpty())
-                    }
-                }
-            }
-        }
     }
 
     private fun factory(primary: () -> HttpDataSource, fallback: () -> HttpDataSource) =

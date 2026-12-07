@@ -25,11 +25,11 @@ MJPEG、VC-1、WMV3；`0.2.27-dev` 另接入固定 dav1d 的 AV1 软件解码。
 - **SDR 10-bit 与 HDR 不相同。** Hi10P 等 SDR 素材可以软件解码后降为 8-bit 显示；
   精度会降低，不能保证与 10-bit 硬件输出完全一致。
 - **HDR、Dolby Vision、DRM 拒绝走 RGBA8 软件路径。** 当前未实现 HDR tone mapping、
-  PQ/HLG 到 SDR 的转换、动态元数据传递或受保护 Surface。HDR/DV 保留硬件路径或使用
-  其它内核/允许的服务器转码；不能因为 FFmpeg 能解压像素便声明正确显示 HDR。
+  PQ/HLG 到 SDR 的转换、动态元数据传递或受保护 Surface。HDR/DV 保留平台硬件路径；
+  不能因为 FFmpeg 能解压像素便声明正确显示 HDR。客户端不请求服务器转码。
   当前能力检查也拒绝 BT.2020 颜色标记和非零画面旋转，避免在未实现对应显示变换时误报支持。
 - **CPU 与内存有实际限制。** 软件解码没有对低端盒子 4K、60fps 或高位深素材流畅性的保证。
-  准备阶段应按已知分辨率控制策略，允许服务端转码时优先避免高分辨率 CPU 软解。
+  仅在可识别的硬件解码故障后尝试本地软件解码；不通过服务器视频编码规避设备限制。
   有界输出队列也不能免除 FFmpeg 参考帧和 RGBA Surface 缓冲本身的内存成本。
 
 原生解码、颜色和 Surface 输出需在真机验证；JVM fake codec 测试只能验证生命周期、
@@ -155,24 +155,23 @@ FFmpeg/dav1d/Meson 归档，不能只复制以前的四份 FFmpeg 静态库。
 需要 JDK 17、Android SDK、NDK `26.3.11579264`、CMake `3.22.1`，以及 Bash、make、
 curl、tar、xz、sha256sum、**Python 3.10+、Ninja 和 pkg-config**。
 SDK CMake `3.22.1` 附带的 Ninja 可作为回退；MSYS2 的 pkg-config 可由 `pkgconf` 包提供。
-Windows 使用 MSYS2；SDK/JDK 在 Bash 环境使用 `/d/...` 路径。
-本机还安装了 NDK 28.2，但脚本默认仍与独立工程的 NDK 26.3 一致。
+Windows 使用 MSYS2；请确保 Bash 环境能够访问 Android SDK 和 JDK 17。
 
 在仓库根执行，默认只构建 `armeabi-v7a` 与 `arm64-v8a`：
 
 ```sh
-export ANDROID_HOME=/d/Novum-sdk
-export JAVA_HOME=/d/Novum-toolchain/jdk-17.0.20.1+1
+: "${ANDROID_HOME:?Set ANDROID_HOME to your Android SDK path}"
+: "${JAVA_HOME:?Set JAVA_HOME to your JDK 17 path}"
 export PATH="$JAVA_HOME/bin:$PATH"
-# Windows/MSYS2 未在 PATH 提供 Python 时，显式指定实际安装路径：
-# export PYTHON=/c/Tools/Python310/python.exe
+# Windows/MSYS2 未在 PATH 提供 Python 时，将 PYTHON 设为已安装的 python.exe 路径。
 bash ffmpeg-decoder/build.sh
 ```
 
 只准备静态库、暂不运行 Gradle：
 
 ```sh
-ANDROID_HOME=/d/Novum-sdk NOVUM_NATIVE_JOBS=8 bash ffmpeg-decoder/build.sh --native-only
+: "${ANDROID_HOME:?Set ANDROID_HOME to your Android SDK path}"
+NOVUM_NATIVE_JOBS=8 bash ffmpeg-decoder/build.sh --native-only
 ```
 
 Android API 固定为 `24`，变量名为 `ANDROID_API`；当前 dav1d 构建脚本拒绝其他值，

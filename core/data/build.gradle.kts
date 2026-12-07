@@ -45,6 +45,7 @@ dependencies {
     implementation(project(":core:network"))
     implementation(libs.okio)
     implementation(libs.okhttp)
+    implementation(libs.retrofit)
     implementation(libs.androidx.datastore.preferences)
     // 线路探测直接消费服务器返回的 JSON（结构未知，用 JsonElement 容错解析）
     implementation(libs.kotlinx.serialization.json)

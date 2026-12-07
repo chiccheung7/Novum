@@ -38,6 +38,7 @@ fun NovumTopBar(
     onNavigateTab: (NovumNavTab) -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
+    showCalendar: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -63,6 +64,13 @@ fun NovumTopBar(
                 label = stringResource(R.string.library_title),
                 current = current,
                 target = NovumNavTab.Libraries,
+                onNavigateTab = onNavigateTab,
+            )
+            if (showCalendar) NovumTopIcon(
+                icon = NovumIcons.Calendar,
+                label = "日历",
+                current = current,
+                target = NovumNavTab.Calendar,
                 onNavigateTab = onNavigateTab,
             )
             NovumTopIcon(
@@ -111,6 +119,7 @@ enum class NovumNavTab {
     Home,
     Favorites,
     Libraries,
+    Calendar,
     Search,
     Settings,
 }

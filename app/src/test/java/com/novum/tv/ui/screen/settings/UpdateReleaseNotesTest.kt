@@ -57,14 +57,14 @@ class UpdateReleaseNotesTest {
             <details><summary>兼容说明</summary>
             <!-- release-only comment -->
             ```text
-            adb install -r novum.apk
+            python tools/tcast/tcast_push.py TV_IP novum.apk
             ```
             | 系统 | 状态 |
             | --- | :---: |
             | Android TV | **支持** |
             </details>
         """.trimIndent()
-        assertEquals("兼容说明\n\nadb install -r novum.apk\n\n系统 · 状态\n\nAndroid TV · 支持", formatUpdateReleaseNotes(notes))
+        assertEquals("兼容说明\n\npython tools/tcast/tcast_push.py TV_IP novum.apk\n\n系统 · 状态\n\nAndroid TV · 支持", formatUpdateReleaseNotes(notes))
     }
 
     @Test

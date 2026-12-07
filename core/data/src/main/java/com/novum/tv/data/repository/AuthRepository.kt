@@ -2,6 +2,8 @@ package com.novum.tv.data.repository
 
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.core.error.NovumError
 
 /**
  * 登录与登出。
@@ -29,6 +31,14 @@ interface AuthRepository {
          */
         remember: Boolean = false,
     ): NovumResult<Session>
+
+    /** UHDNow codes remain strings and are redeemed exactly once, without automatic retry. */
+    suspend fun loginUhd(
+        rawServer: String, username: String = "", password: String = "", code: String? = null,
+        remember: Boolean = true,
+    ): NovumResult<Session> = NovumResult.Failure(NovumError.Unknown())
+
+    suspend fun lastServiceKind(): ServiceKind = ServiceKind.Emby
 
     /**
      * 读取本地会话用于启动路由。

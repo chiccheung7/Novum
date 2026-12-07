@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """通过 TCL 多屏互动推送 APK，并核对电视实际安装的 APK 内容。
 
-使用：tcast_push.py [电视 IP] [APK 路径]。默认通过局域网下载 APK。
+使用：tcast_push.py <电视 IP> [APK 路径]。默认通过局域网下载 APK。
 TV_SERVE_HOST 可指定本机 IPv4 接口；TV_USE_ADB_REVERSE=1 才使用反向端口。
 省略 APK 路径时使用 TV_ABI，或读取已连接电视的 ABI 来选择现有分包。
 无法确定架构时须明确传入 APK 路径或 TV_ABI，不猜测 ARM64。
@@ -112,10 +112,12 @@ def agree_position(xml, label):
     except ET.ParseError:
         return None
     owned = [n.attrib for n in nodes if n.get("package") == TCAST_PACKAGE]
-    if not any(label in (n.get("text", "") + n.get("content-desc", "")) for n in owned):
+    prompt = " ".join(n.get("text", "") + " " + n.get("content-desc", "") for n in owned)
+    generic_push = "正在发起应用推送" in prompt and "同意后将接收应用并进行安装" in prompt
+    if label not in prompt and not generic_push:
         return None
     buttons = [n for n in owned if n.get("resource-id") == POSITIVE_ID
-               and n.get("text") == "同意" and n.get("enabled") == "true"
+               and "".join(n.get("text", "").split()) == "同意" and n.get("enabled") == "true"
                and n.get("clickable") == "true"]
     if len(buttons) != 1:
         return None
@@ -141,6 +143,11 @@ def fresh_ui_dump(adb, path):
         return result.stdout if result.returncode == 0 else None
     finally:
         adb(["shell", "rm", "-f", path])
+
+
+def tcast_has_focus(output):
+    match = re.search(r"mCurrentFocus=Window\{[^}\r\n]*?\bu\d+\s+([^\s}]+)", output)
+    return bool(match and match.group(1).split("/", 1)[0] == TCAST_PACKAGE)
 
 
 def install_event(message, package, request_id):
@@ -214,11 +221,14 @@ def main(argv=None):
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args = list(sys.argv[1:] if argv is None else argv)
-    tv = args[0] if args else "192.168.5.25"
+    if not args or not args[0].strip():
+        print("用法: tcast_push.py <电视 IP> [APK 路径]", file=sys.stderr)
+        return 2
+    tv = args[0]
     serial = os.environ.get("TV_SERIAL", f"{tv}:5555")
     package = os.environ.get("TV_PKG", "com.novum.tv")
     label = os.environ.get("TV_LABEL", "Novum")
-    adb_path = os.environ.get("ADB_PATH", "D:/Novum-sdk/platform-tools/adb.exe")
+    adb_path = os.environ.get("ADB_PATH", "adb")
 
     def adb(command, timeout=30):
         return subprocess.run([adb_path, *([] if command[0] in ("connect", "devices") else ["-s", serial]),
@@ -257,9 +267,8 @@ def main(argv=None):
                 position = agree_position(xml, label) if xml else None
                 if position and not stop.is_set():
                     # Check ownership immediately before tapping; another app may have opened meanwhile.
-                    focused = adb(["shell", "dumpsys", "window", "windows"])
-                    current = [line for line in focused.stdout.splitlines() if "mCurrentFocus=" in line]
-                    if focused.returncode or not any(TCAST_PACKAGE + "/" in line for line in current):
+                    focused = adb(["shell", "dumpsys", "window"])
+                    if focused.returncode or not tcast_has_focus(focused.stdout):
                         continue
                     if stop.is_set():
                         return
@@ -345,7 +354,7 @@ def main(argv=None):
                 elif event == "denied":
                     raise RuntimeError("电视拒绝了本次安装")
                 elif event == "failed":
-                    raise RuntimeError(f"T-Cast 报告安装失败: {message}")
+                    raise RuntimeError("T-Cast 报告安装失败")
                 elif event == "download":
                     print("[..] 电视正在下载 APK", flush=True)
                 elif event == "installing":

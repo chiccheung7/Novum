@@ -69,4 +69,14 @@ interface MediaStrings {
 
     /** 弹幕服务过频提示（弹幕仓储 429 响应的用户文案）。 */
     fun danmuRateLimited(): String
+
+    /** Controlled local copy for UHD danmu HTTP statuses; never display an upstream body. */
+    fun danmuHttpError(code: Int): String
+
+    /** The server's Retry-After cooldown, rounded up to whole seconds. */
+    fun danmuRateLimited(seconds: Long): String
+    /** UHDNow authentication validation and controlled server error copy. */
+    fun uhdInvalidServer(): String
+    fun uhdInvalidLoginCode(): String
+    fun uhdLoginError(status: Int, useCode: Boolean): String
 }

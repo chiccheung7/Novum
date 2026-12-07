@@ -52,6 +52,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.component.NovumFocusScrollTuning
@@ -91,7 +92,7 @@ class LoginScreenLayoutTest {
         composeRule.onNode(hasContentDescription("端口") and hasSetTextAction()).assertIsDisplayed()
         composeRule.onAllNodes(hasText("服务器地址")).assertCountEquals(1)
         composeRule.onAllNodes(hasText("端口")).assertCountEquals(0)
-        val allowed = setOf("NOVUM", "登录", "服务器地址", "HTTPS", "443", "用户名", "密码", "记住凭证")
+        val allowed = setOf("NOVUM", "登录", "Emby ✓", "Emby", "UHDNow", "服务器地址", "HTTPS", "443", "用户名", "密码", "记住凭证")
         val visibleText = composeRule.onAllNodes(
             SemanticsMatcher.keyIsDefined(SemanticsProperties.Text), useUnmergedTree = true,
         ).fetchSemanticsNodes().flatMap { node -> node.config[SemanticsProperties.Text].map { it.text } }
@@ -124,6 +125,42 @@ class LoginScreenLayoutTest {
         val rememberLabel = composeRule.onNode(hasText("记住凭证")).fetchSemanticsNode().boundsInRoot
         assertEquals("Remember label has a little more space before its switch", 16f, remember.left - rememberLabel.right, 1f)
         savePreview("login-screen.png")
+    }
+
+    @Test
+    fun uhdLoginTabsAndDigitCodeFollowExplicitDpadPaths() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+
+        composeRule.onNode(hasText("UHDNow") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals(ServiceKind.UhdNow, viewModel.state.value.serviceKind) }
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(3)
+        composeRule.onNode(hasText("需填写 UHDNow API 地址以校验登录码；登录后会测量各线路的 API 响应延迟。"))
+            .assertIsDisplayed()
+        val codeField = composeRule.onNode(hasContentDescription("8 位登录码") and hasSetTextAction())
+            .assertIsDisplayed()
+
+        field(0).performSemanticsAction(SemanticsActions.RequestFocus)
+        field(0).performKeyInput { pressKey(Key.DirectionUp) }
+        val codeTab = composeRule.onNode(hasText("登录码") and hasClickAction()).assertIsFocused()
+        codeTab.performKeyInput { pressKey(Key.DirectionRight) }
+        val passwordTab = composeRule.onNode(hasText("账号密码") and hasClickAction()).assertIsFocused()
+        passwordTab.performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNode(hasText("UHDNow") and hasClickAction()).assertIsFocused()
+        composeRule.onNode(hasText("UHDNow") and hasClickAction()).performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNode(hasText("登录码") and hasClickAction()).assertIsFocused()
+        composeRule.onNode(hasText("登录码") and hasClickAction()).performKeyInput { pressKey(Key.DirectionDown) }
+        field(0).assertIsFocused()
+
+        codeField.performTextInput("00123456")
+        composeRule.runOnIdle { assertEquals("00123456", viewModel.state.value.loginCode) }
+        composeRule.onNode(hasText("账号密码") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(4)
+        composeRule.onNode(hasContentDescription("8 位登录码")).assertDoesNotExist()
+        composeRule.onNode(hasText("用户名")).assertIsDisplayed()
+        composeRule.onNode(hasText("媒体客户端密码")).assertIsDisplayed()
     }
 
     @Test

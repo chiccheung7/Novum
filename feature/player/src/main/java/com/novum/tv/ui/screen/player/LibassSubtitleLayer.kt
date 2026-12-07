@@ -30,8 +30,8 @@ import com.novum.tv.ui.theme.NovumType
 import io.github.peerless2012.ass.media.widget.AssSubtitleView
 
 /** A missing native session keeps Media3's existing text fallback, including ASS. */
-internal fun usesLibassSubtitles(sessionAvailable: Boolean, assSelected: Boolean, plan: PlaybackPlan): Boolean =
-    sessionAvailable && assSelected && !plan.serverSubtitleSelection && plan.burnedInSubtitleLabel == null
+internal fun usesLibassSubtitles(sessionAvailable: Boolean, assSelected: Boolean): Boolean =
+    sessionAvailable && assSelected
 
 /** Native font scaling retains the author's relative font sizes and bilingual line order. */
 internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(1, 4)) {
@@ -97,7 +97,7 @@ internal fun LibassSubtitleLayer(
     }
 }
 
-/** Keep the native failure visible while its track is selected; never alter burn-in preferences. */
+/** Keep the native failure visible while its local subtitle track remains selected. */
 @Composable
 internal fun LibassRenderFailureHint(modifier: Modifier = Modifier) {
     Text(

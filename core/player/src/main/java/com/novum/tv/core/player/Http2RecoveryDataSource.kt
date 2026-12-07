@@ -152,6 +152,13 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
             active.also { active = null } to ioInFlight
         }
         try { source?.close() }
+        catch (error: AssertionError) {
+            // Okio's timeout queue can assert while its response-body cleanup races a
+            // cancelled socket read. The call has already been retired above; keep this
+            // narrow to in-flight I/O so unrelated close assertions remain visible.
+            if (!ioInFlight) throw error
+            Log.i(TAG, "HTTP close completed with retired_io_cleanup")
+        }
         catch (error: RuntimeException) {
             // Okio may race its response-body cleanup against the cancelled read's timeout
             // bookkeeping. The actual Call has already been cancelled by our physical source.

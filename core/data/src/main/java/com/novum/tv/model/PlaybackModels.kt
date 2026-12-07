@@ -1,7 +1,5 @@
 package com.novum.tv.model
 
-import com.novum.tv.data.settings.PlaybackMode
-
 /**
  * 播放方式。
  *
@@ -14,8 +12,6 @@ enum class PlayMethod {
     /** 转封装直连：换容器不换编码。 */
     DirectStream,
 
-    /** 服务端转码：当前设备解不了时兜底。 */
-    Transcode,
 }
 
 /**
@@ -142,8 +138,6 @@ data class VideoSpec(
  * @param durationMs 服务端声明的时长（毫秒），为空时以播放器解析为准。
  * @param startPositionMs 续播起点（毫秒）。
  * @param videoSpec 视频规格，供播放器信息面板展示。
- * @param fallbackUrl 直连失败时改用的转码地址；没有可用的转码地址时为 null。
- * @param fallbackMethod 兜底地址对应的播放方式。
  * @param playSessionId PlaybackInfo 会话 id，进度上报原样回传以便服务端归并会话。
  */
 data class PlaybackPlan(
@@ -155,8 +149,6 @@ data class PlaybackPlan(
     val durationMs: Long?,
     val startPositionMs: Long,
     val videoSpec: VideoSpec? = null,
-    val fallbackUrl: String? = null,
-    val fallbackMethod: PlayMethod? = null,
     /** 实际使用的线路（host + 延迟），信息面板展示与问题排查用。 */
     val lineLabel: String? = null,
     /** 实际使用的线路 baseUrl，换线重试时用于排除。 */
@@ -167,24 +159,11 @@ data class PlaybackPlan(
      * UHDNOW 弹幕自动匹配按文件名定位分集；服务端不下发时为 null（弹幕只能手动搜索）。
      */
     val fileName: String? = null,
-    /** Only set when the actual playback URL explicitly selects a server-encoded subtitle. */
-    val burnedInSubtitleLabel: String? = null,
-    val fallbackBurnedInSubtitleLabel: String? = null,
-    /** 实际选中的资源版本，重取烧录字幕时不能重新按默认版本挑选。 */
+    /** 实际选中的资源版本；轨道选择由 Media3 在本地完成。 */
     val mediaSourceId: String? = null,
-    val burnedInSubtitleIndex: Int? = null,
-    val fallbackBurnedInSubtitleIndex: Int? = null,
-    /** 此会话使用服务端字幕选择；关闭后仍保留服务器轨列表以便再次开启。 */
-    val serverSubtitleSelection: Boolean = false,
-    /** -1 明确关闭；非负值为服务端字幕流 Index；null 尚未进行服务端选择。 */
-    val serverSubtitleStreamIndex: Int? = null,
-    /** 局部转码流的本地时间 0 对应的全片位置；完整时间轴（含普通 HLS）为 0。 */
-    val streamStartPositionMs: Long = 0L,
-    val fallbackStreamStartPositionMs: Long = 0L,
     /** Account/server namespace that owns this plan; never contains a credential. */
     val accountNamespace: String? = null,
-    /** Effective policy for this session; a failed transcode never changes the saved preference. */
-    val effectivePlaybackMode: PlaybackMode = PlaybackMode.Auto,
-    val transcodeFallback: Boolean = false,
     val dolbyVisionWarning: Boolean = false,
+    /** Exact resolved Stream delivery origin allowed to receive this account's raw header. */
+    val authorizationOrigin: String? = null,
 )

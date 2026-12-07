@@ -29,25 +29,13 @@ jobs:
       - name: Install Android SDK packages
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
         with:
-          packages: 'platforms;android-37.1 platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1'
+          packages: 'platforms;android-37.1 build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
       - name: Set up Gradle and validate Wrapper
         uses: gradle/actions/setup-gradle@4c125117fe7c5aed11272ec4213f602f012f89f2 # v5
-      - name: Check native build receipts and archive packaging
+      - name: Run repository tool tests
         run: |
-          python3 -m unittest discover -s tools/mdk-runtime -p 'test_*.py' -v
-          python3 -m unittest discover -s tools -p 'test_prepare_fvp_surface.py' -v
-      - name: Prepare pinned Flutter SDK
-        shell: bash
-        run: |
-          git clone --depth 1 --branch 3.50.0 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
-          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = ab2912035e160d9cad6306df307576da6128ebdb
-          echo "FLUTTER_ROOT=$RUNNER_TEMP/flutter" >> "$GITHUB_ENV"
-      - name: Build and verify independent LGPL MDK runtime
-        run: |
-          bash tools/mdk-runtime/build.sh
-          python3 tools/mdk-runtime/verify.py --work .gradle/fvp-validation/mdk-lgpl --ndk "$ANDROID_HOME/ndk/28.2.13676358"
-      - name: Check and build Flutter FVP module
-        run: bash tools/build-fvp.sh
+          python3 -m unittest discover -s tools -p 'test_*.py' -v
+          python3 -m unittest discover -s tools/tcast -p 'test_*.py' -v
       - name: Run unit tests, lint and build
         run: ./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain

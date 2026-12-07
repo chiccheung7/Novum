@@ -50,7 +50,7 @@ data class DanmuSession(
         val manual: Boolean,
     ) : DanmuLoad
 
-    /** 弹幕服务不可用/请求失败（鉴权失败=该服务器没有弹幕能力）。 */
+    /** 弹幕服务请求失败；保留专用状态码含义，不推断服务器能力或使媒体账号退出。 */
     data class Failed(val error: NovumError) : DanmuLoad
 }
 

@@ -4,12 +4,12 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.novum.tv.model.PlaybackPlan
 
-/** Progressive server transcodes may expose a local timeline beginning partway through a film. */
+/** The player and UI use the same local timeline for every direct playback URL. */
 internal fun absolutePlaybackPosition(plan: PlaybackPlan?, localPositionMs: Long): Long =
-    (localPositionMs.coerceAtLeast(0L) + (plan?.streamStartPositionMs ?: 0L)).coerceAtLeast(0L)
+    localPositionMs.coerceAtLeast(0L)
 
 internal fun localPlaybackPosition(plan: PlaybackPlan, absolutePositionMs: Long): Long =
-    (absolutePositionMs - plan.streamStartPositionMs).coerceAtLeast(0L)
+    absolutePositionMs.coerceAtLeast(0L)
 
 /** Pending requests remain the base for repeated keys while a server seek is still loading. */
 internal fun playbackSeekTarget(currentPositionMs: Long, pendingTargetMs: Long?, deltaMs: Long, durationMs: Long): Long {
@@ -38,13 +38,8 @@ internal fun Player.mediaDurationMs(): Long {
         ?: 0L
 }
 
-/** Rebuild streams that cannot seek locally, including positions before a transcode's origin. */
-internal fun Player.seekToMediaPosition(positionMs: Long, rebuildStream: (Long) -> Unit) {
+/** Seek locally when the current media source advertises random access. */
+internal fun Player.seekToMediaPosition(positionMs: Long) {
     val target = positionMs.coerceAtLeast(0L)
-    val plan = activePlaybackPlan()
-    if (plan != null && (target < plan.streamStartPositionMs || !isCurrentMediaItemSeekable)) {
-        rebuildStream(target)
-    } else {
-        seekTo(if (plan == null) target else localPlaybackPosition(plan, target))
-    }
+    if (isCurrentMediaItemSeekable) seekTo(target)
 }

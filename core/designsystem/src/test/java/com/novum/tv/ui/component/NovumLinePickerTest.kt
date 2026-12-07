@@ -101,7 +101,7 @@ class NovumLinePickerTest {
         composeRule.onNodeWithText("香港线路").assertIsDisplayed()
         composeRule.onNodeWithText("美国线路").assertIsDisplayed()
         // 线路延迟显示在列表行中。
-        composeRule.onNodeWithText("API 180 ms").assertIsDisplayed()
+        composeRule.onNodeWithText("API 延迟 180 ms").assertIsDisplayed()
         // 锁定线路 = 当前项（行 contentDescription）
         composeRule.onNodeWithContentDescription("美国线路（当前）").assertIsDisplayed()
             .assertIsSelected()
@@ -131,6 +131,27 @@ class NovumLinePickerTest {
         }
 
         composeRule.onNodeWithText("HTTP · 需确认").assertIsDisplayed()
+    }
+
+    @Test
+    fun explainsUnavailableApiLatencyWithoutCallingItVideoBandwidth() {
+        composeRule.setContent {
+            NovumTheme {
+                NovumLinePickerPanel(
+                    lines = listOf(
+                        LineOption("https://line.example", "线路 A", "line.example", Long.MAX_VALUE),
+                    ),
+                    pinnedUrl = null,
+                    onSelectLine = {},
+                    loading = false,
+                    failed = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(
+            "暂未测得 API 响应时间，按服务端顺序显示。API 延迟不代表视频带宽。",
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -523,11 +544,11 @@ class NovumLinePickerTest {
             }
         }
         val name = composeRule.onNodeWithText(longName, useUnmergedTree = true).assertIsDisplayed()
-        val status = composeRule.onNodeWithText("API 180 ms", useUnmergedTree = true).assertIsDisplayed()
+        val status = composeRule.onNodeWithText("API 延迟 180 ms", useUnmergedTree = true).assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
         status.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         composeRule.runOnIdle {
-            assertEquals("API 180 ms", layouts.single().layoutInput.text.text)
+            assertEquals("API 延迟 180 ms", layouts.single().layoutInput.text.text)
             assertTrue("API 延迟应完整显示", !layouts.single().hasVisualOverflow)
         }
         assertTrue(name.fetchSemanticsNode().boundsInRoot.right <= status.fetchSemanticsNode().boundsInRoot.left)

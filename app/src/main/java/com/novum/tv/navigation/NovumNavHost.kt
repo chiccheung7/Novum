@@ -38,6 +38,7 @@ import com.novum.tv.ui.screen.player.PlayerScreen
 import com.novum.tv.ui.screen.search.SearchScreen
 import com.novum.tv.ui.screen.search.SearchCategory
 import com.novum.tv.ui.screen.settings.SettingsScreen
+import com.novum.tv.ui.screen.calendar.CalendarScreen
 
 /**
  * 应用的唯一导航图。
@@ -69,6 +70,7 @@ fun NovumNavHost(
             NovumNavTab.Home -> HomeRoute
             NovumNavTab.Favorites -> FavoritesRoute
             NovumNavTab.Libraries -> LibrariesRoute
+            NovumNavTab.Calendar -> CalendarRoute
             NovumNavTab.Search -> SearchRoute
             NovumNavTab.Settings -> SettingsRoute
         }
@@ -131,6 +133,16 @@ fun NovumNavHost(
             LibrariesScreen(
                 modifier = Modifier.fillMaxSize(),
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable<CalendarRoute>(
+            enterTransition = { tabEnterTransition(this) },
+            popEnterTransition = { tabEnterTransition(this) },
+            popExitTransition = { tabExitTransition(this) },
+        ) {
+            CalendarScreen(
+                onOpenDetail = { navController.navigate(DetailRoute(it)) },
                 onBack = { navController.popBackStack() },
             )
         }
@@ -265,6 +277,7 @@ private fun NavDestination.tabIndex(): Int? {
         HomeRoute::class,
         FavoritesRoute::class,
         LibrariesRoute::class,
+        CalendarRoute::class,
         SearchRoute::class,
         SettingsRoute::class,
     )

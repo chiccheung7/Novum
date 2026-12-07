@@ -34,6 +34,40 @@ class DataStoreSessionStoreTest {
 
     private val cipher = TestSecretCipher()
 
+    @Test
+    fun unrememberedNativeLoginKeepsProviderChoiceWithoutRetainingSecrets() = runTest {
+        val store = DataStoreSessionStore(createDataStore(), cipher)
+        store.save("https://emby.example", "old-token", "old-user", "old-name", "Emby", "old-password")
+        store.saveIdentity("https://access.example", "native-name", ServiceKind.UhdNow)
+        assertEquals(ServiceKind.UhdNow, store.lastServiceKind())
+        assertEquals("https://access.example", store.lastServer())
+        assertEquals("native-name", store.lastUsername())
+        assertNull(store.load())
+        assertNull(store.rememberedPassword())
+        assertFalse(store.shouldRememberCredentials())
+        store.saveIdentity("https://emby.example", "emby-name")
+        assertEquals(ServiceKind.Emby, store.lastServiceKind())
+    }
+
+    @Test
+    fun nativeCodeSessionRestoresWithoutInventingAnEmbyUserIdOrSavingTheCode() = runTest {
+        val dataStore = createDataStore()
+        val store = DataStoreSessionStore(dataStore, cipher)
+        val native = Session("https://access.example", "fixture-native-token", "", "", "UHDNow", "fixture-device",
+            ServiceKind.UhdNow, "2027-01-01T00:00:00Z")
+        store.saveSession(native)
+        val restored = store.load()!!
+        assertEquals(ServiceKind.UhdNow, restored.serviceKind)
+        assertEquals("", restored.userId)
+        assertEquals(native.token, restored.token)
+        assertEquals(native.expiresAt, restored.expiresAt)
+        assertTrue(store.shouldRememberCredentials())
+        assertNull(store.rememberedPassword())
+        assertFalse(dataStore.data.first().asMap().values.any { it == native.token })
+        store.setRememberCredentials(false)
+        assertNull(store.load())
+    }
+
     private fun CoroutineScope.createDataStore(): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
             scope = this,

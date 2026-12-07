@@ -4,12 +4,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -20,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -45,18 +51,24 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumButton
+import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumSafeArea
@@ -85,6 +97,8 @@ fun LoginScreen(
     val passwordFocus = remember { FocusRequester() }
     val rememberFocus = remember { FocusRequester() }
     val loginFocus = remember { FocusRequester() }
+    val serviceTabFocus = remember { FocusRequester() }
+    val methodTabFocus = remember { FocusRequester() }
     val loginBringIntoView = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -92,6 +106,8 @@ fun LoginScreen(
     var confirmationServer by rememberSaveable { mutableStateOf<String?>(null) }
     var showProtocols by remember { mutableStateOf(false) }
     var addressWasFocused by remember { mutableStateOf(false) }
+    val codeLogin = state.serviceKind == ServiceKind.UhdNow && state.uhdUseCode
+    val lastInputFocus = if (codeLogin) usernameFocus else passwordFocus
 
     val submit = {
         keyboard?.hide()
@@ -100,7 +116,9 @@ fun LoginScreen(
         val current = viewModel.state.value
         val url = current.server.toHttpUrlOrNull()
         val complete = url != null && url.username.isEmpty() && url.password.isEmpty() &&
-            current.username.isNotBlank() && current.password.isNotBlank() &&
+            (if (current.serviceKind == ServiceKind.UhdNow && current.uhdUseCode)
+                current.loginCode.matches(Regex("[0-9]{8}"))
+             else current.username.isNotBlank() && current.password.isNotBlank()) &&
             current.serverInput.port.toIntOrNull() in 1..65535
         if (!current.loading && complete && url.scheme == "http" &&
             acknowledgedServer != current.server
@@ -124,6 +142,7 @@ fun LoginScreen(
             LoginUiState.LoginField.Port -> portFocus.requestFocus()
             LoginUiState.LoginField.Username -> usernameFocus.requestFocus()
             LoginUiState.LoginField.Password -> passwordFocus.requestFocus()
+            LoginUiState.LoginField.Code -> usernameFocus.requestFocus()
             null -> Unit
         }
     }
@@ -156,7 +175,48 @@ fun LoginScreen(
                     color = NovumPalette.Paper,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.focusGroup(),
+                    ) {
+                        ServiceKind.entries.forEach { service ->
+                            NovumChip(
+                                label = if (service == ServiceKind.Emby) "Emby" else "UHDNow",
+                                selected = state.serviceKind == service,
+                                onClick = { if (!state.loading) viewModel.onServiceKindChange(service) },
+                                focusRequester = serviceTabFocus.takeIf { service == state.serviceKind },
+                                modifier = Modifier.fieldNavigation(
+                                    down = if (state.serviceKind == ServiceKind.UhdNow) methodTabFocus else addressFocus,
+                                ),
+                            )
+                        }
+                    }
+                    if (state.serviceKind == ServiceKind.UhdNow) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.focusGroup(),
+                        ) {
+                            NovumChip(
+                                label = stringResource(R.string.login_uhd_code_tab),
+                                selected = state.uhdUseCode,
+                                onClick = { if (!state.loading) viewModel.onUhdMethodChange(true) },
+                                focusRequester = methodTabFocus,
+                                modifier = Modifier.fieldNavigation(up = serviceTabFocus, down = addressFocus),
+                            )
+                            NovumChip(
+                                label = stringResource(R.string.login_uhd_password_tab),
+                                selected = !state.uhdUseCode,
+                                onClick = { if (!state.loading) viewModel.onUhdMethodChange(false) },
+                                modifier = Modifier.fieldNavigation(up = serviceTabFocus, down = addressFocus),
+                            )
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val tabsAboveAddress = if (state.serviceKind == ServiceKind.UhdNow) {
+                            methodTabFocus
+                        } else {
+                            serviceTabFocus
+                        }
                         Text(
                             stringResource(R.string.login_server),
                             style = NovumType.Caption,
@@ -173,7 +233,7 @@ fun LoginScreen(
                                 modifier = Modifier
                                     .width(132.dp)
                                     .focusRequester(protocolFocus)
-                                    .fieldNavigation(down = usernameFocus, right = addressFocus),
+                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, right = addressFocus),
                             )
                             NovumTextField(
                                 value = state.serverInput.address,
@@ -192,7 +252,7 @@ fun LoginScreen(
                                         if (addressWasFocused && !it.hasFocus) viewModel.commitServerInput()
                                         addressWasFocused = it.hasFocus
                                     }
-                                    .fieldNavigation(down = usernameFocus, left = protocolFocus, right = portFocus),
+                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, left = protocolFocus, right = portFocus),
                                 keyboardActions = KeyboardActions(onNext = {
                                     viewModel.commitServerInput()
                                     portFocus.requestFocus()
@@ -211,36 +271,56 @@ fun LoginScreen(
                                 modifier = Modifier
                                     .width(112.dp)
                                     .focusRequester(portFocus)
-                                    .fieldNavigation(down = usernameFocus, left = addressFocus),
+                                    .fieldNavigation(up = tabsAboveAddress, down = usernameFocus, left = addressFocus),
                                 keyboardActions = KeyboardActions(onNext = { usernameFocus.requestFocus() }),
                             )
                         }
                     }
-                    NovumTextField(
-                        value = state.username,
-                        onValueChange = viewModel::onUsernameChange,
-                        label = stringResource(R.string.login_username),
-                        modifier = Modifier.focusRequester(usernameFocus)
-                            .fieldNavigation(up = addressFocus, down = passwordFocus),
-                        keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
-                    )
-                    NovumTextField(
-                        value = state.password,
-                        onValueChange = viewModel::onPasswordChange,
-                        label = stringResource(R.string.login_password),
-                        isPassword = true,
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                        modifier = Modifier.focusRequester(passwordFocus)
-                            .fieldNavigation(up = usernameFocus, down = rememberFocus),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                    )
+                    if (state.serviceKind == ServiceKind.UhdNow) {
+                        Text(
+                            stringResource(R.string.login_uhd_server_hint),
+                            style = NovumType.Caption,
+                            color = NovumPalette.PaperMuted,
+                        )
+                    }
+                    if (codeLogin) {
+                        UhdLoginCodeField(
+                            value = state.loginCode,
+                            onValueChange = viewModel::onLoginCodeChange,
+                            onDone = submit,
+                            modifier = Modifier.focusRequester(usernameFocus)
+                                .fieldNavigation(up = addressFocus, down = rememberFocus),
+                        )
+                        Text(stringResource(R.string.login_uhd_code_hint),
+                            style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                    } else {
+                        NovumTextField(
+                            value = state.username,
+                            onValueChange = viewModel::onUsernameChange,
+                            label = stringResource(R.string.login_username),
+                            modifier = Modifier.focusRequester(usernameFocus)
+                                .fieldNavigation(up = addressFocus, down = passwordFocus),
+                            keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
+                        )
+                        NovumTextField(
+                            value = state.password,
+                            onValueChange = viewModel::onPasswordChange,
+                            label = if (state.serviceKind == ServiceKind.UhdNow) stringResource(R.string.login_uhd_media_password) else stringResource(R.string.login_password),
+                            isPassword = true,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                            modifier = Modifier.focusRequester(passwordFocus)
+                                .fieldNavigation(up = usernameFocus, down = rememberFocus),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                        )
+                    }
                 }
                 val errorText = when (state.missingField) {
                     LoginUiState.LoginField.Server -> stringResource(R.string.login_error_server)
                     LoginUiState.LoginField.Port -> stringResource(R.string.login_error_port)
                     LoginUiState.LoginField.Username -> stringResource(R.string.login_error_username)
                     LoginUiState.LoginField.Password -> stringResource(R.string.login_error_password)
+                    LoginUiState.LoginField.Code -> stringResource(R.string.login_uhd_code_invalid)
                     null -> state.networkError?.userMessage()
                 }
                 if (errorText != null) {
@@ -262,7 +342,7 @@ fun LoginScreen(
                         onCheckedChange = viewModel::onRememberChange,
                         focusRequester = rememberFocus,
                         labelSpacing = 16.dp,
-                        modifier = Modifier.width(176.dp).fieldNavigation(up = passwordFocus),
+                        modifier = Modifier.width(176.dp).fieldNavigation(up = lastInputFocus),
                     )
                     NovumButton(
                         onClick = submit,
@@ -270,7 +350,7 @@ fun LoginScreen(
                         centerContent = true,
                         modifier = Modifier.width(NovumDimens.ButtonWidth)
                             .focusRequester(loginFocus)
-                            .fieldNavigation(up = passwordFocus, left = rememberFocus)
+                            .fieldNavigation(up = lastInputFocus, left = rememberFocus)
                             .bringIntoViewRequester(loginBringIntoView)
                             .onFocusChanged {
                                 if (it.isFocused) scope.launch { loginBringIntoView.bringIntoView() }
@@ -348,6 +428,93 @@ private fun ProtocolSelector(protocol: String, onClick: () -> Unit, modifier: Mo
             tint = NovumPalette.PaperMuted,
         )
     }
+}
+
+/** Eight visible cells backed by one editor, so paste, IME and remote backspace stay intact. */
+@Composable
+private fun UhdLoginCodeField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onDone: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(TextFieldValue()) }
+    val editor = if (edit.text == value) edit else TextFieldValue(value, TextRange(value.length))
+    val activeCell = editor.selection.end.coerceAtMost(7)
+    val codeDescription = stringResource(R.string.login_uhd_code_description)
+    val progressDescription = stringResource(R.string.login_uhd_code_progress, value.length)
+    BasicTextField(
+        value = editor,
+        onValueChange = { input ->
+            val digits = input.text.filter { it in '0'..'9' }.take(8)
+            fun digitOffset(offset: Int) = input.text.take(offset).count { it in '0'..'9' }
+                .coerceAtMost(digits.length)
+            edit = if (digits == input.text) input else TextFieldValue(
+                digits,
+                TextRange(digitOffset(input.selection.start), digitOffset(input.selection.end)),
+            )
+            if (digits != value) onValueChange(digits)
+        },
+        singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(color = Color.Transparent),
+        cursorBrush = SolidColor(Color.Transparent),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.NumberPassword,
+            imeAction = ImeAction.Done,
+        ),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 74.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) NovumPalette.Paper else NovumPalette.ControlOutline,
+                shape = NovumShapes.Card,
+            )
+            .clip(NovumShapes.Card)
+            .background(NovumPalette.Surface)
+            .semantics {
+                contentDescription = codeDescription
+                stateDescription = progressDescription
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        decorationBox = { innerTextField ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                repeat(8) { index ->
+                    val filled = index < value.length
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(NovumShapes.Card)
+                            .background(if (filled) NovumPalette.RowSelected else NovumPalette.Glass)
+                            .border(
+                                width = if (focused && index == activeCell) 2.dp else 1.dp,
+                                color = if (focused && index == activeCell) {
+                                    NovumPalette.Paper
+                                } else NovumPalette.ControlOutline,
+                                shape = NovumShapes.Card,
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = value.getOrNull(index)?.toString().orEmpty(),
+                            style = NovumType.Section,
+                            color = NovumPalette.Paper,
+                        )
+                    }
+                }
+                // Keep the actual editor in the tree for IME, clipboard and accessibility.
+                Box(Modifier.size(1.dp)) { innerTextField() }
+            }
+        },
+    )
 }
 
 /** TV arrow navigation takes precedence over the text editor's cursor movement. */

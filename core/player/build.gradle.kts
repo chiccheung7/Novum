@@ -45,8 +45,5 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    // A real Dart/FVP module owns the experimental MDK core. Build its local Maven
-    // repository with tools/build-fvp.ps1 before building the Android host.
-    implementation("com.novum.tv.novum_mdk_flutter:flutter_release:1.0")
     api(libs.kotlinx.coroutines.android)
 }

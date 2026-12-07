@@ -144,7 +144,7 @@ class LinePickerViewModel @Inject constructor(
         // The HTTP server and a previously confirmed pinned line already have consent.
         // Do not trust the UI flag: an unapproved origin must still require confirmation.
         val confirmed = httpLine && (cleartextConfirmed ||
-            option?.baseUrl?.let(sessionHolder::isCleartextAllowed) == true)
+            sessionHolder.isCleartextAllowed(option.baseUrl))
         if (httpLine && !confirmed) return
         viewModelScope.launch {
             runCatchingSuspend {

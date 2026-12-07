@@ -4,6 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.HttpUrl
 import com.novum.tv.core.network.BuildConfig
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -15,6 +16,9 @@ data class SessionSnapshot(
     val server: String = "",
     val userId: String = "",
     val userName: String = "",
+    val serviceKind: ServiceKind = ServiceKind.Emby,
+    val expiresAt: String? = null,
+    val accountServer: String = server,
 ) {
     /** Request tags may be included in exception messages; never expand session fields there. */
     override fun toString(): String = "SessionSnapshot(redacted)"
@@ -31,8 +35,8 @@ data class SessionSnapshot(
 
     /** Stable account/server identity for local item preferences; never persists a credential. */
     fun playbackPrefsNamespace(): String? {
-        if (token.isBlank() || userId.isBlank()) return null
-        val server = server.toHttpUrlOrNull() ?: return null
+        if (token.isBlank() || (userId.isBlank() && serviceKind == ServiceKind.Emby)) return null
+        val server = (if (serviceKind == ServiceKind.Emby) server else accountServer).toHttpUrlOrNull() ?: return null
         val canonicalServer = server.newBuilder()
             .username("")
             .password("")
@@ -41,7 +45,14 @@ data class SessionSnapshot(
             .encodedPath(server.encodedPath.trimEnd('/').ifEmpty { "/" })
             .build()
             .toString()
-        val identity = "$canonicalServer\u0000$userId"
+        // Stream login does not return an Emby user ID. Until an actual account
+        // ID is available, isolate preferences by a digest of its own credential.
+        val account = userId.ifBlank {
+            MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        }
+        val identity = if (serviceKind == ServiceKind.Emby) "$canonicalServer\u0000$account"
+            else "$serviceKind\u0000$canonicalServer\u0000$account"
         return MessageDigest.getInstance("SHA-256")
             .digest(identity.toByteArray(Charsets.UTF_8))
             .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
@@ -81,6 +92,24 @@ class SessionHolder @Inject constructor() {
     @Volatile
     private var pinnedCleartextLine: PinnedCleartextLine? = null
 
+    private data class UhdAccessLine(val owner: SessionSnapshot, val server: String)
+    @Volatile private var uhdAccessLine: UhdAccessLine? = null
+
+    /** The selected API/image/danmu origin, separate from each resolved video origin. */
+    fun uhdAccessServer(owner: SessionSnapshot = capture()): String =
+        uhdAccessLine?.takeIf { it.owner === owner && capture() === owner && isCleartextAllowed(it.server) }
+            ?.server ?: owner.server
+
+    /** Bind only a server-advertised or explicitly selected access line to this exact login. */
+    fun setUhdAccessLine(owner: SessionSnapshot, server: String?) {
+        if (capture() !== owner || owner.serviceKind != ServiceKind.UhdNow) return
+        val parsed = server?.toHttpUrlOrNull()?.takeIf {
+            it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null &&
+                isCleartextAllowed(it.toString())
+        }
+        uhdAccessLine = parsed?.let { UhdAccessLine(owner, it.toString().trimEnd('/')) }
+    }
+
     /** One atomic read; reference equality also detects a switch to an otherwise identical session. */
     fun capture(): SessionSnapshot = snapshot
 
@@ -116,8 +145,12 @@ class SessionHolder @Inject constructor() {
             server = session?.server.orEmpty(),
             userId = session?.userId.orEmpty(),
             userName = session?.userName.orEmpty(),
+            serviceKind = session?.serviceKind ?: ServiceKind.Emby,
+            expiresAt = session?.expiresAt,
+            accountServer = session?.accountServer.orEmpty(),
         )
         loginCleartextOrigin = null
+        uhdAccessLine = null
         if (previousAccountKey != snapshot.playbackPrefsNamespace()) {
             pinnedCleartextLine = null
         }

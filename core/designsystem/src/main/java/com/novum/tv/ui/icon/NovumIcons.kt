@@ -23,6 +23,18 @@ import androidx.compose.ui.unit.dp
  */
 object NovumIcons {
 
+    val Calendar: ImageVector by lazy {
+        stroked("novum_calendar") {
+            moveTo(5f, 5f); lineTo(19f, 5f); lineTo(21f, 7f)
+            lineTo(21f, 20f); lineTo(3f, 20f); lineTo(3f, 7f); close()
+            moveTo(7f, 3f); lineTo(7f, 8f)
+            moveTo(17f, 3f); lineTo(17f, 8f)
+            moveTo(3f, 11f); lineTo(21f, 11f)
+            moveTo(7f, 15f); lineTo(10f, 15f)
+            moveTo(14f, 15f); lineTo(17f, 15f)
+        }
+    }
+
     /** 播放（实心三角）。 */
     val Play: ImageVector by lazy {
         filled("novum_play") {

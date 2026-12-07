@@ -28,6 +28,9 @@ data class GridRoute(val parentId: String, val title: String)
 @kotlinx.serialization.Serializable
 data object LibrariesRoute
 
+@Serializable
+data object CalendarRoute
+
 /** 收藏列表路由。 */
 @Serializable
 data object FavoritesRoute

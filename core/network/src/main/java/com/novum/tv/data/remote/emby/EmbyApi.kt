@@ -268,7 +268,7 @@ interface EmbyApi {
     )
 
     /**
-     * 取播放信息：服务端据此下发直连或转码地址。
+     * 获取直连与转封装播放信息；调用方显式关闭服务端编码。
      *
      * @param itemId 条目 id。
      * @param userId 用户 id。

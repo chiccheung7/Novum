@@ -193,14 +193,14 @@ class PlayerGroupedTracksTest {
     }
 
     @Test
-    fun replacingABurnedPlanWithDirectPlaybackReenablesSoftSubtitles() {
+    fun applyingANewPlanResetsOnlyTheLocalSubtitleSelectionState() {
         val player = FakePlayer(Tracks(listOf(group("text", subtitleFormats))))
-        assertFalse(applySubtitleEnabledState(player.instance, true, null, true))
-        assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
-        assertTrue(applySubtitleEnabledState(player.instance, false, null, true))
+        player.instance.trackSelectionParameters = player.parameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        assertTrue(applySubtitleEnabledState(player.instance, null, true))
         assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
         val writes = player.parameterWrites
-        applySubtitleEnabledState(player.instance, false, null, true)
+        applySubtitleEnabledState(player.instance, null, true)
         assertEquals(writes, player.parameterWrites)
     }
 
@@ -208,11 +208,11 @@ class PlayerGroupedTracksTest {
     fun planResetPreservesManualOffAndHonorsDefaultAndExplicitOnMemory() {
         val player = FakePlayer(Tracks(listOf(group("text", subtitleFormats))))
         val closed = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleDisabled = true)
-        assertFalse(applySubtitleEnabledState(player.instance, false, closed, true))
+        assertFalse(applySubtitleEnabledState(player.instance, closed, true))
         assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
-        assertFalse(applySubtitleEnabledState(player.instance, false, null, false))
+        assertFalse(applySubtitleEnabledState(player.instance, null, false))
         val opened = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleTrack = ItemPlaybackPrefsStore.TrackRef("saved"))
-        assertTrue(applySubtitleEnabledState(player.instance, false, opened, false))
+        assertTrue(applySubtitleEnabledState(player.instance, opened, false))
         assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
     }
 
@@ -232,16 +232,12 @@ class PlayerGroupedTracksTest {
     }
 
     @Test
-    fun subtitleSummaryReadsTheActualNewMediaItemAfterSamePlayerPlanReplacement() {
+    fun subtitleSummaryReadsTheSelectedMedia3Track() {
         val player = FakePlayer(Tracks(listOf(group("text", subtitleFormats, selected = 1))))
-        val plan = PlaybackPlan("https://example.test/a", PlayMethod.Transcode,
-            emptyList(), emptyList(), emptyList(), null, 0L, burnedInSubtitleLabel = "burned-track")
+        val plan = PlaybackPlan("https://example.test/a", PlayMethod.DirectPlay,
+            emptyList(), emptyList(), emptyList(), null, 0L)
         player.mediaItem = buildMediaItem(plan, true)
-        assertEquals("burned-track", currentSubtitleLabel(player.instance))
-        player.mediaItem = buildMediaItem(plan.copy(url = "https://example.test/b", burnedInSubtitleLabel = null), true)
         assertEquals("中英双语", currentSubtitleLabel(player.instance))
-        player.mediaItem = buildMediaItem(plan.copy(url = "https://example.test/c", burnedInSubtitleLabel = "new-burned-track"), true)
-        assertEquals("new-burned-track", currentSubtitleLabel(player.instance))
     }
 
     @Test

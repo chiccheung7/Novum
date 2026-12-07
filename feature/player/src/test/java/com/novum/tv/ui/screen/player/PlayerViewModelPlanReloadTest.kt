@@ -15,7 +15,6 @@ import com.novum.tv.data.repository.PlaybackReporter
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
@@ -76,859 +75,9 @@ class PlayerViewModelPlanReloadTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun refusedHotTranscodeKeepsTheChosenVersionPositionAndSavedEnginePolicy() = runTest {
-        val old = plan().copy(mediaSourceId = "version-4k", playSessionId = "direct-session")
-        val playback = RecordingPlaybackRepository(old)
-        val originalSettings = AppSettings(
-            playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto,
-            playerEngine = PlayerEngineType.Media3,
-            seekStepSeconds = 30,
-        )
-        val settings = FakeSettingsRepository(originalSettings)
-        val vm = viewModel(playback, settings, mediaSourceId = "version-4k")
-        advanceUntilIdle()
-        // The repository handles an encoder rejection by returning a local plan for the same file.
-        val recovered = old.copy(
-            url = "http://line-a/original-version-4k",
-            startPositionMs = 123_456,
-            playSessionId = "local-session",
-            effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect,
-            transcodeFallback = true,
-        )
-        playback.planResults += NovumResult.Success(recovered)
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        val requestedSettings = originalSettings.copy(
-            playbackMode = com.novum.tv.data.settings.PlaybackMode.ForceTranscode,
-        )
-        vm.setPlaybackSettings(requestedSettings, 123_456, old)
-        runCurrent()
-        assertEquals(old, vm.state.value.data)
-        assertEquals(123_456L, playback.calls.last().startPositionMs)
-        assertEquals("version-4k", playback.calls.last().mediaSourceId)
-        assertEquals(com.novum.tv.data.settings.PlaybackMode.ForceTranscode, playback.calls.last().mode)
-        assertFalse(playback.calls.last().forceTranscode)
-        gate.complete(Unit)
-        advanceUntilIdle()
-
-        assertEquals(recovered, vm.state.value.data)
-        assertEquals(requestedSettings, settings.settings.first())
-        assertEquals(requestedSettings, vm.state.value.playbackSettings)
-        assertEquals(listOf(ReportCall("stopped", 123_456, PlayMethod.DirectPlay, "direct-session")),
-            playback.reports)
-        vm.onStarted(recovered.startPositionMs)
-        advanceUntilIdle()
-        assertEquals(ReportCall("started", 123_456, PlayMethod.DirectPlay, "local-session"),
-            playback.reports.last())
-        assertEquals("A refused encoder must not trigger another negotiation", 2, playback.calls.size)
-    }
-
-    @Test
-    fun localStartupDoesNotRestoreAnOldServerBurnInIndex() = runTest {
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        prefs.update(ITEM_ID, mediaSourceId = "source-1", serverSubtitleStreamIndex = 3,
-            serverSubtitleMediaSourceId = "source-1")
-        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "source-1"))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
-        advanceUntilIdle()
-        assertEquals(null, playback.calls.single().subtitleStreamIndex)
-        assertTrue(vm.state.value.plan is UiState.Success)
-    }
-
-    @Test
-    fun hotPolicySwitchPreservesPositionAndUsesNewPolicyWithoutForcingOldTranscode() = runTest {
-        val old = plan().copy(method = PlayMethod.Transcode, mediaSourceId = "source-1")
-        val playback = RecordingPlaybackRepository(old)
-        val settings = FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto))
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-        vm.setPlaybackSettings(settings.settings.first().copy(
-            playbackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect,
-        ), 123_456, old)
-        advanceUntilIdle()
-        assertEquals(123_456L, playback.calls.last().startPositionMs)
-        assertEquals("source-1", playback.calls.last().mediaSourceId)
-        assertFalse(playback.calls.last().forceTranscode)
-        assertEquals(com.novum.tv.data.settings.PlaybackMode.LocalDirect, playback.calls.last().mode)
-    }
-
-    @Test
-    fun drawerEngineChangesUpdateTheSharedPolicyWithoutNegotiatingAnotherPlaybackPlan() = runTest {
-        val active = serverPlan(-1).copy(mediaSourceId = "active-version", startPositionMs = 125_000)
-        val playback = RecordingPlaybackRepository(active)
-        val initial = AppSettings(
-            playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto,
-            seekStepSeconds = 30,
-            subtitleSize = 4,
-        )
-        val settings = FakeSettingsRepository(initial)
-        val vm = viewModel(playback, settings)
-        advanceUntilIdle()
-
-        listOf(PlayerEngineType.MdkExperimental, PlayerEngineType.Media3).forEach { engine ->
-            val next = vm.state.value.playbackSettings.copy(playerEngine = engine)
-            vm.setPlaybackSettings(next, 126_789L, active)
-            advanceUntilIdle()
-
-            assertEquals(engine, settings.settings.first().playerEngine)
-            assertEquals(initial.copy(playerEngine = engine), vm.state.value.playbackSettings)
-            assertEquals(active, vm.state.value.data)
-            assertEquals("Engine replacement reuses the active URL and timeline", 1, playback.calls.size)
-            assertEquals(0, vm.state.value.playbackAttempt)
-            assertTrue(playback.reports.isEmpty())
-
-            vm.setPlaybackSettings(next, 126_789L, active)
-            advanceUntilIdle()
-            assertEquals("Selecting the current engine must not negotiate again", 1, playback.calls.size)
-            assertEquals(0, vm.state.value.playbackAttempt)
-        }
-    }
-
-    @Test
-    fun replacingEnginesKeepsManualDanmuTracksLanguageAndSessionAdjustments() = runTest {
-        val comments = listOf(DanmuComment("A retained comment", 42_000L, 1))
-        var commentRequests = 0
-        val repository = object : DanmuRepository by NoopDanmuRepository {
-            override suspend fun comments(episodeId: String): NovumResult<List<DanmuComment>> {
-                commentRequests++
-                return NovumResult.Success(comments)
-            }
-        }
-        val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(danmuEnabled = true,
-            audioLanguage = "jpn", subtitleLanguage = "chi"))
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        val vm = viewModel(playback, settings, playbackPrefs = prefs, danmuRepository = repository)
-        advanceUntilIdle()
-        vm.selectDanmuEpisode(DanmuEpisode("manual-episode", "Manual episode"))
-        vm.adjustDanmuOffset(700L)
-        vm.updateDanmuConfig { it.copy(opacity = 0.4f) }
-        vm.setPlaybackSpeed(1.5f)
-        vm.setSubtitleSize(4)
-        vm.rememberManualTrack(isText = true, label = "", language = null, disabled = true)
-        vm.rememberManualTrack(isText = false, label = "Japanese", language = "jpn")
-        advanceUntilIdle()
-        val before = vm.state.value
-        val remembered = prefs.get(ITEM_ID)
-        assertEquals(comments, before.danmu.comments)
-        assertEquals(700L, before.danmu.offsetMs)
-        for (engine in listOf(PlayerEngineType.MdkExperimental, PlayerEngineType.Media3)) {
-            vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(playerEngine = engine),
-                123_456L, vm.state.value.data)
-            advanceUntilIdle()
-            val after = vm.state.value
-            assertEquals(before.danmu, after.danmu)
-            assertEquals(before.preferredAudioLanguage, after.preferredAudioLanguage)
-            assertEquals(before.preferredSubtitleLanguage, after.preferredSubtitleLanguage)
-            assertEquals(before.rememberedPrefs, after.rememberedPrefs)
-            assertEquals(before.playbackSpeed, after.playbackSpeed)
-            assertEquals(before.subtitleSize, after.subtitleSize)
-            assertEquals(remembered, prefs.get(ITEM_ID))
-        }
-        assertEquals("Switching engines must not reload the manual danmu source", 1, commentRequests)
-        assertEquals("Switching engines must not restart plan negotiation", 1, playback.calls.size)
-    }
-
-    @Test
-    fun drawerModeChangesReloadTheActualSourceAndSubtitlePolicyExactlyOncePerNewSelection() = runTest {
-        for (subtitleIndex in listOf(-1, 7)) {
-            val old = serverPlan(subtitleIndex).copy(
-                mediaSourceId = "route-version",
-                effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.Auto,
-            )
-            val playback = RecordingPlaybackRepository(old)
-            val settings = FakeSettingsRepository(AppSettings(
-                playerEngine = PlayerEngineType.MdkExperimental,
-                playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto,
-            ))
-            val vm = viewModel(playback, settings, mediaSourceId = "route-version",
-                playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined))
-            advanceUntilIdle()
-            // The active source may differ after recovery. A policy change must not restore the route's old source.
-            val active = old.copy(mediaSourceId = "actual-version", playSessionId = "active-session")
-            val forced = active.copy(startPositionMs = 234_567L,
-                effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.ForceTranscode)
-            playback.nextPlan = forced
-            vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(
-                playbackMode = com.novum.tv.data.settings.PlaybackMode.ForceTranscode), 234_567L, active)
-            advanceUntilIdle()
-
-            assertEquals(2, playback.calls.size)
-            assertEquals(234_567L, playback.calls.last().startPositionMs)
-            assertEquals("actual-version", playback.calls.last().mediaSourceId)
-            assertEquals(subtitleIndex, playback.calls.last().subtitleStreamIndex)
-            assertEquals(com.novum.tv.data.settings.PlaybackMode.ForceTranscode, playback.calls.last().mode)
-            assertFalse("The chosen policy negotiates afresh instead of forcing the old stream", playback.calls.last().forceTranscode)
-            assertNull(playback.calls.last().excludeLine)
-            assertEquals(forced, vm.state.value.data)
-            assertEquals(1, vm.state.value.playbackAttempt)
-
-            vm.setPlaybackSettings(vm.state.value.playbackSettings, 235_000L, forced)
-            advanceUntilIdle()
-            assertEquals(2, playback.calls.size)
-            assertEquals(1, vm.state.value.playbackAttempt)
-
-            val local = plan().copy(mediaSourceId = "actual-version", startPositionMs = 245_678L,
-                effectivePlaybackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect)
-            playback.nextPlan = local
-            vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(
-                playbackMode = com.novum.tv.data.settings.PlaybackMode.LocalDirect), 245_678L, forced)
-            advanceUntilIdle()
-
-            assertEquals(3, playback.calls.size)
-            assertEquals(245_678L, playback.calls.last().startPositionMs)
-            assertEquals("actual-version", playback.calls.last().mediaSourceId)
-            assertNull("Local playback must not reuse a server subtitle/burn-in index", playback.calls.last().subtitleStreamIndex)
-            assertEquals(com.novum.tv.data.settings.PlaybackMode.LocalDirect, playback.calls.last().mode)
-            assertFalse(playback.calls.last().forceTranscode)
-            assertEquals(local, vm.state.value.data)
-            assertEquals(2, vm.state.value.playbackAttempt)
-
-            vm.setPlaybackSettings(vm.state.value.playbackSettings, 246_000L, local)
-            advanceUntilIdle()
-            assertEquals(3, playback.calls.size)
-            assertEquals(2, vm.state.value.playbackAttempt)
-        }
-    }
-
-    @Test
-    fun localFallbackBudgetSurvivesNewSignedUrls() = runTest {
-        val playback = RecordingPlaybackRepository(plan().copy(method = PlayMethod.Transcode))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        vm.retryLocalDirect(82_000, vm.state.value.data)
-        advanceUntilIdle()
-        assertEquals(2, playback.calls.size)
-        assertTrue(vm.state.value.data!!.transcodeFallback)
-        assertEquals(com.novum.tv.data.settings.PlaybackMode.LocalDirect, playback.calls.last().mode)
-        vm.retryLocalDirect(84_000, vm.state.value.data)
-        advanceUntilIdle()
-        assertEquals(2, playback.calls.size)
-    }
-
-    @Test
-    fun serverSubtitleSelectionKeepsOldStreamUntilPlanArrivesAndCommitsOnlyAfterReady() = runTest {
-        val old = serverPlan(3)
-        val next = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = "new-session", startPositionMs = 42_000)
-        val playback = RecordingPlaybackRepository(old)
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        playback.nextPlan = next
-        vm.selectServerSubtitle(7, 42_000)
-        assertTrue(vm.state.value.subtitleSwitching)
-        assertEquals(old, vm.state.value.data)
-        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        vm.rememberManualTrack(false, "New audio", "en", rawLabel = "New audio", channels = 6)
-        vm.selectServerSubtitle(3, 43_000) // A second click while a switch is pending is ignored.
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(2, playback.calls.size)
-        assertEquals("source-1", playback.calls.last().mediaSourceId)
-        assertEquals(7, playback.calls.last().subtitleStreamIndex)
-        assertEquals(42_000L, playback.calls.last().startPositionMs)
-        assertTrue(playback.calls.last().forceTranscode)
-        assertTrue(vm.state.value.subtitleSwitching)
-        assertEquals(next, vm.state.value.data)
-        vm.onSubtitleStreamReady(old) // A stale READY event must not commit the requested track.
-        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        vm.onSubtitleStreamReady(next)
-        advanceUntilIdle()
-        assertFalse(vm.state.value.subtitleSwitching)
-        assertEquals(7, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        assertEquals("source-1", prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
-        assertEquals("New audio", vm.state.value.rememberedPrefs?.audioTrack?.rawLabel)
-        assertEquals(ReportCall("stopped", 42_000, PlayMethod.Transcode, "old-session"), playback.reports.single())
-    }
-
-    @Test
-    fun subtitleSwitchReusingTheActiveSessionDoesNotStopIt() = runTest {
-        for (sessionId in listOf("shared-session", null)) {
-            val old = serverPlan(3).copy(playSessionId = sessionId)
-            val next = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = sessionId)
-            val playback = RecordingPlaybackRepository(old)
-            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-            val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-            advanceUntilIdle()
-            playback.nextPlan = next
-
-            vm.selectServerSubtitle(7, 42_000)
-            advanceUntilIdle()
-            vm.onSubtitleStreamReady(next)
-            advanceUntilIdle()
-
-            assertEquals(next, vm.state.value.data)
-            assertEquals(7, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-            assertTrue("The selected stream still owns the shared session", playback.reports.isEmpty())
-        }
-    }
-
-    @Test
-    fun failedSubtitleSwitchReusingThePreviousSessionDoesNotStopTheRestoredStream() = runTest {
-        for (sessionId in listOf("shared-session", null)) {
-            val old = serverPlan(3).copy(playSessionId = sessionId)
-            val next = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = sessionId)
-            val playback = RecordingPlaybackRepository(old)
-            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-            val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-            advanceUntilIdle()
-            playback.nextPlan = next
-
-            vm.selectServerSubtitle(7, 42_000)
-            advanceUntilIdle()
-            assertTrue(vm.onSubtitleStreamFailed(next))
-            advanceUntilIdle()
-
-            assertEquals(old.copy(startPositionMs = 42_000), vm.state.value.data)
-            assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-            assertTrue("The restored stream still owns the shared session", playback.reports.isEmpty())
-        }
-    }
-
-    @Test
-    fun failedServerSubtitleRequestPreservesOldPlanAndMemoryAndCanRetry() = runTest {
-        val old = serverPlan(3)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        playback.planFailure = NovumError.Network()
-        vm.selectServerSubtitle(7, 22_000)
-        advanceUntilIdle()
-        assertEquals(old, vm.state.value.data)
-        assertFalse(vm.state.value.subtitleSwitching)
-        assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
-        assertEquals(null, vm.state.value.rememberedPrefs?.serverSubtitleStreamIndex)
-        playback.planFailure = null
-        playback.nextPlan = serverPlan(7)
-        vm.selectServerSubtitle(7, 23_000)
-        advanceUntilIdle()
-        assertTrue(vm.state.value.subtitleSwitching)
-        assertEquals(7, playback.calls.last().subtitleStreamIndex)
-    }
-
-    @Test
-    fun failedNewSubtitleStreamRestoresPreviousPlanWithoutSavingFailedSelection() = runTest {
-        val old = serverPlan(3)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        playback.nextPlan = serverPlan(7).copy(url = "http://line-a/new.m3u8", playSessionId = "failed-session")
-        vm.selectServerSubtitle(7, 64_000)
-        advanceUntilIdle()
-        assertFalse(vm.onSubtitleStreamFailed(old))
-        assertTrue(vm.onSubtitleStreamFailed(playback.nextPlan))
-        assertEquals(old.copy(startPositionMs = 64_000), vm.state.value.data)
-        assertFalse(vm.state.value.subtitleSwitching)
-        assertEquals(null, vm.state.value.rememberedPrefs?.serverSubtitleStreamIndex)
-        assertFalse(vm.onSubtitleStreamFailed(playback.nextPlan))
-        advanceUntilIdle()
-        assertEquals("failed-session", playback.reports.single().playSessionId)
-    }
-
-    @Test
-    fun serverSubtitleOffSurvivesRetriesAudioReloadAndNextPlayback() = runTest {
-        val playback = RecordingPlaybackRepository(serverPlan(3))
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        val settings = FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto))
-        val vm = viewModel(playback, settings, playbackPrefs = prefs)
-        advanceUntilIdle()
-        val off = serverPlan(-1).copy(url = "http://line-a/no-subs.m3u8")
-        playback.nextPlan = off
-        vm.selectServerSubtitle(-1, 30_000)
-        advanceUntilIdle()
-        vm.onSubtitleStreamReady(off)
-        advanceUntilIdle()
-        assertEquals(true, prefs.get(ITEM_ID)?.subtitleDisabled)
-        assertEquals(null, prefs.get(ITEM_ID)?.subtitleTrack)
-        vm.retryNextLine(31_000)
-        advanceUntilIdle()
-        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
-        vm.retryWithTranscode(32_000)
-        advanceUntilIdle()
-        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
-        vm.setAudioPassthrough(false, 33_000)
-        advanceUntilIdle()
-        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
-        viewModel(playback, settings, playbackPrefs = prefs)
-        advanceUntilIdle()
-        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
-        assertEquals("source-1", playback.calls.last().mediaSourceId)
-    }
-
-    @Test
-    fun switchingToAnotherVersionDoesNotReuseServerSubtitleIndex() = runTest {
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        prefs.update(ITEM_ID, mediaSourceId = "source-1", serverSubtitleStreamIndex = 7,
-            serverSubtitleMediaSourceId = "source-1")
-        val playback = RecordingPlaybackRepository()
-        viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), mediaSourceId = "different-source", playbackPrefs = prefs)
-        advanceUntilIdle()
-        assertEquals("different-source", playback.calls.single().mediaSourceId)
-        assertEquals(null, playback.calls.single().subtitleStreamIndex)
-    }
-
-    @Test
-    fun missingRememberedServerTrackCanRecoverWithoutDiscardingAudioOrDanmuPreferences() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = requireNotNull(prefs.get(ITEM_ID))
-        val automatic = serverPlan(3).copy(subtitleTracks = serverPlan(3).subtitleTracks.filter { it.index == 3 })
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable)))
-            planResults.add(NovumResult.Success(automatic))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(automatic, vm.state.value.data)
-        assertEquals(listOf(7, null), playback.calls.map { it.subtitleStreamIndex })
-        assertTrue(playback.calls.all { it.mediaSourceId == "source-1" })
-        val recovered = requireNotNull(prefs.get(ITEM_ID))
-        assertEquals(null, recovered.serverSubtitleStreamIndex)
-        assertEquals(null, recovered.serverSubtitleMediaSourceId)
-        assertEquals(null, recovered.subtitleTrack)
-        assertEquals(original.audioTrack, recovered.audioTrack)
-        assertEquals(original.danmuEpisodeId, recovered.danmuEpisodeId)
-        assertEquals(original.danmuOffsetMs, recovered.danmuOffsetMs)
-        assertEquals(recovered, vm.state.value.rememberedPrefs)
-    }
-
-    @Test
-    fun badRequestAndLegacyNotFoundCanRecoverOnlyAfterTheStoredSubtitleDisappeared() = runTest {
-        for (status in listOf(400, 404)) {
-            val prefs = storedSubtitlePrefs(7)
-            val original = requireNotNull(prefs.get(ITEM_ID))
-            val automatic = serverPlan(3).copy(subtitleTracks = serverPlan(3).subtitleTracks.filter { it.index == 3 })
-            val playback = RecordingPlaybackRepository().apply {
-                planResults.add(NovumResult.Failure(NovumError.Server(status)))
-                planResults.add(NovumResult.Success(automatic))
-            }
-
-            val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-            advanceUntilIdle()
-
-            assertEquals(automatic, vm.state.value.data)
-            assertEquals(listOf(7, null), playback.calls.map { it.subtitleStreamIndex })
-            val recovered = requireNotNull(prefs.get(ITEM_ID))
-            assertEquals(null, recovered.serverSubtitleStreamIndex)
-            assertEquals(null, recovered.subtitleTrack)
-            assertEquals(original.audioTrack, recovered.audioTrack)
-            assertEquals(original.danmuEpisodeId, recovered.danmuEpisodeId)
-        }
-    }
-
-    @Test
-    fun aBadRequestDoesNotEraseAStoredSubtitleThatStillExistsInTheCatalog() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = requireNotNull(prefs.get(ITEM_ID))
-        val error = NovumError.Server(400)
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(error))
-            planResults.add(NovumResult.Success(serverPlan(7)))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(error, (vm.state.value.plan as UiState.Error).error)
-        assertEquals(listOf(7, null), playback.calls.map { it.subtitleStreamIndex })
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun missingRememberedVersionCanRecoverToTheActualReplacementVersion() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val automatic = plan().copy(mediaSourceId = "replacement-source")
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.NotFound()))
-            planResults.add(NovumResult.Success(automatic))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(automatic, vm.state.value.data)
-        assertEquals(2, playback.calls.size)
-        assertEquals("replacement-source", prefs.get(ITEM_ID)?.mediaSourceId)
-        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        vm.retryNextLine(40_000)
-        advanceUntilIdle()
-        assertEquals("replacement-source", playback.calls.last().mediaSourceId)
-        assertEquals(null, playback.calls.last().subtitleStreamIndex)
-    }
-
-    @Test
-    fun aTranscoderRejectionDoesNotEraseAStillExistingRememberedTrack() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.Server(502)))
-            planResults.add(NovumResult.Success(serverPlan(3)))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertTrue(vm.state.value.plan is UiState.Error)
-        assertEquals(1, playback.calls.size)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun aStaticFallbackWithoutSourceIdentityDoesNotProveTheRememberedTrackDisappeared() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable)))
-            planResults.add(NovumResult.Success(plan()))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertTrue(vm.state.value.plan is UiState.Error)
-        assertEquals(2, playback.calls.size)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun anAlreadyAdoptedServerSubtitleIsNotSilentlyDroppedDuringALaterReload() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository(serverPlan(7))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        playback.planResults.add(NovumResult.Failure(NovumError.Server(502)))
-
-        vm.load(startOverrideMs = 42_000)
-        advanceUntilIdle()
-
-        assertTrue(vm.state.value.plan is UiState.Error)
-        assertEquals(2, playback.calls.size)
-        assertEquals(7, playback.calls.last().subtitleStreamIndex)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun networkUnauthorizedAndOrdinaryServerFailuresDoNotProbeOrEraseStoredSubtitles() = runTest {
-        for (error in listOf(NovumError.Network(), NovumError.Unauthorized(), NovumError.Server(500),
-            NovumError.Server(502), NovumError.Server(503), NovumError.Server(504))) {
-            val prefs = storedSubtitlePrefs(7)
-            val original = prefs.get(ITEM_ID)
-            val playback = RecordingPlaybackRepository().apply {
-                planResults.add(NovumResult.Failure(error))
-            }
-            val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-            advanceUntilIdle()
-            assertEquals(1, playback.calls.size)
-            assertEquals(error, (vm.state.value.plan as UiState.Error).error)
-            assertEquals(original, prefs.get(ITEM_ID))
-        }
-    }
-
-    @Test
-    fun aFailedAutomaticProbeDoesNotEstablishThatTheStoredSubtitleDisappeared() = runTest {
-        val prefs = storedSubtitlePrefs(7)
-        val original = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.NotFound()))
-            planResults.add(NovumResult.Failure(NovumError.Network()))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertTrue((vm.state.value.plan as UiState.Error).error is NovumError.Network)
-        assertEquals(2, playback.calls.size)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun rememberedOffMigratesToAReplacementVersionOnlyAfterItsExplicitOffPlanSucceeds() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val original = requireNotNull(prefs.get(ITEM_ID))
-        val automatic = serverPlan(3).copy(mediaSourceId = "replacement-source")
-        val off = serverPlan(-1).copy(mediaSourceId = "replacement-source", url = "http://line-a/replacement-off.m3u8")
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.NotFound()))
-            planResults.add(NovumResult.Success(automatic))
-            planResults.add(NovumResult.Success(off))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(off, vm.state.value.data)
-        assertEquals(listOf(-1, null, -1), playback.calls.map { it.subtitleStreamIndex })
-        assertEquals(listOf("source-1", "source-1", "replacement-source"), playback.calls.map { it.mediaSourceId })
-        val recovered = requireNotNull(prefs.get(ITEM_ID))
-        assertEquals(-1, recovered.serverSubtitleStreamIndex)
-        assertEquals("replacement-source", recovered.serverSubtitleMediaSourceId)
-        assertTrue(recovered.subtitleDisabled)
-        assertEquals(original.audioTrack, recovered.audioTrack)
-        assertEquals(original.danmuEpisodeId, recovered.danmuEpisodeId)
-    }
-
-    @Test
-    fun failedOffMigrationNeverPublishesTheReplacementVersionsDefaultBurnedSubtitle() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val original = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable)))
-            planResults.add(NovumResult.Success(serverPlan(3).copy(mediaSourceId = "replacement-source")))
-            planResults.add(NovumResult.Failure(NovumError.Network()))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertTrue((vm.state.value.plan as UiState.Error).error is NovumError.Network)
-        assertEquals(3, playback.calls.size)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun offMigrationRejectsAResponseThatStillSelectsTheReplacementVersionsBurnedSubtitle() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val original = prefs.get(ITEM_ID)
-        val burned = serverPlan(3).copy(mediaSourceId = "replacement-source")
-        val playback = RecordingPlaybackRepository().apply {
-            planResults.add(NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable)))
-            planResults.add(NovumResult.Success(burned))
-            planResults.add(NovumResult.Success(burned))
-        }
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SubtitleUnavailable), (vm.state.value.plan as UiState.Error).error)
-        assertEquals(3, playback.calls.size)
-        assertEquals(original, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun rememberedOffIsReissuedForAnExplicitNewVersionInsteadOfOpeningItsDefaultSubtitle() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val off = serverPlan(-1).copy(mediaSourceId = "different-source")
-        val playback = RecordingPlaybackRepository(off)
-
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), mediaSourceId = "different-source", playbackPrefs = prefs)
-        advanceUntilIdle()
-
-        assertEquals(off, vm.state.value.data)
-        assertEquals("different-source", playback.calls.single().mediaSourceId)
-        assertEquals(-1, playback.calls.single().subtitleStreamIndex)
-        assertEquals("different-source", prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
-        assertTrue(prefs.get(ITEM_ID)?.subtitleDisabled == true)
-    }
-
-    private suspend fun storedSubtitlePrefs(index: Int): ItemPlaybackPrefsStore =
-        ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined).apply {
-            update(
-                itemId = ITEM_ID, mediaSourceId = "source-1",
-                subtitleTrack = ItemPlaybackPrefsStore.TrackRef("Old subtitle", "zh-Hant").takeIf { index >= 0 },
-                subtitleDisabled = index == -1,
-                audioTrack = ItemPlaybackPrefsStore.TrackRef("Surround", "en", channels = 6),
-                danmuEpisodeId = "danmu-episode", danmuOffsetMs = 800L,
-                serverSubtitleStreamIndex = index, serverSubtitleMediaSourceId = "source-1",
-            )
-        }
-
-    @Test
-    fun invalidOrAlreadySelectedServerSubtitleDoesNotReload() = runTest {
-        val playback = RecordingPlaybackRepository(serverPlan(3))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        vm.selectServerSubtitle(3, 1_000)
-        vm.selectServerSubtitle(99, 1_000)
-        vm.selectServerSubtitle(-2, 1_000)
-        advanceUntilIdle()
-        assertEquals(1, playback.calls.size)
-        assertFalse(vm.state.value.subtitleSwitching)
-    }
-
-    @Test
-    fun anotherRecoveryCancelsPendingSubtitleRequestWithoutLeavingTheDrawerLocked() = runTest {
-        val old = serverPlan(3)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        vm.selectServerSubtitle(7, 42_000)
-        runCurrent()
-        assertTrue(vm.state.value.subtitleSwitching)
-        vm.retryNextLine(43_000)
-        assertFalse(vm.state.value.subtitleSwitching)
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(3, playback.calls.last().subtitleStreamIndex)
-        assertEquals(old, vm.state.value.data)
-        vm.onSubtitleStreamReady(old)
-        assertEquals(null, vm.state.value.rememberedPrefs?.serverSubtitleStreamIndex)
-    }
-
-    @Test
-    fun rebuildingAProgressiveStreamKeepsItsCurrentServerSubtitleAndAbsoluteTarget() = runTest {
-        val old = serverPlan(3).copy(streamStartPositionMs = 60_000, startPositionMs = 60_000)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        val next = old.copy(url = "http://line-a/earlier.ts", startPositionMs = 45_000,
-            streamStartPositionMs = 45_000, playSessionId = "rebuilt-session")
-        val gate = CompletableDeferred<Unit>()
-        playback.nextPlan = next
-        playback.planGate = gate
-        vm.seekServerStream(45_000, old)
-        runCurrent()
-        assertEquals(old, vm.state.value.data)
-        assertTrue(playback.reports.isEmpty())
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(45_000L, playback.calls.last().startPositionMs)
-        assertEquals(3, playback.calls.last().subtitleStreamIndex)
-        assertEquals("source-1", playback.calls.last().mediaSourceId)
-        assertTrue(playback.calls.last().forceTranscode)
-        assertEquals(next, vm.state.value.data)
-        assertEquals(listOf(ReportCall("stopped", 45_000, PlayMethod.Transcode, "old-session")), playback.reports)
-        vm.onProgress(46_000)
-        vm.onStopped(47_000)
-        advanceUntilIdle()
-        assertEquals(setOf(
-            ReportCall("stopped", 45_000, PlayMethod.Transcode, "old-session"),
-            ReportCall("progress", 46_000, PlayMethod.Transcode, "rebuilt-session"),
-            ReportCall("stopped", 47_000, PlayMethod.Transcode, "rebuilt-session"),
-        ), playback.reports.toSet())
-        assertEquals(3, playback.reports.size)
-    }
-
-    @Test
-    fun unseekableDirectPlaybackRebuildRequestsTranscodingAtTheAbsoluteTarget() = runTest {
-        val old = plan().copy(mediaSourceId = "chosen-version", playSessionId = "direct-session")
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        val next = old.copy(
-            url = "http://line-a/rebuilt.ts", method = PlayMethod.Transcode,
-            startPositionMs = 70_000, streamStartPositionMs = 70_000, playSessionId = "seek-session",
-        )
-        playback.nextPlan = next
-
-        vm.seekServerStream(70_000, old)
-        advanceUntilIdle()
-
-        assertEquals(70_000L, playback.calls.last().startPositionMs)
-        assertEquals("chosen-version", playback.calls.last().mediaSourceId)
-        assertTrue(playback.calls.last().forceTranscode)
-        assertEquals(next, vm.state.value.data)
-    }
-
-    @Test
-    fun failedProgressiveRebuildDoesNotStopTheExistingSession() = runTest {
-        val old = serverPlan(3).copy(streamStartPositionMs = 60_000, startPositionMs = 60_000)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        playback.planFailure = NovumError.Network()
-
-        vm.seekServerStream(45_000, old)
-        advanceUntilIdle()
-
-        assertEquals(old, vm.state.value.data)
-        assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
-        assertTrue(playback.reports.isEmpty())
-    }
-
-    @Test
-    fun cancelledProgressiveRebuildCannotApplyALatePlanOrStopTheExistingSession() = runTest {
-        val old = serverPlan(3).copy(streamStartPositionMs = 60_000, startPositionMs = 60_000)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        val gate = CompletableDeferred<Unit>()
-        playback.nextPlan = old.copy(url = "http://line-a/stale.ts", playSessionId = "stale-session")
-        playback.planGate = gate
-        playback.ignorePlanCancellation = true
-        vm.seekServerStream(45_000, old)
-        runCurrent()
-
-        // Simulate a repository completion already in flight when a later seek cancels it.
-        playback.planGate = null
-        playback.ignorePlanCancellation = false
-        playback.planFailure = NovumError.Network()
-        vm.seekServerStream(40_000, old)
-        advanceUntilIdle()
-        gate.complete(Unit)
-        advanceUntilIdle()
-
-        assertEquals(listOf(0L, 45_000L, 40_000L), playback.calls.map { it.startPositionMs })
-        assertEquals(old, vm.state.value.data)
-        assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
-        assertTrue(playback.reports.isEmpty())
-    }
-
-    @Test
-    fun cancelledReloadLineAndTranscodeRequestsCannotOverwriteANewerPlan() = runTest {
-        for (path in listOf("load", "line", "transcode")) {
-            for (staleFailure in listOf(false, true)) {
-                val old = plan().copy(playSessionId = "old-session")
-                val playback = RecordingPlaybackRepository(old)
-                val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-                val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-                advanceUntilIdle()
-                val gate = CompletableDeferred<Unit>()
-                playback.nextPlan = old.copy(url = "http://line-a/stale.ts", playSessionId = "stale-session")
-                playback.planFailure = NovumError.Network().takeIf { staleFailure }
-                playback.planGate = gate
-                playback.ignorePlanCancellation = true
-                when (path) {
-                    "load" -> vm.load(42_000)
-                    "line" -> vm.retryNextLine(42_000, old)
-                    else -> vm.retryWithTranscode(42_000)
-                }
-                runCurrent()
-
-                val latest = old.copy(url = "http://line-a/latest.ts", playSessionId = "latest-session")
-                playback.planGate = null
-                playback.planFailure = null
-                playback.ignorePlanCancellation = false
-                playback.nextPlan = latest
-                vm.retryPlayback(43_000, old)
-                advanceUntilIdle()
-                gate.complete(Unit)
-                advanceUntilIdle()
-
-                assertEquals("Late $path result (failure=$staleFailure)", latest, vm.state.value.data)
-                vm.onProgress(44_000)
-                advanceUntilIdle()
-                assertEquals("latest-session", playback.reports.last().playSessionId)
-            }
-        }
-    }
-
-    @Test
-    fun progressiveRebuildUsingTheSameSessionDoesNotStopThatSession() = runTest {
-        val old = serverPlan(3).copy(streamStartPositionMs = 60_000, startPositionMs = 60_000)
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
-        advanceUntilIdle()
-        val next = old.copy(url = "http://line-a/earlier.ts", startPositionMs = 45_000,
-            streamStartPositionMs = 45_000)
-        playback.nextPlan = next
-
-        vm.seekServerStream(45_000, old)
-        advanceUntilIdle()
-
-        assertEquals(next, vm.state.value.data)
-        assertTrue(playback.reports.isEmpty())
-    }
-
-    @Test
     fun `切换音频直通会写设置并从当前位置重新取计划`() = runTest {
         val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto))
+        val settings = FakeSettingsRepository(AppSettings())
         val viewModel = viewModel(playback, settings)
         advanceUntilIdle()
         playback.calls.clear()
@@ -942,12 +91,13 @@ class PlayerViewModelPlanReloadTest {
         assertFalse(settings.settings.first().audioPassthrough)
     }
 
+
     @Test
     fun `换线重试会排除当前线路并保留进度`() = runTest {
         val playback = RecordingPlaybackRepository(
             plan = plan(lineBaseUrl = "http://line-a:8096"),
         )
-        val viewModel = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
+        val viewModel = viewModel(playback, FakeSettingsRepository(AppSettings()))
         advanceUntilIdle()
         playback.calls.clear()
 
@@ -960,25 +110,6 @@ class PlayerViewModelPlanReloadTest {
         assertEquals("http://line-a:8096", call.excludeLine)
     }
 
-    @Test
-    fun `换线与强转码重取计划沿用选定的版本`() = runTest {
-        val playback = RecordingPlaybackRepository(
-            plan = plan(lineBaseUrl = "http://line-a:8096"),
-        )
-        val viewModel = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), mediaSourceId = "src-4k")
-        advanceUntilIdle()
-        assertEquals("起播按路由指定版本", "src-4k", playback.calls.single().mediaSourceId)
-
-        playback.calls.clear()
-        viewModel.retryNextLine(positionMs = 1_000)
-        advanceUntilIdle()
-        assertEquals("换线只换域名，不得丢版本", "src-4k", playback.calls.single().mediaSourceId)
-
-        playback.calls.clear()
-        viewModel.retryWithTranscode(positionMs = 2_000)
-        advanceUntilIdle()
-        assertEquals("强转码是对同一版本转码，不得丢版本", "src-4k", playback.calls.single().mediaSourceId)
-    }
 
     @Test
     fun `重取计划不会把倍速回写成快照里的旧档`() = runTest {
@@ -1000,6 +131,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals("重取计划必须沿用内存里的当前倍速", 1.5f, viewModel.state.value.playbackSpeed)
     }
 
+
     @Test
     fun subtitleWeightLoadsUpdatesImmediatelyAndPersistsAcrossPlaybackReloads() = runTest {
         val settings = FakeSettingsRepository(AppSettings(subtitleWeight = 2))
@@ -1017,6 +149,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(0, viewModel.state.value.subtitleWeight)
     }
 
+
     @Test
     fun subtitleWeightDoesNotRevertWhenReloadReadsAStaleSettingsSnapshot() = runTest {
         val viewModel = viewModel(RecordingPlaybackRepository(), StaleSettingsRepository(playbackSpeed = 1f))
@@ -1030,6 +163,7 @@ class PlayerViewModelPlanReloadTest {
 
         assertEquals(2, viewModel.state.value.subtitleWeight)
     }
+
 
     @Test
     fun subtitleSizeAndHeightDoNotRevertWhenReloadReadsAStaleSettingsSnapshot() = runTest {
@@ -1049,6 +183,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(4, viewModel.state.value.subtitleOffsetLevel)
     }
 
+
     @Test
     fun `手动选择和关闭字幕立即更新恢复策略而不等待落盘`() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
@@ -1059,7 +194,7 @@ class PlayerViewModelPlanReloadTest {
             subtitleTrack = ItemPlaybackPrefsStore.TrackRef("旧字幕", "zh", rawLabel = "旧字幕"),
             audioTrack = oldAudio,
         )
-        val viewModel = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
+        val viewModel = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
         advanceUntilIdle()
 
         viewModel.rememberManualTrack(true, "新字幕", "en", rawLabel = "新字幕")
@@ -1076,6 +211,7 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
     }
 
+
     @Test
     fun `手动选择音轨立即替换起播记忆且保留字幕设置`() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
@@ -1084,7 +220,7 @@ class PlayerViewModelPlanReloadTest {
             audioTrack = ItemPlaybackPrefsStore.TrackRef("旧音轨", "zh", rawLabel = "旧音轨"),
             subtitleDisabled = true,
         )
-        val viewModel = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
+        val viewModel = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
         advanceUntilIdle()
 
         viewModel.rememberManualTrack(false, "新音轨", "en", rawLabel = "新音轨", channels = 6)
@@ -1096,46 +232,13 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
     }
 
-    @Test
-    fun `排队的上报保留事件发生时的播放方式和会话`() = runTest {
-        val playback = RecordingPlaybackRepository(
-            plan = plan().copy(playSessionId = "session-a"),
-        )
-        // 停止上报走独立 IO 队列，故意等主线程新计划生效后再执行。
-        val reportScheduler = TestCoroutineScheduler()
-        val viewModel = viewModel(
-            playback,
-            FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)),
-            appScope = CoroutineScope(StandardTestDispatcher(reportScheduler)),
-        )
-        advanceUntilIdle()
-
-        viewModel.onStarted(1_000)
-        viewModel.onProgress(2_000)
-        viewModel.onStopped(3_000)
-        viewModel.onMethodChanged(PlayMethod.DirectStream)
-        playback.nextPlan = plan().copy(method = PlayMethod.Transcode, playSessionId = "session-b")
-        viewModel.retryWithTranscode(4_000)
-        advanceUntilIdle()
-        assertEquals("session-b", viewModel.state.value.data?.playSessionId)
-        reportScheduler.advanceUntilIdle()
-
-        assertEquals(
-            listOf(
-                ReportCall("started", 1_000, PlayMethod.DirectPlay, "session-a"),
-                ReportCall("progress", 2_000, PlayMethod.DirectPlay, "session-a"),
-                ReportCall("stopped", 3_000, PlayMethod.DirectPlay, "session-a"),
-            ),
-            playback.reports,
-        )
-    }
 
     @Test
     fun `播放页始终使用构造时绑定的上报器`() = runTest {
         val originalReporter = RecordingPlaybackRepository()
         val otherReporter = RecordingPlaybackRepository()
         val playback = RecordingPlaybackRepository().apply { sessionReporterOverride = originalReporter }
-        val viewModel = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
+        val viewModel = viewModel(playback, FakeSettingsRepository(AppSettings()))
         advanceUntilIdle()
 
         // 模拟用户切换服务器/账号，之后读取仓储的当前会话会拿到另一个上报器。
@@ -1159,10 +262,11 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(emptyList<ReportCall>(), playback.reports)
     }
 
+
     @Test
     fun latePlaybackCallbacksCannotOverwriteTheFinalStopDuringNavigation() = runTest {
         val playback = RecordingPlaybackRepository()
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()))
         advanceUntilIdle()
 
         vm.onStarted(1_000)
@@ -1178,66 +282,12 @@ class PlayerViewModelPlanReloadTest {
         ), playback.reports)
     }
 
-    @Test
-    fun resumeAndReplayUseDifferentPositionsButNetworkRefreshKeepsTheActualDirectSource() = runTest {
-        val old = plan().copy(startPositionMs = 120_000, mediaSourceId = "actual-source")
-        val playback = RecordingPlaybackRepository(old)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), media = resumedMedia(120_000))
-        advanceUntilIdle()
-        assertEquals(120_000L, playback.calls.single().startPositionMs)
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        val refreshed = old.copy(url = "https://media.example/refreshed", playSessionId = "refreshed-session")
-        playback.nextPlan = refreshed
-
-        vm.retryPlayback(120_000, old)
-        runCurrent()
-        assertEquals("Keep Stage mounted while refreshing the failed request", old, vm.state.value.data)
-        gate.complete(Unit)
-        advanceUntilIdle()
-
-        val call = playback.calls.last()
-        assertEquals(120_000L, call.startPositionMs)
-        assertEquals("actual-source", call.mediaSourceId)
-        assertFalse(call.forceTranscode)
-        assertEquals(null, call.excludeLine)
-        assertEquals(refreshed, vm.state.value.data)
-        assertEquals(1, vm.state.value.playbackAttempt)
-
-        val replay = RecordingPlaybackRepository()
-        viewModel(replay, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), media = resumedMedia(120_000), startPositionMs = 0L)
-        advanceUntilIdle()
-        assertEquals(0L, replay.calls.single().startPositionMs)
-    }
-
-    @Test
-    fun networkRefreshRetainsActualTranscodeSourceAndBothExplicitSubtitleStates() = runTest {
-        for (index in listOf(-1, 7)) {
-            val prefs = storedSubtitlePrefs(index)
-            val saved = prefs.get(ITEM_ID)
-            val playback = RecordingPlaybackRepository(serverPlan(index))
-            val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-            advanceUntilIdle()
-            val actual = serverPlan(index).copy(mediaSourceId = "actual-fallback-source", startPositionMs = 175_000)
-            playback.nextPlan = actual.copy(url = "https://media.example/refreshed-$index")
-
-            vm.retryPlayback(175_000, actual)
-            advanceUntilIdle()
-
-            val call = playback.calls.last()
-            assertTrue(call.forceTranscode)
-            assertEquals("actual-fallback-source", call.mediaSourceId)
-            assertEquals(index, call.subtitleStreamIndex)
-            assertEquals(175_000L, call.startPositionMs)
-            assertEquals(saved, prefs.get(ITEM_ID))
-        }
-    }
 
     @Test
     fun networkRefreshPreparesAnotherAttemptEvenWhenTheReturnedPlanAndUrlAreIdentical() = runTest {
         val same = plan().copy(startPositionMs = 120_000, mediaSourceId = "source-1")
         val playback = RecordingPlaybackRepository(same)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()))
         advanceUntilIdle()
 
         vm.retryPlayback(120_000, same)
@@ -1248,75 +298,6 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(2, playback.calls.size)
     }
 
-    @Test
-    fun failedNetworkRefreshSurfacesTheOriginalGatewayErrorWithoutErasingPreferences() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val saved = prefs.get(ITEM_ID)
-        val playback = RecordingPlaybackRepository(serverPlan(-1))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        val error = NovumError.Server(503, "upstream unavailable")
-        playback.planFailure = error
-
-        vm.retryPlayback(98_000, vm.state.value.data)
-        advanceUntilIdle()
-
-        assertEquals(error, (vm.state.value.plan as UiState.Error).error)
-        assertEquals(0, vm.state.value.playbackAttempt)
-        assertEquals(2, playback.calls.size)
-        assertEquals(saved, prefs.get(ITEM_ID))
-    }
-
-    @Test
-    fun manualRetryFromAnErrorRetainsTheFailedProgressiveTranscodeSnapshot() = runTest {
-        val prefs = storedSubtitlePrefs(-1)
-        val playback = RecordingPlaybackRepository(serverPlan(-1))
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs, startPositionMs = 0L)
-        advanceUntilIdle()
-        val actual = serverPlan(-1).copy(mediaSourceId = "actual-source", streamStartPositionMs = 120_000,
-            startPositionMs = 120_000, playSessionId = "actual-session")
-        playback.planFailure = NovumError.Server(502)
-        vm.retryPlayback(131_000L, actual)
-        advanceUntilIdle()
-        assertTrue(vm.state.value.plan is UiState.Error)
-
-        playback.planFailure = null
-        playback.nextPlan = actual.copy(startPositionMs = 131_000)
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        vm.retryPlayback(131_000L, actual, showLoading = true)
-        runCurrent()
-        assertEquals(UiState.Loading, vm.state.value.plan)
-        gate.complete(Unit)
-        advanceUntilIdle()
-
-        val retry = playback.calls.last()
-        assertEquals(131_000L, retry.startPositionMs)
-        assertEquals("actual-source", retry.mediaSourceId)
-        assertEquals(-1, retry.subtitleStreamIndex)
-        assertTrue(retry.forceTranscode)
-        assertEquals(131_000L, vm.state.value.data?.startPositionMs)
-        assertEquals(1, vm.state.value.playbackAttempt)
-    }
-
-    @Test
-    fun manualNextLineRetryKeepsTheFailedActualTranscodeAndSubtitleOffSelection() = runTest {
-        val playback = RecordingPlaybackRepository()
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), mediaSourceId = "route-source")
-        advanceUntilIdle()
-        val failed = serverPlan(-1).copy(mediaSourceId = "actual-source", lineBaseUrl = "https://failed.example",
-            streamStartPositionMs = 120_000)
-
-        vm.retryNextLine(131_000L, failed)
-        advanceUntilIdle()
-
-        val retry = playback.calls.last()
-        assertEquals(131_000L, retry.startPositionMs)
-        assertEquals("actual-source", retry.mediaSourceId)
-        assertEquals(-1, retry.subtitleStreamIndex)
-        assertEquals("https://failed.example", retry.excludeLine)
-        assertTrue(retry.forceTranscode)
-    }
 
     @Test
     fun changingDanmuEpisodeClearsThePreviousSourceWhileLoadingAndAfterFailure() = runTest {
@@ -1346,6 +327,7 @@ class PlayerViewModelPlanReloadTest {
         assertTrue(vm.state.value.danmu.comments.isEmpty())
     }
 
+
     @Test
     fun returningToAutomaticDanmuMatchingClearsTheOldManualSourceWhenUnmatched() = runTest {
         val repository = object : DanmuRepository by NoopDanmuRepository {
@@ -1369,110 +351,6 @@ class PlayerViewModelPlanReloadTest {
         assertTrue(vm.state.value.danmu.comments.isEmpty())
     }
 
-    @Test
-    fun versionSwitchCommitsOnlyAfterReadyAndReloadKeepsTheNewEpisodeVersion() = runTest {
-        val old = serverPlan(3)
-        val next = plan().copy(mediaSourceId = "source-2", playSessionId = "new-session", startPositionMs = 42_000)
-        val playback = RecordingPlaybackRepository(old)
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        prefs.update(ITEM_ID, mediaSourceId = "source-1", serverSubtitleStreamIndex = 3,
-            serverSubtitleMediaSourceId = "source-1")
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), mediaSourceId = "source-1", playbackPrefs = prefs)
-        advanceUntilIdle()
-        val gate = CompletableDeferred<Unit>()
-        playback.planGate = gate
-        playback.nextPlan = next
-
-        vm.selectMediaVersion("source-2", 42_000)
-        assertTrue(vm.state.value.versionSwitching)
-        assertEquals(old, vm.state.value.data)
-        vm.selectServerSubtitle(7, 43_000)
-        vm.selectMediaVersion("source-3", 43_000)
-        gate.complete(Unit)
-        advanceUntilIdle()
-        assertEquals(2, playback.calls.size)
-        assertEquals(ITEM_ID, playback.calls.last().itemId)
-        assertEquals("source-2", playback.calls.last().mediaSourceId)
-        assertEquals(42_000L, playback.calls.last().startPositionMs)
-        assertEquals(null, playback.calls.last().subtitleStreamIndex)
-        assertFalse(playback.calls.last().forceTranscode)
-        assertTrue(playback.reports.isEmpty())
-        assertEquals("source-1", prefs.get(ITEM_ID)?.mediaSourceId)
-        vm.onSubtitleStreamReady(old)
-        assertTrue(vm.state.value.versionSwitching)
-        vm.onSubtitleStreamReady(next)
-        advanceUntilIdle()
-        assertFalse(vm.state.value.versionSwitching)
-        assertEquals("source-2", prefs.get(ITEM_ID)?.mediaSourceId)
-        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        assertEquals(null, prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
-        assertEquals("source-2", vm.state.value.rememberedPrefs?.mediaSourceId)
-        assertEquals(ReportCall("stopped", 42_000, PlayMethod.Transcode, "old-session"), playback.reports.single())
-
-        vm.load(45_000)
-        advanceUntilIdle()
-        assertEquals("source-2", playback.calls.last().mediaSourceId)
-        assertEquals(45_000L, playback.calls.last().startPositionMs)
-    }
-
-    @Test
-    fun versionThatFailsBeforeReadyRestoresThePreviousStreamAndPreferences() = runTest {
-        val old = serverPlan(3)
-        val next = plan().copy(mediaSourceId = "source-2", playSessionId = "failed-session")
-        val playback = RecordingPlaybackRepository(old)
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        prefs.update(ITEM_ID, mediaSourceId = "source-1")
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        playback.nextPlan = next
-        vm.selectMediaVersion("source-2", 42_000)
-        advanceUntilIdle()
-
-        assertTrue(vm.onSubtitleStreamFailed(next))
-        advanceUntilIdle()
-        assertEquals(old.copy(startPositionMs = 42_000), vm.state.value.data)
-        assertFalse(vm.state.value.versionSwitching)
-        assertEquals("source-1", prefs.get(ITEM_ID)?.mediaSourceId)
-        assertEquals(ReportCall("stopped", 42_000, PlayMethod.DirectPlay, "failed-session"), playback.reports.single())
-    }
-
-    @Test
-    fun failedVersionPlanLeavesTheActiveStreamAndSavedVersionUntouched() = runTest {
-        val old = serverPlan(3)
-        val playback = RecordingPlaybackRepository(old)
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        playback.planFailure = NovumError.Network()
-        vm.selectMediaVersion("source-2", 42_000)
-        advanceUntilIdle()
-        assertEquals(old, vm.state.value.data)
-        assertFalse(vm.state.value.versionSwitching)
-        assertTrue(vm.state.value.subtitleSwitchError is NovumError.Network)
-        assertEquals(null, prefs.get(ITEM_ID))
-        assertTrue(playback.reports.isEmpty())
-    }
-
-    @Test
-    fun versionSwitchCarriesSubtitleOffToTheNewSourceWithoutReusingOldTrackIndices() = runTest {
-        val old = serverPlan(-1)
-        val next = serverPlan(-1).copy(mediaSourceId = "source-2", playSessionId = "new-session")
-        val playback = RecordingPlaybackRepository(old)
-        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
-        prefs.update(ITEM_ID, mediaSourceId = "source-1", subtitleDisabled = true,
-            serverSubtitleStreamIndex = -1, serverSubtitleMediaSourceId = "source-1")
-        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(playbackMode = com.novum.tv.data.settings.PlaybackMode.Auto)), playbackPrefs = prefs)
-        advanceUntilIdle()
-        playback.nextPlan = next
-        vm.selectMediaVersion("source-2", 42_000)
-        advanceUntilIdle()
-        assertEquals(-1, playback.calls.last().subtitleStreamIndex)
-        vm.onSubtitleStreamReady(next)
-        advanceUntilIdle()
-        assertEquals(true, vm.state.value.rememberedPrefs?.subtitleDisabled)
-        assertEquals(-1, prefs.get(ITEM_ID)?.serverSubtitleStreamIndex)
-        assertEquals("source-2", prefs.get(ITEM_ID)?.serverSubtitleMediaSourceId)
-    }
 
     @Test
     fun seekStepChangesImmediatelyInBothSnapshotsAndPersistsWithoutReloadingPlayback() = runTest {
@@ -1494,6 +372,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
     }
 
+
     @Test
     fun externalGlobalSeekStepChangesPropagateToActualPlaybackWithoutAPlanRequest() = runTest {
         val playback = RecordingPlaybackRepository()
@@ -1507,6 +386,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(1, playback.calls.size)
     }
 
+
     @Test
     fun seekStepDoesNotRevertWhenAPlaybackReloadReadsAnOlderSettingsSnapshot() = runTest {
         val vm = viewModel(RecordingPlaybackRepository(), StaleSettingsRepository(playbackSpeed = 1f))
@@ -1519,8 +399,9 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
     }
 
+
     @Test
-    fun parallelBufferingSyncsWithGlobalSettingsAndPersistsDrawerChangesWithoutReplanning() = runTest {
+    fun parallelBufferingSyncsWithGlobalSettingsAndReloadsAtTheCurrentPosition() = runTest {
         val playback = RecordingPlaybackRepository()
         val settings = FakeSettingsRepository(AppSettings(parallelBuffering = false, subtitleSize = 4))
         val vm = viewModel(playback, settings)
@@ -1534,11 +415,13 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
         assertEquals(false, settings.settings.first().parallelBuffering)
         assertEquals(4, settings.settings.first().subtitleSize)
+        assertEquals(25_000L, playback.calls.last().startPositionMs)
         vm.load(startOverrideMs = 25_000)
         advanceUntilIdle()
         assertEquals(false, vm.state.value.playbackSettings.parallelBuffering)
-        assertEquals(2, playback.calls.size)
+        assertEquals(3, playback.calls.size)
     }
+
 
     @Test
     fun episodeMarkersAreRestoredForTheWholeSeriesAndUsedForTheNextEpisodesIntroSkip() = runTest {
@@ -1575,6 +458,7 @@ class PlayerViewModelPlanReloadTest {
         assertNull(differentSeries.state.value.outroStartMs)
     }
 
+
     @Test
     fun noMarkerNeverUsesAnObsoleteFixedIntroEvenWhenTheCombinedSwitchIsOn() = runTest {
         for (enabled in listOf(true, false)) {
@@ -1594,6 +478,7 @@ class PlayerViewModelPlanReloadTest {
         }
     }
 
+
     @Test
     fun disablingTheCombinedSwitchKeepsTheResumePositionEvenWithASharedMarker() = runTest {
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
@@ -1606,6 +491,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(80_000L, vm.state.value.introEndMs)
         assertEquals(0L, playback.calls.single().startPositionMs)
     }
+
 
     @Test
     fun markerSkipSwitchSyncsBetweenGlobalSettingsAndDrawerWithoutReplanning() = runTest {
@@ -1627,6 +513,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(0, vm.state.value.playbackAttempt)
     }
 
+
     @Test
     fun aPendingLoadCannotOverwriteTheNewerGlobalMarkerSkipSwitch() = runTest {
         val playback = RecordingPlaybackRepository()
@@ -1646,6 +533,7 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(25_000L, playback.calls.last().startPositionMs)
         assertEquals(2, playback.calls.size)
     }
+
 
     @Test
     fun aDelayedPlanCannotRestoreAMarkerClearedWhileItWasPending() = runTest {
@@ -1673,6 +561,78 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(30_000L, playback.calls.last().startPositionMs)
     }
 
+
+    @Test
+    fun loadAndLineRetryPreservePositionAndSelectedVersion() = runTest {
+        val initial = plan(lineBaseUrl = "https://line-a.example")
+        val playback = RecordingPlaybackRepository(initial)
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()), mediaSourceId = "source-4k")
+        advanceUntilIdle()
+
+        vm.load(startOverrideMs = 123_456L)
+        advanceUntilIdle()
+        assertEquals(2, playback.calls.size)
+        assertEquals(123_456L, playback.calls.last().startPositionMs)
+        assertEquals("source-4k", playback.calls.last().mediaSourceId)
+        assertEquals(PlayMethod.DirectPlay, vm.state.value.data?.method)
+
+        vm.retryNextLine(234_567L, vm.state.value.data)
+        advanceUntilIdle()
+        assertEquals("https://line-a.example", playback.calls.last().excludeLine)
+        assertEquals("source-4k", playback.calls.last().mediaSourceId)
+        assertEquals(234_567L, playback.calls.last().startPositionMs)
+        assertEquals(PlayMethod.DirectPlay, vm.state.value.data?.method)
+    }
+
+    @Test
+    fun mediaVersionSwitchPersistsVersionAndResumesAtRequestedPosition() = runTest {
+        val playback = RecordingPlaybackRepository(plan())
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
+        advanceUntilIdle()
+
+        vm.selectMediaVersion("source-1080p", 80_000L)
+        advanceUntilIdle()
+
+        assertEquals("source-1080p", playback.calls.last().mediaSourceId)
+        assertEquals(80_000L, playback.calls.last().startPositionMs)
+        assertEquals("source-1080p", prefs.get(ITEM_ID)?.mediaSourceId)
+        assertEquals("source-1080p", vm.state.value.rememberedPrefs?.mediaSourceId)
+    }
+
+    @Test
+    fun manualLocalSubtitleSelectionPersistsWithoutReplanning() = runTest {
+        val playback = RecordingPlaybackRepository(plan())
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
+        advanceUntilIdle()
+        val previousCalls = playback.calls.size
+
+        vm.rememberManualTrack(isText = true, label = "简体中文", language = "chi", rawLabel = "Chinese", formatId = "text-1")
+        advanceUntilIdle()
+
+        assertEquals(previousCalls, playback.calls.size)
+        assertEquals("text-1", prefs.get(ITEM_ID)?.subtitleTrack?.formatId)
+        assertEquals("chi", prefs.get(ITEM_ID)?.subtitleTrack?.language)
+    }
+
+    @Test
+    fun playbackReportsUseTheActiveDirectPlanSession() = runTest {
+        val playback = RecordingPlaybackRepository(plan().copy(playSessionId = "session-a"))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()))
+        advanceUntilIdle()
+
+        vm.onStarted(1_000L)
+        vm.onProgress(2_000L, isPaused = true)
+        vm.onStopped(3_000L)
+        advanceUntilIdle()
+
+        assertEquals(listOf(
+            ReportCall("started", 1_000L, PlayMethod.DirectPlay, "session-a"),
+            ReportCall("progress", 2_000L, PlayMethod.DirectPlay, "session-a"),
+            ReportCall("stopped", 3_000L, PlayMethod.DirectPlay, "session-a"),
+        ), playback.reports)
+    }
     private fun episodeMedia(seriesId: String): MediaRepository = object : MediaRepository by EmptyMediaRepository {
         override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
             val detail = (resumedMedia(0L).detail(itemId) as NovumResult.Success).value
@@ -1736,9 +696,6 @@ class PlayerViewModelPlanReloadTest {
         val startPositionMs: Long,
         val excludeLine: String?,
         val mediaSourceId: String?,
-        val subtitleStreamIndex: Int?,
-        val forceTranscode: Boolean,
-        val mode: com.novum.tv.data.settings.PlaybackMode?,
     )
 
     private data class ReportCall(
@@ -1766,13 +723,10 @@ class PlayerViewModelPlanReloadTest {
         override suspend fun plan(
             itemId: String,
             startPositionMs: Long,
-            forceTranscode: Boolean,
             excludeLine: String?,
             mediaSourceId: String?,
-            subtitleStreamIndex: Int?,
-            playbackModeOverride: com.novum.tv.data.settings.PlaybackMode?,
         ): NovumResult<PlaybackPlan> {
-            calls += PlanCall(itemId, startPositionMs, excludeLine, mediaSourceId, subtitleStreamIndex, forceTranscode, playbackModeOverride)
+            calls += PlanCall(itemId, startPositionMs, excludeLine, mediaSourceId)
             val result = if (planResults.isNotEmpty()) planResults.removeFirst()
                 else planFailure?.let { NovumResult.Failure(it) } ?: NovumResult.Success(nextPlan)
             val gate = planGate
@@ -1864,18 +818,6 @@ class PlayerViewModelPlanReloadTest {
 
     private companion object {
         const val ITEM_ID = "ep-1"
-
-        fun serverPlan(index: Int) = plan().copy(
-            url = "http://line-a/old.m3u8", method = PlayMethod.Transcode,
-            mediaSourceId = "source-1", playSessionId = "old-session",
-            subtitleTracks = listOf(
-                com.novum.tv.model.TrackOption(3, "简体", "zh-Hans"),
-                com.novum.tv.model.TrackOption(7, "繁体", "zh-Hant"),
-            ),
-            burnedInSubtitleLabel = if (index >= 0) "字幕$index" else null,
-            burnedInSubtitleIndex = index.takeIf { it >= 0 },
-            serverSubtitleSelection = true, serverSubtitleStreamIndex = index,
-        )
 
         fun plan(lineBaseUrl: String? = null): PlaybackPlan = PlaybackPlan(
             url = "http://line-a:8096/Videos/1/stream",

@@ -3,7 +3,6 @@ package com.novum.tv.data.repository
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
-import com.novum.tv.data.settings.PlaybackMode
 
 /**
  * 播放仓储：负责「拿到播放地址」与「回报播放进度」。
@@ -15,24 +14,18 @@ interface PlaybackRepository : PlaybackReporter {
     /**
      * 为条目生成播放计划。
      *
-     * 决策顺序：直连 → 转封装 → 转码 → 标准静态流兜底。
+     * 决策顺序：原样直连 → 转封装直通 → 标准静态流兜底；始终禁用服务端转码。
      *
      * @param itemId 条目 id（剧集时为具体分集 id）。
      * @param startPositionMs 续播起点，0 表示从头播放。
-     * @param forceTranscode 强制服务端转码。
      * @param excludeLine 排除的线路 baseUrl：换线重试时传入刚失败的那条。
      * @param mediaSourceId 指定版本（详情页版本选择）；null = 按画质策略/服务端默认。
-     * @param subtitleStreamIndex null 保持自动选择；-1 明确关闭字幕；非负值为同一媒体源的
-     * 服务端字幕流 Index，重新请求烧录该轨。显式选择必须同时指定 mediaSourceId。
      */
     suspend fun plan(
         itemId: String,
         startPositionMs: Long = 0L,
-        forceTranscode: Boolean = false,
         excludeLine: String? = null,
         mediaSourceId: String? = null,
-        subtitleStreamIndex: Int? = null,
-        playbackModeOverride: PlaybackMode? = null,
     ): NovumResult<PlaybackPlan>
 
     /** Bind queued playback events to the account that owns this player. */
@@ -95,4 +88,12 @@ interface PlaybackReporter {
         method: PlayMethod,
         playSessionId: String? = null,
     )
+
+    /** Natural end of the media; providers without a separate finished event keep stop semantics. */
+    suspend fun reportFinished(
+        itemId: String,
+        positionMs: Long,
+        method: PlayMethod,
+        playSessionId: String? = null,
+    ) = reportStopped(itemId, positionMs, method, playSessionId)
 }

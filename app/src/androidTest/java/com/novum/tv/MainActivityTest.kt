@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 /**
  * 启动链路仪器化测试：验证全新安装无会话时进入登录页。
  *
- * 运行方式：连接电视/模拟器后执行 `./gradlew :app:connectedDebugAndroidTest`。
+ * 模拟器可运行 `./gradlew :app:connectedDebugAndroidTest`。TCL 电视先使用 T-Cast 安装测试 APK。
  */
 @RunWith(AndroidJUnit4::class)
 class MainActivityTest {

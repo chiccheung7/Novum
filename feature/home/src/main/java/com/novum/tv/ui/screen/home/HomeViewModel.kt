@@ -36,6 +36,7 @@ class HomeViewModel @Inject constructor(
     private val repository: MediaRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
+    val nativeFeaturesAvailable: Boolean get() = repository.supportsNativeFeatures()
 
     private val _feed = MutableStateFlow<UiState<HomeFeed>>(UiState.Loading)
     val feed: StateFlow<UiState<HomeFeed>> = _feed.asStateFlow()

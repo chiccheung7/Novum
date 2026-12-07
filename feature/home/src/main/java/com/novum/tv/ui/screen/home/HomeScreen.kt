@@ -199,6 +199,7 @@ fun HomeScreen(
                 onHeroPlayFocusChanged = { heroPlayHasFocus = it },
                 onHeroAvailabilityChanged = { heroPresentationAvailable = it },
                 listState = listState,
+                showCalendar = viewModel.nativeFeaturesAvailable,
             )
 
             // 首屏用骨架屏而不是「正在加载…」：结构先到位，图片到达时不跳版
@@ -256,6 +257,7 @@ fun HomeContent(
     heroRotateIdleMs: Long = HERO_ROTATE_IDLE_MS,
     isPageVisible: Boolean = true,
     onHeroAvailabilityChanged: ((Boolean) -> Unit)? = null,
+    showCalendar: Boolean = false,
 ) {
     val context = LocalContext.current
 
@@ -458,6 +460,7 @@ fun HomeContent(
                     NovumTopBar(
                         current = NovumNavTab.Home,
                         onNavigateTab = onNavigateTab,
+                        showCalendar = showCalendar,
                     )
                 }
             }

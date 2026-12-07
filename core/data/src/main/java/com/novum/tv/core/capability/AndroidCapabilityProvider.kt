@@ -118,7 +118,7 @@ class AndroidCapabilityProvider @Inject constructor(
         display.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true
     }.getOrDefault(false)
 
-    /** 显示端是否支持 Dolby Vision；不支持时 DV 片源一律转码。 */
+    /** 读取显示端 Dolby Vision 能力，供本地播放兼容性判断使用。 */
     @Suppress("DEPRECATION")
     private fun detectDolbyVision(): Boolean = runCatching {
         val display = context.getSystemService(DisplayManager::class.java)

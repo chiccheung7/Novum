@@ -24,12 +24,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl
+import retrofit2.HttpException
 
 /**
  * 弹幕仓储：UHDNOW 弹幕服务的匹配/搜索/取弹幕。
  *
  * 弹幕是 UHD 原生能力（Emby 协议没有），只在 UHDNOW 服务器上可用；
- * 其他 Emby 服务器调用会在鉴权处失败，调用方按「弹幕不可用」静默降级。
+ * 弹幕错误只更新弹幕状态，不改变播放或媒体账户会话。
  */
 interface DanmuRepository {
 
@@ -55,7 +56,7 @@ interface DanmuRepository {
  * 默认实现：直连 UHDNOW 弹幕端点（dandanplay v2 协议）。
  *
  * 鉴权说明：token 由 [DanmuClient] 拼进 URL 路径；Emby 协议 token 能否通过
- * 弹幕服务校验属于服务端行为，401/403 时按「弹幕不可用」降级，不影响播放。
+ * 弹幕服务校验属于服务端行为，HTTP 状态按弹幕契约解释，不触发媒体账户登出。
  */
 @Singleton
 class DefaultDanmuRepository @Inject constructor(
@@ -108,12 +109,12 @@ class DefaultDanmuRepository @Inject constructor(
 /** 日志标签（弹幕请求失败留痕）。 */
 private const val TAG = "DanmuRepo"
 
-/** 未登录/无 token：弹幕不可用（与鉴权失败区分——这不是错误状态）。 */
+/** Missing credentials are a local danmu failure, never a media-account logout signal. */
 class DanmuUnavailableException : Exception("danmu session unavailable")
 
 /**
- * 弹幕请求统一结果封装：未登录 → Unauthorized（弹幕不可用）；
- * 其余异常走通用网络错误映射（401/403 → Unauthorized、429 → 过频提示文案）。
+ * 专用 HTTP 映射保留 401/403/404 的服务含义；429 的剩余等待由客户端统一执行。
+ * 路径含凭据：日志和返回的领域错误均不携带原始异常、URL 或响应正文。
  * CancellationException 原样抛出。
  */
 private suspend fun <T> danmuResult(
@@ -127,16 +128,25 @@ private suspend fun <T> danmuResult(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (unavailable: DanmuUnavailableException) {
-        NovumResult.Failure(NovumError.Unauthorized(unavailable))
-    } catch (error: Exception) {
-        val mapped = error.toNovumError()
-        val refined = if (mapped is NovumError.Server && mapped.code == 429) {
-            mapped.copy(message = mediaStrings.danmuRateLimited())
+        NovumResult.Failure(NovumError.Server(401, mediaStrings.danmuHttpError(401)))
+    } catch (http: HttpException) {
+        val code = http.code()
+        val message = if (code == 429) {
+            val seconds = http.response()?.headers()?.get("Retry-After")?.toLongOrNull()
+            seconds?.let(mediaStrings::danmuRateLimited) ?: mediaStrings.danmuRateLimited()
         } else {
-            mapped
+            mediaStrings.danmuHttpError(code)
         }
-        logger.w(tag, "弹幕请求失败", error)
-        NovumResult.Failure(refined)
+        logger.w(tag, "Danmu request failed (HTTP $code)")
+        NovumResult.Failure(NovumError.Server(code, message))
+    } catch (error: Exception) {
+        val sanitized = when (error.toNovumError()) {
+            is NovumError.Network -> NovumError.Network()
+            is NovumError.Parse -> NovumError.Parse()
+            else -> NovumError.Unknown()
+        }
+        logger.w(tag, "Danmu request failed (${sanitized.javaClass.simpleName})")
+        NovumResult.Failure(sanitized)
     }
 
 // ---- 协议解析（纯函数，单测直接覆盖）----

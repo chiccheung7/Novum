@@ -10,10 +10,6 @@ import com.novum.tv.model.DanmuSpeed
  *
  * 默认值决定首次安装后的表现。
  *
- * @param preferDirect 旧版直连优先标记，保留读取兼容；是否允许转码由 [playbackMode] 决定。
- * @param playbackMode 本地直连 / 智能协商 / 强制转码策略。
- * @param playerEngine 用户选择的播放内核。
- * @param maxStreamingBitrate 服务端协商码率上限（bps）。
  * @param frameRateMatching 允许按片源帧率匹配 Surface 刷新率。
  * @param audioPassthrough 音频直通：交给电视/功放解码杜比与 DTS。
  * @param subtitleEnabledByDefault 播放时自动开启字幕。
@@ -22,7 +18,6 @@ import com.novum.tv.model.DanmuSpeed
  * @param subtitleWeight 字幕粗细，0=细 1=标准 2=粗。
  * @param subtitleOffsetLevel 字幕高度档位：0 居中，1/2 上移，3/4 下移。
  * @param audioLanguage 音轨语言偏好（空串表示自动选最高规格）。
- * @param failedVideoCodecs 播放失败回写的视频编码列表（逗号分隔，协商时排除）。
  * @param skipIntro 只为兼容旧数据保留读取；不再参与播放或写入，新版仅按保存的标记跳过。
  * @param skipIntroSeconds 旧版固定片头秒数，只读兼容；不再参与播放或写入。
  * @param autoSkipMarkers 按当前剧集或影片保存的标记，同时自动跳过片头和片尾。
@@ -46,11 +41,6 @@ import com.novum.tv.model.DanmuSpeed
  * @param uiScale 界面大小档位（1 = 按 1280×720dp 设计画布原样）；>1 元素更大。
  */
 data class AppSettings(
-    val preferDirect: Boolean = true,
-    val playbackMode: PlaybackMode = PlaybackMode.LocalDirect,
-    val playerEngine: PlayerEngineType = PlayerEngineType.Media3,
-    /** 协商码率上限，单位 bps；本地直连模式不据此触发服务端转码。 */
-    val maxStreamingBitrate: Long = 140_000_000L,
     val frameRateMatching: Boolean = true,
     /** 支持稳定字节范围的直连文件使用至多三个连接预取；不满足条件自动单路。 */
     val parallelBuffering: Boolean = true,
@@ -70,8 +60,6 @@ data class AppSettings(
     /** 自动应用剧集共享或影片单独保存的片头、片尾标记。 */
     val autoSkipMarkers: Boolean = true,
     val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
-    /** 播放失败回写的视频编码列表（逗号分隔），DeviceProfile 协商时排除。 */
-    val failedVideoCodecs: String = "",
     val pinnedLineUrl: String = "",
     val pinnedLineName: String = "",
     val pinnedLineAccountKey: String = "",

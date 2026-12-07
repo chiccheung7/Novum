@@ -15,8 +15,8 @@ class ServerAddressTest {
     @Test
     fun addsHttpSchemeAndDefaultPort() {
         assertEquals(
-            listOf("http://192.168.5.26:8096", "https://192.168.5.26:443"),
-            ServerAddress.candidates("192.168.5.26"),
+            listOf("http://192.0.2.26:8096", "https://192.0.2.26:443"),
+            ServerAddress.candidates("192.0.2.26"),
         )
     }
 
@@ -70,8 +70,8 @@ class ServerAddressTest {
     @Test
     fun keepsCustomPortForBothSchemes() {
         assertEquals(
-            listOf("http://192.168.5.26:9000", "https://192.168.5.26:9000"),
-            ServerAddress.candidates("192.168.5.26:9000"),
+            listOf("http://192.0.2.26:9000", "https://192.0.2.26:9000"),
+            ServerAddress.candidates("192.0.2.26:9000"),
         )
     }
 
@@ -134,8 +134,7 @@ class ServerAddressTest {
 
     @Test
     fun privateHostWithoutSchemeIsCleartext() {
-        // 家庭 Emby 的典型输入：裸 IP，必然走明文 HTTP
-        assertTrue(ServerAddress.usesCleartext("192.168.5.26"))
+        // 私有地址未指定协议时，必须提示明文 HTTP 候选。
         assertTrue(ServerAddress.usesCleartext("10.0.0.8:8096"))
         assertTrue(ServerAddress.usesCleartext("172.16.0.2"))
         assertTrue(ServerAddress.usesCleartext("localhost:8096"))

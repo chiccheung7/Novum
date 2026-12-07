@@ -6,6 +6,7 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.data.repository.AuthRepository
+import com.novum.tv.data.session.ServiceKind
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,6 +28,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * @param success 是否登录成功（用于触发导航）。
  */
 data class LoginUiState(
+    val serviceKind: ServiceKind = ServiceKind.Emby,
+    val uhdUseCode: Boolean = true,
+    val loginCode: String = "",
     val serverInput: LoginServerInput = LoginServerInput(),
     val username: String = "",
     val password: String = "",
@@ -40,7 +44,7 @@ data class LoginUiState(
     val server: String get() = serverInput.withAddress(serverInput.address).url
 
     /** 本地必填校验字段。 */
-    enum class LoginField { Server, Port, Username, Password }
+    enum class LoginField { Server, Port, Username, Password, Code }
 }
 
 /**
@@ -63,6 +67,7 @@ class LoginViewModel @Inject constructor(
     private var usernameEdited = false
     private var passwordEdited = false
     private var rememberEdited = false
+    private var serviceEdited = false
 
     // Saved credentials must stay with their original server and account until explicitly edited.
     private data class CredentialIdentity(val server: String, val username: String)
@@ -71,6 +76,7 @@ class LoginViewModel @Inject constructor(
     init {
         // 预填上次登录的服务器地址：电视上用遥控器重输域名成本很高
         viewModelScope.launch {
+            val lastService = runCatchingSuspend { authRepository.lastServiceKind() }.getOrDefault(ServiceKind.Emby)
             val lastServer = runCatchingSuspend { authRepository.lastServer() }.getOrDefault("")
             val lastUser = runCatchingSuspend { authRepository.lastUsername() }.getOrDefault("")
             val lastPassword = runCatchingSuspend { authRepository.lastPassword() }.getOrNull()
@@ -84,6 +90,7 @@ class LoginViewModel @Inject constructor(
                 // credentials saved for the old identity must not follow a newly entered server.
                 val remember = if (rememberEdited) current.remember else rememberCredentials
                 current.copy(
+                    serviceKind = if (serviceEdited) current.serviceKind else lastService,
                     serverInput = if (serverEdited) current.serverInput else savedServerInput,
                     username = if (serverEdited || usernameEdited) current.username else lastUser,
                     password = if (serverEdited || usernameEdited || passwordEdited) current.password
@@ -95,6 +102,31 @@ class LoginViewModel @Inject constructor(
                 prefilledPasswordIdentity = CredentialIdentity(_state.value.server, _state.value.username)
             }
         }
+    }
+
+    fun onServiceKindChange(value: ServiceKind) {
+        if (_state.value.loading || _state.value.serviceKind == value) return
+        serviceEdited = true
+        serverEdited = true
+        usernameEdited = true
+        passwordEdited = true
+        prefilledPasswordIdentity = null
+        _state.update { current -> current.copy(
+            serviceKind = value, username = "", password = "", loginCode = "",
+            serverInput = if (value == ServiceKind.UhdNow && current.serverInput.address.isBlank())
+                current.serverInput.copy(protocol = "https", port = "443") else current.serverInput,
+            missingField = null, networkError = null,
+        ) }
+    }
+
+    fun onUhdMethodChange(useCode: Boolean) {
+        if (_state.value.loading || _state.value.uhdUseCode == useCode) return
+        _state.update { it.copy(uhdUseCode = useCode, loginCode = "", password = "", missingField = null, networkError = null) }
+        prefilledPasswordIdentity = null
+    }
+
+    fun onLoginCodeChange(value: String) {
+        _state.update { it.copy(loginCode = value, missingField = null, networkError = null) }
     }
 
     /** 切换「记住登录」。 */
@@ -180,6 +212,7 @@ class LoginViewModel @Inject constructor(
         if (_state.value.loading) return
         commitServerInput()
         val current = _state.value
+        val codeLogin = current.serviceKind == ServiceKind.UhdNow && current.uhdUseCode
         val port = current.serverInput.port.toIntOrNull()
         val missing = when {
             current.serverInput.address.isBlank() -> LoginUiState.LoginField.Server
@@ -188,8 +221,9 @@ class LoginViewModel @Inject constructor(
             current.server.toHttpUrlOrNull()?.let {
                 it.username.isEmpty() && it.password.isEmpty()
             } != true -> LoginUiState.LoginField.Server
-            current.username.isBlank() -> LoginUiState.LoginField.Username
-            current.password.isBlank() -> LoginUiState.LoginField.Password
+            codeLogin && !current.loginCode.matches(Regex("[0-9]{8}")) -> LoginUiState.LoginField.Code
+            !codeLogin && current.username.isBlank() -> LoginUiState.LoginField.Username
+            !codeLogin && current.password.isBlank() -> LoginUiState.LoginField.Password
             else -> null
         }
         if (missing != null) {
@@ -199,15 +233,20 @@ class LoginViewModel @Inject constructor(
 
         viewModelScope.launch {
             _state.update { it.copy(loading = true, networkError = null) }
-            when (val result = authRepository.login(
+            val result = if (current.serviceKind == ServiceKind.UhdNow) authRepository.loginUhd(
+                rawServer = current.server, username = current.username, password = current.password,
+                code = current.loginCode.takeIf { codeLogin }, remember = current.remember,
+            ) else authRepository.login(
                 rawServer = current.server,
                 username = current.username,
                 password = current.password,
                 remember = current.remember,
-            )) {
-                is NovumResult.Success -> _state.update { it.copy(loading = false, success = true) }
+            )
+            when (result) {
+                is NovumResult.Success -> _state.update { it.copy(loading = false, success = true, loginCode = "") }
                 is NovumResult.Failure -> _state.update {
-                    it.copy(loading = false, networkError = result.error)
+                    it.copy(loading = false, networkError = result.error,
+                        loginCode = if (codeLogin) "" else it.loginCode)
                 }
             }
         }

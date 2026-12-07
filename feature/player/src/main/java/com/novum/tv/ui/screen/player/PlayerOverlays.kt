@@ -305,7 +305,7 @@ private fun BufferingSpeedLabel(speedBps: State<Long>) {
 }
 
 /**
- * 兜底提示条：直连失败切转码时给一句人话。
+ * 播放提示条：展示线路重试和本地解码恢复等状态。
  *
  * @param notice 提示文本，null 时不显示。
  */

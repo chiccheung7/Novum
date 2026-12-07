@@ -27,13 +27,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     // The MIT Media3 adapter is built from local source against Novum's exact Media3 version.
     // Only the version-independent Kotlin/JNI/native layer comes from Maven Central.
-    api("io.github.peerless2012:ass-kt:0.5.1") {
-        // FVP provides the sole audited NDK C++ runtime for the combined application.
-        // Only this dependency requests the checksum-guarded C++ removal transform.
-        attributes {
-            attribute(Attribute.of("com.novum.ass-kt.external-cxx", Boolean::class.javaObjectType), true)
-        }
-    }
+    api("io.github.peerless2012:ass-kt:0.5.1")
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     testImplementation(project(":core:testing"))
@@ -44,7 +38,9 @@ dependencies {
 
 // Preserve every audited upstream license inside the installed application as well as in docs.
 val copyLibassLicenses = tasks.register<Copy>("copyLibassLicenses") {
-    from(rootProject.layout.projectDirectory.dir("docs/licenses"))
+    from(rootProject.layout.projectDirectory.dir("docs/licenses")) {
+        include("*.txt")
+    }
     into(layout.buildDirectory.dir("generated/license-assets/licenses/libass"))
 }
 

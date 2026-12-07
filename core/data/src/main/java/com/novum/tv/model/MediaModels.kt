@@ -55,6 +55,9 @@ data class MediaPage(
     val items: List<MediaItem>,
     val total: Int,
     val receivedCount: Int = items.size,
+    /** Cursor services do not promise a total; never invent one from a page length. */
+    val hasMore: Boolean? = null,
+    val totalIsExact: Boolean = true,
 )
 
 /**

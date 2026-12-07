@@ -40,10 +40,11 @@ class DataStoreSettingsRepository @Inject constructor(
     override suspend fun update(transform: (AppSettings) -> AppSettings) {
         dataStore.edit { preferences ->
             val next = transform(preferences.toAppSettings()).sanitized()
-            preferences[SettingsKeys.PreferDirect] = next.preferDirect
-            preferences[SettingsKeys.PlaybackMode] = next.playbackMode.name
-            preferences[SettingsKeys.PlayerEngine] = next.playerEngine.name
-            preferences[SettingsKeys.MaxStreamingBitrate] = next.maxStreamingBitrate
+            // Old remote-engine/transcoding choices have no effect in the Media3-only player.
+            preferences.remove(SettingsKeys.PreferDirect)
+            preferences.remove(SettingsKeys.PlaybackMode)
+            preferences.remove(SettingsKeys.PlayerEngine)
+            preferences.remove(SettingsKeys.MaxStreamingBitrate)
             preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
             preferences[SettingsKeys.ParallelBuffering] = next.parallelBuffering
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough
@@ -57,7 +58,7 @@ class DataStoreSettingsRepository @Inject constructor(
             // Old versions exposed a server-side ASS burn-in toggle. Drop that stale key
             // on the next settings write; ASS/SSA now stay on the local rendering path.
             preferences.remove(SettingsKeys.LegacyAssBurnIn)
-            preferences[SettingsKeys.FailedVideoCodecs] = next.failedVideoCodecs
+            preferences.remove(SettingsKeys.FailedVideoCodecs)
             // Fixed-duration skipping has been retired. Only saved marker points
             // may skip playback; remove legacy keys instead of writing them again.
             preferences.remove(SettingsKeys.SkipIntro)
@@ -134,14 +135,6 @@ private object SettingsKeys {
 private fun Preferences.toAppSettings(): AppSettings {
     val defaults = AppSettings()
     return AppSettings(
-        preferDirect = this[SettingsKeys.PreferDirect] ?: defaults.preferDirect,
-        // Old prefer_direct=false meant negotiating with the server, not forcing transcode.
-        playbackMode = PlaybackMode.entries.firstOrNull { it.name == this[SettingsKeys.PlaybackMode] }
-            ?: if (this[SettingsKeys.PlaybackMode] == null && this[SettingsKeys.PreferDirect] == false) {
-                PlaybackMode.Auto
-            } else defaults.playbackMode,
-        playerEngine = PlayerEngineType.fromStoredName(this[SettingsKeys.PlayerEngine]),
-        maxStreamingBitrate = this[SettingsKeys.MaxStreamingBitrate] ?: defaults.maxStreamingBitrate,
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
         parallelBuffering = this[SettingsKeys.ParallelBuffering] ?: defaults.parallelBuffering,
         audioPassthrough = this[SettingsKeys.AudioPassthrough] ?: defaults.audioPassthrough,
@@ -153,7 +146,6 @@ private fun Preferences.toAppSettings(): AppSettings {
         subtitleOffsetLevel = this[SettingsKeys.SubtitleOffsetLevel] ?: defaults.subtitleOffsetLevel,
         audioLanguage = this[SettingsKeys.AudioLanguage] ?: defaults.audioLanguage,
         versionStrategy = this[SettingsKeys.VersionStrategy] ?: defaults.versionStrategy,
-        failedVideoCodecs = this[SettingsKeys.FailedVideoCodecs] ?: defaults.failedVideoCodecs,
         skipIntro = this[SettingsKeys.SkipIntro] ?: defaults.skipIntro,
         skipIntroSeconds = this[SettingsKeys.SkipIntroSeconds] ?: defaults.skipIntroSeconds,
         // Preserve an explicit opt-out from either old switch when merging them.
@@ -185,7 +177,6 @@ private fun Preferences.toAppSettings(): AppSettings {
 private fun AppSettings.sanitized(): AppSettings {
     val defaults = AppSettings()
     return copy(
-        maxStreamingBitrate = maxStreamingBitrate.coerceIn(MIN_STREAMING_BITRATE, MAX_STREAMING_BITRATE),
         subtitleSize = subtitleSize.coerceIn(1, 4),
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),

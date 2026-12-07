@@ -42,7 +42,7 @@ class LoginViewModelTest {
     @Test
     fun requiresUsernameWhenServerFilled() {
         val viewModel = LoginViewModel(FakeAuthRepository())
-        viewModel.onServerChange("192.168.5.26")
+        viewModel.onServerChange("192.0.2.26")
 
         viewModel.submit()
 
@@ -316,7 +316,7 @@ class LoginViewModelTest {
             runCurrent()
 
             assertNull(viewModel.state.value.missingField)
-            assertEquals("https://192.168.5.26:$port", repository.loginAttempts.single().server)
+            assertEquals("https://192.0.2.26:$port", repository.loginAttempts.single().server)
         }
     }
 
@@ -496,13 +496,13 @@ class LoginViewModelTest {
     )
 
     private fun fillForm(viewModel: LoginViewModel) {
-        viewModel.onServerChange("192.168.5.26")
+        viewModel.onServerChange("192.0.2.26")
         viewModel.onUsernameChange("kid")
         viewModel.onPasswordChange("pw")
     }
 
     private fun fakeSession() = Session(
-        server = "http://192.168.5.26:8096",
+        server = "http://192.0.2.26:8096",
         token = "token",
         userId = "uid",
         userName = "kid",

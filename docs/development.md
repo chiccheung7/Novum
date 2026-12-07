@@ -23,9 +23,7 @@
 
 ## 本机构建
 
-当前开发分支使用真实 Flutter/FVP 模块提供 MDK 实验内核，Media3 保持默认。版本号与构建编号分别以版本目录和 `app/build.gradle.kts` 为准。历史发布产物固定保存，不由后续开发覆盖。
-
-编译宿主前先安装固定 Flutter `3.50.0`，按照 [模块说明](../mdk-flutter/README.md) 执行 `tools/build-fvp.ps1`（Windows）或 `tools/build-fvp.sh`（Linux），生成本地 Maven 仓库。该步骤需要插件的 NDK/CMake 与网络依赖，生成物不入 Git。CI 先执行相同模块检查/构建，再运行下述主工程任务。
+应用使用 Media3 播放。版本号与构建编号分别以版本目录和 `app/build.gradle.kts` 为准。
 
 准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
 或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
@@ -44,14 +42,14 @@ Linux / macOS：
 ./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain
 ```
 
-Flutter 模块已构建后，宿主编译无需重新编译其 native 依赖或重建 Media3 FFmpeg；`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
+`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
 可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
 实际兼容能力还取决于设备和具体输出链路。需要 Media3 本地软解时按下文重建扩展；
 本扩展的视频输出是 SDR EGL/YUV（8-bit）及 RGBA8 回退，不应当作 HDR/DV 软件输出支持。
 
 ## 用 Docker 快速准备另一台机器
 
-现有 Docker 镜像是 Android 宿主的编译和检查环境，未自动安装 Flutter 或生成其 Maven 仓库。当前分支从干净源码构建时，必须先在容器工作副本准备 Flutter/NDK 并运行模块构建；`tools/docker/sync-excludes` 不导入宿主机的 build 目录。下列命令描述宿主工具链，不能替代模块前置步骤。
+Docker 镜像提供 Android 编译和检查环境。`tools/docker/sync-excludes` 不导入宿主机的 build 目录。可选 FFmpeg AAR 也不随源码自动提供；没有该文件仍可构建 App，但不包含此扩展提供的软件解码回退。
 
 产物为 APK / 测试报告。Android Studio、电视设备、
 模拟器、ADB 调试和画面验收仍在宿主机进行。
@@ -123,12 +121,12 @@ mkdir -p docker-output
   发布流程处理。容器的 debug 签名也可能与主机不同，覆盖安装已签名 APK 可能失败。
 
 默认无需 `.env`。当前 Compose 只插值 `NOVUM_UID` / `NOVUM_GID`（默认均为 `1000`）；
-可选 `.env` 用于这两个配置，其他变量不会自动传入容器。无需在其中填写 Emby 地址、
-账号或 Windows SDK 路径；Emby 在应用登录页配置，容器 SDK 固定安装在 `/opt/android-sdk`。
+可选 `.env` 用于这两个配置，其他变量不会自动传入容器。Emby 与 UHDNow 的地址和凭据
+在应用登录页配置，容器 SDK 固定安装在 `/opt/android-sdk`。
 SDK 许可仍通过上述显式 `--build-arg ACCEPT_ANDROID_SDK_LICENSES=yes` 参数传入。
 
-产物安装使用宿主机的 Platform Tools / ADB，连接与授权由设备完成，步骤见
-[README 的电视安装说明](../README.md#5-安装到电视)。容器不承担电视、模拟器或 Emby 服务的运行。
+产物安装使用宿主机的 T-Cast 脚本，Platform Tools 用于弹窗识别和安装内容核验，步骤见
+[README 的电视安装说明](../README.md#5-安装到电视)。构建产物在电视上运行，并连接登录时配置的媒体服务。
 
 查看空间占用用 `docker system df`。确实需要重置本项目容器缓存时再执行：
 
@@ -174,27 +172,6 @@ NDK/API、ABI、解码器配置和脚本指纹验证；旧音频库不会跳过�
 `--native-only` 入口和可选 ABI 命令见 [扩展说明](ffmpeg.md)。固定源码不意味着跨工具链
 逐字节复现历史 AAR；发布仍需记录对应源码、构建参数和产物 SHA-256，并遵守各组件许可。
 
-## 版本维护与验证状态
+## 版本维护
 
-Dockerfile 固定了 JDK 大版本、SDK Platform、Build Tools、命令行工具下载编号，以及
-NDK / CMake 版本。命令行工具包校验值来自 Google 官方仓库的 `cmdline-tools;23.0`
-Linux 元数据。JDK 基础镜像标签、apt 包和部分 SDK 包仍可能更新；此配置不承诺
-所有时间点生成完全相同的镜像。升级项目 SDK / JDK 时须同步 Dockerfile 和 CI。
-
-2026-12-01 在当前 Windows 主机完成了 Bash 语法和 Compose YAML 结构检查，核对了
-Google 官方命令行工具元数据与 Gradle 9.6.0 官方 SHA-256。此主机没有可用的 Docker CLI，
-因此尚未执行 `docker compose config`、镜像构建、容器内 APK / 单测 / lint 或 FFmpeg 全量编译；
-另一台机器首次使用时应执行上面的 CI 检查命令完成端到端验收。
-
-另外完成了 13 项 Bash 语法和入口边界检查，覆盖任务参数、失败退出码、导出错误、
-原生构建分派和源码/工作目录冲突。该检查使用记录型 rsync 替身与模拟构建脚本，
-只验证启动逻辑，不等同于真实文件同步、镜像或 Android 构建验证。
-
-2026-12-03 在 Windows 本机完成 FFmpeg 6.0.1 两 ARM 与 x86_64 静态库重建、
-ARM AAR、扩展 JVM 单测及 x86_64 真 JNI 仪器化测试。其验证范围和 Docker 检查不同，
-不代表已完成容器镜像或真实电视的播放性能、色彩与 HDR/DV 验收。
-
-参考：[sdkmanager](https://developer.android.com/tools/sdkmanager)、
-[Google SDK 仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)、
-[Compose 服务配置](https://docs.docker.com/reference/compose-file/services/)、
-[Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html)。
+升级 Android SDK、JDK 或 Gradle 时，保持本机、Docker 和 CI 的构建配置一致。实际验证以本次执行结果为准；构建脚本和可选原生扩展的使用方法见各自文档。

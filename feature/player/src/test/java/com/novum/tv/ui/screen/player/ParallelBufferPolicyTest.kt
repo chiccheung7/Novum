@@ -19,14 +19,10 @@ class ParallelBufferPolicyTest {
         assertFalse(canParallelBuffer(plan, "https://media.example/subtitle.srt"))
     }
 
-    @Test fun transcodeRemuxUnknownDurationAndBurnedSubtitlesStaySequential() {
-        assertFalse(canParallelBuffer(plan.copy(method = PlayMethod.Transcode), url))
+    @Test fun remuxUnknownDurationAndNonFileSourcesStaySequential() {
         assertFalse(canParallelBuffer(plan.copy(method = PlayMethod.DirectStream), url))
         assertFalse(canParallelBuffer(plan.copy(durationMs = null), url))
         assertFalse(canParallelBuffer(plan.copy(durationMs = 0), url))
-        assertFalse(canParallelBuffer(plan.copy(streamStartPositionMs = 100), url))
-        assertFalse(canParallelBuffer(plan.copy(serverSubtitleSelection = true), url))
-        assertFalse(canParallelBuffer(plan.copy(burnedInSubtitleLabel = "eng"), url))
     }
 
     @Test fun manifestLiveAndUnknownContainersStaySequentialEvenWithFileMetadata() {

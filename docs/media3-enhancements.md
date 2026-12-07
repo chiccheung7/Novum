@@ -29,7 +29,7 @@
 - FFmpeg 音频扩展已经接入。格式覆盖由实际 decoder 构建、MIME/profile 与协商决定，没有“95%”之类覆盖率证据。视频扩展也不等于桌面 FFmpeg 全格式全特性支持。[Media3 扩展说明](https://github.com/androidx/media/tree/1.11.1/libraries/decoder_ffmpeg)
 - 音频直通依赖设备、系统音频策略与 HDMI/回音壁能力；不把 AC3、E-AC3、DTS、DTS-HD、TrueHD 列表整体强制声明为支持。拔掉输出设备后下一次协商不会继续沿用旧声明。
 - `Surface.setFrameRate()` 是偏好提示，系统仍会考虑可用模式、用户设置和其他 Surface；60Hz-only 输出不能凭应用调用变成 23.976Hz。刷新率匹配并不需要把容器帧率伪装成真实渲染帧率。[Android 帧率 API](https://developer.android.com/media/optimize/performance/frame-rate)
-- HDR10、HDR10+、HLG、Dolby Vision 的正确解码与显示仍取决于平台与设备。Transform/Effect 的 tone mapping 有版本、路径和设备限制；把 HDR 当 SDR 会出现发灰，不能作为转换方案。当前不默认启用全帧 GPU effect 或超分，保留硬解直出及已存在的服务器转码策略。[Media3 HDR 播放支持](https://developer.android.com/media/media3/exoplayer/supported-formats#hdr_video_playback)、[官方 tone mapping 范围](https://developer.android.com/media/media3/transformer/tone-mapping)
+- HDR10、HDR10+、HLG、Dolby Vision 的正确解码与显示仍取决于平台与设备。Transform/Effect 的 tone mapping 有版本、路径和设备限制；把 HDR 当 SDR 会出现发灰，不能作为转换方案。当前不默认启用全帧 GPU effect 或超分，保持平台硬件解码路径；本播放器不请求服务器转码。[Media3 HDR 播放支持](https://developer.android.com/media/media3/exoplayer/supported-formats#hdr_video_playback)、[官方 tone mapping 范围](https://developer.android.com/media/media3/transformer/tone-mapping)
 - 当前客户端以 Emby HTTP(S) 播放地址为入口。新增 SMB/NFS/FTP 是新的媒体入口与凭据模型；现阶段不为扩展协议引入额外库或第二套网络栈。
 
 后续优先收集同片源同区间的首帧时间、输出/解码丢帧、缓冲时长、CPU/PSS 与实际输出格式。HDR/DV、ASS 动画和音频 bitstream 分开验收；普通 SDR 出图不能替代这些结果。

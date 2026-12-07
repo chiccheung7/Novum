@@ -5,8 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
-import com.novum.tv.data.settings.PlaybackMode
-import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.core.error.NovumError
@@ -54,8 +52,8 @@ class SettingsViewModelTest {
 
         viewModel.uiState.test {
             val success = awaitSuccess()
-            assertTrue(success.data.preferDirect)
             assertTrue(success.data.audioPassthrough)
+            assertTrue(success.data.parallelBuffering)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -154,24 +152,23 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun togglesDirectPlay() = runTest {
+    fun togglesParallelBuffering() = runTest {
         val repository = FakeSettingsRepository()
         val (viewModel, toast) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
-            viewModel.setPreferDirect(false)
-            assertEquals(listOf("优先直连播放：已关闭"), toast.texts)
+            viewModel.setParallelBuffering(false)
+            assertTrue(toast.texts.isEmpty())
             val updated = awaitSuccess()
-            assertFalse(updated.data.preferDirect)
-            assertEquals(PlaybackMode.Auto, updated.data.playbackMode)
+            assertFalse(updated.data.parallelBuffering)
             cancelAndIgnoreRemainingEvents()
         }
     }
 
     @Test
     fun seekStepSelectorUsesTheSharedAbsoluteLevelsWithoutResettingPlaybackOptions() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(playerEngine = PlayerEngineType.MdkExperimental, playbackMode = PlaybackMode.Auto))
+        val repository = FakeSettingsRepository()
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
@@ -180,7 +177,6 @@ class SettingsViewModelTest {
                 viewModel.setSeekStepSecondsLevel(level)
                 val saved = awaitSuccess().data
                 assertEquals(seconds, saved.seekStepSeconds)
-                assertEquals(PlaybackMode.Auto, saved.playbackMode)
             }
             viewModel.setSeekStepSecondsLevel(-1)
             assertEquals(SEEK_STEP_STEPS.first(), awaitSuccess().data.seekStepSeconds)
@@ -204,8 +200,8 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun markerSkipSwitchUpdatesWithoutErasingTheEngineOrOtherPlaybackPreferences() = runTest {
-        val initial = AppSettings(playerEngine = PlayerEngineType.MdkExperimental, seekStepSeconds = 30, subtitleSize = 4)
+    fun markerSkipSwitchUpdatesWithoutErasingOtherPreferences() = runTest {
+        val initial = AppSettings(seekStepSeconds = 30, subtitleSize = 4)
         val repository = FakeSettingsRepository(initial)
         val (viewModel, _) = viewModel(repository)
 

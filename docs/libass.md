@@ -27,7 +27,7 @@ Matroska 字体附件经 ASS 提取器送入 libass；普通 SRT、WebVTT、TTML
 | PGS / VobSub / DVB 图像字幕 | 图像不支持文字字号重排 | 不显示无法生效的文字样式控制 | 保留 |
 | 已由服务器烧进视频的字幕 | 本机无法修改 | 本机无法修改 | 本机无法单独修改 |
 
-ASS/SSA 的设备能力声明固定为外挂字幕（External），由本地 libass 渲染；应用不再提供请求服务器烧录 ASS/SSA 的选项。旧版本保存的烧录设置会在下一次设置写入时清理。PGS/VobSub 等图像字幕仍声明为 Encode，供不支持本地渲染的位图字幕走兼容路径。
+ASS/SSA 的设备能力声明固定为外挂字幕（External），由本地 libass 渲染；应用不请求服务器烧录字幕。旧版本保存的烧录设置会在下一次设置写入时清理。PGS/VobSub/DVB 等图像字幕由 Media3 本地字幕管线处理，应用不请求服务器编码或烧录它们。
 
 ## 版本、ABI 与构建
 
@@ -41,9 +41,9 @@ ASS/SSA 的设备能力声明固定为外挂字幕（External），由本地 lib
 
 该 AAR 已包含 `libass.so`、`libasskt.so` 和 `libc++_shared.so`，覆盖 `arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64`。无需再同时引入 `ass:0.5.1`，也不要用任意 `pickFirst` 隐藏其他依赖携带的同名 STL 冲突。已对下载的 AAR 检查：两个 64 位 ABI 的所有 ELF LOAD 段为 16 KB 对齐；两个 32 位 ABI 为 4 KB，不能宣称四种 ABI 都使用 16 KB ELF。APK 打包还须单独验证 zipalign 和实际安装。
 
-当前组合应用经过校验的构建变换保留 ass-kt 的 `libass.so`/`libasskt.so`，移除其旧 `libc++_shared.so`；Flutter/FVP 提供唯一的 NDK 28.2 共享 C++ runtime，并移除 FVP 内同名 libass。MDK 运行时使用保留的 libass C API。变换校验上游固定输入，不使用 `pickFirst`；符号覆盖验证的边界与最终 APK 校验方法见 [原生库归属](native-runtime.md)。实际 ASS 渲染仍需在两个内核上分别验收。
+当前应用直接使用经过 SHA-256 固定的 `ass-kt:0.5.1` AAR，其中包含 `libass.so`、`libasskt.so` 和 `libc++_shared.so`。Media3 是唯一播放内核，ASS/SSA 只经本地 libass 叠层渲染；构建不得过滤该 AAR 的运行库，也不得用 `pickFirst` 隐藏其他依赖的同名库冲突。原生库归属与最终 APK 校验方法见[原生库归属](native-runtime.md)。
 
-libass 适配层构建使用 Maven 中的预编译原生 AAR，不单独重建 libass。Flutter/FVP 模块构建的 NDK 需求另见 [模块说明](../mdk-flutter/README.md)，不能据此推定整个应用无需 NDK。原生库重建是独立流程，不应与可选 FFmpeg 的 NDK 版本混用。上游稳定标签声明 NDK `28.1.13356709`、CMake `3.22.1`，其原生工程 SDK 为 36；这些是独立原生重建的配置，App SDK 仍以本仓库代码为准。
+日常构建使用 Maven 中的预编译原生 AAR，不单独重建 libass。若要修改并重建 libass 原生库，按源码包说明使用上游稳定标签要求的 NDK `28.1.13356709`、CMake `3.22.1` 和 Android SDK 36；该流程与可选 FFmpeg 扩展的 NDK 构建相互独立。
 
 ## 许可与完整源码
 
@@ -94,11 +94,13 @@ bash ./rebuild-native.sh
 
 构建和自动化测试应覆盖 Media3 版本锁、ASS 与普通 Cue 路由隔离、字体缩放、seek / 延迟 / 选轨、字体附件边界、释放和 R8。真实电视还需验证复杂动画字幕、缺字字体回退、4K/不同缩放模式、HDR/Dolby Vision、反复进退播放与后台切换。未进行的设备验收不能由单元测试或依赖库 README 代替。`v0.2.20` 将本地 libass 接入及后续质量、性能修复纳入同一发布；应随该版本提供对应源码包、许可和 SHA256SUMS，最终发布验证以该版本构建及发布记录为准。
 
-设备测试入口（需要已经连接并授权的 Android 目标）：
+模拟器测试入口（需要已启动且支持对应 ABI 的 Android 模拟器）：
 
 ```powershell
 .\gradlew.bat :libass-media:connectedDebugAndroidTest :core:player:connectedDebugAndroidTest --max-workers=2 --console=plain
 ```
+
+在 TCL 电视上先用 `:core:player:assembleDebugAndroidTest` 构建测试 APK，按 [T-Cast 安装步骤](../README.md#5-安装到电视) 推送 `core/player/build/outputs/apk/androidTest/debug/player-debug-androidTest.apk`。推送前设置 `TV_PKG=com.novum.tv.core.player.test`。安装验明后，可用 `adb shell am instrument -w -e class com.novum.tv.core.player.LibassPlaybackIntegrationTest com.novum.tv.core.player.test/androidx.test.runner.AndroidJUnitRunner` 运行字幕集成用例。
 
 播放器集成测试使用真实 Media3 播放本地 WAV、外挂 ASS，以及由测试代码生成的 PCM + 内封 ASS Matroska 文件。内封文件的 CodecPrivate 不含对白，必须由原始字幕 Block 生成像素；测试同时检查暂停/seek、字幕延迟、切换 SRT、关闭字幕及释放，防止重复 Cue 和残留原生轨道。外挂字幕异步加载可以晚于音频 READY，测试需等待原生字幕轨就绪。原生模块还覆盖 JNI 字形输出、字号变化、媒体切换释放、过期帧缓存失效，以及同一暂停位置关闭/重选字幕和禁用/恢复时钟后的重绘。
 

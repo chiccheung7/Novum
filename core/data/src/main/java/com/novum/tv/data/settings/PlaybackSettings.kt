@@ -1,29 +1,6 @@
 package com.novum.tv.data.settings
 
-/** 使用名称持久化；不要调整已有值的拼写或使用 ordinal 存储。 */
-enum class PlaybackMode {
-    LocalDirect,
-    Auto,
-    ForceTranscode,
-}
-
-enum class PlayerEngineType {
-    Media3,
-    MdkExperimental;
-
-    companion object {
-        /** Persisted names are stable; removed engines and unknown names safely use Media3. */
-        fun fromStoredName(value: String?): PlayerEngineType = entries.firstOrNull { it.name == value } ?: Media3
-    }
-}
-
-/** 遥控器档位，两处设置入口使用同一组 bps 值。 */
-val STREAMING_BITRATE_STEPS: List<Long> = listOf(
-    8_000_000L, 20_000_000L, 40_000_000L, 80_000_000L, 140_000_000L,
-)
-
-const val MIN_STREAMING_BITRATE = 1_000_000L
-const val MAX_STREAMING_BITRATE = 200_000_000L
+/** Media3 是唯一播放引擎；旧 player_engine 设置不再读取。 */
 
 /** 全局设置与播放抽屉共用的单次快进/快退步长，单位秒。 */
 val SEEK_STEP_STEPS: List<Int> = listOf(5, 10, 15, 30, 60)

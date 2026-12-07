@@ -7,7 +7,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.novum.tv.model.DanmuArea
 import java.io.File
@@ -57,47 +56,52 @@ class DataStoreSettingsRepositoryTest {
 
         val settings = repository.settings.first()
 
-        assertTrue("优先直连默认开启", settings.preferDirect)
         assertTrue("音频直通默认开启", settings.audioPassthrough)
         assertTrue("字幕默认开启", settings.subtitleEnabledByDefault)
         assertEquals("片头默认 90 秒", 90, settings.skipIntroSeconds)
-        assertEquals(PlaybackMode.LocalDirect, settings.playbackMode)
-        assertEquals(PlayerEngineType.Media3, settings.playerEngine)
-        assertEquals(140_000_000L, settings.maxStreamingBitrate)
         assertTrue(settings.frameRateMatching)
         assertTrue(settings.parallelBuffering)
         assertTrue(settings.autoSkipMarkers)
     }
 
     @Test
-    fun playbackOptionsPersistAcrossAnUnrelatedWrite() = runTest {
+    fun localPlaybackOptionsPersistAcrossAnUnrelatedWrite() = runTest {
         val dataStore = createDataStore()
         val repository = DataStoreSettingsRepository(dataStore)
         repository.update { it.copy(
-            playbackMode = PlaybackMode.ForceTranscode,
-            playerEngine = PlayerEngineType.MdkExperimental,
-            maxStreamingBitrate = 20_000_000L,
             frameRateMatching = false,
             parallelBuffering = false,
         ) }
         repository.update { it.copy(subtitleSize = 3) }
 
         val saved = DataStoreSettingsRepository(dataStore).settings.first()
-        assertEquals(PlaybackMode.ForceTranscode, saved.playbackMode)
-        assertEquals(PlayerEngineType.MdkExperimental, saved.playerEngine)
-        assertEquals(20_000_000L, saved.maxStreamingBitrate)
         assertFalse(saved.frameRateMatching)
         assertFalse(saved.parallelBuffering)
     }
 
     @Test
-    fun legacyDirectPreferenceMigratesToAutoOnlyUntilAnExplicitModeIsStored() = runTest {
+    fun legacyRemotePlaybackPreferencesAreIgnoredAndRemovedOnWrite() = runTest {
         val dataStore = createDataStore()
-        dataStore.edit { it[booleanPreferencesKey("prefer_direct")] = false }
+        val legacyDirect = booleanPreferencesKey("prefer_direct")
+        val legacyMode = stringPreferencesKey("playback_mode")
+        val legacyEngine = stringPreferencesKey("player_engine")
+        val legacyBitrate = androidx.datastore.preferences.core.longPreferencesKey("max_streaming_bitrate")
+        dataStore.edit {
+            it[legacyDirect] = false
+            it[legacyMode] = "ForceTranscode"
+            it[legacyEngine] = "MdkExperimental"
+            it[legacyBitrate] = 8_000_000L
+        }
         val repository = DataStoreSettingsRepository(dataStore)
-        assertEquals(PlaybackMode.Auto, repository.settings.first().playbackMode)
-        repository.update { it.copy(playbackMode = PlaybackMode.LocalDirect) }
-        assertEquals(PlaybackMode.LocalDirect, DataStoreSettingsRepository(dataStore).settings.first().playbackMode)
+        val before = repository.settings.first()
+        assertTrue(before.frameRateMatching)
+        assertTrue(before.parallelBuffering)
+        repository.update { it.copy(subtitleSize = 3) }
+        assertNull(dataStore.data.first()[legacyDirect])
+        assertNull(dataStore.data.first()[legacyMode])
+        assertNull(dataStore.data.first()[legacyEngine])
+        assertNull(dataStore.data.first()[legacyBitrate])
+        assertEquals(3, repository.settings.first().subtitleSize)
     }
 
     @Test
@@ -203,30 +207,31 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun unknownPlaybackOptionsAndBitrateOutsideBoundsRemainUsable() = runTest {
+    fun unknownLegacyPlaybackPreferencesHaveNoEffectAndAreRemovedOnWrite() = runTest {
         val dataStore = createDataStore()
+        val legacyMode = stringPreferencesKey("playback_mode")
+        val legacyEngine = stringPreferencesKey("player_engine")
+        val legacyBitrate = androidx.datastore.preferences.core.longPreferencesKey("max_streaming_bitrate")
         dataStore.edit {
-            it[stringPreferencesKey("playback_mode")] = "FutureMode"
-            it[stringPreferencesKey("player_engine")] = "RemovedEngine"
-            it[longPreferencesKey("max_streaming_bitrate")] = Long.MAX_VALUE
+            it[legacyMode] = "FutureMode"
+            it[legacyEngine] = "RemovedEngine"
+            it[legacyBitrate] = Long.MAX_VALUE
         }
         val repository = DataStoreSettingsRepository(dataStore)
-        val stored = repository.settings.first()
-        assertEquals(PlaybackMode.LocalDirect, stored.playbackMode)
-        assertEquals(PlayerEngineType.Media3, stored.playerEngine)
-        assertEquals(MAX_STREAMING_BITRATE, stored.maxStreamingBitrate)
-        repository.update { it.copy(maxStreamingBitrate = -1L) }
-        assertEquals(MIN_STREAMING_BITRATE, repository.settings.first().maxStreamingBitrate)
+        assertTrue(repository.settings.first().frameRateMatching)
+        repository.update { it.copy(subtitleSize = 4) }
+        assertNull(dataStore.data.first()[legacyMode])
+        assertNull(dataStore.data.first()[legacyEngine])
+        assertNull(dataStore.data.first()[legacyBitrate])
     }
 
     @Test
     fun persistsUpdatedValues() = runTest {
         val repository = createRepository()
 
-        repository.update { it.copy(preferDirect = false, audioPassthrough = false) }
+        repository.update { it.copy(audioPassthrough = false) }
 
         val settings = repository.settings.first()
-        assertFalse(settings.preferDirect)
         assertFalse(settings.audioPassthrough)
     }
 
@@ -251,7 +256,7 @@ class DataStoreSettingsRepositoryTest {
         val writerScope = CoroutineScope(coroutineContext + writerJob)
         try {
             val repository = writerScope.createRepository()
-            repository.update { it.copy(seekStepSeconds = 15, playerEngine = PlayerEngineType.MdkExperimental) }
+            repository.update { it.copy(seekStepSeconds = 15) }
             repository.update { it.copy(audioPassthrough = false) }
         } finally {
             writerJob.cancelAndJoin()
@@ -259,56 +264,7 @@ class DataStoreSettingsRepositoryTest {
 
         val reopened = createRepository().settings.first()
         assertEquals(15, reopened.seekStepSeconds)
-        assertEquals(PlayerEngineType.MdkExperimental, reopened.playerEngine)
         assertFalse(reopened.audioPassthrough)
-    }
-
-    @Test
-    fun removedOrUnknownEngineNamesFallBackAndAreRewrittenWithoutChangingOtherSettings() = runTest {
-        val dataStore = createDataStore()
-        for (legacyName in listOf("LibVlc", "FutureEngine")) {
-            dataStore.edit {
-                it[stringPreferencesKey("player_engine")] = legacyName
-                it[stringPreferencesKey("playback_mode")] = PlaybackMode.ForceTranscode.name
-                it[intPreferencesKey("seek_step_seconds")] = 30
-                it[booleanPreferencesKey("audio_passthrough")] = false
-            }
-            val repository = DataStoreSettingsRepository(dataStore)
-            val before = repository.settings.first()
-            assertEquals(PlayerEngineType.Media3, before.playerEngine)
-            assertEquals(PlaybackMode.ForceTranscode, before.playbackMode)
-            assertEquals(30, before.seekStepSeconds)
-            assertFalse(before.audioPassthrough)
-            repository.update { it.copy(subtitleSize = 3) }
-            assertEquals(before.copy(subtitleSize = 3), repository.settings.first())
-            assertEquals(PlayerEngineType.Media3.name, dataStore.data.first()[stringPreferencesKey("player_engine")])
-        }
-    }
-
-    @Test
-    fun engineNamesRemainExplicitAndOnlySupportedChoicesAreExposed() {
-        assertEquals(listOf("Media3", "MdkExperimental"), PlayerEngineType.entries.map { it.name })
-        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName(null))
-        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("LibVlc"))
-        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("unknown"))
-        assertEquals(PlayerEngineType.Media3, PlayerEngineType.fromStoredName("Media3"))
-        assertEquals(PlayerEngineType.MdkExperimental, PlayerEngineType.fromStoredName("MdkExperimental"))
-    }
-
-    @Test
-    fun retiredEngineFallsBackAndExperimentalMdkPersistsAfterReopening() = runTest {
-        val writerJob = SupervisorJob()
-        try {
-            val store = CoroutineScope(coroutineContext + writerJob).createDataStore()
-            store.edit { it[stringPreferencesKey("player_engine")] = "RetiredEngine" }
-            val repository = DataStoreSettingsRepository(store)
-            assertEquals(PlayerEngineType.Media3, repository.settings.first().playerEngine)
-            repository.update { it.copy(playerEngine = PlayerEngineType.MdkExperimental) }
-            repository.update { it.copy(seekStepSeconds = 30) }
-        } finally { writerJob.cancelAndJoin() }
-        val reopened = createRepository().settings.first()
-        assertEquals(PlayerEngineType.MdkExperimental, reopened.playerEngine)
-        assertEquals(30, reopened.seekStepSeconds)
     }
 
     @Test
@@ -496,7 +452,6 @@ class DataStoreSettingsRepositoryTest {
             it[intPreferencesKey("skip_intro_seconds")] = 0
             it[intPreferencesKey("danmu_size")] = 0
             it[intPreferencesKey("danmu_speed")] = 99
-            it[booleanPreferencesKey("prefer_direct")] = false
         }
 
         val settings = DataStoreSettingsRepository(dataStore).settings.first()
@@ -509,7 +464,6 @@ class DataStoreSettingsRepositoryTest {
         assertEquals(15, settings.skipIntroSeconds)
         assertEquals(1, settings.danmuSize)
         assertEquals(3, settings.danmuSpeed)
-        assertFalse(settings.preferDirect)
     }
 
     @Test
@@ -549,7 +503,7 @@ class DataStoreSettingsRepositoryTest {
     fun persistsPinnedLineOwnerWithoutChangingOtherSettings() = runTest {
         val repository = createRepository()
         repository.update {
-            it.copy(preferDirect = false, subtitleSize = 3, playbackSpeed = 1.5f, danmuEnabled = true)
+            it.copy(subtitleSize = 3, playbackSpeed = 1.5f, danmuEnabled = true)
         }
         val previous = repository.settings.first()
 

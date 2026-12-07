@@ -65,14 +65,11 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.player.seekStepMs
 import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.audioOutputLabel
-import com.novum.tv.core.player.buildMediaItem
 import com.novum.tv.core.player.LibassSession
-import com.novum.tv.core.player.NativeBackendUnavailableException
 import com.novum.tv.feature.player.BuildConfig
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.displayLine
-import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.common.userMessage
@@ -124,8 +121,6 @@ import com.novum.tv.ui.theme.NovumShapes
  *   片尾浮钮、自然播完为 true；抽屉中途选集为 false），供收尾上报区分「看完」与
  *   「看一半换集」。
  * @param onExit 退出播放。
- * @param onMethodChanged 兜底切换后回调新的播放方式。
- * @param onRequestTranscode 请求服务端转码。
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
@@ -181,8 +176,8 @@ internal fun PlayerStage(
     versionStrategy: String = "",
     onExit: () -> Unit,
     onPlaybackCompleted: () -> Unit = onExit,
-    onMethodChanged: (PlayMethod) -> Unit,
-    onRequestTranscode: (Long) -> Unit,
+    /** Report natural media completion when autoplay advances without leaving the screen. */
+    onPlaybackFinished: () -> Unit = {},
     audioPassthrough: Boolean,
     /** 设备是否具备压缩音频直通能力（信息面板判定音频输出路径用）。 */
     passthroughCapable: Boolean = false,
@@ -205,22 +200,14 @@ internal fun PlayerStage(
     danmuActions: DanmuActions? = null,
     /** 弹幕手动搜索的预填关键词（当前标题）。 */
     danmuSearchPrefill: String = "",
-    onSelectServerSubtitle: (Int) -> Unit = {},
-    subtitleSwitching: Boolean = false,
-    subtitleSwitchError: String? = null,
-    onSubtitleSwitchFailed: (PlaybackPlan) -> Boolean = { false },
-    onRebuildServerStream: (Long) -> Unit = {},
     onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
     onRetryFailedPlayback: (Long, PlaybackPlan) -> Unit = onRetryPlayback,
     playbackAttempt: Int = 0,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
-    onNativeBackendFailed: (PlaybackCheckpoint) -> Unit = onPlaybackFailed,
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
     onPlaybackSettingsChanged: (com.novum.tv.data.settings.AppSettings) -> Unit = {},
-    onTryLocalEngine: (Long) -> Boolean = { false },
-    onUseMedia3: (Long) -> Unit = {},
-    onRequestLocalDirect: (Long) -> Unit = {},
+    onTrySoftwareVideo: (Long) -> Boolean = { false },
     markerSkipState: PlayerMarkerAutoSkip? = null,
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
@@ -258,15 +245,14 @@ internal fun PlayerStage(
     var interactionTick by remember { mutableIntStateOf(0) }
     var confirmExit by remember { mutableStateOf(false) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
-    var submittedSeekTarget by remember { mutableStateOf<Long?>(null) }
     // 播放设置抽屉（· M4；tab 化）
     // 文案在组合期解析（供回调里使用，避免在非组合上下文读资源）
     val reloadingNotice = stringResource(R.string.player_drawer_reloading)
     val subtitleOffLabel = stringResource(R.string.player_drawer_subtitle_off)
     // 兜底提示与轨道展示名的文案也在组合期解析（回调/非组合函数里直接用局部值）
-    val fallbackNotice = stringResource(R.string.player_fallback_notice)
     val audioTrackFallback = stringResource(R.string.player_track_audio)
     val textTrackFallback = stringResource(R.string.player_track_subtitle)
+    val seekUnavailableText = stringResource(R.string.error_playback_seek_unavailable)
     val channelsTemplate = stringResource(R.string.player_track_channels)
     // 画面比例钮的当前档位文案（组合期解析，随 scaleMode 切换重组）
     val scaleText = when (scaleMode) {
@@ -287,14 +273,10 @@ internal fun PlayerStage(
     var drawerAdjusting by remember { mutableStateOf(false) }
     var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
     var textTracks by remember(player) { mutableStateOf<List<TrackOption>>(emptyList()) }
-    var activeBurnedInLabel by remember(player, plan) { mutableStateOf(plan.burnedInSubtitleLabel) }
     var activePlan by remember(player, plan) { mutableStateOf(plan) }
-    val libassActive = usesLibassSubtitles(libassSession != null, assSelected, activePlan)
+    val libassActive = usesLibassSubtitles(libassSession != null, assSelected)
     val subtitlePlanLive by rememberUpdatedState(activePlan)
 
-    // 兜底状态：一旦切过转码就不再切回，避免在两个地址之间反复横跳
-    var fallbackUsed by remember(player, plan.url) { mutableStateOf(false) }
-    var transcodeRequested by remember(player, plan.url) { mutableStateOf(false) }
     var playbackFailed by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
     var failedPositionMs by remember(player, plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
     var failedPlan by remember(player, plan, playbackAttempt) { mutableStateOf(plan) }
@@ -310,8 +292,6 @@ internal fun PlayerStage(
     var networkRetryUsed by remember(player) { mutableStateOf(false) }
     var failedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
     var displayedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
-    var failedNativeBackendError by remember(player) { mutableStateOf<NativeBackendUnavailableException?>(null) }
-    var displayedNativeBackendError by remember(player) { mutableStateOf<NativeBackendUnavailableException?>(null) }
     val livePlayer by rememberUpdatedState(player)
 
     // 播放时钟：只在这里写入，读取点下沉到进度条，避免整页每 500ms 重组
@@ -350,6 +330,7 @@ internal fun PlayerStage(
     val playbackFailedLive by rememberUpdatedState(playbackFailed)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
     val playbackCompletedLive by rememberUpdatedState(onPlaybackCompleted)
+    val playbackFinishedLive by rememberUpdatedState(onPlaybackFinished)
     // 字幕延迟在抽屉里实时变化，listener 只随 player 注册，必须读最新值
     val subtitleDelayLive by rememberUpdatedState(subtitleDelayMs)
     var nextEpisodeDismissed by remember { mutableStateOf(false) }
@@ -375,7 +356,7 @@ internal fun PlayerStage(
         ControlItem.entries.associateWith { FocusRequester() }
     }
 
-    // 轨道列表：以播放器运行时 Tracks 为权威（含服务端转码后实际可切换的轨道）
+    // 轨道列表以 Media3 当前 Tracks 为权威，确保切换与实际解码选择一致。
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
@@ -397,26 +378,16 @@ internal fun PlayerStage(
         onDispose { player.removeListener(listener) }
     }
 
-    /**
-     * 网络错误先刷新同一播放方案；解码错误继续沿原有兜底链前进。
-     *
-     * @param positionMs 切换瞬间的播放位置。
-     */
-    fun switchToFallback(
-        positionMs: Long,
-        networkError: NovumError? = null,
-        nativeBackendError: NativeBackendUnavailableException? = null,
-    ) {
+    /** Refresh a failed local stream once after a retryable network error. */
+    fun handlePlaybackFailure(positionMs: Long, networkError: NovumError? = null) {
         if (recoveryPending || playbackFailed) return
         fun showFailure() {
             displayedNetworkError = networkError
-            displayedNativeBackendError = nativeBackendError
             failedPositionMs = positionMs
             failedPlan = player.activePlaybackPlan() ?: activePlan
             player.activePlaybackPlan()?.let { failed ->
                 val checkpoint = PlaybackCheckpoint(failed, positionMs, player.mediaDurationMs())
-                if (nativeBackendError != null) onNativeBackendFailed(checkpoint)
-                else onPlaybackFailed(checkpoint)
+                onPlaybackFailed(checkpoint)
             }
             // Save intent/tracks before clearing the item. A late READY event must
             // never restart the failed stream behind its error overlay.
@@ -428,63 +399,21 @@ internal fun PlayerStage(
             speedPickerVisible = false
             versionPickEpisode = null
         }
-        // A stalled native worker says nothing about the selected subtitle, codec
-        // or server. Handle it before those paths can spend their recovery budget.
         val current = player.activePlaybackPlan() ?: activePlan
         val recoveryAction = resolvePlaybackRecovery(
-            current, false, transcodeRequested, networkError, networkRetryUsed,
-            nativeBackendUnavailable = nativeBackendError != null,
+            networkError, networkRetryUsed,
         )
-        if (recoveryAction == PlaybackRecoveryAction.ShowBackendUnavailable) {
-            showFailure()
-            return
-        }
-        if (onSubtitleSwitchFailed(player.activePlaybackPlan() ?: plan)) return
-        val preferServer = ((current.videoSpec?.width ?: 0) > 1920 || (current.videoSpec?.height ?: 0) > 1080) &&
-            current.effectivePlaybackMode != com.novum.tv.data.settings.PlaybackMode.LocalDirect
-        if (networkError == null && current.method != PlayMethod.Transcode && !preferServer && onTryLocalEngine(positionMs)) {
+        if (networkError == null && onTrySoftwareVideo(positionMs)) {
             recoveryPending = true
             return
         }
         when (recoveryAction) {
-            PlaybackRecoveryAction.RequestLocalDirect -> {
-                recoveryPending = true
-                onRequestLocalDirect(positionMs)
-            }
             PlaybackRecoveryAction.RetryPlayback -> {
                 networkRetryUsed = true
                 recoveryPending = true
-                onRetryPlayback(positionMs, player.activePlaybackPlan() ?: activePlan)
+                onRetryPlayback(positionMs, current)
             }
-            PlaybackRecoveryAction.RequestTranscode -> {
-                transcodeRequested = true
-                recoveryPending = true
-                onRequestTranscode(positionMs)
-            }
-
-            PlaybackRecoveryAction.ShowFailure, PlaybackRecoveryAction.ShowBackendUnavailable -> showFailure()
-
-            PlaybackRecoveryAction.UseFallback -> {
-                fallbackUsed = true
-                activeBurnedInLabel = plan.fallbackBurnedInSubtitleLabel
-                activePlan = plan.copy(
-                    url = requireNotNull(plan.fallbackUrl), method = plan.fallbackMethod ?: PlayMethod.Transcode,
-                    burnedInSubtitleLabel = activeBurnedInLabel,
-                    burnedInSubtitleIndex = plan.fallbackBurnedInSubtitleIndex,
-                    serverSubtitleSelection = plan.serverSubtitleSelection || activeBurnedInLabel != null,
-                    serverSubtitleStreamIndex = plan.fallbackBurnedInSubtitleIndex ?: plan.serverSubtitleStreamIndex,
-                    streamStartPositionMs = plan.fallbackStreamStartPositionMs,
-                    fallbackUrl = null, fallbackMethod = null,
-                )
-                player.setMediaItem(
-                    buildMediaItem(activePlan, subtitlesEnabled),
-                    localPlaybackPosition(activePlan, positionMs),
-                )
-                player.prepare()
-                // setMediaItem/prepare 保留播放意图，错误恢复不能解除用户主动暂停。
-                onMethodChanged(plan.fallbackMethod ?: PlayMethod.Transcode)
-                notice = fallbackNotice
-            }
+            PlaybackRecoveryAction.ShowFailure -> showFailure()
         }
     }
 
@@ -501,7 +430,6 @@ internal fun PlayerStage(
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
                 (mediaItem?.localConfiguration?.tag as? PlaybackPlan)?.let {
                     activePlan = it
-                    activeBurnedInLabel = it.burnedInSubtitleLabel
                 }
                 cueScheduler.cancel()
                 subtitleCues = emptyList()
@@ -529,10 +457,8 @@ internal fun PlayerStage(
             override fun onCues(cueGroup: CueGroup) {
                 // Read the current track synchronously: a cue may arrive before Compose observes
                 // the track-change state. ASS is clocked/rendered only by the native session.
-                val currentPlan = player.activePlaybackPlan() ?: subtitlePlanLive
-                if (currentPlan.serverSubtitleSelection || currentPlan.burnedInSubtitleLabel != null ||
-                    usesLibassSubtitles(libassSession != null,
-                        LibassSession.isAssSelected(player.currentTracks), currentPlan)
+                if (usesLibassSubtitles(libassSession != null,
+                    LibassSession.isAssSelected(player.currentTracks))
                 ) {
                     cueScheduler.cancel()
                     subtitleCues = emptyList()
@@ -550,8 +476,7 @@ internal fun PlayerStage(
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 cueScheduler.onTracksChanged(tracks)
                 assSelected = LibassSession.isAssSelected(tracks)
-                if (usesLibassSubtitles(libassSession != null, assSelected,
-                        player.activePlaybackPlan() ?: subtitlePlanLive)) {
+                if (usesLibassSubtitles(libassSession != null, assSelected)) {
                     cueScheduler.cancel()
                     subtitleCues = emptyList()
                 }
@@ -560,12 +485,11 @@ internal fun PlayerStage(
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                // 留痕：错误码是排查"缓冲慢→报错"的唯一线索（2001 系=网络/HTTP，
-                // 3001 系=解码）。没有这行，实机只能看到"播放失败"四个字。
+                // Media3/OkHttp messages and stack traces can include private server URLs,
+                // media identifiers and api_key query parameters. Keep only stable error codes.
                 android.util.Log.e(
                     "NovumPlayer",
-                    "player error ${error.errorCodeName}(${error.errorCode}): ${error.message}",
-                    error,
+                    "player error ${error.errorCodeName}(${error.errorCode})",
                 )
                 // 只记录错误次数，真正切换放到 LaunchedEffect：listener 里读不到最新的兜底状态。
                 // 播放器回调不保证在主线程，Compose State 统一投递到主线程再写。
@@ -576,7 +500,6 @@ internal fun PlayerStage(
                     if (livePlayer === player && eventItem != null && eventItem === player.currentMediaItem) {
                         failedMediaItem = eventItem
                         failedNetworkError = playbackNetworkError(error)
-                        failedNativeBackendError = playbackNativeBackendUnavailable(error)
                         playerErrorTick++
                     }
                 }
@@ -608,7 +531,7 @@ internal fun PlayerStage(
     // 播放器报错即尝试兜底
     LaunchedEffect(player, playerErrorTick) {
         if (livePlayer === player && playerErrorTick > 0 && failedMediaItem === player.currentMediaItem) {
-            switchToFallback(player.mediaPositionMs(), failedNetworkError, failedNativeBackendError)
+            handlePlaybackFailure(player.mediaPositionMs(), failedNetworkError)
         }
     }
 
@@ -625,7 +548,6 @@ internal fun PlayerStage(
             bandwidthBps.longValue = sample?.receivedBitsPerSecond ?: bandwidthEstimateLive()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthBps.longValue)
             // 显示模式请求异步处理，轮询公开 API 的反馈，不能据此推定面板实际时序。
-            liveStats.engineType = engine?.type
             liveStats.runtime = engine?.runtimeStats() ?: com.novum.tv.core.player.EngineRuntimeStats.EMPTY
             liveStats.bufferedAheadSeconds = (liveStats.runtime.cacheAheadMs ?: 0L) / 1_000L
             liveStats.displayMode = displayModeText()
@@ -638,7 +560,7 @@ internal fun PlayerStage(
                     autoSkipMarkersLive,
                 )
                 when (action) {
-                    is MarkerSkipAction.Intro -> player.seekToMediaPosition(action.targetPositionMs) { onRebuildServerStream(it) }
+                    is MarkerSkipAction.Intro -> player.seekToMediaPosition(action.targetPositionMs)
                     is MarkerSkipAction.Outro -> if (!autoNextEnabledLive || nextEpisodeIdLive == null) {
                         // A non-seekable server stream must not request a new stream
                         // at its end. Finish through the normal progress-report path.
@@ -690,7 +612,10 @@ internal fun PlayerStage(
                 if (sample.ended) {
                     autoNextFired = true
                     autoNextSecondsLeft.intValue = 0
-                    if (sample.enabled && !autoNextCancelled && nextId != null) openEpisodeLive(nextId, null, true)
+                    if (sample.enabled && !autoNextCancelled && nextId != null) {
+                        playbackFinishedLive()
+                        openEpisodeLive(nextId, null, false)
+                    }
                     else playbackCompletedLive()
                     return@collect
                 }
@@ -801,37 +726,12 @@ internal fun PlayerStage(
     }
 
     // 较旧请求完成时保留用户刚排队的新目标，不能把后一次按键吃掉。
-    LaunchedEffect(activePlan) {
-        val submitted = submittedSeekTarget ?: return@LaunchedEffect
-        if (activePlan.startPositionMs == submitted) {
-            if (scrubTarget == submitted) scrubTarget = null
-            submittedSeekTarget = null
-        }
-    }
-    LaunchedEffect(subtitleSwitchError) {
-        if (subtitleSwitchError == null) return@LaunchedEffect
-        notice = subtitleSwitchError
-        if (scrubTarget == submittedSeekTarget) scrubTarget = null
-        submittedSeekTarget = null
-    }
-
-    // 连续按键只发一次 seek；服务器重建较慢时保留目标，避免时钟轮询把进度条拉回去。
+    // 连续按键只发一次本地 seek，避免时钟轮询把进度条拉回去。
     LaunchedEffect(scrubTarget) {
         val target = scrubTarget ?: return@LaunchedEffect
         delay(SCRUB_THROTTLE_MS)
-        if (submittedSeekTarget != null) {
-            submittedSeekTarget = target
-            onRebuildServerStream(target)
-            return@LaunchedEffect
-        }
         val positionBeforeSeek = player.mediaPositionMs()
-        var rebuilding = false
-        player.seekToMediaPosition(target) {
-            rebuilding = true
-            submittedSeekTarget = it
-            onRebuildServerStream(it)
-        }
-        if (rebuilding) return@LaunchedEffect
+        player.seekToMediaPosition(target)
         position.longValue = target
         // A seekable flag does not guarantee that every server/device stream actually
         // honors seekTo. Keep the optimistic thumb until the absolute timeline confirms it.
@@ -843,10 +743,10 @@ internal fun PlayerStage(
             android.util.Log.w(
                 "NovumPlayer",
                 "Local seek did not reach target=$target; actual=${player.mediaPositionMs()}, " +
-                    "before=$positionBeforeSeek. Rebuilding server stream.",
+                "before=$positionBeforeSeek.",
             )
-            submittedSeekTarget = target
-            onRebuildServerStream(target)
+            scrubTarget = null
+            notice = seekUnavailableText
         }
     }
 
@@ -1069,7 +969,6 @@ internal fun PlayerStage(
             val boxAspect = maxWidth / maxHeight
             val videoAspect = videoAspectRatio
             val surfaceModifier = when {
-                engine?.ownsVideoView == true -> Modifier.fillMaxSize()
                 videoAspect == null -> Modifier.fillMaxSize()
                 scaleMode == VideoScaleMode.Stretch -> Modifier
                     .aspectRatio(videoAspect)
@@ -1095,8 +994,6 @@ internal fun PlayerStage(
                 frameRateMatching = playbackSettings?.frameRateMatching != false,
                 frameRate = activePlan.videoSpec?.frameRate,
                 playbackSpeed = speed,
-                engine = engine,
-                scaleMode = scaleMode,
                 modifier = surfaceModifier,
             )
         }
@@ -1121,7 +1018,7 @@ internal fun PlayerStage(
                 scaleMode = scaleMode,
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if (!activePlan.serverSubtitleSelection && activePlan.burnedInSubtitleLabel == null) {
+        } else {
             // 普通文字字幕保留黑边落位/用户样式；ASS 的作者坐标不进入这条路径。
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val bottomBarHeight = bottomLetterboxHeight(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode).dp
@@ -1280,9 +1177,6 @@ internal fun PlayerStage(
                 onSubtitleDelayChanged = onSubtitleDelayChanged,
                 subtitleSize = subtitleSize,
                 onSubtitleSizeChanged = onSubtitleSizeChanged,
-                subtitleStyleSupported = engine?.supportsSubtitleStyle != false,
-                audioDelaySupported = engine?.supportsAudioDelay != false,
-                passthroughSupported = engine?.supportsPassthrough != false,
                 subtitleWeight = subtitleWeight,
                 onSubtitleWeightChanged = onSubtitleWeightChanged,
                 subtitleOffsetLevel = subtitleOffsetLevel,
@@ -1300,13 +1194,8 @@ internal fun PlayerStage(
                     selectManualTrack(player, option, isText = false) { onRememberTrack(option, false) }
                 },
                 onSelectText = { option ->
-                    if (activeBurnedInLabel == null) {
-                        selectManualTrack(player, option, isText = true) { onRememberTrack(option, true) }
-                    }
+                    selectManualTrack(player, option, isText = true) { onRememberTrack(option, true) }
                 },
-                onSelectServerSubtitle = onSelectServerSubtitle,
-                subtitleSwitching = subtitleSwitching,
-                subtitleSwitchError = subtitleSwitchError,
                 onTogglePassthrough = {
                     drawerVisible = false
                     onSetPassthrough(!audioPassthrough)
@@ -1394,16 +1283,10 @@ internal fun PlayerStage(
 
         if (playbackFailed) {
             PlaybackFailureDialog(
-                title = stringResource(if (displayedNativeBackendError != null)
-                    R.string.player_native_backend_unavailable_title else R.string.player_error_title),
-                message = when (displayedNativeBackendError?.reason) {
-                    NativeBackendUnavailableException.Reason.Timeout -> stringResource(R.string.player_native_backend_timeout_hint)
-                    null -> displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint)
-                    else -> stringResource(R.string.player_native_backend_unavailable_hint)
-                },
+                title = stringResource(R.string.player_error_title),
+                message = displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint),
                 onRetry = {
-                    if (displayedNativeBackendError != null) onUseMedia3(failedPositionMs)
-                    else onRetryFailedPlayback(failedPositionMs, failedPlan)
+                    onRetryFailedPlayback(failedPositionMs, failedPlan)
                 },
                 onReturn = onExit,
             )

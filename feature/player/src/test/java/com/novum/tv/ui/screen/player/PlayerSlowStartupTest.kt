@@ -24,7 +24,7 @@ class PlayerSlowStartupTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun elapsedTimeWithoutAnActualPlayerErrorNeverRefreshesOrTranscodesTheStream() {
+    fun elapsedTimeWithoutAnActualPlayerErrorDoesNotRefreshThePlaybackPlan() {
         val player = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val plan = PlaybackPlan(
             url = "https://media.example/slow", method = PlayMethod.DirectPlay,
@@ -33,7 +33,6 @@ class PlayerSlowStartupTest {
         )
         val mounted = mutableStateOf(true)
         var refreshes = 0
-        var transcodes = 0
         // Keep the initial non-READY state without starting any real network I/O.
         // The removed 8-second watchdog used to interrupt this state on time alone.
         player.setMediaItem(buildMediaItem(plan, subtitlesEnabled = true), plan.startPositionMs)
@@ -59,8 +58,6 @@ class PlayerSlowStartupTest {
                         nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> },
                         onExit = {},
-                        onMethodChanged = {},
-                        onRequestTranscode = { transcodes++ },
                         onRetryPlayback = { _, _ -> refreshes++ },
                         audioPassthrough = false,
                         onSetPassthrough = {},
@@ -71,7 +68,6 @@ class PlayerSlowStartupTest {
             composeRule.mainClock.advanceTimeBy(32_000)
             composeRule.runOnIdle {
                 assertEquals(0, refreshes)
-                assertEquals(0, transcodes)
                 assertNotNull(player.currentMediaItem)
                 mounted.value = false
             }

@@ -157,6 +157,17 @@ fun NovumLinePickerPanel(
             color = NovumPalette.Paper,
             modifier = Modifier.padding(horizontal = 32.dp),
         )
+        if (!loading && !unavailable && displayLines.orEmpty().isNotEmpty() &&
+            displayLines.orEmpty().all { it.latencyMs == Long.MAX_VALUE }
+        ) {
+            Text(
+                text = stringResource(R.string.line_picker_latency_unavailable_hint),
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+                modifier = Modifier.padding(horizontal = 32.dp),
+                textAlign = TextAlign.Center,
+            )
+        }
         // Only the middle content scrolls; title and recovery/details actions keep
         // their padding even on the 800x450dp canvas used by the largest UI scale.
         NovumFocusScrollScope(focusMargin = 8.dp, deadZone = 0.dp) {

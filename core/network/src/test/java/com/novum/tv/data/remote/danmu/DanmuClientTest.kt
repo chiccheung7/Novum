@@ -3,6 +3,7 @@ package com.novum.tv.data.remote.danmu
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -14,6 +15,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmuClientTest {
+    @Test fun nativeDanmuUsesTheSelectedAccessLineRatherThanTheVideoDeliveryOrigin() {
+        val holder = SessionHolder().apply { update(session("https://login.example", "native-token").copy(serviceKind = ServiceKind.UhdNow)) }
+        val client = DanmuClient(Json, holder)
+        val owner = holder.capture()
+        holder.setUhdAccessLine(owner, "https://selected-access.example")
+        assertEquals("https://selected-access.example/api/v1/danmu/native-token/api/v2", client.baseUrl())
+        assertEquals("https://login.example", owner.server)
+        holder.update(session("https://other.example", "other-token").copy(serviceKind = ServiceKind.UhdNow))
+        holder.setUhdAccessLine(owner, "https://stale.example")
+        assertEquals("https://other.example/api/v1/danmu/other-token/api/v2", client.baseUrl())
+    }
+
     @Test
     fun apiInstanceIsReusedAcrossAccountChanges() {
         val holder = SessionHolder().apply { update(session("https://first.example", "first-token")) }

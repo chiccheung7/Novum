@@ -1,0 +1,427 @@
+package com.novum.tv.data.repository.uhd
+
+import com.novum.tv.core.dispatcher.DispatcherProvider
+import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.result.NovumResult
+import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.EmbyApi
+import com.novum.tv.data.remote.emby.EmbyApiProvider
+import com.novum.tv.data.repository.DefaultMediaRepository
+import com.novum.tv.data.repository.ProviderMediaRepository
+import com.novum.tv.data.repository.UhdFeaturesRepository
+import com.novum.tv.data.repository.UhdLibraryModeStore
+import com.novum.tv.data.line.LineProbe
+import com.novum.tv.data.remote.uhd.UhdMediaId
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.session.Session
+import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.testing.FakeMediaStrings
+import com.novum.tv.testing.FakeSettingsRepository
+import com.novum.tv.testing.NoopNovumLogger
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+
+class UhdRepositoriesTest {
+    @Test fun nativeLinePickerProbesEachAccessOriginAndRanksByApiLatency() = runBlocking {
+        val fixture = Fixture { request ->
+            assertEquals("/api/v1/stream/playback/domains", request.url.encodedPath)
+            // The second origin deliberately responds more slowly so this checks
+            // measured ordering instead of merely reflecting the API's sort_order.
+            if (request.url.host == "second.example") Thread.sleep(120)
+            """[{"id":"second","domain":"https://second.example","name":"Second","sort_order":20},{"id":"first","domain":"https://first.example","name":"First","sort_order":1}]"""
+        }
+        val lines = fixture.lines().lines()
+        assertEquals(listOf("First", "Second"), lines.map { it.name })
+        assertTrue(lines.all { it.latencyMs in 1 until Long.MAX_VALUE })
+        assertTrue("Expected the slower origin to have greater API latency: $lines", lines[0].latencyMs < lines[1].latencyMs)
+        assertEquals(3, fixture.requests.size)
+        assertEquals(3, fixture.requests.count { it.url.encodedPath.endsWith("/playback/domains") })
+        assertEquals(2, fixture.requests.count { it.url.host != "access.example" })
+    }
+
+    @Test fun nativeBrowseUsesSelectedAccessLineAndKeepsOriginalAccountIdentity() = runBlocking {
+        val fixture = Fixture { request ->
+            assertEquals("selected-access.example", request.url.host)
+            when {
+                request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("normal")
+                else -> """{"items":[]}"""
+            }
+        }
+        val owner = fixture.sessions.capture()
+        val namespace = owner.playbackPrefsNamespace()
+        fixture.sessions.setUhdAccessLine(owner, "https://selected-access.example")
+        assertTrue(fixture.media().libraries() is NovumResult.Success)
+        assertSame(owner, fixture.sessions.capture())
+        assertEquals(namespace, fixture.sessions.playbackPrefsNamespace())
+        assertTrue(fixture.requests.any { it.url.encodedPath.endsWith("/library/collections") && it.url.queryParameter("mode") == "normal" })
+    }
+
+    @Test fun accountModeIsCachedForCollectionsAndSearch() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("anime")
+            request.url.encodedPath.endsWith("/library/collections") -> """{"items":[]}"""
+            request.url.encodedPath.endsWith("/library/search") -> """{"items":[],"truncated":false}"""
+            else -> error("Unexpected native endpoint: ${request.url.encodedPath}")
+        } }
+        val repository = fixture.media()
+        assertTrue(repository.libraries() is NovumResult.Success)
+        assertTrue(repository.items(parentId = null, startIndex = 0, limit = 20, sortBy = "SortName",
+            ascending = true, searchTerm = "sample") is NovumResult.Success)
+
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/library") })
+        assertEquals(listOf("anime", "anime"), fixture.requests
+            .filter { it.url.encodedPath.endsWith("/library/collections") || it.url.encodedPath.endsWith("/library/search") }
+            .map { it.url.queryParameter("mode") })
+    }
+
+    @Test fun cachedModeDoesNotCrossSessionSnapshots() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary(
+                if (request.url.host == "access.example") "anime" else "normal",
+            )
+            request.url.encodedPath.endsWith("/library/collections") -> """{"items":[]}"""
+            else -> error("Unexpected native endpoint: ${request.url.encodedPath}")
+        } }
+        assertTrue(fixture.media().libraries() is NovumResult.Success)
+        fixture.sessions.update(Session("https://next.example", "next-credential", "", "", "", "device", ServiceKind.UhdNow))
+        assertTrue(fixture.media().libraries() is NovumResult.Success)
+
+        assertEquals(2, fixture.requests.count { it.url.encodedPath.endsWith("/me/library") })
+        assertEquals(listOf("anime", "normal"), fixture.requests
+            .filter { it.url.encodedPath.endsWith("/library/collections") }
+            .map { it.url.queryParameter("mode") })
+    }
+
+    @Test fun calendarUsesCachedAccountModeForBothEndpoints() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("anime")
+            request.url.encodedPath.endsWith("/library/calendar/days") -> "[]"
+            request.url.encodedPath.endsWith("/library/calendar/items") -> """{"items":[]}"""
+            else -> error("Unexpected native endpoint: ${request.url.encodedPath}")
+        } }
+        val features = UhdFeaturesRepository(fixture.client, fixture.sessions, fixture.libraryModes)
+        assertTrue(features.librarySettings() is NovumResult.Success)
+        assertTrue(features.calendar(1) is NovumResult.Success)
+
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/library") })
+        val calendarRequests = fixture.requests.filter { it.url.encodedPath.contains("/library/calendar/") }
+        assertEquals(2, calendarRequests.size)
+        assertTrue(calendarRequests.all { it.url.queryParameter("mode") == "anime" })
+    }
+
+    @Test fun providerRejectsAnOldNativeRouteAfterSwitchingToEmbyBeforeAnyRequest() = runBlocking {
+        val fixture = Fixture { error("No native endpoint may run") }
+        val provider = fixture.provider()
+        assertTrue(provider.supportsNativeFeatures())
+        fixture.sessions.update(Session("https://emby.example", "emby-fixture", "user", "name", "Emby", "device"))
+        val series = UhdMediaId.encode("tv", "series-raw")
+        val result = provider.detail(series) as NovumResult.Failure
+        assertTrue(result.error is NovumError.Unauthorized)
+        assertTrue(provider.seasons(series) is NovumResult.Failure)
+        assertTrue(provider.items(UhdMediaId.encode("collection", "library"), 0, 30) is NovumResult.Failure)
+        assertTrue(provider.setFavorite(series, true) is NovumResult.Failure)
+        assertTrue(fixture.requests.isEmpty())
+        assertFalse(provider.supportsNativeFeatures())
+    }
+
+    @Test fun nativeRepositoryCannotBorrowAnEmbySessionsTokenEvenWithANativeId() = runBlocking {
+        val fixture = Fixture { error("Wrong protocol must never reach HTTP") }
+        fixture.sessions.update(Session("https://emby.example", "emby-fixture", "user", "name", "Emby", "device"))
+        assertTrue(fixture.media().libraries() is NovumResult.Failure)
+        assertTrue(fixture.playback().plan(UhdMediaId.encode("movie", "movie")) is NovumResult.Failure)
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test fun nativeEpisodeDetailAndSpecialSeasonKeepTheirDifferentOpaqueIds() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/episodes/episode-raw") -> """{"series":${media("series-raw")},"season":{"id":"special-season","season_number":0},"episode":{"id":"episode-raw","media_id":"series-raw","season_id":"special-season","episode_number":2,"title":"Special","duration":1800,"user_state":{"played":false,"position_ms":12000}}}"""
+            request.url.encodedPath.endsWith("/assets") -> """{"videos":[],"subtitles":[]}"""
+            request.url.encodedPath.endsWith("/credits") -> {
+                assertEquals("/api/v1/stream/media/series-raw/credits", request.url.encodedPath)
+                """{"items":[{"person_id":"person-raw","name":"Actor","role":"actor"}],"next_cursor":null}"""
+            }
+            request.url.encodedPath.endsWith("/seasons") -> """{"items":[{"id":"special-season","media_id":"series-raw","season_number":0,"total_episodes":1,"user_state":{"played":false}}]}"""
+            request.url.encodedPath.endsWith("/episodes") -> {
+                assertEquals("/api/v1/stream/tv/series-raw/seasons/special-season/episodes", request.url.encodedPath)
+                """{"page":1,"page_size":100,"total":1,"items":[{"id":"episode-raw","media_id":"series-raw","season_id":"special-season","episode_number":2,"title":"Special","duration":1800,"user_state":{"played":false,"position_ms":12000}}]}"""
+            }
+            else -> error("Unexpected native endpoint")
+        } }
+        val repository = fixture.media()
+        val detail = (repository.detail(UhdMediaId.encode("episode", "episode-raw")) as NovumResult.Success).value
+        assertEquals("Series", detail.seriesId?.let { if (UhdMediaId.decode(it)?.kind == "tv") "Series" else null })
+        assertEquals("series-raw", UhdMediaId.decode(detail.seriesId!!)?.rawId)
+        assertEquals(0, detail.seasonIndex)
+        assertEquals(12000L, detail.resumePositionMs)
+        assertEquals(30, detail.runtimeMinutes)
+        assertEquals("person-raw", UhdMediaId.decode(detail.cast.single().id!!)?.rawId)
+        val series = UhdMediaId.encode("tv", "series-raw")
+        val season = (repository.seasons(series) as NovumResult.Success).value.single()
+        assertEquals("special-season", UhdMediaId.decode(season.id)?.rawId)
+        val episode = (repository.episodes(series, season.id) as NovumResult.Success).value.single()
+        assertEquals(0, episode.seasonIndex)
+        assertEquals(season.id, episode.seasonId)
+        assertTrue(fixture.requests.none { it.url.encodedPath.contains("/Users/") })
+    }
+
+    @Test fun cursorPaginationUsesOpaqueCursorAndDoesNotInventTotal() = runBlocking {
+        val fixture = Fixture { request ->
+            assertEquals("/api/v1/stream/library/collections/collection-raw/items", request.url.encodedPath)
+            assertNull(request.url.queryParameter("mode"))
+            if (request.url.queryParameter("cursor") == null) """{"items":[${media("one")}],"next_cursor":"opaque:+/="}"""
+            else {
+                assertEquals("opaque:+/=", request.url.queryParameter("cursor"))
+                """{"items":[${media("two")}],"next_cursor":null}"""
+            }
+        }
+        val repository = fixture.media()
+        val collection = UhdMediaId.encode("collection", "collection-raw")
+        val first = (repository.items(collection, 0, 1) as NovumResult.Success).value
+        assertEquals(true, first.hasMore)
+        assertFalse(first.totalIsExact)
+        val second = (repository.items(collection, 1, 1) as NovumResult.Success).value
+        assertEquals(false, second.hasMore)
+        assertTrue(second.totalIsExact)
+        assertEquals(2, second.total)
+        assertEquals("two", UhdMediaId.decode(second.items.single().id)?.rawId)
+        assertEquals(2, fixture.requests.size)
+    }
+
+    @Test fun planUsesResolvedDomainAndReportsActualSelectedAssetWithoutTokenUrls() = runBlocking {
+        val fixture = playbackFixture()
+        val repository = fixture.playback()
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        val plan = (repository.plan(item, mediaSourceId = "asset-two") as NovumResult.Success).value
+        assertEquals("https://delivery.example/play/video/two", plan.url)
+        assertEquals("https://delivery.example", plan.authorizationOrigin)
+        assertEquals("asset-two", plan.mediaSourceId)
+        assertEquals("https://delivery.example/play/subtitle/sub", plan.subtitles.single().url)
+        assertFalse(plan.url.contains("fixture-credential"))
+        val reporter = repository.sessionReporter()
+        reporter.reportStarted(item, 5000, plan.method, plan.playSessionId)
+        reporter.reportStopped(item, 7000, plan.method, plan.playSessionId)
+        val reports = fixture.requests.filter { it.url.encodedPath.contains("/playback/progress") || it.url.encodedPath.contains("/playback/stopped") }
+        assertEquals(2, reports.size)
+        reports.forEach { request ->
+            val body = Json.parseToJsonElement(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).jsonObject
+            assertEquals("movie-raw", body["item_id"]!!.jsonPrimitive.content)
+            assertEquals("asset-two", body["asset_id"]!!.jsonPrimitive.content)
+            assertEquals("fixture-credential", request.header("Authorization"))
+            assertEquals("access.example", request.url.host)
+        }
+        assertEquals("/api/v1/stream/playback/stopped", reports.last().url.encodedPath)
+    }
+
+    @Test fun naturalPlaybackCompletionUsesFinishedEndpoint() = runBlocking {
+        val fixture = playbackFixture()
+        val repository = fixture.playback()
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        val plan = (repository.plan(item) as NovumResult.Success).value
+        val reporter = repository.sessionReporter()
+
+        reporter.reportStarted(item, 0, plan.method, plan.playSessionId)
+        reporter.reportFinished(item, 120_000, plan.method, plan.playSessionId)
+
+        val paths = fixture.requests.map { it.url.encodedPath }
+        assertTrue(paths.any { it.endsWith("/playback/progress") })
+        assertTrue(paths.any { it.endsWith("/playback/finished") })
+        assertFalse(paths.any { it.endsWith("/playback/stopped") })
+    }
+
+    @Test fun episodePlaybackRejectsAssetsWithoutTheExactEpisodeId() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
+            request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+            request.url.encodedPath.endsWith("/episodes/episode-raw/assets") -> """{"videos":[
+                {"asset_id":"series-asset","media_id":"series-raw","name":"series.mkv","play_url":"/play/video/series","duration":1000},
+                {"asset_id":"unknown-asset","media_id":"series-raw","episode_id":null,"name":"unknown.mkv","play_url":"/play/video/unknown","duration":1000},
+                {"asset_id":"other-episode-asset","media_id":"series-raw","episode_id":"another-episode","name":"other.mkv","play_url":"/play/video/other","duration":1000},
+                {"asset_id":"matching-episode-asset","media_id":"series-raw","episode_id":"episode-raw","name":"episode.mkv","play_url":"/play/video/episode","duration":1000}
+            ],"subtitles":[]}"""
+            else -> error("Unexpected episode playback endpoint")
+        } }
+        val item = UhdMediaId.encode("episode", "episode-raw")
+        val result = fixture.playback().plan(item) as NovumResult.Success
+        assertEquals("matching-episode-asset", result.value.mediaSourceId)
+        assertEquals("https://delivery.example/play/video/episode", result.value.url)
+    }
+
+    @Test fun eachPlanResolvesAgainAndAnOldReporterCannotWriteAfterAccountChange() = runBlocking {
+        val fixture = playbackFixture()
+        val repository = fixture.playback()
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        val reporter = repository.sessionReporter()
+        val first = (repository.plan(item) as NovumResult.Success).value
+        repository.plan(item)
+        assertEquals(2, fixture.requests.count { it.url.encodedPath.endsWith("/resolve") })
+        fixture.sessions.update(Session("https://other.example", "other-credential", "", "", "", "device", ServiceKind.UhdNow))
+        reporter.reportProgress(item, 9000, first.method, first.playSessionId)
+        assertEquals(0, fixture.requests.count { it.url.encodedPath.endsWith("/progress") })
+    }
+
+    @Test fun nativeProviderUsesResolvedAssetsWithoutEmbyTranscodeOptions() = runBlocking {
+        val fixture = playbackFixture()
+        val result = fixture.playback().plan(UhdMediaId.encode("movie", "movie-raw"))
+        val plan = (result as NovumResult.Success).value
+        assertEquals("https://delivery.example/play/video/one", plan.url)
+        assertEquals("asset-one", plan.mediaSourceId)
+        assertTrue(fixture.requests.any { it.url.encodedPath.endsWith("/assets") })
+        assertTrue(fixture.requests.none { it.url.encodedPath.contains("/Videos/") })
+    }
+
+    @Test fun automaticPlaybackUsesTheFasterAdvertisedAccessLineAndReusesItsMeasurement() = runBlocking {
+        val fixture = multiLinePlaybackFixture()
+        val repository = fixture.playback()
+        val item = UhdMediaId.encode("movie", "movie-raw")
+
+        repeat(2) {
+            val plan = (repository.plan(item) as NovumResult.Success).value
+            assertEquals("https://fast.example", plan.lineBaseUrl)
+            assertEquals("Fast", plan.lineLabel)
+        }
+        assertEquals("https://fast.example", fixture.sessions.uhdAccessServer())
+        val domains = fixture.requests.filter { it.url.encodedPath.endsWith("/domains") }
+        assertEquals(2, domains.count { it.url.host == "access.example" })
+        assertEquals(1, domains.count { it.url.host == "fast.example" })
+        assertEquals(2, fixture.requests.count {
+            it.url.host == "fast.example" && it.url.encodedPath.endsWith("/fast/resolve")
+        })
+    }
+
+    @Test fun manualPinSelectsTheNamedAccessLineWithoutProbingAlternatives() = runBlocking {
+        val fixture = multiLinePlaybackFixture()
+        val preferences = AppSettings(
+            pinnedLineUrl = "https://ACCESS.example:443/",
+            pinnedLineAccountKey = checkNotNull(fixture.sessions.playbackPrefsNamespace()),
+        )
+        val plan = (fixture.playback(preferences).plan(UhdMediaId.encode("movie", "movie-raw")) as NovumResult.Success).value
+
+        assertEquals("https://access.example", plan.lineBaseUrl)
+        assertTrue(fixture.requests.none { it.url.host == "fast.example" })
+    }
+
+    @Test fun retryExcludesTheFailedAccessLine() = runBlocking {
+        val fixture = multiLinePlaybackFixture()
+        val repository = fixture.playback()
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        assertEquals("https://fast.example", (repository.plan(item) as NovumResult.Success).value.lineBaseUrl)
+
+        val retry = repository.plan(item, excludeLine = "https://FAST.example:443/") as NovumResult.Success
+
+        assertEquals("https://access.example", retry.value.lineBaseUrl)
+        assertEquals("https://access.example", fixture.sessions.uhdAccessServer())
+        assertEquals(listOf("fast.example", "access.example"), fixture.requests.filter {
+            it.url.encodedPath.endsWith("/resolve")
+        }.map { it.url.host })
+    }
+
+    @Test fun malformedPlaybackPlanLeavesTheCurrentAccessLineInPlace() = runBlocking {
+        val fixture = multiLinePlaybackFixture(malformedTracks = true)
+        val choice = fixture.playback().plan(UhdMediaId.encode("movie", "movie-raw"))
+
+        assertTrue(choice is NovumResult.Failure)
+        assertEquals("https://access.example", fixture.sessions.uhdAccessServer())
+        assertTrue(fixture.requests.any { it.url.host == "fast.example" && it.url.encodedPath.endsWith("/assets") })
+    }
+
+    @Test fun automaticPlaybackRetainsServerOrderWhenNoAdvertisedOriginCanBeMeasured() = runBlocking {
+        val fixture = Fixture(requestStatus = { request ->
+            if (request.url.encodedPath.endsWith("/domains") && request.url.host != "access.example") 503 else 200
+        }) { request ->
+            when {
+                request.url.encodedPath.endsWith("/domains") ->
+                    """[{"id":"second","domain":"https://second.example","name":"Alpha","sort_order":2},
+                        {"id":"first","domain":"https://first.example","name":"Zulu","sort_order":1}]"""
+                request.url.encodedPath.endsWith("/first/resolve") -> """{"domain":"https://delivery.example"}"""
+                request.url.encodedPath.endsWith("/assets") -> """{"videos":[${asset("asset-one", "one")}],"subtitles":[]}"""
+                else -> error("Unexpected native playback endpoint")
+            }
+        }
+
+        val plan = (fixture.playback().plan(UhdMediaId.encode("movie", "movie-raw")) as NovumResult.Success).value
+
+        assertEquals("https://first.example", plan.lineBaseUrl)
+    }
+
+    @Test fun forbiddenRemainsForbiddenInsteadOfInvalidatingThePlayingAccount() = runBlocking {
+        val fixture = Fixture(status = 403) { "{}" }
+        val result = fixture.media().libraries() as NovumResult.Failure
+        assertEquals(403, (result.error as NovumError.Server).code)
+        assertEquals("fixture-credential", fixture.sessions.capture().token)
+    }
+
+    private class Fixture(
+        status: Int = 200,
+        requestStatus: (Request) -> Int = { status },
+        exchange: (Request) -> String,
+    ) {
+        val sessions = SessionHolder().apply { update(Session("https://access.example", "fixture-credential", "", "", "", "device", ServiceKind.UhdNow)) }
+        val requests = CopyOnWriteArrayList<Request>()
+        private val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request(); requests += request
+            val status = requestStatus(request)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
+                .body("{\"ok\":${status == 200},\"data\":${exchange(request)}}".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val client = UhdNowClient(Json, sessions, transport)
+        val libraryModes = UhdLibraryModeStore(client, sessions)
+        private val dispatchers = object : DispatcherProvider { override val io = Dispatchers.Unconfined; override val main = Dispatchers.Unconfined; override val default = Dispatchers.Unconfined }
+        fun media() = UhdMediaRepository(client, sessions, libraryModes, dispatchers, FakeMediaStrings)
+        private val lineProbe = LineProbe(object : EmbyApiProvider {
+            override fun api(baseUrl: String): EmbyApi = error("Native lines must not query Emby")
+        }, sessions, NoopNovumLogger, client)
+        fun lines() = lineProbe
+        fun provider() = ProviderMediaRepository(DefaultMediaRepository(object : EmbyApiProvider {
+            override fun api(baseUrl: String): EmbyApi = error("No Emby endpoint may run")
+        }, sessions, dispatchers, FakeMediaStrings, NoopNovumLogger), media(), sessions)
+        fun playback(preferences: AppSettings = AppSettings()) =
+            UhdPlaybackRepository(client, sessions, FakeSettingsRepository(preferences), dispatchers, lineProbe)
+    }
+
+    private fun fixtureLibrary(mode: String) =
+        """{"collections":[{"id":"collection-raw","name":"Library"}],"preferences":{"mode":"$mode","${mode}_collection_ids":null}}"""
+
+    private fun playbackFixture() = Fixture { request -> when {
+        request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
+        request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+        request.url.encodedPath.endsWith("/assets") -> """{"videos":[${asset("asset-one", "one")},${asset("asset-two", "two")}],"subtitles":[{"asset_id":"sub","format":"srt","play_url":"/play/subtitle/sub","languages":["chi"]}]}"""
+        else -> "{}"
+    } }
+
+    private fun multiLinePlaybackFixture(malformedTracks: Boolean = false) = Fixture { request ->
+        when {
+            request.url.encodedPath.endsWith("/domains") -> {
+                if (request.url.host == "access.example") Thread.sleep(160)
+                """[{"id":"original","domain":"https://access.example","name":"Original","sort_order":0},
+                    {"id":"fast","domain":"https://fast.example","name":"Fast","sort_order":1}]"""
+            }
+            request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+            request.url.encodedPath.endsWith("/assets") -> {
+                val video = asset("asset-one", "one").let {
+                    if (malformedTracks) it.replace("\"audio_tracks\":[]", "\"audio_tracks\":[{}]") else it
+                }
+                """{"videos":[$video],"subtitles":[]}"""
+            }
+            else -> error("Unexpected native playback endpoint")
+        }
+    }
+
+    companion object {
+        private fun media(id: String) = """{"id":"$id","type":"tv","title":"Title","release_year":2026,"rating":85,"genres":[],"user_state":{}}"""
+        private fun asset(id: String, path: String) = """{"asset_id":"$id","media_id":"movie-raw","name":"$id.mkv","play_url":"/play/video/$path","duration":120,"audio_tracks":[],"subtitle_tracks":[]}"""
+    }
+}

@@ -14,7 +14,14 @@ import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.data.session.SessionStore
+import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.remote.uhd.UhdHttpException
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -44,6 +51,8 @@ class DefaultAuthRepository @Inject constructor(
     private val sessionStore: SessionStore,
     private val sessionHolder: SessionHolder,
     private val dispatchers: DispatcherProvider,
+    private val strings: MediaStrings,
+    private val uhdClient: UhdNowClient? = null,
 ) : AuthRepository {
 
     // Network calls may finish out of order. Only the latest login intent can publish a session;
@@ -57,6 +66,58 @@ class DefaultAuthRepository @Inject constructor(
     private val sessionIntent = AtomicReference(SessionIntent())
     private val sessionCommit = Mutex()
     private var committedRevision = 0L // Protected by sessionCommit.
+
+    override suspend fun lastServiceKind(): ServiceKind = sessionStore.lastServiceKind()
+
+    override suspend fun loginUhd(
+        rawServer: String, username: String, password: String, code: String?, remember: Boolean,
+    ): NovumResult<Session> {
+        val revision = sessionIntent.updateAndGet {
+            SessionIntent(it.revision + 1, it.rememberRevision + 1, remember)
+        }.revision
+        val server = rawServer.toHttpUrlOrNull()?.takeIf {
+            it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
+        } ?: return failureOf(NovumError.Server(400, strings.uhdInvalidServer()))
+        if (code != null && !code.matches(Regex("[0-9]{8}"))) {
+            return failureOf(NovumError.Server(400, strings.uhdInvalidLoginCode()))
+        }
+        val client = uhdClient ?: return failureOf(NovumError.Unknown())
+        return withContext(dispatchers.io) {
+            sessionHolder.allowLoginCleartextOrigin(server.toString())
+            try {
+                // A consumed code must not be retried against alternate hosts or protocols.
+                val auth = if (code == null) client.login(server.toString(), username, password)
+                    else client.loginWithCode(server.toString(), code)
+                val identity = client.identity(server.toString(), auth.token)
+                val userId = runCatchingSuspend { client.subscription(identity)["user_id"]?.jsonPrimitive?.contentOrNull }
+                    .getOrNull().orEmpty()
+                val value = Session(
+                    server = server.toString().trimEnd('/'), token = auth.token,
+                    userId = userId, userName = username, serverName = "UHDNow",
+                    deviceId = sessionStore.deviceId(), serviceKind = ServiceKind.UhdNow,
+                    expiresAt = auth.expiresAt,
+                )
+                val committed = sessionCommit.withLock {
+                    currentCoroutineContext().ensureActive()
+                    val intent = sessionIntent.get()
+                    if (intent.revision != revision) return@withLock false
+                    withContext(NonCancellable) {
+                        if (intent.remember) sessionStore.saveSession(value, if (code == null) password else null)
+                        else sessionStore.saveIdentity(value.server, value.userName, ServiceKind.UhdNow)
+                        sessionHolder.update(value)
+                        committedRevision = revision
+                    }
+                    true
+                }
+                if (committed) successOf(value) else failureOf(NovumError.Unknown())
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: UhdHttpException) {
+                val message = strings.uhdLoginError(error.status, useCode = code != null)
+                failureOf(NovumError.Server(error.status, message))
+            } catch (error: Exception) { failureOf(error.toNovumError()) }
+            finally { sessionHolder.clearLoginCleartextOrigin(server.toString()) }
+        }
+    }
 
     override suspend fun login(
         rawServer: String,

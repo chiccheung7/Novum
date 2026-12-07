@@ -30,4 +30,26 @@ object FakeMediaStrings : MediaStrings {
     }
 
     override fun danmuRateLimited(): String = "弹幕请求较多，请稍后重试"
+
+    override fun danmuHttpError(code: Int): String = when (code) {
+        401 -> "弹幕凭证无效或已过期，请检查当前账户的凭证"
+        403 -> "弹幕访问受限，请检查订阅、剩余流量和当前接入域名"
+        404 -> "弹幕路由未开放或请求的资源不存在"
+        502 -> "弹幕上游连接或响应异常，请稍后重试"
+        503 -> "弹幕服务未配置或暂时不可用，请稍后重试"
+        504 -> "弹幕上游请求超时，请稍后重试"
+        else -> "服务器返回异常（$code）"
+    }
+
+    override fun danmuRateLimited(seconds: Long): String = "弹幕请求较多，请等待 $seconds 秒后重试"
+
+    override fun uhdInvalidServer(): String = "请输入有效的 UHDNow 接入地址"
+    override fun uhdInvalidLoginCode(): String = "请输入 8 位登录码，保留开头的 0"
+    override fun uhdLoginError(status: Int, useCode: Boolean): String = when (status) {
+        401 -> if (useCode) "登录码无效、过期或已使用，请生成新码" else "账号或媒体客户端密码不正确"
+        403 -> "邮箱未验证或订阅不可用，请处理后重新生成登录码"
+        409 -> "登录会话数已达上限，请处理设备后重新生成登录码"
+        429 -> "登录请求较多，请稍后重试"
+        else -> "UHDNow 服务暂不可用，请重试"
+    }
 }

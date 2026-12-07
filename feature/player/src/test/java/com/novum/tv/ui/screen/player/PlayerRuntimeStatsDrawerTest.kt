@@ -23,7 +23,6 @@ import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import com.novum.tv.core.player.EngineRuntimeStats
-import com.novum.tv.data.settings.PlayerEngineType
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.testing.RepoPaths
@@ -46,7 +45,7 @@ class PlayerRuntimeStatsDrawerTest {
     private var densityPx = 1f
 
     @Test fun unknownIsNotReportedAsZeroAndMeasuredZeroIsVisibleAtLargeFontSize() {
-        val stats = PlayerLiveStats().apply { engineType = PlayerEngineType.MdkExperimental }
+        val stats = PlayerLiveStats()
         compose.setContent {
             rootView = LocalView.current.rootView
             val density = LocalDensity.current
