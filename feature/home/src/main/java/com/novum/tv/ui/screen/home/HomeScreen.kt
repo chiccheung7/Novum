@@ -158,6 +158,13 @@ fun HomeScreen(
     // 首页 Back 分层：内容区先「回顶 + 焦点回 Hero 播放 CTA」，焦点已在播放
     // CTA（或无 Hero）才走二次退出——误按一次返回不会直接丢会话。
     BackHandler {
+        // 首页尚未完成首屏加载时没有可恢复的焦点目标；继续走回顶和二次
+        // 退出门会把骨架页留在屏幕上，用户需要额外按两次返回才能离开。
+        // 此时直接结束 Activity，避免从其他页签返回首页骨架后再次叠加退出层。
+        if (feedState is UiState.Loading) {
+            context.findActivity()?.finish()
+            return@BackHandler
+        }
         val heroAvailable = feedState is UiState.Success && heroPresentationAvailable
         if (heroPlayHasFocus || !heroAvailable) {
             if (exitGate.onBack(SystemClock.uptimeMillis())) {

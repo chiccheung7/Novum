@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.home
 
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import android.app.Activity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.Lifecycle
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.platform.LocalContext
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.HomeEntry
@@ -28,14 +30,41 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.awaitCancellation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class HomeBackFocusTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun backWhileHomeIsLoadingFinishesWithoutShowingAnotherExitLayer() {
+        val viewModel = HomeViewModel(object : MediaRepository by NoopMediaRepository {
+            override suspend fun feed(): NovumResult<HomeFeed> = awaitCancellation()
+        }, NoopAuthRepository)
+        val toast = NovumToastController()
+        lateinit var backDispatcher: OnBackPressedDispatcher
+        lateinit var activity: Activity
+        composeRule.setContent {
+            val owner = checkNotNull(LocalOnBackPressedDispatcherOwner.current)
+            val context = LocalContext.current
+            SideEffect {
+                backDispatcher = owner.onBackPressedDispatcher
+                activity = context as Activity
+            }
+            CompositionLocalProvider(LocalNovumToast provides toast) {
+                NovumTheme {
+                    HomeScreen({}, {}, {}, { _, _ -> }, viewModel = viewModel)
+                }
+            }
+        }
+        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        assertTrue("Loading home must finish instead of exposing a second exit gate", activity.isFinishing)
+    }
 
     @Test
     fun backReturnsToTheVisiblePlayActionAfterASilentEmptyPoolResult() {

@@ -125,7 +125,7 @@ mkdir -p docker-output
 在应用登录页配置，容器 SDK 固定安装在 `/opt/android-sdk`。
 SDK 许可仍通过上述显式 `--build-arg ACCEPT_ANDROID_SDK_LICENSES=yes` 参数传入。
 
-产物安装使用宿主机的 T-Cast 脚本，Platform Tools 用于弹窗识别和安装内容核验，步骤见
+产物安装只能使用宿主机的 T-Cast 脚本，不能直接执行 `adb install`。Platform Tools 仅用于弹窗识别和安装内容核验，步骤见
 [README 的电视安装说明](../README.md#5-安装到电视)。构建产物在电视上运行，并连接登录时配置的媒体服务。
 
 查看空间占用用 `docker system df`。确实需要重置本项目容器缓存时再执行：

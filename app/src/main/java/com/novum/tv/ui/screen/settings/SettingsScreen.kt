@@ -1,6 +1,7 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.activity.compose.BackHandler
+import android.os.Build
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,7 @@ import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.update.installedAppArchitecture
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -629,6 +631,10 @@ private fun SectionContent(
                     InfoRow(
                         label = stringResource(R.string.settings_version),
                         value = BuildConfig.VERSION_NAME,
+                    )
+                    InfoRow(
+                        label = stringResource(R.string.settings_architecture),
+                        value = installedAppArchitecture(context.applicationInfo.nativeLibraryDir, Build.SUPPORTED_ABIS.toList()),
                     )
                     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                     SettingsUpdate(

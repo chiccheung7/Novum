@@ -75,7 +75,7 @@ docker compose run --rm dev clean :app:assembleDebug
 
 ### 5. 安装到电视
 
-在**宿主机**使用 T-Cast 脚本推送对应电视 ABI 的 APK。电视与宿主机须在可互访的局域网。脚本使用 Platform Tools 识别 T-Cast 弹窗并核对已安装的 APK。先将宿主机的 `ANDROID_HOME` 指向 SDK，再在 PowerShell 执行：
+在**宿主机**使用 T-Cast 脚本推送对应电视 ABI 的 APK。电视与宿主机须在可互访的局域网。脚本使用 Platform Tools 识别 T-Cast 弹窗并核对已安装的 APK；不要直接使用 `adb install`。先将宿主机的 `ANDROID_HOME` 指向 SDK，再在 PowerShell 执行：
 
 ```powershell
 $env:ADB_PATH = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'

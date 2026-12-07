@@ -76,8 +76,10 @@ fun NovumNavHost(
         }
         navController.navigate(route) {
             // 常驻页同层切换：回退栈只保留首页，按返回键总能一步步回到首页
-            popUpTo(HomeRoute)
+            // 保存各页签的 back-stack state，返回首页时不会重新创建加载态页面。
+            popUpTo(HomeRoute) { saveState = true }
             launchSingleTop = true
+            restoreState = true
         }
     }
 

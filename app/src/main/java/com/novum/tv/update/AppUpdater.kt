@@ -57,7 +57,7 @@ class AppUpdater internal constructor(
             .followSslRedirects(false).build(),
         CoroutineScope(SupervisorJob() + Dispatchers.IO),
         BuildConfig.VERSION_NAME,
-        Build.SUPPORTED_ABIS.toList(),
+        installedAppAbis(context.applicationInfo.nativeLibraryDir, Build.SUPPORTED_ABIS.toList()),
     )
     private val client = client.newBuilder().followSslRedirects(false)
         .addNetworkInterceptor { chain ->

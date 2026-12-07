@@ -57,6 +57,15 @@ class ReleasePolicyTest {
     }
 
     @Test
+    fun selectsTheReleaseAssetForTheAbiOfTheInstalledPackage() {
+        val arm32 = asset("Novum-0.2.9-armeabi-v7a.apk")
+        val arm64 = asset("Novum-0.2.9-arm64-v8a.apk")
+        val installedAbis = installedAppAbis("/data/app/com.novum.tv/lib/arm", listOf("arm64-v8a", "armeabi-v7a"))
+
+        assertEquals(arm32.url, release(arm64, arm32).toAppRelease(installedAbis)?.downloadUrl)
+    }
+
+    @Test
     fun cannotSelectAnApkForAForeignAbi() {
         assertNull(release(asset("Novum-0.2.9-arm64-v8a.apk"))
             .toAppRelease(listOf("armeabi-v7a")))
