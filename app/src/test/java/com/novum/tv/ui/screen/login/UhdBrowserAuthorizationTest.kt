@@ -6,13 +6,16 @@ import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.AuthRepository
+import com.novum.tv.data.repository.LoginIntent
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.testing.MainDispatcherRule
 import com.novum.tv.testing.NoopAuthRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Before
@@ -91,6 +94,11 @@ class UhdBrowserAuthorizationTest {
         val authorization = UhdBrowserAuthorization(context)
         val calls = mutableListOf<Pair<String, String?>>()
         val auth = object : AuthRepository by NoopAuthRepository {
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
             override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
                 calls += rawServer to code
                 assertTrue(username.isEmpty() && password.isEmpty())
@@ -140,6 +148,11 @@ class UhdBrowserAuthorizationTest {
             override suspend fun lastUsername() = "previous-user"
             override suspend fun lastPassword() = "previous-password"
             override suspend fun shouldRememberCredentials() = true
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
             override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
                 assertEquals("https://callback-api.example:8443/root", rawServer)
                 assertFalse(remember)
@@ -168,6 +181,11 @@ class UhdBrowserAuthorizationTest {
         val authorization = UhdBrowserAuthorization(context)
         var exchanges = 0
         val repository = object : AuthRepository by NoopAuthRepository {
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
             override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
                 exchanges++
                 return NovumResult.Failure(NovumError.Network())
@@ -193,6 +211,11 @@ class UhdBrowserAuthorizationTest {
         var rememberWrites = 0
         val repository = object : AuthRepository by NoopAuthRepository {
             override suspend fun setRememberCredentials(remember: Boolean) { rememberWrites++ }
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
             override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
                 exchange.await()
                 return NovumResult.Failure(NovumError.Network())
@@ -221,5 +244,42 @@ class UhdBrowserAuthorizationTest {
         model.onRememberChange(false)
         assertFalse(model.state.value.remember)
         assertEquals(1, rememberWrites)
+    }
+
+    @Test fun leavingDuringCallbackExchangeRevokesItsIntentAndIgnoresItsLateResult() = runTest {
+        val authorization = UhdBrowserAuthorization(context)
+        val exchange = CompletableDeferred<Unit>()
+        var submittedIntent: LoginIntent? = null
+        var revokedIntent: LoginIntent? = null
+        val repository = object : AuthRepository by NoopAuthRepository {
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> {
+                submittedIntent = intent
+                withContext(NonCancellable) { exchange.await() }
+                return NovumResult.Success(Session(rawServer, "fixture-token", "viewer", "viewer", "UHDNow", "device", ServiceKind.UhdNow))
+            }
+            override suspend fun invalidateLoginIntent(intent: LoginIntent) { revokedIntent = intent }
+        }
+        val model = LoginViewModel(repository, authorization)
+        model.onServiceKindChange(ServiceKind.UhdNow)
+        model.onServerChange("https://api.example")
+        model.onWebBaseChange("https://web.example")
+        val nonce = requireNotNull(model.beginBrowserLogin()).toHttpUrl().queryParameter("state")
+        authorization.receive("uhdnow://novum/auth?state=$nonce&code=00123456")
+        assertTrue(model.state.value.loading)
+        assertNotNull(submittedIntent)
+
+        model.back()
+        assertSame(submittedIntent, revokedIntent)
+        assertEquals(LoginStep.ChooseMethod, model.state.value.step)
+        assertFalse(model.state.value.loading)
+        exchange.complete(Unit)
+
+        assertFalse(model.state.value.success)
+        assertFalse(model.state.value.loading)
+        assertEquals(LoginStep.ChooseMethod, model.state.value.step)
+        assertNull(model.state.value.networkError)
     }
 }

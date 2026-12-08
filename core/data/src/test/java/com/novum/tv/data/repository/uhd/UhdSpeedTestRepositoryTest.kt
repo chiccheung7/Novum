@@ -38,8 +38,15 @@ class UhdSpeedTestRepositoryTest {
     @Test fun resolvePrecedesAllFourDeliveryRequestsAndReportsOnlyReadBodyBytes() = runBlocking {
         val f = Fixture()
         val samples = CopyOnWriteArrayList<Long>()
-        val result = f.repository.measure { it.sample?.let { sample -> samples += sample.downloadedBytes } }
+        val phases = CopyOnWriteArrayList<UhdSpeedTestPhase>()
+        val result = f.repository.measure {
+            phases += it.phase
+            assertEquals(32, it.sizeMiB)
+            assertEquals(it.phase == UhdSpeedTestPhase.Report, it.reporting)
+            it.sample?.let { sample -> samples += sample.downloadedBytes }
+        }
         val measured = (result as NovumResult.Success).value
+        assertEquals(32, measured.sizeMiB)
         assertEquals(UhdSpeedTestClient.TOTAL_BYTES, measured.measurement.downloadedBytes)
         assertTrue(measured.measurement.averageMbps > 0)
         assertTrue(measured.measurement.peakMbps >= measured.measurement.averageMbps)
@@ -48,6 +55,7 @@ class UhdSpeedTestRepositoryTest {
         assertEquals("示例地区 · 示例运营商", measured.location)
         assertEquals(listOf("network-info", "session", "download", "report"),
             f.requests.filter { "/speed-test/" in it.url.encodedPath }.map { it.url.pathSegments.last() })
+        assertEquals(UhdSpeedTestPhase.entries, phases.distinct())
         assertTrue(f.requests.filter { "/speed-test/" in it.url.encodedPath }.all { it.url.host == "delivery.example" })
         assertTrue(f.requests.all { it.header("Authorization") == "fixture-speed-token" })
         val download = f.requests.single { it.url.encodedPath.endsWith("/download") }
@@ -62,6 +70,39 @@ class UhdSpeedTestRepositoryTest {
         assertTrue(samples.size > 1)
         assertSame(measured, f.repository.latest())
         f.sessions.update(null)
+        assertNull(f.repository.latest())
+    }
+
+    @Test fun everyAllowedSizeIsUsedForSessionDownloadValidationAndResult() = runBlocking {
+        for (sizeMiB in listOf(32, 64, 100)) {
+            val expectedBytes = sizeMiB * 1024L * 1024
+            val f = Fixture(bodyBytes = expectedBytes)
+            val result = f.repository.measure(sizeMiB) as NovumResult.Success
+            assertEquals(sizeMiB, result.value.sizeMiB)
+            assertEquals(expectedBytes, result.value.measurement.downloadedBytes)
+            assertEquals(sizeMiB.toLong(), f.bodies.getValue("session")["size_mib"]!!.jsonPrimitive.long)
+            val download = f.requests.single { it.url.encodedPath.endsWith("/download") }
+            assertEquals(sizeMiB.toString(), download.url.queryParameter("size_mb"))
+            assertEquals(expectedBytes, f.bodies.getValue("report")["server_downloaded_bytes"]!!.jsonPrimitive.long)
+            assertEquals(sizeMiB, f.repository.latest()?.sizeMiB)
+        }
+    }
+
+    @Test fun anUnsupportedSizeIsRejectedBeforeAnyNetworkOrProgress() = runBlocking {
+        val f = Fixture()
+        for (sizeMiB in listOf(-1, 0, 31, 33, 65, 101, Int.MAX_VALUE)) {
+            val result = f.repository.measure(sizeMiB) { error("Invalid size must not start a test") }
+            assertTrue(result is NovumResult.Failure)
+            assertEquals(400, ((result as NovumResult.Failure).error as NovumError.Server).code)
+        }
+        assertTrue(f.requests.isEmpty())
+        assertNull(f.repository.latest())
+    }
+
+    @Test fun aDefaultSizedBodyCannotCompleteASelectedLargerTest() = runBlocking {
+        val f = Fixture()
+        assertTrue(f.repository.measure(64) is NovumResult.Failure)
+        assertFalse(f.requests.any { it.url.encodedPath.endsWith("/report") })
         assertNull(f.repository.latest())
     }
 

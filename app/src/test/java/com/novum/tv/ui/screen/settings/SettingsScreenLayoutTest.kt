@@ -27,6 +27,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextLayoutResult
@@ -35,6 +37,7 @@ import com.novum.tv.ui.theme.NovumPalette
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.data.line.LineProbe
 import com.novum.tv.BuildConfig
 import com.novum.tv.data.remote.emby.EmbyApi
@@ -70,6 +73,81 @@ class SettingsScreenLayoutTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun categoryHubNavigatesWithDpadAndRestoresTheOpenedCard() {
+        var backCount = 0
+        showSettings(startSection = null, onBack = { backCount++ })
+        composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsFocused()
+        listOf("首页与外观", "播放设置", "字幕与弹幕", "网络与测速", "关于").forEach {
+            composeRule.onNode(hasText(it) and hasClickAction()).assertIsDisplayed()
+        }
+        composeRule.onAllNodesWithText("数据与缓存").assertCountEquals(0)
+        composeRule.onAllNodesWithText("团队管理").assertCountEquals(0)
+        savePreview("settings-categories.png")
+        composeRule.onNode(hasText("账户信息") and hasClickAction()).performKeyInput {
+            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
+        }
+        composeRule.onNode(hasText("首页与外观") and hasClickAction()).assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("所有设置").assertIsFocused()
+        composeRule.onNodeWithContentDescription("界面大小")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNode(hasText("首页与外观") and hasClickAction()).assertIsFocused()
+        assertEquals(0, backCount)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        assertEquals(1, backCount)
+    }
+
+    @Test
+    fun subtitleCategoryOwnsDanmuAndAboutOwnsCache() {
+        showSettings(startSection = null)
+        selectSection("字幕与弹幕")
+        composeRule.onNodeWithContentDescription("默认开启字幕").assertIsDisplayed()
+        composeRule.onAllNodesWithText("开启弹幕").assertCountEquals(0)
+        composeRule.onNodeWithText("弹幕").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("弹幕开关").assertIsDisplayed()
+        composeRule.onAllNodesWithText("默认开启字幕").assertCountEquals(0)
+        selectSection("关于")
+        composeRule.onNodeWithText("数据与缓存").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_clear_cache))
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun narrowCategoryHubKeepsNativeTeamAndTheLastCardReachableWithLargeText() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(432.dp, 450.dp)) {
+                        SettingsCategoryHub(
+                            nativeFeaturesAvailable = true,
+                            lastSection = SettingsSection.Team.name,
+                            onOpenSection = {},
+                        )
+                    }
+                }
+            }
+        }
+        val teamLabel = composeRule.activity.getString(R.string.uhd_team_title)
+        composeRule.onNode(hasText(teamLabel) and hasClickAction())
+            .assertIsFocused().assertIsDisplayed()
+            .performKeyInput {
+                keyDown(Key.DirectionDown)
+                keyUp(Key.DirectionDown)
+            }
+        composeRule.onNode(hasText("关于") and hasClickAction()).assertIsFocused().assertIsDisplayed()
+        SettingsSection.entries.forEach { section ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(composeRule.activity.getString(section.labelRes), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            composeRule.runOnIdle {
+                assertTrue("${section.name} label must fit at large font scale", !layouts.single().hasVisualOverflow)
+            }
+        }
+    }
+
+    @Test
     fun longActionValuesLeaveTheirLabelReadableAndWrapWithoutOverlap() {
         val label = "检查应用程序更新"
         val value = "已发现新版本，下载安装后生效"
@@ -102,7 +180,7 @@ class SettingsScreenLayoutTest {
         update.performScrollTo().assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
         update.assertIsFocused()
-        selectSection("字幕与音轨")
+        selectSection("字幕与弹幕")
         composeRule.onNodeWithContentDescription("默认开启字幕")
             .performScrollTo().assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -145,7 +223,7 @@ class SettingsScreenLayoutTest {
             ),
             session = session,
         )
-        selectSection("播放与续播")
+        selectSection("网络与测速")
 
         composeRule.onNodeWithText("中国大陆优化").assertIsDisplayed()
         composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
@@ -165,7 +243,7 @@ class SettingsScreenLayoutTest {
             ),
             session = session,
         )
-        selectSection("播放与续播")
+        selectSection("网络与测速")
 
         composeRule.onNodeWithText("播放线路").assertIsDisplayed()
         composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
@@ -176,7 +254,7 @@ class SettingsScreenLayoutTest {
         showSettings()
 
         val label = textBounds("退出登录")
-        assertEquals("右栏标题与选项标签同列", label.left, textBounds("账号").left, 0.5f)
+        assertEquals("右栏标题与选项标签同列", label.left, textBounds("账户信息").left, 0.5f)
         assertEquals("只读行与动作行标签同列", label.left, textBounds("用户名").left, 0.5f)
         assertEquals("只读行与动作行尾值同列", textBounds("退出").right, textBounds("未登录").right, 0.5f)
 
@@ -213,11 +291,11 @@ class SettingsScreenLayoutTest {
     @Test
     fun appearanceKeepsScaleControlAndRemovesExtraHint() {
         showSettings()
-        selectSection("外观与界面")
+        selectSection("首页与外观")
 
         composeRule.onNodeWithText("界面大小").assertIsDisplayed()
         composeRule.onNodeWithText("100%", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals("标题和调节行标签同列", textBounds("界面大小").left, textBounds("外观与界面").left, 0.5f)
+        assertEquals("标题和调节行标签同列", textBounds("界面大小").left, textBounds("首页与外观").left, 0.5f)
         assertHintAbsent("画面显示不全就调小，字太小就调大")
 
         savePreview("settings-appearance.png")
@@ -226,15 +304,15 @@ class SettingsScreenLayoutTest {
     @Test
     fun homeRecommendationsExposeTheDefaultSourceAndPersistentRewatchSwitch() {
         showSettings()
-        selectSection("外观与界面")
+        selectSection("首页与外观")
         composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
-        composeRule.onNodeWithText("全库追新").assertIsDisplayed()
+        composeRule.onNodeWithText("默认（首个媒体库）").assertIsDisplayed()
         val rewatch = composeRule.onNodeWithContentDescription("包含已看作品")
         assertEquals("关", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         rewatch.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
-        selectSection("账号")
-        selectSection("外观与界面")
+        selectSection("账户信息")
+        selectSection("首页与外观")
         assertEquals("开", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         savePreview("settings-home.png")
     }
@@ -242,7 +320,7 @@ class SettingsScreenLayoutTest {
     @Test
     fun playbackUsesOnePersistentSwitchForBothMarkerTypes() {
         showSettings(AppSettings(autoSkipMarkers = true, skipIntro = true, skipIntroSeconds = 120))
-        selectSection("播放与续播")
+        selectSection("播放设置")
         val combined = composeRule.onNodeWithContentDescription("自动跳过片头/片尾")
         combined.performScrollTo()
         assertEquals("开", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
@@ -253,8 +331,8 @@ class SettingsScreenLayoutTest {
         combined.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         assertEquals("关", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        selectSection("账号")
-        selectSection("播放与续播")
+        selectSection("账户信息")
+        selectSection("播放设置")
         combined.performScrollTo()
         assertEquals("关", combined.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         combined.performSemanticsAction(SemanticsActions.OnClick)
@@ -267,10 +345,10 @@ class SettingsScreenLayoutTest {
     @Test
     fun playbackActionsSwitchesSteppersAndGroupsShareTheSameColumns() {
         showSettings()
-        selectSection("播放与续播")
+        selectSection("播放设置")
 
         val actionLabel = textBounds("优先视频质量")
-        listOf("播放与续播", "播放线路").forEach { text ->
+        listOf("播放设置").forEach { text ->
             assertEquals("$text 应与动作行标签同列", actionLabel.left, textBounds(text).left, 0.5f)
         }
         composeRule.onAllNodesWithText("播放内核").assertCountEquals(0)
@@ -297,7 +375,7 @@ class SettingsScreenLayoutTest {
     @Test
     fun subtitleSettingsKeepLocalControlsAndOmitServerBurnInOptionAndHint() {
         showSettings()
-        selectSection("字幕与音轨")
+        selectSection("字幕与弹幕")
         composeRule.onNodeWithText("默认开启字幕").assertIsDisplayed()
         composeRule.onAllNodesWithText("ASS 字幕烧录保样式").assertCountEquals(0)
         composeRule.onAllNodesWithText("服务器转码支持").assertCountEquals(0)
@@ -308,7 +386,7 @@ class SettingsScreenLayoutTest {
     fun logoutRequiresConfirmationAndCancelLeavesTheSessionAlone() {
         var loggedOut = false
         showSettings(onLoggedOut = { loggedOut = true })
-        selectSection("账号")
+        selectSection("账户信息")
 
         composeRule.onNode(hasText("退出登录") and hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -357,6 +435,7 @@ class SettingsScreenLayoutTest {
         width: Int = 1280,
         height: Int = 720,
         session: SessionHolder = SessionHolder(),
+        startSection: String? = "账户信息",
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = FakeSettingsRepository(snapshot)
@@ -397,16 +476,21 @@ class SettingsScreenLayoutTest {
             }
         }
         composeRule.waitForIdle()
+        if (startSection != null) selectSection(startSection)
     }
 
     private fun selectSection(label: String) {
-        composeRule.onNode(hasText(label) and hasClickAction())
+        if (composeRule.onAllNodesWithText("所有设置").fetchSemanticsNodes().isNotEmpty()) {
+            composeRule.onNodeWithText("所有设置").performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.waitForIdle()
+        }
+        composeRule.onNode(hasText(label) and hasClickAction()).performScrollTo()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
     }
 
-    /** The section title can also occur in the navigation; choose the right-column text. */
+    /** Prefer the section title if another label shares the same text. */
     private fun textBounds(text: String): Rect = composeRule
         .onAllNodesWithText(text, useUnmergedTree = true)
         .fetchSemanticsNodes()

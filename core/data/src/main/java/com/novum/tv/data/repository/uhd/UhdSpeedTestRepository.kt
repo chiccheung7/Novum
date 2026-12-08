@@ -31,10 +31,19 @@ import kotlinx.serialization.json.put
 data class UhdSpeedTestResult(
     val lineName: String, val location: String, val measurement: UhdSpeedMeasurement,
     val reportSubmitted: Boolean,
+    val sizeMiB: Int = UhdSpeedTestClient.SIZE_MIB,
 )
-data class UhdSpeedTestProgress(val lineName: String = "", val sample: UhdSpeedSample? = null, val reporting: Boolean = false)
+enum class UhdSpeedTestPhase { Route, Resolve, Session, Download, Report }
 
-/** Explicit, billable 32 MiB test; opening settings never starts a download. */
+data class UhdSpeedTestProgress(
+    val lineName: String = "", val sample: UhdSpeedSample? = null,
+    val phase: UhdSpeedTestPhase = UhdSpeedTestPhase.Route,
+    val sizeMiB: Int = UhdSpeedTestClient.SIZE_MIB,
+) {
+    val reporting: Boolean get() = phase == UhdSpeedTestPhase.Report
+}
+
+/** Explicit, billable transfer of the selected size; opening settings never downloads. */
 @Singleton
 class UhdSpeedTestRepository @Inject constructor(
     private val client: UhdNowClient,
@@ -54,7 +63,12 @@ class UhdSpeedTestRepository @Inject constructor(
         it.owner === sessions.capture() && System.nanoTime() - it.at in 0 until CACHE_NANOS
     }?.result
 
-    suspend fun measure(onProgress: (UhdSpeedTestProgress) -> Unit = {}): NovumResult<UhdSpeedTestResult> {
+    suspend fun measure(
+        sizeMiB: Int = UhdSpeedTestClient.SIZE_MIB,
+        onProgress: (UhdSpeedTestProgress) -> Unit = {},
+    ): NovumResult<UhdSpeedTestResult> {
+        if (sizeMiB !in UhdSpeedTestClient.SUPPORTED_SIZES_MIB)
+            return NovumResult.Failure(NovumError.Server(400, "仅支持 32 / 64 / 100 MiB 测速"))
         val owner = sessions.capture()
         if (!available || owner.token.isBlank()) return NovumResult.Failure(NovumError.Unauthorized())
         if (!mutex.tryLock()) return NovumResult.Failure(NovumError.Server(409, "测速正在进行中"))
@@ -70,29 +84,33 @@ class UhdSpeedTestRepository @Inject constructor(
             // Refresh latency measurements when the user explicitly requests a speed test.
             lines.invalidate()
             sessions.setPinnedLineCleartextPermission(pinned, accountKey, preferences.pinnedLineCleartextConfirmed)
-            val target = resolveTarget(owner, pinned)
+            val target = resolveTarget(owner, pinned) { phase, line ->
+                onProgress(UhdSpeedTestProgress(line, phase = phase, sizeMiB = sizeMiB))
+            }
             val identity = client.identity(target.delivery, owner.token).copy(owner = owner)
             val domainId = target.domainId
             val label = target.label
-            onProgress(UhdSpeedTestProgress(label))
             val network = try {
                 client.get("speed-test/network-info", identity = identity) as? JsonObject
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: UhdHttpException) { if (error.status in setOf(401, 429)) throw error else null }
             catch (_: Exception) { null }
+            onProgress(UhdSpeedTestProgress(label, phase = UhdSpeedTestPhase.Session, sizeMiB = sizeMiB))
             val session = client.post("speed-test/session", buildJsonObject {
                 put("parent_domain_id", domainId)
-                put("size_mib", UhdSpeedTestClient.SIZE_MIB)
+                put("size_mib", sizeMiB)
             }, identity) as? JsonObject ?: throw SerializationException("Speed test session missing")
             val sessionId = session.text("session_id")?.takeIf { it.isNotBlank() }
                 ?: throw SerializationException("Speed test session missing")
             val reportToken = session.text("report_token")?.takeIf { it.isNotBlank() }
                 ?: throw SerializationException("Speed test report credential missing")
-            val measured = transfer.download(identity, sessionId) { sample ->
-                onProgress(UhdSpeedTestProgress(label, sample))
+            onProgress(UhdSpeedTestProgress(label, phase = UhdSpeedTestPhase.Download, sizeMiB = sizeMiB))
+            val measured = transfer.download(identity, sessionId, sizeMiB) { sample ->
+                onProgress(UhdSpeedTestProgress(label, sample, UhdSpeedTestPhase.Download, sizeMiB))
             }
             checkOwner(owner)
-            onProgress(UhdSpeedTestProgress(label, reporting = true))
+            onProgress(UhdSpeedTestProgress(label, UhdSpeedSample(measured.downloadedBytes, measured.elapsedMs,
+                measured.averageMbps, peakMbps = measured.peakMbps), UhdSpeedTestPhase.Report, sizeMiB))
             // A failed report must never cause an automatic second download or report POST.
             val submitted = try {
                 client.post("speed-test/report", buildJsonObject {
@@ -115,7 +133,7 @@ class UhdSpeedTestRepository @Inject constructor(
             checkOwner(owner)
             val location = listOfNotNull(network?.text("display_location"), network?.text("isp"))
                 .filter { it.isNotBlank() }.joinToString(" · ")
-            val result = UhdSpeedTestResult(label, location, measured, submitted)
+            val result = UhdSpeedTestResult(label, location, measured, submitted, sizeMiB)
             cached = Cached(owner, System.nanoTime(), result)
             return NovumResult.Success(result)
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -138,9 +156,14 @@ class UhdSpeedTestRepository @Inject constructor(
 
     private data class Target(val domainId: String, val delivery: String, val label: String)
 
-    private suspend fun resolveTarget(owner: SessionSnapshot, pinned: String?): Target {
+    private suspend fun resolveTarget(
+        owner: SessionSnapshot,
+        pinned: String?,
+        onPhase: (UhdSpeedTestPhase, String) -> Unit,
+    ): Target {
         var excluded: String? = null
         repeat(2) { attempt ->
+            onPhase(UhdSpeedTestPhase.Route, "")
             val directory = lines.discoverUhdDomains(owner)
             val ranked = lines.rankUhdDomains(owner, directory, excludeBaseUrl = excluded)
             checkOwner(owner)
@@ -152,6 +175,7 @@ class UhdSpeedTestRepository @Inject constructor(
             val id = directory.entries.first { it.line.baseUrl == chosen.baseUrl }.id
             val access = client.identity(chosen.baseUrl, owner.token).copy(owner = owner)
             try {
+                onPhase(UhdSpeedTestPhase.Resolve, chosen.name?.takeIf { it.isNotBlank() }.orEmpty())
                 val delivery = client.resolveDomain(id, access)
                 checkOwner(owner)
                 return Target(id, delivery, chosen.name?.takeIf { it.isNotBlank() }.orEmpty())

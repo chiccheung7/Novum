@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.data.repository.uhd.UhdWatchPartyRepository
+import com.novum.tv.data.repository.uhd.WatchPartyState
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.component.NovumInitialFocus
@@ -60,6 +61,33 @@ fun WatchPartyPanel(
     viewModel: WatchPartyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    WatchPartyPanelContent(
+        state = state,
+        onOpenMedia = onOpenMedia,
+        onJoin = viewModel::join,
+        onCreate = viewModel::create,
+        onLeave = viewModel::leave,
+        onLock = viewModel::lock,
+        onTransfer = viewModel::transfer,
+        onKick = viewModel::kick,
+        modifier = modifier,
+        createAssetId = createAssetId,
+    )
+}
+
+@Composable
+internal fun WatchPartyPanelContent(
+    state: WatchPartyState,
+    onOpenMedia: (itemId: String, assetId: String, positionMs: Long) -> Unit,
+    onJoin: (String) -> Unit,
+    onCreate: (String) -> Unit,
+    onLeave: (Boolean) -> Unit,
+    onLock: (Boolean) -> Unit,
+    onTransfer: (String) -> Unit,
+    onKick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    createAssetId: String? = null,
+) {
     var invite by remember { mutableStateOf("") }
     val initialFocus = remember { FocusRequester() }
     NovumInitialFocus(initialFocus, key = state.room?.id)
@@ -68,7 +96,7 @@ fun WatchPartyPanel(
         val room = state.room
         if (room == null) {
             if (createAssetId != null) {
-                NovumOptionRow(stringResource(R.string.party_create), false, { viewModel.create(createAssetId) },
+                NovumOptionRow(stringResource(R.string.party_create), false, { onCreate(createAssetId) },
                     enabled = !state.busy, focusRequester = initialFocus)
             }
             NovumTextField(
@@ -79,7 +107,7 @@ fun WatchPartyPanel(
                 keyboardType = KeyboardType.Number, imeAction = ImeAction.Done,
             )
             NovumOptionRow(stringResource(if (state.busy) R.string.party_connecting else R.string.party_join),
-                false, { viewModel.join(invite) }, enabled = !state.busy && invite.matches(Regex("[0-9]{8}")))
+                false, { onJoin(invite) }, enabled = !state.busy && invite.matches(Regex("[0-9]{8}")))
         } else {
             Text(stringResource(R.string.party_invite_value, room.invite), style = NovumType.Section, color = NovumPalette.Paper)
             Text(stringResource(if (state.isHost) R.string.party_host_controls else R.string.party_member_controls),
@@ -89,7 +117,7 @@ fun WatchPartyPanel(
             NovumOptionRow(stringResource(R.string.party_open_player), false, {
                 onOpenMedia(room.media.encodedItemId, room.media.assetId,
                     room.positionAt(System.currentTimeMillis() + state.serverOffsetMs))
-            }, enabled = state.connected, focusRequester = initialFocus)
+            }, enabled = state.connected, focusRequester = initialFocus.takeIf { state.connected })
             room.members.forEach { member ->
                 var focused by remember(member.userId) { mutableStateOf(false) }
                 Text(stringResource(if (member.online) R.string.party_member_online else R.string.party_member_offline,
@@ -99,16 +127,19 @@ fun WatchPartyPanel(
                         .onFocusChanged { focused = it.isFocused }.focusable().padding(8.dp))
                 if (state.isHost && member.userId != room.hostId) {
                     if (member.online) NovumOptionRow(stringResource(R.string.party_transfer, member.name), false,
-                        { viewModel.transfer(member.userId) }, enabled = !state.busy)
+                        { onTransfer(member.userId) }, enabled = !state.busy)
                     NovumOptionRow(stringResource(R.string.party_kick, member.name), false,
-                        { viewModel.kick(member.userId) }, enabled = !state.busy)
+                        { onKick(member.userId) }, enabled = !state.busy)
                 }
             }
             if (state.isHost) NovumOptionRow(stringResource(if (room.locked) R.string.party_unlock else R.string.party_lock),
-                false, { viewModel.lock(!room.locked) }, enabled = !state.busy)
-            NovumOptionRow(stringResource(R.string.party_leave), false, { viewModel.leave() }, enabled = !state.busy)
+                false, { onLock(!room.locked) }, enabled = !state.busy)
+            // A reconnecting room cannot enter playback. Keep a mounted, enabled target
+            // for the initial focus request so the remote can still reach its controls.
+            NovumOptionRow(stringResource(R.string.party_leave), false, { onLeave(false) },
+                enabled = !state.busy, focusRequester = initialFocus.takeUnless { state.connected })
             if (state.isHost) NovumOptionRow(stringResource(R.string.party_end), false,
-                { viewModel.leave(endRoom = true) }, enabled = !state.busy)
+                { onLeave(true) }, enabled = !state.busy)
         }
         state.error?.let { error ->
             val resource = when (error) {

@@ -61,20 +61,67 @@ class DefaultAuthRepository @Inject constructor(
         val revision: Long = 0,
         val rememberRevision: Long = 0,
         val remember: Boolean = false,
+        val login: LoginIntent? = null,
+        val claimed: Boolean = false,
     )
 
     private val sessionIntent = AtomicReference(SessionIntent())
     private val sessionCommit = Mutex()
-    private var committedRevision = 0L // Protected by sessionCommit.
+    // The ownership check and header publication are indivisible with a UI invalidation.
+    private val publicationLock = Any()
+    @Volatile private var committedRevision = 0L // Mutations are protected by sessionCommit.
+
+    override fun beginLoginIntent(): LoginIntent = synchronized(publicationLock) {
+        LoginIntent().also { login ->
+            sessionIntent.updateAndGet { it.copy(revision = it.revision + 1, login = login, claimed = false) }
+        }
+    }
+
+    private fun claimLogin(intent: LoginIntent, remember: Boolean): Long? = synchronized(publicationLock) {
+        val current = sessionIntent.get()
+        if (current.login !== intent || current.claimed) return@synchronized null
+        sessionIntent.updateAndGet {
+            it.copy(rememberRevision = it.rememberRevision + 1, remember = remember, claimed = true)
+        }.revision
+    }
+
+    override suspend fun invalidateLoginIntent(intent: LoginIntent) {
+        val revoked = synchronized(publicationLock) {
+            val current = sessionIntent.get()
+            if (current.login !== intent) return@synchronized null
+            sessionIntent.updateAndGet { it.copy(revision = it.revision + 1, login = null, claimed = false) }
+            if (committedRevision == current.revision) sessionHolder.update(null)
+            current.revision
+        } ?: return
+        withContext(NonCancellable + dispatchers.io) {
+            sessionCommit.withLock {
+                if (committedRevision == revoked) {
+                    discardCommittedSecrets()
+                }
+            }
+        }
+    }
+
+    /** Called with sessionCommit held, so it cannot erase a newer account's successful commit. */
+    private suspend fun discardCommittedSecrets() {
+        // clear() deliberately retains remembered passwords; an abandoned attempt must not.
+        sessionStore.setRememberCredentials(false)
+        sessionStore.clear()
+        sessionStore.setRememberCredentials(sessionIntent.get().remember)
+        synchronized(publicationLock) { sessionHolder.update(null) }
+        committedRevision = 0
+    }
 
     override suspend fun lastServiceKind(): ServiceKind = sessionStore.lastServiceKind()
 
     override suspend fun loginUhd(
         rawServer: String, username: String, password: String, code: String?, remember: Boolean,
+    ): NovumResult<Session> = loginUhdForIntent(beginLoginIntent(), rawServer, username, password, code, remember)
+
+    override suspend fun loginUhdForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String, code: String?, remember: Boolean,
     ): NovumResult<Session> {
-        val revision = sessionIntent.updateAndGet {
-            SessionIntent(it.revision + 1, it.rememberRevision + 1, remember)
-        }.revision
+        val revision = claimLogin(intent, remember) ?: return failureOf(NovumError.Unknown())
         val server = rawServer.toHttpUrlOrNull()?.takeIf {
             it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
         } ?: return failureOf(NovumError.Server(400, strings.uhdInvalidServer()))
@@ -83,11 +130,14 @@ class DefaultAuthRepository @Inject constructor(
         }
         val client = uhdClient ?: return failureOf(NovumError.Unknown())
         return withContext(dispatchers.io) {
+            if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
             sessionHolder.allowLoginCleartextOrigin(server.toString())
             try {
                 // A consumed code must not be retried against alternate hosts or protocols.
                 val auth = if (code == null) client.login(server.toString(), username, password)
                     else client.loginWithCode(server.toString(), code)
+                currentCoroutineContext().ensureActive()
+                if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
                 val identity = client.identity(server.toString(), auth.token)
                 val userId = runCatchingSuspend { client.subscription(identity)["user_id"]?.jsonPrimitive?.contentOrNull }
                     .getOrNull().orEmpty()
@@ -104,10 +154,17 @@ class DefaultAuthRepository @Inject constructor(
                     withContext(NonCancellable) {
                         if (intent.remember) sessionStore.saveSession(value, if (code == null) password else null)
                         else sessionStore.saveIdentity(value.server, value.userName, ServiceKind.UhdNow)
-                        sessionHolder.update(value)
-                        committedRevision = revision
+                        val published = synchronized(publicationLock) {
+                            if (sessionIntent.get().revision != revision) false
+                            else {
+                                sessionHolder.update(value)
+                                committedRevision = revision
+                                true
+                            }
+                        }
+                        if (!published) discardCommittedSecrets()
+                        published
                     }
-                    true
                 }
                 if (committed) successOf(value) else failureOf(NovumError.Unknown())
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -124,11 +181,18 @@ class DefaultAuthRepository @Inject constructor(
         username: String,
         password: String,
         remember: Boolean,
+    ): NovumResult<Session> = loginForIntent(beginLoginIntent(), rawServer, username, password, remember)
+
+    override suspend fun loginForIntent(
+        intent: LoginIntent,
+        rawServer: String,
+        username: String,
+        password: String,
+        remember: Boolean,
     ): NovumResult<Session> {
-        val revision = sessionIntent.updateAndGet {
-            SessionIntent(it.revision + 1, it.rememberRevision + 1, remember)
-        }.revision
+        val revision = claimLogin(intent, remember) ?: return failureOf(NovumError.Unknown())
         return withContext(dispatchers.io) {
+            if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
             val candidates = ServerAddress.candidates(rawServer)
             if (candidates.isEmpty()) {
                 return@withContext failureOf(NovumError.Unknown())
@@ -139,6 +203,8 @@ class DefaultAuthRepository @Inject constructor(
             // 不能让最后一条候选的网络错误覆盖前面更准确的 401。
             var sawUnauthorized = false
             for (baseUrl in candidates) {
+                currentCoroutineContext().ensureActive()
+                if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
                 sessionHolder.allowLoginCleartextOrigin(baseUrl)
                 try {
                     // Authentication creates the server's device session. Bind the stable ID
@@ -146,6 +212,8 @@ class DefaultAuthRepository @Inject constructor(
                     val deviceId = sessionStore.deviceId()
                     val api = clients.api(baseUrl, SessionSnapshot(deviceId = deviceId, server = baseUrl))
                     val info = api.publicInfo()
+                    currentCoroutineContext().ensureActive()
+                    if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
                     val auth = api.authenticate(AuthRequestDto(Username = username, Pw = password))
                     val token = auth.AccessToken
                     val user = auth.User ?: UserDto()
@@ -186,10 +254,17 @@ class DefaultAuthRepository @Inject constructor(
                                 // 不记住登录：只存服务器+用户名供预填，绝不落盘 token/身份
                                 sessionStore.saveIdentity(server = baseUrl, username = userName)
                             }
-                            sessionHolder.update(session)
-                            committedRevision = revision
+                            val published = synchronized(publicationLock) {
+                                if (sessionIntent.get().revision != revision) false
+                                else {
+                                    sessionHolder.update(session)
+                                    committedRevision = revision
+                                    true
+                                }
+                            }
+                            if (!published) discardCommittedSecrets()
+                            published
                         }
-                        true
                     }
                     if (!committed) return@withContext failureOf(NovumError.Unknown())
                     return@withContext successOf(session)
@@ -212,9 +287,13 @@ class DefaultAuthRepository @Inject constructor(
         return withContext(dispatchers.io) {
             sessionCommit.withLock {
                 val session = sessionStore.load()
-                if (revision != sessionIntent.get().revision) return@withLock null
-                sessionHolder.update(session)
-                session
+                synchronized(publicationLock) {
+                    if (revision != sessionIntent.get().revision) null
+                    else {
+                        sessionHolder.update(session)
+                        session
+                    }
+                }
             }
         }
     }
@@ -250,7 +329,11 @@ class DefaultAuthRepository @Inject constructor(
     }
 
     override suspend fun logout() {
-        val revision = sessionIntent.updateAndGet { it.copy(revision = it.revision + 1) }.revision
+        val revision = synchronized(publicationLock) {
+            sessionIntent.updateAndGet {
+                it.copy(revision = it.revision + 1, login = null, claimed = false)
+            }.revision
+        }
         withContext(dispatchers.io) {
             sessionCommit.withLock {
                 // A newer login may already have committed before this IO task was scheduled.

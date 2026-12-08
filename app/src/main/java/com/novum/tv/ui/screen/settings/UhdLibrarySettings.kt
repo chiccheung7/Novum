@@ -78,10 +78,17 @@ class UhdLibraryViewModel @Inject constructor(private val repository: UhdFeature
 }
 
 @Composable
-internal fun UhdCollectionSettings(viewModel: UhdLibraryViewModel = hiltViewModel()) {
+internal fun UhdCollectionSettings(
+    viewModel: UhdLibraryViewModel = hiltViewModel(),
+    onCollectionsChanged: () -> Unit = {},
+) {
     var open by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val collectionsChanged by rememberUpdatedState(onCollectionsChanged)
+    LaunchedEffect(state.saved) {
+        if (state.saved) collectionsChanged()
+    }
     SettingRow(stringResource(R.string.uhd_library_title), if (open) stringResource(R.string.uhd_library_collapse) else stringResource(R.string.uhd_library_sync_action), {
         open = !open
         if (open && state.source == null) viewModel.load()

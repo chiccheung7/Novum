@@ -85,7 +85,7 @@ data class AppSettings(
      * 同一套比例在不同尺寸/观看距离的电视上仍需微调，这一档由用户决定。
      */
     val uiScale: Float = 1f,
-    /** 首页推荐来源库；空值自动识别「全库追新」。库 id 只对所属账号有效。 */
+    /** 首页推荐来源库；空值使用首个可用视频库。库 id 只对所属账号有效。 */
     val homeHeroSourceId: String = "",
     val homeHeroSourceAccountKey: String = "",
     /** 允许重温已看作品；已看作品仍降低推荐权重。 */

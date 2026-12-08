@@ -18,36 +18,30 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -55,8 +49,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.AuthRepository
+import com.novum.tv.data.repository.LoginIntent
 import com.novum.tv.data.session.Session
-import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.component.NovumFocusScrollTuning
@@ -73,67 +67,119 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** Native step-flow acceptance: real TV focus, controlled editors and IME insets. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LoginScreenLayoutTest {
-    @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
-
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
     private var observedImeBottomPx = 0
 
     @Test
-    fun centeredSingleFormHasServiceIconsAndNoBrandPanelOrSavedServerAction() {
-        val viewModel = LoginViewModel(NoopAuthRepository)
-        showLogin(viewModel)
-        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(4)
-        field(0).assertIsFocused()
-        composeRule.onNode(hasText("欢迎回来")).assertIsDisplayed()
-        composeRule.onNode(hasText("让精彩，\n即刻开场。")).assertDoesNotExist()
-        composeRule.onNode(hasText("保存服务器")).assertDoesNotExist()
-        composeRule.onNode(hasText("Emby") and hasClickAction()).assertIsSelected().assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
-        val address = field(0).fetchSemanticsNode().boundsInRoot
-        assertEquals("One central form", 640f, address.center.x, 2f)
-        loginButton().performScrollTo().assertIsDisplayed()
-        savePreview("login-screen.png")
+    fun protocolPageHasOnlyAvailableProvidersAndRestoresTheSelectedCardOnBack() {
+        showLogin(LoginViewModel(NoopAuthRepository))
+        composeRule.onNode(hasText("选择媒体服务")).assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        action("Emby").assertIsFocused()
+        composeRule.onNode(hasText("Jellyfin")).assertDoesNotExist()
+        savePreview("login-providers.png")
+
+        action("Emby").performKeyInput { pressKey(Key.DirectionRight) }
+        action("UHDNow").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNode(hasText("如何登录 UHDNow？")).assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        action("登录码").assertIsFocused()
+        composeRule.onNode(hasText("浏览器授权") and hasClickAction()).assertDoesNotExist()
+        composeRule.onNode(hasText("网页授权登录") and hasClickAction()).assertDoesNotExist()
+        savePreview("login-methods.png")
+        pressBack()
+        action("UHDNow").assertIsFocused()
     }
 
     @Test
-    fun uhdLoginUsesOnlyCodeCellsAndSecondaryMethodLink() {
-        val viewModel = LoginViewModel(NoopAuthRepository)
+    fun firstCodeLoginConfiguresOneUrlThenShowsOnlyTheCodeAndClearsItAfterFailure() {
+        val repository = RecordingLoginRepository()
+        val viewModel = LoginViewModel(repository)
         showLogin(viewModel)
-        composeRule.onNode(hasText("UHDNow") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertEquals(ServiceKind.UhdNow, viewModel.state.value.serviceKind) }
-        composeRule.onNode(hasText("收起") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        chooseUhdMethod("登录码")
+        composeRule.onNode(hasText("连接到 UHDNow")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
-        val code = composeRule.onNode(hasContentDescription("8 位登录码") and hasSetTextAction()).assertIsDisplayed()
-        code.performTextInput("0012 3456")
-        composeRule.runOnIdle { assertEquals("00123456", viewModel.state.value.loginCode) }
-        assertEquals(64f, code.fetchSemanticsNode().boundsInRoot.height, 1f)
-        assertSecondaryActionsFullyVisible("使用账号密码登录")
-        val method = composeRule.onNode(hasText("使用账号密码登录") and hasClickAction())
-        val browser = composeRule.onNode(hasText("网页授权登录") and hasClickAction())
-        method.performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput { pressKey(Key.DirectionRight) }
-        browser.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
-        method.assertIsFocused()
-        savePreview("login-screen-code.png")
-        composeRule.onNode(hasText("使用账号密码登录") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
-        composeRule.onNode(hasContentDescription("8 位登录码")).assertDoesNotExist()
-        composeRule.onNode(hasText("密码")).assertIsDisplayed()
-        composeRule.onNode(hasText("媒体客户端密码")).assertDoesNotExist()
-        assertSecondaryActionsFullyVisible("使用登录码登录")
-        savePreview("login-screen-password.png")
+        input("服务器地址").assertIsFocused().performTextInput("https://api.example/base")
+        savePreview("login-server-setup.png")
+        click("保存并继续")
+        composeRule.onNode(hasText("输入登录码")).assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        input("8 位登录码").assertIsFocused().performTextInput("00123456")
+        composeRule.runOnIdle { assertTrue("An eighth digit never automatically exchanges a one-time code", repository.codes.isEmpty()) }
+        savePreview("login-code.png")
+        click("登录")
+        composeRule.runOnIdle {
+            assertEquals(listOf("00123456"), repository.codes)
+            assertEquals(listOf("https://api.example/base"), repository.servers)
+            assertEquals("", viewModel.state.value.loginCode)
+        }
+        input("8 位登录码").assertIsFocused()
+        composeRule.onNode(hasText("输入登录码")).assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, repository.codes.size) }
     }
 
     @Test
-    fun uhdCodeEditingAndMethodSwitchesFollowTheControlledFormState() {
+    fun methodBackRestoresThePasswordCardAndTheConfiguredServerIsReused() {
         val viewModel = LoginViewModel(NoopAuthRepository)
         showLogin(viewModel)
-        composeRule.onNode(hasText("UHDNow") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        val code = composeRule.onNode(hasContentDescription("8 位登录码") and hasSetTextAction())
+        chooseUhdMethod("账号密码")
+        configureServer("https://api.example/base")
+        composeRule.onNode(hasText("账号密码登录")).assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        input("用户名").performTextInput("viewer")
+        input("密码").performTextInput("private-password")
+        composeRule.onNode(hasContentDescription("8 位登录码")).assertDoesNotExist()
+        savePreview("login-password.png")
+
+        pressBack()
+        action("账号密码").assertIsFocused()
+        click("账号密码")
+        composeRule.onNode(hasText("账号密码登录")).assertIsDisplayed()
+        composeRule.onNode(hasText("连接到 UHDNow")).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals("https://api.example/base", viewModel.state.value.server)
+            assertEquals("", viewModel.state.value.password)
+        }
+    }
+
+    @Test
+    fun cancellingServerEditDiscardsTheDraftAndSavingANewServerDropsCredentials() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+        click("Emby")
+        configureServer("https://emby.example/emby")
+        input("用户名").performTextInput("viewer")
+        input("密码").performTextInput("private-password")
+        click("更换服务器")
+        input("服务器地址").assertTextEquals("https://emby.example:443/emby")
+            .performTextReplacement("https://unsaved.example/emby")
+        pressBack()
+        composeRule.onNode(hasText("账号密码登录")).assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals("https://emby.example:443/emby", viewModel.state.value.server) }
+        click("更换服务器")
+        input("服务器地址").assertTextEquals("https://emby.example:443/emby")
+            .performTextReplacement("https://new.example/emby")
+        click("保存并继续")
+        composeRule.runOnIdle {
+            assertEquals("https://new.example:443/emby", viewModel.state.value.server)
+            assertEquals("", viewModel.state.value.password)
+            assertEquals("", viewModel.state.value.loginCode)
+        }
+    }
+
+    @Test
+    fun codeEditingKeepsLeadingZerosSelectionAndSingleEditorSemantics() {
+        val repository = RecordingLoginRepository()
+        val viewModel = LoginViewModel(repository)
+        showLogin(viewModel)
+        chooseUhdMethod("登录码")
+        configureServer("https://api.example")
+        val code = input("8 位登录码")
         code.performTextInput("00 12x3456")
         composeRule.runOnIdle { assertEquals("00123456", viewModel.state.value.loginCode) }
         code.performTextInputSelection(TextRange(2, 4))
@@ -141,297 +187,140 @@ class LoginScreenLayoutTest {
         composeRule.runOnIdle { assertEquals("0093456", viewModel.state.value.loginCode) }
         assertEquals(TextRange(3), code.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
         code.performTextInput("8")
-        composeRule.runOnIdle { assertEquals("00983456", viewModel.state.value.loginCode) }
-
-        composeRule.onNode(hasText("使用账号密码登录") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("00983456", viewModel.state.value.loginCode)
+            assertTrue(repository.codes.isEmpty())
+        }
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        pressBack()
+        action("登录码").assertIsFocused()
+        click("账号密码")
         composeRule.runOnIdle { assertEquals("", viewModel.state.value.loginCode) }
-        composeRule.onNode(hasContentDescription("用户名") and hasSetTextAction()).performTextInput("viewer")
-        composeRule.onNode(hasContentDescription("密码") and hasSetTextAction()).performTextInput("typed-password")
-        composeRule.onNode(hasText("收起") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle {
-            assertEquals("viewer", viewModel.state.value.username)
-            assertEquals("typed-password", viewModel.state.value.password)
-        }
-        composeRule.onNode(hasText("使用登录码登录") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle {
-            assertEquals("", viewModel.state.value.loginCode)
-            assertEquals("", viewModel.state.value.password)
-        }
-        composeRule.onNode(hasText("使用账号密码登录") and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNode(hasContentDescription("用户名") and hasSetTextAction()).assertTextEquals("viewer")
-        composeRule.runOnIdle {
-            assertEquals("viewer", viewModel.state.value.username)
-            assertEquals("", viewModel.state.value.password)
-        }
     }
 
     @Test
-    fun serverSummaryCanExpandAndCollapseWithoutSavingOrLosingTypedFields() {
+    fun passwordStaysFullyHiddenAndImeNextMovesToItsEditor() {
         val viewModel = LoginViewModel(NoopAuthRepository)
         showLogin(viewModel)
-        field(0).performTextInput("https://media.example:8443")
-        composeRule.onNode(hasText("收起") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
-        composeRule.onNode(hasText("https://media.example:8443")).assertIsDisplayed()
-        composeRule.onNode(hasText("修改") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        field(0).assertIsFocused().assertTextEquals("media.example")
-        field(1).assertTextEquals("8443")
+        click("Emby")
+        configureServer("https://emby.example")
+        input("用户名").assertIsFocused().performTextInput("viewer")
+        input("用户名").performImeAction()
+        val password = input("密码").assertIsFocused()
+        password.performTextInput("secret")
+        password.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
+        val layouts = mutableListOf<TextLayoutResult>()
+        password.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertTrue(layouts.isNotEmpty())
+        assertFalse("The password editor never reveals the last character", layouts.single().layoutInput.text.text.any { it in "secret" })
+        password.performTextInputSelection(TextRange(2, 4))
+        password.performTextInput("xy")
+        composeRule.runOnIdle { assertEquals("sexyet", viewModel.state.value.password) }
+        assertEquals(TextRange(4), password.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
     }
 
     @Test
-    fun protocolSelectionChangesDefaultPortsWithoutChangingAddress() {
-        val viewModel = LoginViewModel(NoopAuthRepository)
-        showLogin(viewModel)
-        field(0).performTextInput("media.example/emby")
-        chooseProtocol("http")
-        field(0).assertTextEquals("media.example/emby")
-        field(1).assertTextEquals("8096")
-        composeRule.runOnIdle { assertEquals("http://media.example:8096/emby", viewModel.state.value.server) }
-        chooseProtocol("https")
-        field(1).assertTextEquals("443")
-        composeRule.runOnIdle { assertEquals("https://media.example:443/emby", viewModel.state.value.server) }
-    }
-
-    @Test
-    fun pastedUrlSplitsServerPartsAndSubmitsTheExplicitSelectedServer() {
+    fun imeDoneRequiresHttpConfirmationAndChangedServerRequiresFreshConsent() {
         val repository = RecordingLoginRepository()
         showLogin(LoginViewModel(repository))
-        field(0).performTextInput("http://media.example:8096/emby")
-        field(2).performTextInput("viewer")
-        field(3).performTextInput("sample-password")
-        field(0).assertTextEquals("media.example/emby")
-        field(1).assertTextEquals("8096")
-        composeRule.onNode(hasText("HTTP") and hasClickAction()).assertIsDisplayed()
-        savePreview("login-screen-filled.png")
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
-        confirmHttp()
-        chooseProtocol("https")
-        field(1).assertTextEquals("443")
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertDoesNotExist()
-        composeRule.runOnIdle {
-            assertEquals(listOf("http://media.example:8096/emby", "https://media.example:443/emby"), repository.servers)
-        }
-    }
-
-    @Test
-    fun imeNextMovesThroughFieldsAndDoneRequiresHttpConfirmation() {
-        val repository = RecordingLoginRepository()
-        showLogin(LoginViewModel(repository))
-        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(4)
-
-        field(0).assertIsFocused().performTextInput("http://tv.local:8096")
-        field(0).performImeAction()
-        field(1).assertIsFocused().assertTextEquals("8096").performImeAction()
-        field(2).assertIsFocused().performTextInput("viewer")
-        field(2).performImeAction()
-        field(3).assertIsFocused().performTextInput("typed-password")
-        field(3).performImeAction()
-
+        click("Emby")
+        configureServer("http://first.local:8096/emby")
+        input("用户名").performTextInput("viewer")
+        input("用户名").performImeAction()
+        input("密码").assertIsFocused().performTextInput("typed-password")
+        input("密码").performImeAction()
         composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
-        composeRule.onNode(hasText("取消") and hasClickAction()).assertIsFocused()
-        composeRule.runOnIdle {
-            assertTrue("IME Done must not send credentials before confirmation", repository.servers.isEmpty())
-        }
-
-        composeRule.onNode(hasText("仍然登录") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertDoesNotExist()
-        composeRule.runOnIdle { assertEquals(listOf("http://tv.local:8096"), repository.servers) }
-    }
-
-    @Test
-    fun editingServerRequiresNewHttpConfirmationAfterPreviousConsent() {
-        val repository = RecordingLoginRepository()
-        showLogin(LoginViewModel(repository))
-        field(0).performTextInput("http://first.local:8096")
-        field(2).performTextInput("viewer")
-        field(3).performTextInput("typed-password")
-
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
+        action("取消").assertIsFocused()
         composeRule.runOnIdle { assertTrue(repository.servers.isEmpty()) }
-        composeRule.onNode(hasText("仍然登录") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { assertEquals(1, repository.servers.size) }
+        action("仍然登录").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals(listOf("http://first.local:8096/emby"), repository.servers) }
 
-        // Consent may be reused for the same address after a failed authentication attempt.
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
+        click("登录")
         composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertDoesNotExist()
         composeRule.runOnIdle { assertEquals(2, repository.servers.size) }
-
-        field(0).performTextReplacement("http://second.local:8096")
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
+        click("更换服务器")
+        input("服务器地址").performTextReplacement("http://second.local:8096/emby")
+        click("保存并继续")
+        input("用户名").performTextReplacement("viewer")
+        input("密码").performTextInput("new-password")
+        click("登录")
         composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertEquals("Changing the address must not reuse another server's consent", 2, repository.servers.size)
-        }
-        composeRule.onNode(hasText("仍然登录") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            assertEquals(
-                listOf("http://first.local:8096", "http://first.local:8096", "http://second.local:8096"),
-                repository.servers,
-            )
-        }
+        composeRule.runOnIdle { assertEquals(2, repository.servers.size) }
+        action("仍然登录").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("http://second.local:8096/emby", repository.servers.last()) }
     }
 
     @Test
-    fun passwordCommitAndImeDoneInTheSameFrameStillRequireHttpConfirmation() {
+    fun finalPasswordCommitAndImeDoneInOneFrameStillRequireHttpConsent() {
         val repository = RecordingLoginRepository()
         val viewModel = LoginViewModel(repository)
         showLogin(viewModel)
-        field(0).performTextInput("http://tv.local:8096")
-        field(2).performTextInput("viewer")
-        val done = requireNotNull(field(3).fetchSemanticsNode().config[SemanticsActions.OnImeAction].action)
-
-        // InputConnection may commit the final text and dispatch Done before another Compose frame.
+        click("Emby")
+        configureServer("http://tv.local:8096")
+        input("用户名").performTextInput("viewer")
+        val done = requireNotNull(input("密码").fetchSemanticsNode().config[SemanticsActions.OnImeAction].action)
         composeRule.runOnIdle {
             viewModel.onPasswordChange("typed-password")
             done()
         }
-
         composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertTrue("The latest completed form still needs consent before credentials are sent", repository.servers.isEmpty())
-        }
-    }
-
-    @Test
-    fun serverChangeAndImeDoneInTheSameFrameCannotReusePreviousHttpConsent() {
-        val repository = RecordingLoginRepository()
-        val viewModel = LoginViewModel(repository)
-        showLogin(viewModel)
-        field(0).performTextInput("http://first.local:8096")
-        field(2).performTextInput("viewer")
-        field(3).performTextInput("typed-password")
-        field(3).performImeAction()
-        composeRule.onNode(hasText("仍然登录") and hasClickAction())
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { assertEquals(listOf("http://first.local:8096"), repository.servers) }
-        val done = requireNotNull(field(3).fetchSemanticsNode().config[SemanticsActions.OnImeAction].action)
-
-        composeRule.runOnIdle {
-            viewModel.onServerChange("http://second.local:8096")
-            done()
-        }
-
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
-        composeRule.runOnIdle {
-            assertEquals("Consent for one server must not authorize another before recomposition", 1, repository.servers.size)
-        }
+        composeRule.runOnIdle { assertTrue(repository.servers.isEmpty()) }
     }
 
     @Test
     @Config(qualifiers = "w800dp-h400dp-land-mdpi")
-    fun dpadTraversesInputsAndEmptySubmitRestoresMissingServer() {
+    fun remoteTraversesAccountFieldsAndInvalidSubmitRestoresUsername() {
         val viewModel = LoginViewModel(NoopAuthRepository)
         showLogin(viewModel, width = 800, height = 400)
-        field(0).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        field(1).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        field(2).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        field(3).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        click("Emby")
+        configureServer("https://emby.example")
+        input("用户名").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        input("密码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        loginButton().assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
-        field(0).assertIsFocused().assertIsDisplayed()
-        composeRule.runOnIdle { assertEquals(LoginUiState.LoginField.Server, viewModel.state.value.missingField) }
+        action("登录").assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
+        input("用户名").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(LoginUiState.LoginField.Username, viewModel.state.value.missingField) }
     }
 
     @Test
-    fun invalidPortFocusesThePortFieldBeforeRequestingCredentials() {
-        val repository = RecordingLoginRepository()
-        val viewModel = LoginViewModel(repository)
-        showLogin(viewModel)
-        field(0).performTextInput("media.example")
-        field(1).performTextReplacement("70000")
-        loginButton().performSemanticsAction(SemanticsActions.OnClick)
-        field(1).assertIsFocused()
-        composeRule.onNode(hasText("端口须为 1–65535")).assertExists()
-        composeRule.runOnIdle {
-            assertEquals(LoginUiState.LoginField.Port, viewModel.state.value.missingField)
-            assertTrue(repository.servers.isEmpty())
-        }
-    }
-
-    @Test
-    fun imeInsetsKeepPasswordAndLoginActionAboveTheKeyboard() {
+    fun imeInsetsKeepPasswordAndLoginAboveTheKeyboard() {
         showLogin(LoginViewModel(NoopAuthRepository))
-        field(3).performSemanticsAction(SemanticsActions.RequestFocus)
-        val keyboardHeightPx = 280
-        dispatchImeInsets(keyboardHeightPx)
-        composeRule.runOnIdle {
-            assertEquals("The test must deliver real IME insets to Compose", keyboardHeightPx, observedImeBottomPx)
-        }
-
-        val keyboardTopPx = 720f - keyboardHeightPx
-        field(3).performScrollTo().assertIsDisplayed()
-        val passwordBounds = field(3).fetchSemanticsNode().boundsInRoot
-        assertTrue("Password remains fully visible above the keyboard", passwordBounds.top >= 0f && passwordBounds.bottom <= keyboardTopPx)
-        loginButton().performScrollTo().assertIsDisplayed()
-        val buttonBounds = loginButton().fetchSemanticsNode().boundsInRoot
-        assertTrue("Login action can scroll fully above the keyboard", buttonBounds.top >= 0f && buttonBounds.bottom <= keyboardTopPx)
-
+        click("Emby")
+        configureServer("https://emby.example")
+        input("密码").performSemanticsAction(SemanticsActions.RequestFocus)
+        dispatchImeInsets(280)
+        composeRule.runOnIdle { assertEquals(280, observedImeBottomPx) }
+        val keyboardTopPx = 440f
+        input("密码").performScrollTo().assertIsDisplayed()
+        val passwordBounds = input("密码").fetchSemanticsNode().boundsInRoot
+        assertTrue(passwordBounds.top >= 0f && passwordBounds.bottom <= keyboardTopPx)
+        action("登录").performScrollTo().assertIsDisplayed()
+        val actionBounds = action("登录").fetchSemanticsNode().boundsInRoot
+        assertTrue(actionBounds.top >= 0f && actionBounds.bottom <= keyboardTopPx)
         dispatchImeInsets(0)
         composeRule.runOnIdle { assertEquals(0, observedImeBottomPx) }
-        field(0).performScrollTo().assertIsDisplayed()
-    }
-
-    @Test
-    @Config(qualifiers = "w800dp-h400dp-land-mdpi")
-    fun shortViewportScrollsBetweenServerAndTheCompactLoginAction() {
-        showLogin(LoginViewModel(NoopAuthRepository), width = 800, height = 400)
-        composeRule.onNode(hasText("好故事，\n值得大屏看。")).assertDoesNotExist()
-        field(0).assertIsDisplayed()
-        loginButton().assertIsNotDisplayed()
-
-        loginButton().performScrollTo().assertIsDisplayed()
-        val buttonBounds = loginButton().fetchSemanticsNode().boundsInRoot
-        assertTrue("Login action fits the narrow viewport", buttonBounds.left >= 0f && buttonBounds.right <= 800f)
-        assertTrue("Login action fits the short viewport", buttonBounds.top >= 0f && buttonBounds.bottom <= 400f)
-        assertTrue("Login fits the central form", buttonBounds.width <= 600f)
-
-        field(0).performScrollTo().assertIsDisplayed()
-        val addressBounds = field(0).fetchSemanticsNode().boundsInRoot
-        val portBounds = field(1).fetchSemanticsNode().boundsInRoot
-        assertTrue("Server editor stacks its address above protocol and port", addressBounds.bottom < portBounds.top)
-    }
-
-    @Test
-    fun doubleFontKeepsProtocolRememberLabelAndLoginActionReadable() {
-        showLogin(LoginViewModel(NoopAuthRepository), fontScale = 2f)
-        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true).performScrollTo()
-        val protocolLayouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(protocolLayouts) }
-        composeRule.runOnIdle { assertFalse("Protocol must grow beyond its old fixed height", protocolLayouts.single().hasVisualOverflow) }
-
-        rememberSwitch().performScrollTo()
-        val labelLayouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNode(hasText("记住登录状态"), useUnmergedTree = true).assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(labelLayouts) }
-        composeRule.runOnIdle { assertFalse("The credential choice must remain readable", labelLayouts.single().hasVisualOverflow) }
-        loginButton().performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus)
-        loginButton().assertIsFocused()
     }
 
     @Test
     @Config(qualifiers = "w800dp-h450dp-land-mdpi")
-    fun largestUiScaleKeepsTheProtocolAndLoginControlsWithinTheViewport() {
-        showLogin(LoginViewModel(NoopAuthRepository), width = 800, height = 450)
-        composeRule.onNode(hasText("HTTPS"), useUnmergedTree = true).assertIsDisplayed()
-        loginButton().performScrollTo().assertIsDisplayed()
+    fun narrowDoubleFontRetainsSinglePurposeSetupAndReachableAccountActions() {
+        showLogin(LoginViewModel(NoopAuthRepository), width = 800, height = 450, fontScale = 2f)
+        action("Emby").performScrollTo().assertIsDisplayed()
+        click("Emby")
+        input("服务器地址").performScrollTo().assertIsDisplayed().performTextInput("https://emby.example")
+        action("保存并继续").performScrollTo().assertIsDisplayed()
+        click("保存并继续")
+        listOf("用户名", "密码").forEach { input(it).performScrollTo().assertIsDisplayed() }
         rememberSwitch().performScrollTo().assertIsDisplayed()
-        loginButton().performScrollTo()
-        val bounds = loginButton().fetchSemanticsNode().boundsInRoot
+        action("登录").performScrollTo().assertIsDisplayed().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        listOf("账号密码登录", "记住登录状态", "登录", "更换服务器").forEach { text ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNode(hasText(text), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            composeRule.runOnIdle { assertFalse("$text must remain readable at 2x font", layouts.single().hasVisualOverflow) }
+        }
+        val bounds = action("登录").fetchSemanticsNode().boundsInRoot
         assertTrue(bounds.left >= 0f && bounds.right <= 800f && bounds.top >= 0f && bounds.bottom <= 450f)
-        loginButton().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
     }
 
     private fun showLogin(viewModel: LoginViewModel, width: Int = 1280, height: Int = 720, fontScale: Float = 1f) {
@@ -476,20 +365,6 @@ class LoginScreenLayoutTest {
         composeRule.waitForIdle()
     }
 
-    private fun chooseProtocol(protocol: String) {
-        protocolSelector().performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNode(hasText(protocol.uppercase()) and hasClickAction() and hasAnyAncestor(isDialog()))
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-    }
-
-    private fun confirmHttp() {
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertIsDisplayed()
-        composeRule.onNode(hasText("仍然登录") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        composeRule.onNode(hasText("使用 HTTP 明文连接？")).assertDoesNotExist()
-    }
-
     private fun savePreview(filename: String) {
         composeRule.mainClock.advanceTimeBy(800L)
         composeRule.waitForIdle()
@@ -516,32 +391,53 @@ class LoginScreenLayoutTest {
         println("UI_PREVIEW ${output.absolutePath}")
     }
 
-    // Labels and placeholders are separate Text nodes; select the editable controls themselves.
-    private fun field(index: Int) = composeRule.onAllNodes(hasSetTextAction())[index]
-
-    private fun loginButton() = composeRule.onNode(hasText("登录") and hasClickAction())
-    private fun assertSecondaryActionsFullyVisible(methodLabel: String) {
-        listOf(methodLabel, "网页授权登录").forEach { label ->
-            val bounds = composeRule.onNode(hasText(label) and hasClickAction()).assertIsDisplayed()
-                .getUnclippedBoundsInRoot()
-            assertTrue("$label fits fully above the safe viewport bottom", bounds.top >= 0.dp && bounds.bottom <= 693.dp)
-        }
-    }
+    private fun action(text: String) = composeRule.onNode(hasText(text) and hasClickAction())
+    private fun input(description: String) = composeRule.onNode(hasContentDescription(description) and hasSetTextAction())
     private fun rememberSwitch() = composeRule.onNode(hasContentDescription("记住登录状态") and hasClickAction())
-    private fun protocolSelector() = composeRule.onNode((hasText("HTTPS") or hasText("HTTP")) and hasClickAction())
+
+    private fun click(text: String) {
+        action(text).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+    }
+
+    private fun chooseUhdMethod(text: String) {
+        click("UHDNow")
+        composeRule.onNode(hasText("如何登录 UHDNow？")).assertIsDisplayed()
+        click(text)
+    }
+
+    private fun configureServer(server: String) {
+        input("服务器地址").performTextInput(server)
+        click("保存并继续")
+    }
+
+    private fun pressBack() {
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+    }
 }
 
-/** Keep authentication unsuccessful so repeated submissions stay on this screen. */
+/** Keep auth unsuccessful so a deliberate retry and its HTTP consent can be checked. */
 private class RecordingLoginRepository : AuthRepository by NoopAuthRepository {
     val servers = mutableListOf<String>()
+    val codes = mutableListOf<String?>()
 
-    override suspend fun login(
-        rawServer: String,
-        username: String,
-        password: String,
-        remember: Boolean,
-    ): NovumResult<Session> {
+    override suspend fun loginForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String, remember: Boolean,
+    ): NovumResult<Session> = login(rawServer, username, password, remember)
+
+    override suspend fun loginUhdForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String, code: String?, remember: Boolean,
+    ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
+    override suspend fun login(rawServer: String, username: String, password: String, remember: Boolean): NovumResult<Session> {
         servers += rawServer
+        return NoopAuthRepository.login(rawServer, username, password, remember)
+    }
+
+    override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
+        servers += rawServer
+        codes += code
         return NoopAuthRepository.login(rawServer, username, password, remember)
     }
 }

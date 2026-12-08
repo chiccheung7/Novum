@@ -170,7 +170,11 @@ class FocusRecoveryTest {
         composeRule.runOnIdle { snapshots.tryEmit(AppSettings()) }
         composeRule.waitForIdle()
 
-        composeRule.onNode(hasText("账号") and hasClickAction()).assertIsFocused()
+        composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsFocused()
+
+        composeRule.onNode(hasText("账户信息") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
 
         // 设置写回仍是 Success；用户已进入右栏时，快照变化不能重跑页面首焦。
         composeRule.onNode(hasText("退出登录") and hasClickAction())

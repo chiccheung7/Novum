@@ -12,6 +12,8 @@ import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.settings.SettingsRepository
+import com.novum.tv.data.settings.homeHeroSourceIdFor
 import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
@@ -26,6 +28,7 @@ import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,6 +44,7 @@ class UhdMediaRepository @Inject constructor(
     private val libraryModes: UhdLibraryModeStore,
     private val dispatchers: DispatcherProvider,
     private val strings: MediaStrings,
+    private val settings: SettingsRepository,
 ) : MediaRepository {
     private data class CursorSource(val path: String, val queries: Map<String, String?>)
     private data class Checkpoint(val source: Int, val cursor: String?)
@@ -184,9 +188,14 @@ class UhdMediaRepository @Inject constructor(
     }
 
     override suspend fun feed(): NovumResult<HomeFeed> = operation { identity ->
+        val preferences = settings.settings.first()
         val rawLibraries = collections(identity, libraryModes.mode(identity))
         val libraries = rawLibraries.map { it.library(identity.server) }
-        val heroSourceId = libraries.firstOrNull { it.isRecentUpdatesSource }?.id
+        // The collection endpoint already applies this account's visibility and
+        // order. Keep an unavailable explicit choice unavailable rather than
+        // silently borrowing a different collection after it is hidden.
+        val heroSourceId = preferences.homeHeroSourceIdFor(identity.owner?.playbackPrefsNamespace())
+            ?: libraries.firstOrNull()?.id
         val latest = rawLibraries.mapNotNull { library ->
             val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
                 mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
@@ -200,7 +209,9 @@ class UhdMediaRepository @Inject constructor(
         val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
             states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.id }
         val source = latest.firstOrNull { it.libraryId == heroSourceId }
-        val hero = source?.items?.filter { it.backdropUrl != null }?.distinctBy { it.id }?.take(12).orEmpty()
+        val hero = source?.items?.filter {
+            it.backdropUrl != null && (preferences.homeHeroIncludeWatched || !it.isPlayed)
+        }?.distinctBy { it.id }?.take(12).orEmpty()
         HomeFeed(hero = heroOverviews.enrich(hero, identity),
             resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,
             nextUp = null, latest = latest)

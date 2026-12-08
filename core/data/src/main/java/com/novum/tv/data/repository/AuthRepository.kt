@@ -5,12 +5,35 @@ import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.core.error.NovumError
 
+/** Opaque ownership token for one explicit login submission; never contains credentials. */
+class LoginIntent internal constructor()
+
 /**
  * 登录与登出。
  *
  * 所有方法都返回 [NovumResult]，UI 层不处理异常。
  */
 interface AuthRepository {
+
+    /** Begin a new UI submission. Creating a newer intent makes earlier requests obsolete. */
+    fun beginLoginIntent(): LoginIntent = LoginIntent()
+
+    /**
+     * Revoke an abandoned submission and remove any session it has just committed.
+     * Implementations must revoke ownership before their first suspension. UI transitions can
+     * launch this undispatched, then cancel their request job without leaving a stale disk commit.
+     */
+    suspend fun invalidateLoginIntent(intent: LoginIntent) = Unit
+
+    suspend fun loginForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String,
+        remember: Boolean = false,
+    ): NovumResult<Session> = login(rawServer, username, password, remember)
+
+    suspend fun loginUhdForIntent(
+        intent: LoginIntent, rawServer: String, username: String = "", password: String = "",
+        code: String? = null, remember: Boolean = true,
+    ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
 
     /**
      * 使用服务器地址 + 账号密码登录。

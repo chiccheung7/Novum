@@ -35,7 +35,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 全库追新是 Hero 的唯一来源；扩大轮播候选池不改变可见最新行与续播。 */
+/** Hero defaults to the first supported library; an explicit account choice remains authoritative. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultMediaRepositoryFeedTest {
     private val dispatcher: CoroutineDispatcher = StandardTestDispatcher()
@@ -163,6 +163,42 @@ class DefaultMediaRepositoryFeedTest {
         holder.update(fixtureSession().copy(userId = "another-account"))
         val another = (repo.feed() as NovumResult.Success).value
         assertEquals(setOf("source-one", "source-two"), another.hero.map { it.id }.toSet())
+    }
+
+    @Test
+    fun automaticHeroSourceFollowsServerOrderInsteadOfTheRecentLibraryName() = runTest(dispatcher) {
+        val libraries = defaultLibraries().sortedBy { if (it.Id == MOVIE_LIBRARY_ID) 0 else 1 }
+        val api = FeedApi(libraryItems = libraries)
+
+        val feed = feed(api)
+
+        assertEquals(listOf("other-movie"), feed.hero.map { it.id })
+        assertEquals(HERO_CANDIDATE_LIMIT, api.latestCalls.single { it.parentId == MOVIE_LIBRARY_ID }.limit)
+        assertEquals(HOME_LATEST_ROW_LIMIT, api.latestCalls.single { it.parentId == SOURCE_LIBRARY_ID }.limit)
+    }
+
+    @Test
+    fun automaticHeroSourceSkipsAudioOnlyLibraries() = runTest(dispatcher) {
+        val libraries = defaultLibraries().sortedBy { if (it.Id == MUSIC_LIBRARY_ID) 0 else 1 }
+
+        val feed = feed(FeedApi(libraryItems = libraries))
+
+        assertEquals(setOf("source-one", "source-two"), feed.hero.map { it.id }.toSet())
+        assertFalse(feed.libraries.any { it.id == MUSIC_LIBRARY_ID })
+    }
+
+    @Test
+    fun unavailableExplicitSourceDoesNotBorrowFromTheAutomaticLibrary() = runTest(dispatcher) {
+        val holder = activeHolder()
+        val settings = FakeSettingsRepository(AppSettings(
+            homeHeroSourceId = "hidden-library",
+            homeHeroSourceAccountKey = holder.playbackPrefsNamespace().orEmpty(),
+        ))
+
+        val feed = (repository(FeedApi(), holder, settings).feed() as NovumResult.Success).value
+
+        assertTrue(feed.hero.isEmpty())
+        assertTrue(feed.latest.isNotEmpty())
     }
 
     @Test
@@ -404,14 +440,14 @@ class DefaultMediaRepositoryFeedTest {
     }
 
     @Test
-    fun missingSourceLeavesHeroEmptyWithoutBorrowingOtherLibraries() = runTest(dispatcher) {
+    fun automaticSourceUsesTheFirstRemainingLibraryWhenTheFormerNamedSourceDisappears() = runTest(dispatcher) {
         val api = FeedApi(libraryItems = defaultLibraries().filterNot { it.Id == SOURCE_LIBRARY_ID })
 
         val feed = feed(api)
 
-        assertTrue(feed.hero.isEmpty())
+        assertEquals(listOf("other-movie"), feed.hero.map { it.id })
         assertEquals(listOf(MOVIE_LIBRARY_ID, TV_LIBRARY_ID), feed.latest.map { it.libraryId })
-        assertTrue(api.itemsCalls.isEmpty())
+        assertEquals("other-movie", api.itemsCalls.single().ids)
         assertFalse(api.latestCalls.any { it.parentId == SOURCE_LIBRARY_ID })
     }
 
@@ -574,8 +610,8 @@ private const val EMPTY_LIBRARY_ID = "empty-library"
 private const val MUSIC_LIBRARY_ID = "music-library"
 
 private fun defaultLibraries(): List<ItemDto> = listOf(
-    ItemDto(Id = MOVIE_LIBRARY_ID, Name = "电影库", CollectionType = "movies"),
     ItemDto(Id = SOURCE_LIBRARY_ID, Name = "🔥 全库追新 🎬", CollectionType = null),
+    ItemDto(Id = MOVIE_LIBRARY_ID, Name = "电影库", CollectionType = "movies"),
     ItemDto(Id = TV_LIBRARY_ID, Name = "剧集库", CollectionType = "tvshows"),
     ItemDto(Id = EMPTY_LIBRARY_ID, Name = "空库", CollectionType = "movies"),
     ItemDto(Id = MUSIC_LIBRARY_ID, Name = "音乐库", CollectionType = "music"),

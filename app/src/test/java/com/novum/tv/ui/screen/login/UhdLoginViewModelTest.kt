@@ -3,6 +3,7 @@ package com.novum.tv.ui.screen.login
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.AuthRepository
+import com.novum.tv.data.repository.LoginIntent
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.testing.MainDispatcherRule
@@ -21,6 +22,11 @@ class UhdLoginViewModelTest {
         var received: String? = null
         var calls = 0
         val auth = object : AuthRepository by NoopAuthRepository {
+            override suspend fun loginUhdForIntent(
+                intent: LoginIntent, rawServer: String, username: String, password: String,
+                code: String?, remember: Boolean,
+            ): NovumResult<Session> = loginUhd(rawServer, username, password, code, remember)
+
             override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
                 received = code; calls++
                 return NovumResult.Failure(NovumError.Server(409, "new code required"))

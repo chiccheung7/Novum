@@ -19,11 +19,13 @@ import com.novum.tv.ui.component.NovumSwitchRow
 internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: SettingsViewModel) {
     val sources by viewModel.homeHeroSources.collectAsStateWithLifecycle()
     var pickerOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(viewModel) { viewModel.loadHomeHeroSources() }
+    LaunchedEffect(viewModel) { viewModel.loadHomeHeroSources(retry = true) }
 
     val libraries = (sources as? UiState.Success)?.data.orEmpty()
     val sourceId = viewModel.homeHeroSourceId(settings)
-    val defaultLabel = stringResource(R.string.settings_home_source_default)
+    val defaultLabel = libraries.firstOrNull()?.let {
+        stringResource(R.string.settings_home_source_default_first, it.name)
+    } ?: stringResource(R.string.settings_home_source_default)
     val sourceLabel = when {
         sourceId.isEmpty() -> defaultLabel
         sources is UiState.Loading -> stringResource(R.string.settings_home_sources_loading)
@@ -33,7 +35,10 @@ internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: Settin
     SettingRow(
         label = stringResource(R.string.settings_home_source),
         value = sourceLabel,
-        onAction = { pickerOpen = true },
+        onAction = {
+            viewModel.loadHomeHeroSources(retry = true)
+            pickerOpen = true
+        },
     )
     NovumSwitchRow(
         text = stringResource(R.string.settings_home_include_watched),
@@ -48,12 +53,12 @@ internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: Settin
         )
     }
     if (pickerOpen) {
-        val defaultLibrary = libraries.firstOrNull { it.name.contains(defaultLabel) }
-        val choices = libraries.filterNot { it.id == defaultLibrary?.id }
-        val ids = listOf(defaultLibrary?.id ?: "") + choices.map { it.id }
+        // Blank remains the automatic choice, so a later server-side reorder also
+        // changes the default. Explicit library choices retain their stable IDs.
+        val ids = listOf("") + libraries.map { it.id }
         NovumOptionListDialog(
             title = stringResource(R.string.settings_home_source),
-            options = listOf(defaultLabel) + choices.map { it.name },
+            options = listOf(defaultLabel) + libraries.map { it.name },
             selectedIndex = if (sourceId.isEmpty()) 0 else ids.indexOf(sourceId).takeIf { it >= 0 },
             onSelect = { index ->
                 viewModel.setHomeHeroSource(ids[index])

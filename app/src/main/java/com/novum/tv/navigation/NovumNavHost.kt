@@ -93,6 +93,7 @@ fun NovumNavHost(
         composable<LoginRoute> {
             val loginDestinationId = navController.currentBackStackEntry?.destination?.id
             LoginScreen(
+                reauthenticate = it.toRoute<LoginRoute>().reauthenticate,
                 onLoggedIn = {
                     navController.navigate(HomeRoute) {
                         // 登录成功后把登录页从回退栈移除，避免返回键回到登录
@@ -122,7 +123,7 @@ fun NovumNavHost(
                 onNavigateTab = navigateTab,
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
                 onReauthenticate = {
-                    navController.navigate(LoginRoute) {
+                    navController.navigate(LoginRoute(reauthenticate = true)) {
                         popUpTo(0) { inclusive = true }
                         launchSingleTop = true
                     }
@@ -266,7 +267,7 @@ fun NovumNavHost(
                 onBack = { navController.popBackStack() },
                 onLoggedOut = {
                     // 退出后清空回退栈，避免返回键回到已失效的登录态页面
-                    navController.navigate(LoginRoute) {
+                    navController.navigate(LoginRoute()) {
                         popUpTo(0) { inclusive = true }
                         launchSingleTop = true
                     }

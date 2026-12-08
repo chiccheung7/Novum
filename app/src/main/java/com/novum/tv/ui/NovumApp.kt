@@ -71,7 +71,7 @@ fun NovumApp(
                                 NovumNavHost(startDestination = HomeRoute)
 
                             AppEntryViewModel.Entry.LoggedOut ->
-                                NovumNavHost(startDestination = LoginRoute)
+                                NovumNavHost(startDestination = LoginRoute())
 
                             is AppEntryViewModel.Entry.RestoreFailed ->
                                 NovumStateView(

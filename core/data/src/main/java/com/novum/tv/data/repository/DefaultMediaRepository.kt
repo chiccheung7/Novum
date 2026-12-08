@@ -394,11 +394,15 @@ class DefaultMediaRepository @Inject constructor(
         }
         safeCall {
             val api = clients.api(server, owner)
-            // 影片/剧集库按原顺序展示；全库追新可能是混合库，按名称识别。
+            // Use the server's first supported library unless this account has an
+            // explicit source. A renamed recent-updates library is just another choice.
             val preferences = settings.settings.first()
             val allLibraries = api.views(uid = userId).Items.mapNotNull { dto -> dto.toLibrary(server) }
             val sourceId = preferences.homeHeroSourceIdFor(owner.playbackPrefsNamespace())
-                ?: allLibraries.firstOrNull { it.isRecentUpdatesSource }?.id
+                ?: allLibraries.firstOrNull {
+                    it.kind == "movies" || it.kind == "tvshows" ||
+                        it.kind.isNullOrBlank() || it.kind == "mixed" || it.isRecentUpdatesSource
+                }?.id
             val libraries = allLibraries.filter {
                 it.kind == "movies" || it.kind == "tvshows" || it.isRecentUpdatesSource || it.id == sourceId
             }

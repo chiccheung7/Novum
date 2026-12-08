@@ -1,0 +1,13 @@
+<resources>
+    <string name="settings_all_categories">所有设置</string>
+    <string name="settings_group_network">网络与测速</string>
+    <string name="settings_subtitle_tab">字幕与音轨</string>
+    <string name="settings_danmu_tab">弹幕</string>
+    <string name="settings_category_account_description">用户名、订阅与使用情况</string>
+    <string name="settings_category_appearance_description">界面大小、Hero 来源与媒体库</string>
+    <string name="settings_category_playback_description">画质、声音与播放行为</string>
+    <string name="settings_category_subtitle_description">语言、字幕样式与弹幕</string>
+    <string name="settings_category_network_description">播放线路与下载速度</string>
+    <string name="settings_category_team_description">管理授权、成员与权限</string>
+    <string name="settings_category_about_description">版本更新、数据与缓存</string>
+</resources>

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_home_source">推荐来源</string>
-    <string name="settings_home_source_default">全库追新</string>
+    <string name="settings_home_source_default">默认（首个媒体库）</string>
+    <string name="settings_home_source_default_first">默认（首个库：%1$s）</string>
     <string name="settings_home_include_watched">包含已看作品</string>
     <string name="settings_home_source_unavailable">当前媒体库不可用</string>
     <string name="settings_home_sources_loading">正在读取媒体库…</string>

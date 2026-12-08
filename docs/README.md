@@ -15,9 +15,11 @@
 | [Media3 增强](media3-enhancements.md) | 当前音频路由、直通、offload、字幕和视频边界 |
 | [libass 字幕渲染](libass.md) | 原生 ASS/SSA 管道、Media3 对齐、硬件解码隔离、完整源码与许可 |
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
+| [登录流程重设计](login-redesign.md) | 协议选择、登录方式、首次服务器配置与跨设备授权的设计提案 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
 | [0.2.33 发布说明](releases/v0.2.33.md) | 播放设置、同播与账户竞态修复，警告清理及依赖升级 |
+| [0.2.34 发布说明](releases/v0.2.34.md) | 分步登录、分类设置入口、UHDNow 测速档位与请求归属保护 |
 | [0.2.24 发布说明](releases/v0.2.24.md) | 真实 FFmpeg 视频软解与播放设置同步 |
 | [0.2.23 发布说明](releases/v0.2.23.md) | 播放器、详情页、搜索与字幕体验调整 |
 | [0.2.22 发布说明](releases/v0.2.22.md) | ASS 字幕高度与避让、逐作品播放标记及快进步长 |

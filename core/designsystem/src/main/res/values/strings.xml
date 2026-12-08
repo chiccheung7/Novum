@@ -8,7 +8,6 @@
     <!-- 登录 -->
     <string name="login_wordmark">NOVUM</string>
     <string name="login_server">服务器地址</string>
-    <string name="login_port">端口</string>
     <string name="login_username">用户名</string>
     <string name="login_password">密码</string>
     <string name="login_action">登录</string>
@@ -260,13 +259,13 @@
     <string name="settings_app_name">应用</string>
     <string name="settings_version">版本号</string>
     <string name="settings_architecture">架构版本</string>
-    <string name="settings_group_appearance">外观与界面</string>
+    <string name="settings_group_appearance">首页与外观</string>
     <string name="settings_ui_scale">界面大小</string>
-    <string name="settings_group_playback">播放与续播</string>
+    <string name="settings_group_playback">播放设置</string>
     <string name="settings_audio_passthrough">音频直通（杜比 / DTS）</string>
     <string name="settings_seek_step">快进 / 快退步长</string>
     <string name="settings_seconds">%1$d 秒</string>
-    <string name="settings_group_subtitle">字幕与音轨</string>
+    <string name="settings_group_subtitle">字幕与弹幕</string>
     <string name="settings_subtitle_default">默认开启字幕</string>
     <string name="settings_subtitle_size">字幕字号</string>
     <string name="settings_subtitle_weight">字幕粗细</string>
@@ -275,7 +274,7 @@
     <string name="subtitle_weight_bold">粗</string>
     <string name="settings_group_data">数据与缓存</string>
     <string name="settings_clear_cache">清除图片缓存</string>
-    <string name="settings_group_account">账号</string>
+    <string name="settings_group_account">账户信息</string>
     <string name="settings_connection">用户名</string>
     <string name="settings_connection_unknown">未登录</string>
     <string name="settings_account_id">账户 ID</string>

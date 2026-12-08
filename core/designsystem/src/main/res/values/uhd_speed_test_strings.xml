@@ -1,11 +1,23 @@
 <resources>
-    <string name="uhd_speed_title">一键测速</string>
-    <string name="uhd_speed_start">测试当前线路</string>
+    <string name="uhd_speed_start">开始测速</string>
     <string name="uhd_speed_cancel">取消测速</string>
+    <string name="uhd_speed_retest">重新测速</string>
+    <string name="uhd_speed_selecting_line">正在选择测速线路…</string>
     <string name="uhd_speed_preparing">正在连接测速线路…</string>
-    <string name="uhd_speed_reporting">正在提交测速结果…</string>
-    <string name="uhd_speed_progress">%1$d / 32 MiB · %2$s Mbps</string>
-    <string name="uhd_speed_result">平均 %1$s · 峰值 %2$s Mbps</string>
-    <string name="uhd_speed_hint">测试当前锁定线路，自动模式使用延迟最低的线路。每次最多下载 32 MiB，计入账户流量；再次点击可取消。</string>
+    <string name="uhd_speed_preparing_test">正在准备测速…</string>
+    <string name="uhd_speed_downloading">正在下载测速数据…</string>
+    <string name="uhd_speed_reporting">正在保存测速结果…</string>
+    <string name="uhd_speed_ready">选择测试大小，开始测速</string>
+    <string name="uhd_speed_complete">测速完成</string>
+    <string name="uhd_speed_cancelled">测速已取消</string>
+    <string name="uhd_speed_instant">实时速度 · Mbps</string>
+    <string name="uhd_speed_average">平均速度 · Mbps</string>
+    <string name="uhd_speed_peak">峰值速度</string>
+    <string name="uhd_speed_rate">%1$s Mbps</string>
+    <string name="uhd_speed_size">测试大小</string>
+    <string name="uhd_speed_size_value">%1$d MiB</string>
+    <string name="uhd_speed_downloaded">已下载</string>
+    <string name="uhd_speed_download_value">%1$s / %2$d MiB</string>
+    <string name="uhd_speed_hint">每次最多下载 %1$d MiB，计入账户流量。测试当前锁定线路，自动模式使用延迟最低的线路。</string>
     <string name="uhd_speed_report_failed">本地测量已完成，结果上报失败</string>
 </resources>

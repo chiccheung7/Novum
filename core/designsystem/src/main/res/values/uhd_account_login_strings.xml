@@ -11,7 +11,6 @@
     <string name="calendar_friday">周五</string>
     <string name="calendar_saturday">周六</string>
     <string name="calendar_sunday">周日</string>
-    <string name="login_uhd_code_hint">请使用网页后台生成的最新登录码，3 分钟内有效且仅能使用一次。</string>
     <string name="login_uhd_code_invalid">请输入 8 位登录码，保留开头的 0</string>
     <string name="login_uhd_code_description">8 位登录码</string>
     <string name="login_uhd_code_progress">已输入 %1$d 位，共 8 位</string>

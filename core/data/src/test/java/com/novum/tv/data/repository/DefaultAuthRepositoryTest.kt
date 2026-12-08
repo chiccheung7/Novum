@@ -23,6 +23,7 @@ import java.net.InetSocketAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -264,6 +265,162 @@ class DefaultAuthRepositoryTest {
     }
 
     @Test
+    fun revokedOrForeignIntentDoesNotStartAuthentication() = runTest(dispatcher) {
+        var requests = 0
+        val store = FakeSessionStore()
+        val repository = DefaultAuthRepository(
+            FixedProvider(FakeEmbyApi(beforeAuthenticate = { requests++ })),
+            store, SessionHolder(), dispatchers, FakeMediaStrings,
+        )
+        val revoked = repository.beginLoginIntent()
+        repository.invalidateLoginIntent(revoked)
+        assertTrue(repository.loginForIntent(revoked, "https://tv.local", "kid", "pw", true) is NovumResult.Failure)
+
+        val otherRepository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), FakeSessionStore(),
+            SessionHolder(), dispatchers, FakeMediaStrings)
+        assertTrue(repository.loginForIntent(otherRepository.beginLoginIntent(), "https://tv.local", "kid", "pw", true)
+            is NovumResult.Failure)
+        assertEquals(0, requests)
+        assertEquals(null, store.saved)
+    }
+
+    @Test
+    fun returningDuringPublicProbeDoesNotSubmitTheOldPassword() = runTest(dispatcher) {
+        val releaseProbe = CompletableDeferred<Unit>()
+        var authenticationRequests = 0
+        val api = FakeEmbyApi(beforePublicInfo = { releaseProbe.await() },
+            beforeAuthenticate = { authenticationRequests++ })
+        val store = FakeSessionStore()
+        val holder = SessionHolder()
+        val repository = DefaultAuthRepository(FixedProvider(api), store, holder, dispatchers, FakeMediaStrings)
+        val intent = repository.beginLoginIntent()
+        val login = async { repository.loginForIntent(intent, "https://tv.local", "kid", "pw", true) }
+        runCurrent()
+
+        repository.invalidateLoginIntent(intent)
+        releaseProbe.complete(Unit)
+
+        assertTrue(login.await() is NovumResult.Failure)
+        assertEquals(0, authenticationRequests)
+        assertEquals(null, store.saved)
+        assertEquals("", holder.token)
+    }
+
+    @Test
+    fun leavingWhileNonCancellableSaveFinishesScrubsDiskAndNeverPublishesTheOldSession() = runTest(dispatcher) {
+        val saveCommitted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val store = FakeSessionStore().apply {
+            afterSave = { saveCommitted.complete(Unit); releaseSave.await() }
+        }
+        val holder = SessionHolder()
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
+        val intent = repository.beginLoginIntent()
+        val login = async { repository.loginForIntent(intent, "https://old.local", "kid", "private", true) }
+        saveCommitted.await()
+
+        // This is the UI transition ordering: revoke before cancelling its request job.
+        val revoke = async(start = CoroutineStart.UNDISPATCHED) { repository.invalidateLoginIntent(intent) }
+        revoke.cancel()
+        login.cancel()
+        releaseSave.complete(Unit)
+        login.join()
+        revoke.join()
+
+        assertEquals(null, store.saved)
+        assertEquals(null, store.rememberedPassword)
+        assertEquals("", holder.token)
+        assertEquals(null, repository.restore())
+    }
+
+    @Test
+    fun changingIntentDuringSaveCannotOverwriteTheNextAccount() = runTest(dispatcher) {
+        val saveCommitted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val store = FakeSessionStore().apply {
+            afterSave = {
+                if (this.saved?.userName == "first") {
+                    saveCommitted.complete(Unit)
+                    releaseSave.await()
+                }
+            }
+        }
+        val holder = SessionHolder()
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
+        val firstIntent = repository.beginLoginIntent()
+        val first = async { repository.loginForIntent(firstIntent, "https://old.local", "first", "old", true) }
+        saveCommitted.await()
+
+        val revoke = async(start = CoroutineStart.UNDISPATCHED) { repository.invalidateLoginIntent(firstIntent) }
+        val nextIntent = repository.beginLoginIntent()
+        val next = async { repository.loginForIntent(nextIntent, "https://new.local", "second", "new", true) }
+        runCurrent()
+        releaseSave.complete(Unit)
+
+        assertTrue(first.await() is NovumResult.Failure)
+        revoke.await()
+        assertTrue(next.await() is NovumResult.Success)
+        repository.invalidateLoginIntent(firstIntent)
+        assertEquals("second", store.saved?.userName)
+        assertEquals("new", store.rememberedPassword)
+        assertEquals("https://new.local:443", holder.server)
+    }
+
+    @Test
+    fun revokingImmediatelyAfterCommitStillRemovesTheSession() = runTest(dispatcher) {
+        val store = FakeSessionStore()
+        val holder = SessionHolder()
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings)
+        val intent = repository.beginLoginIntent()
+        assertTrue(repository.loginForIntent(intent, "https://tv.local", "kid", "private", true) is NovumResult.Success)
+
+        repository.invalidateLoginIntent(intent)
+
+        assertEquals(null, store.saved)
+        assertEquals(null, store.rememberedPassword)
+        assertEquals("", holder.token)
+    }
+
+    @Test
+    fun uhdCodeIntentIsSingleUseAndAnAbandonedCommitCannotPublish() = runTest(dispatcher) {
+        val saveCommitted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val store = FakeSessionStore().apply {
+            afterSave = { saveCommitted.complete(Unit); releaseSave.await() }
+        }
+        val holder = SessionHolder()
+        var exchanges = 0
+        val client = UhdNowClient(Json, holder, OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val data = when {
+                request.url.encodedPath.endsWith("/login/code") -> {
+                    exchanges++
+                    """{"token":"one-use-session","expires_at":"2027-01-01T00:00:00Z"}"""
+                }
+                request.url.encodedPath.endsWith("/subscriptions/me") -> """{"user_id":"actual-account"}"""
+                else -> error("Unexpected authentication request")
+            }
+            OkHttpResponse.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"ok":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings, client)
+        val intent = repository.beginLoginIntent()
+        val login = async { repository.loginUhdForIntent(intent, "https://media.example", code = "00123456", remember = true) }
+        saveCommitted.await()
+
+        assertTrue(repository.loginUhdForIntent(intent, "https://media.example", code = "00123456", remember = true)
+            is NovumResult.Failure)
+        val revoke = async(start = CoroutineStart.UNDISPATCHED) { repository.invalidateLoginIntent(intent) }
+        releaseSave.complete(Unit)
+
+        assertTrue(login.await() is NovumResult.Failure)
+        revoke.await()
+        assertEquals(1, exchanges)
+        assertEquals(null, store.saved)
+        assertEquals("", holder.token)
+    }
+
+    @Test
     fun disablingRememberDuringLoginDoesNotSaveCredentialsAgain() = runTest(dispatcher) {
         val authenticated = CompletableDeferred<Unit>()
         val store = FakeSessionStore()
@@ -435,12 +592,14 @@ private class FakeEmbyApi(
     private val failingBaseUrls: Set<String> = emptySet(),
     private val unauthorized: Boolean = false,
     private val beforeAuthenticate: suspend (AuthRequestDto) -> Unit = {},
+    private val beforePublicInfo: suspend () -> Unit = {},
 ) : EmbyApiStub() {
 
     /** 当前被探测的地址，由 [FixedProvider] 写入。 */
     var currentBaseUrl: String = ""
 
     override suspend fun publicInfo(): PublicInfoDto {
+        beforePublicInfo()
         if (failingBaseUrls.any { currentBaseUrl.startsWith(it) }) throw IOException("connect failed")
         return PublicInfoDto(ServerName = "我的影院", Version = "4.9.0")
     }

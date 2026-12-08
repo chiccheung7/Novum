@@ -13,7 +13,7 @@ data object HomeRoute
 
 /** 登录页路由（未登录时的起始页）。 */
 @Serializable
-data object LoginRoute
+data class LoginRoute(val reauthenticate: Boolean = false)
 
 /**
  * 条目网格路由。

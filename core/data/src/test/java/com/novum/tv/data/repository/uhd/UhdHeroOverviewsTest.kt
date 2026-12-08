@@ -11,6 +11,7 @@ import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.testing.FakeMediaStrings
+import com.novum.tv.testing.FakeSettingsRepository
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -28,13 +29,13 @@ import org.junit.Test
 
 class UhdHeroOverviewsTest {
     @Test
-    fun wholeLibraryRecentUpdatesSuppliesHeroAndTheFirstRowAfterResume() = runBlocking {
+    fun firstVisibleCollectionSuppliesHeroRegardlessOfTheRecentUpdatesName() = runBlocking {
         val fixture = Fixture { request -> when {
             request.url.encodedPath.endsWith("/library/collections") ->
                 """{"items":[{"id":"other","name":"电影"},{"id":"collection","name":"★ 全库追新 ★"}]}"""
             request.url.encodedPath.endsWith("/library/collections/other/items") ->
                 """{"items":[{"id":"unrelated","type":"movie","title":"Other","fanart_url":"/other.jpg"}]}"""
-            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            request.url.encodedPath.endsWith("/movies/unrelated") -> """{"description":"Other synopsis"}"""
             request.url.encodedPath.endsWith("/me/playback-states") ->
                 """{"resume":[{"item_id":"watching","item_type":"movie","title":"Watching","position_ms":10000}],"next_up":[]}"""
             else -> homeResponse(request)
@@ -42,14 +43,15 @@ class UhdHeroOverviewsTest {
 
         val feed = (fixture.repository().feed() as NovumResult.Success).value
 
-        assertEquals(listOf("Movie", "Series"), feed.hero.map { it.title })
-        assertEquals(listOf("热播推荐", "电影"), feed.latest.map { it.libraryName })
+        assertEquals(listOf("Other"), feed.hero.map { it.title })
+        assertEquals(listOf("热播推荐", "★ 全库追新 ★"), feed.latest.map { it.libraryName })
         assertEquals("Watching", feed.resume!!.items.single().title)
-        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/movies/unrelated") })
+        assertTrue(fixture.requests.any { it.url.encodedPath.endsWith("/movies/unrelated") })
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/movies/movie") || it.url.encodedPath.endsWith("/tv/series") })
     }
 
     @Test
-    fun missingWholeLibraryRecentUpdatesDoesNotUseAnUnrelatedCollectionForHero() = runBlocking {
+    fun ordinaryFirstCollectionSuppliesHeroWithoutASpeciallyNamedLibrary() = runBlocking {
         val fixture = Fixture { request -> when {
             request.url.encodedPath.endsWith("/library/collections") ->
                 """{"items":[{"id":"collection","name":"电影"}]}"""
@@ -58,9 +60,67 @@ class UhdHeroOverviewsTest {
 
         val feed = (fixture.repository().feed() as NovumResult.Success).value
 
+        assertEquals(listOf("Movie", "Series"), feed.hero.map { it.title })
+        assertEquals("热播推荐", feed.latest.single().libraryName)
+    }
+
+    @Test
+    fun explicitHeroCollectionUsesItsStableIdAndDoesNotCrossAccounts() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"other","name":"电影"},{"id":"collection","name":"已改名的媒体库"}]}"""
+            request.url.encodedPath.endsWith("/library/collections/other/items") ->
+                """{"items":[{"id":"unrelated","type":"movie","title":"Other","fanart_url":"/other.jpg"}]}"""
+            request.url.encodedPath.endsWith("/movies/unrelated") || request.url.encodedPath.endsWith("/movies/movie") ||
+                request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        fixture.settings.update { it.copy(
+            homeHeroSourceId = UhdMediaId.encode("collection", "collection"),
+            homeHeroSourceAccountKey = fixture.sessions.playbackPrefsNamespace().orEmpty(),
+        ) }
+        val repository = fixture.repository()
+
+        val selected = (repository.feed() as NovumResult.Success).value
+        assertEquals(listOf("Movie", "Series"), selected.hero.map { it.title })
+        fixture.sessions.update(Session("https://access.example", "other-credential", "other-user", "", "", "device", ServiceKind.UhdNow))
+
+        val otherAccount = (repository.feed() as NovumResult.Success).value
+        assertEquals(listOf("Other"), otherAccount.hero.map { it.title })
+    }
+
+    @Test
+    fun hiddenExplicitHeroCollectionDoesNotBorrowFromTheFirstVisibleCollection() = runBlocking {
+        val fixture = Fixture { request -> homeResponse(request) }
+        fixture.settings.update { it.copy(
+            homeHeroSourceId = UhdMediaId.encode("collection", "hidden-collection"),
+            homeHeroSourceAccountKey = fixture.sessions.playbackPrefsNamespace().orEmpty(),
+        ) }
+
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+
         assertTrue(feed.hero.isEmpty())
-        assertEquals("电影", feed.latest.single().libraryName)
+        assertEquals(2, feed.latest.single().items.size)
         assertTrue(fixture.requests.none { it.url.encodedPath.contains("/movies/") || it.url.encodedPath.contains("/tv/") })
+    }
+
+    @Test
+    fun includeWatchedPreferenceChangesOnlyHeroAndKeepsTheFullCollectionRow() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections/collection/items") ->
+                """{"items":[{"id":"movie","type":"movie","title":"Played","fanart_url":"/movie.jpg","user_state":{"played":true}},{"id":"series","type":"tv","title":"Unwatched","fanart_url":"/series.jpg"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val repository = fixture.repository()
+
+        val default = (repository.feed() as NovumResult.Success).value
+        assertEquals(listOf("Unwatched"), default.hero.map { it.title })
+        assertEquals(2, default.latest.single().items.size)
+        fixture.settings.update { it.copy(homeHeroIncludeWatched = true) }
+
+        val includeWatched = (repository.feed() as NovumResult.Success).value
+        assertEquals(listOf("Played", "Unwatched"), includeWatched.hero.map { it.title })
     }
 
     @Test
@@ -164,6 +224,7 @@ class UhdHeroOverviewsTest {
             update(Session("https://access.example", "fixture-credential", "", "", "", "device", ServiceKind.UhdNow))
         }
         val requests = CopyOnWriteArrayList<Request>()
+        val settings = FakeSettingsRepository()
         private val transport = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             requests += request
@@ -178,7 +239,7 @@ class UhdHeroOverviewsTest {
                 override val main = Dispatchers.Unconfined
                 override val default = Dispatchers.Unconfined
             }
-            return UhdMediaRepository(client, sessions, UhdLibraryModeStore(client, sessions), dispatchers, FakeMediaStrings)
+            return UhdMediaRepository(client, sessions, UhdLibraryModeStore(client, sessions), dispatchers, FakeMediaStrings, settings)
         }
     }
 

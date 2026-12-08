@@ -433,7 +433,7 @@ class UhdRepositoriesTest {
             override val default = Dispatchers.Unconfined
         }
         fun media(io: CoroutineDispatcher = Dispatchers.Unconfined) =
-            UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings)
+            UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings, FakeSettingsRepository())
         private val lineProbe = LineProbe(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("Native lines must not query Emby")
         }, sessions, NoopNovumLogger, client)
