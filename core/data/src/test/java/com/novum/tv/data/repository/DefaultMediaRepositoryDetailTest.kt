@@ -438,8 +438,8 @@ private class NoPeopleApi : EmbyApiStub() {
 /** 同一分集重复下发：用于验证选集列表按 id 去重。 */
 private class DuplicateEpisodesApi : EmbyApiStub() {
     override suspend fun detail(
+        uid: String,
         itemId: String,
-        userId: String,
         fields: String,
     ): ItemDto = ItemDto(Id = itemId, Name = "人生一串", Type = "Series")
 

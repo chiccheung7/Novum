@@ -23,9 +23,6 @@ interface DispatcherProvider {
 
 /**
  * 生产环境实现：直接使用 Kotlin 协程标准调度器。
- *
- * 说明：TV 设备普遍是低算力盒子，禁止在 [default] 上做长耗时计算；
- * 超过 16ms 的纯计算应切到 [io] 或自行拆分。
  */
 class DefaultDispatcherProvider : DispatcherProvider {
     override val default: CoroutineDispatcher = Dispatchers.Default

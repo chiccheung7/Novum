@@ -1,6 +1,8 @@
 package com.novum.tv.ui.screen.login
 
+import android.annotation.SuppressLint
 import android.content.Context
+import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.net.URI
 import java.net.URLDecoder
@@ -29,6 +31,7 @@ class UhdBrowserAuthorization @Inject constructor(@ApplicationContext context: C
     val waiting: Boolean get() = preferences.contains("state")
 
     @Synchronized
+    @SuppressLint("UseKtx") // KTX edit returns Unit; begin must check durable storage before opening the browser.
     fun begin(apiBase: String, webBase: String, remember: Boolean): String {
         val api = checkedBase(apiBase)
         val web = checkedBase(webBase)
@@ -63,10 +66,16 @@ class UhdBrowserAuthorization @Inject constructor(@ApplicationContext context: C
     @Synchronized
     fun cancel() { clearPending(); _result.value = null }
 
-    fun forgetWebBase() { preferences.edit().remove("web_base").apply() }
+    fun forgetWebBase() { preferences.edit { remove("web_base") } }
 
     private fun clearPending() {
-        preferences.edit().remove("state").remove("api").remove("remember").remove("started").commit()
+        // Persist consumption before emitting the single-use code or accepting another callback.
+        preferences.edit(commit = true) {
+            remove("state")
+            remove("api")
+            remove("remember")
+            remove("started")
+        }
     }
 
     companion object {

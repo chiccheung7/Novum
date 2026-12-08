@@ -96,6 +96,7 @@ class NovumRetryDialogTest {
     }
 
     @Test
+    @Suppress("DEPRECATION") // Keep the dialog mounted to verify repeated Back dismissal is ignored.
     fun heldBackAndPlatformDismissNavigateOnlyOnce() {
         var returns = 0
         show(onReturn = { returns++ })

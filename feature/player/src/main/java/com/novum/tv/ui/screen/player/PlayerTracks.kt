@@ -1,8 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.key.type
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.Player
@@ -10,7 +7,6 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.core.player.subtitleLabel
-import com.novum.tv.model.PlaybackPlan
 import java.util.Locale
 
 /** Reset the TEXT gate for every plan so an earlier local subtitle choice cannot leak. */

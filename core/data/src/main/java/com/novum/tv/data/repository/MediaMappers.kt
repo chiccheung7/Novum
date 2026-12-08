@@ -424,8 +424,6 @@ internal fun ItemDto.toEpisode(server: String, index: Int, strings: MediaStrings
     val seriesWideUrl = SeriesId?.let { sid ->
         SeriesThumbImageTag?.let { tag ->
             EmbyImages.thumb(server = server, itemId = sid, tag = tag)
-        // backdrop 已是非空 URL（服务端没有 Thumbs 时由它兜底），
-        // 后面再挂 elvis 是死分支，Kotlin 也会提示「总是返回左操作数」
         } ?: EmbyImages.backdrop(server = server, itemId = sid, tag = null)
     }
     return Episode(
@@ -522,8 +520,6 @@ internal fun ItemDto.toHomeEntry(server: String, strings: MediaStrings): HomeEnt
     val seriesWideUrl = SeriesId?.let { sid ->
         SeriesThumbImageTag?.let { tag ->
             EmbyImages.thumb(server = server, itemId = sid, tag = tag)
-        // backdrop 已是非空 URL（服务端没有 Thumbs 时由它兜底），
-        // 后面再挂 elvis 是死分支，Kotlin 也会提示「总是返回左操作数」
         } ?: EmbyImages.backdrop(server = server, itemId = sid, tag = null)
     }
     val isEpisode = Type == "Episode"

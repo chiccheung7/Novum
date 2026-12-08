@@ -25,13 +25,7 @@ import com.novum.tv.core.log.LogRedaction
 /**
  * 统一的网络图片组件。
  *
- * Coil 3 移除了 `crossfade` 配置项，渐变改由调用方控制：这里在加载完成时用 500ms
- * 淡入替代「啪一下出现」的硬切。三米外看 TV 时，这 500ms 是「高级感」与「廉价感」的分界。
- *
- * **内存缓存命中不重放淡入**：卡片滚出视口被销毁、
- * 移回重组时 `remember(url)` 重置，若一律重放 500ms 淡入，占位灰渐变先顶上来再
- * 淡回真图——肉眼就是一暗一亮。重组场景唯一路径是内存缓存命中，瞬跳可见；
- * 只有真正的取数加载（磁盘/网络）才走淡入。
+ * 网络加载成功后淡入 500ms；内存与磁盘缓存命中直接显示，避免滚动返回时闪烁。
  *
  * 动画值在 `graphicsLayer` 的绘制回调里读，避免淡入过程每帧重组卡片
  * （与焦点动效同一个坑，见 `FocusEffect`）。
@@ -66,15 +60,11 @@ fun NovumImage(
 ) {
     if (url.isNullOrBlank()) return
     var loaded by remember(url) { mutableStateOf(false) }
-    // 非网络命中标记（内存/磁盘），避免行内左右移动/页面往返时重复播放淡入：
-    // 卡片滚出行视口被 LazyRow 销毁、移回时重组，remember(url) 重置导致 500ms 淡入
-    // **重放**——占位灰渐变先顶上来再淡回真图，肉眼就是一暗一亮。磁盘/内存命中
-    // 都瞬跳可见，只有真正走网络才戴淡入。
-    var fromMemoryCache by remember(url) { mutableStateOf(false) }
+    var fromCache by remember(url) { mutableStateOf(false) }
     val alpha = remember(url) { Animatable(0f) }
     LaunchedEffect(loaded) {
         if (loaded) {
-            if (fromMemoryCache) {
+            if (fromCache) {
                 alpha.snapTo(1f)
             } else {
                 alpha.animateTo(1f, animationSpec = tween(durationMillis = IMAGE_FADE_MS))
@@ -102,15 +92,11 @@ fun NovumImage(
                 .matchParentSize()
                 .graphicsLayer { this.alpha = alpha.value },
             onSuccess = { value ->
-                // 只有网络取数才值得淡入：内存/磁盘命中都是"立刻就有"，
-                // 再放 500ms 淡入，滚动来回时会被当成"又加载了一次"
-                fromMemoryCache = value.result.dataSource != DataSource.NETWORK
+                fromCache = value.result.dataSource != DataSource.NETWORK
                 loaded = true
                 onLoadState?.invoke(true)
             },
             onError = { value ->
-                // 静默失败排查入口（NovumImage 无 error 分支，失败恒隐形）：
-                // 没有这行日志，「图为什么没上屏」只能靠猜
                 Log.e("NovumImage", LogRedaction.redact("load error: $url -> ${value.result.throwable}"))
                 onLoadState?.invoke(false)
                 onSettled?.invoke(false)
@@ -119,7 +105,7 @@ fun NovumImage(
     }
 }
 
-/** 图片淡入时长：与提示词约定的 500ms 对齐。 */
+/** 网络图片淡入时长。 */
 private const val IMAGE_FADE_MS = 500
 
 /**

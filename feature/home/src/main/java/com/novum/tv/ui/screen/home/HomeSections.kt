@@ -195,10 +195,10 @@ private fun EntryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     usePoster: Boolean = false,
-    /** 副标题覆盖（分库行用「标题 · 发行年份」）；null = 用 entry.subtitle。 */
+    /** 副标题覆盖（分库行用「发行年份 · 题材」）；null = 用 entry.subtitle。 */
     subtitleOverride: String? = null,
 ) {
-    // 副标题：显式覆盖（分库行「标题 · 发行年份」）优先；继续观看行不再把剩余
+    // 副标题：显式覆盖（分库行「发行年份 · 题材」）优先；继续观看行不再把剩余
     // 时间拼进第二行——参考详情页选集卡，移到卡图进度条上方
     // （progressText，与进度条错层展示）
     val subtitle = subtitleOverride ?: entry.subtitle

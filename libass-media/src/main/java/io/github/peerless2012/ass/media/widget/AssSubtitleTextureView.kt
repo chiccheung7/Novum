@@ -1,5 +1,6 @@
 package io.github.peerless2012.ass.media.widget
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
@@ -25,13 +26,11 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * @Author peerless2012
- * @Email peerless2012@126.com
- * @DateTime 12/02/25 9:59 PM
- * @Version V1.0
- * @Description
+ * Transparent TextureView that renders the native ASS overlay on its own GL thread.
+ * Created programmatically with the active media session's handler; XML inflation cannot supply it.
  */
 @UnstableApi
+@SuppressLint("ViewConstructor")
 class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.SurfaceTextureListener {
 
     private val assHandler: AssHandler
@@ -86,10 +85,6 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
     }
 
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
-    }
-
-    companion object {
-
     }
 
     private class AssRenderThread(
@@ -241,7 +236,6 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
             }
         """.trimIndent()
 
-        // alpha
         private val fragmentShaderCode = """
             precision mediump float;
             varying vec2 v_TexCoord;
@@ -288,9 +282,8 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
         private var useNativeTexture = false
 
         override fun onSurfaceCreated() {
-            // Detect GL_EXT_unpack_subimage support.
-            // Native createTexture relies on this extension for stride-aware texture upload.
-            // On GPUs that don't support it (e.g. Mali-470), fallback to bitmap mode.
+            // Native texture upload needs this extension for stride-aware rows.
+            // GPUs without it use bitmap uploads instead.
             val extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS) ?: ""
             useNativeTexture = "GL_EXT_unpack_subimage" in extensions
             if (!useNativeTexture) {
@@ -322,14 +315,11 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, texCoordBufferId)
             GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, textureCoords.size * 4, texCordBuffer, GLES20.GL_STATIC_DRAW)
             GlUtil.checkGlError()
-            // ALPHA_8 need set pixel store to 1
-            // Or the render result may error or crash
+            // ALPHA_8 rows can have byte-aligned widths.
             GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
 
-            // enable blend
             GLES20.glEnable(GLES20.GL_BLEND)
-            // set blend mode
             GLES20.glBlendFuncSeparate(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA, GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         }
 
@@ -344,21 +334,17 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
             val texType = if (useNativeTexture) AssTexType.TEXTURE else AssTexType.BITMAP_ALPHA
             val assFrame = assHandler.renderFrame(presentationTimeUs, texType)
 
-            // if content not change, just return the tex
             if (assFrame != null && assFrame.changed == 0) {
                 return false
             }
 
-            // no content && tex is clean, just return the tex
             if (assFrame == null && !surfaceDirty) {
                 return false
             }
 
-            // clear surface content
             GlUtil.clearFocusedBuffers()
             surfaceDirty = false
 
-            // render each frame
             assFrame?.images?.let { frames ->
                 surfaceDirty = true
                 glProgram.use()

@@ -178,7 +178,7 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
             }
             return source
         } catch (error: Exception) {
-            runCatching { source.close() }
+            closeRetiredSource(source)
             throw error
         }
     }
@@ -198,7 +198,7 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
             recovered = true
             Attempt(spec, delivered, response, identity, active.also { active = null })
         }
-        runCatching { attempt.old?.close() }
+        closeRetiredSource(attempt.old)
         val request = if (attempt.bytes == 0L) attempt.spec else attempt.spec.subrange(attempt.bytes).buildUpon()
             .setHttpRequestHeaders(attempt.spec.httpRequestHeaders.filterKeys { !it.equals("If-Match", true) } +
                 ("If-Match" to checkNotNull(attempt.entity).etag)).build()
@@ -234,7 +234,7 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
             // A failed recovery open can itself have an HTTP error response. Snapshot it
             // before cleanup so 401/403 metadata is not replaced with -1 or stale 200 headers.
             val errorResponse = if (!opened) source?.let { Response.capture(it, C.LENGTH_UNSET.toLong()) } else null
-            runCatching { source?.close() }
+            closeRetiredSource(source)
             synchronized(lock) {
                 if (!isRetired(current) && active === source) {
                     if (errorResponse != null && errorResponse.code >= 100) {
@@ -251,6 +251,12 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
 
     private fun ensureOpen(current: Long) {
         if (isRetired(current)) throw InterruptedIOException("Media request closed")
+    }
+
+    private fun closeRetiredSource(source: HttpDataSource?) {
+        try { source?.close() } catch (_: Throwable) {
+            // Cleanup must not replace the original failure or prevent protocol recovery.
+        }
     }
 
     private fun isRetired(current: Long): Boolean = closed || generation != current || Thread.currentThread().isInterrupted

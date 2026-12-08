@@ -52,12 +52,9 @@ import kotlinx.coroutines.launch
  * 性能与焦点约定：
  * - **必须**通过 [key] 提供稳定且唯一的 key，避免列表刷新时卡片重建、焦点丢失；
  * - 只组合可视区域内的条目，滚动时复用 ViewHolder 级别的槽位；
- * - 焦点离开可视区域时由 LazyList 内建的 bring-into-view 自动滚动，不再手写滚动逻辑；
- *   （手写滚动会与内建滚动叠加，表现为画面抖动）；
+ * - 普通方向键导航由 LazyList 内建的 bring-into-view 滚动，长按重复事件使用下方的定位逻辑；
  * - 内容左右留出安全边距，首尾卡片不会贴屏幕边缘；
  * - 行必须包在 [NovumFocusScrollScope] 里，为聚焦卡缩放留出裁剪余量。
- *
- * 焦点移动由 LazyList 内建 bring-into-view 处理，避免额外滚动动画相互干扰。
  *
  * @param elements 数据源；为空时仅渲染标题（调用方应改为空态）。
  * @param key 稳定 key 生成函数，通常是条目 id。

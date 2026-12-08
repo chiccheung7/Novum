@@ -39,7 +39,7 @@ class DanmuHttpPolicyTest {
                 client.newCall(request).execute().use { response ->
                     assertEquals(code, response.code)
                     assertEquals("private, no-store", response.header("Cache-Control"))
-                    response.body?.string()
+                    response.body.string()
                 }
             }
             assertEquals(List(9) { "no-store" }, requests.toList())

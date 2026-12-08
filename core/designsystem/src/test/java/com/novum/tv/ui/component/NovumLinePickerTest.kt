@@ -250,6 +250,7 @@ class NovumLinePickerTest {
     }
 
     @Test
+    @Suppress("DEPRECATION") // Exercise duplicate platform Back delivery after Compose already handled it.
     fun closingAutomaticModeAfterMovingFocusDoesNotPinALine() {
         var selections = 0
         var dismissals = 0

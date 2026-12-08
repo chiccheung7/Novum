@@ -7,7 +7,6 @@ import com.novum.tv.data.remote.uhd.UhdHttpException
 import com.novum.tv.data.remote.uhd.UhdIdentity
 import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.session.ServiceKind
-import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -111,7 +110,10 @@ class UhdWatchPartyRepository(
             val path = "watch-parties/${UhdNowClient.segment(id)}" + if (endRoom) "" else "/membership"
             client.delete(path, captured)
             reset()
-        } catch (cancelled: CancellationException) { throw cancelled }
+        } catch (cancelled: CancellationException) {
+            mutableState.update { it.copy(busy = false) }
+            throw cancelled
+        }
         catch (error: Exception) {
             if (error is UhdHttpException && error.status in setOf(401, 404)) reset()
             else mutableState.update { it.copy(busy = false, error = errorKey(error)) }
@@ -138,7 +140,10 @@ class UhdWatchPartyRepository(
         val captured = identity ?: return@withLock
         mutableState.update { it.copy(busy = true) }
         try { action(UhdNowClient.segment(id), captured); mutableState.update { it.copy(busy = false) } }
-        catch (cancelled: CancellationException) { throw cancelled }
+        catch (cancelled: CancellationException) {
+            mutableState.update { it.copy(busy = false) }
+            throw cancelled
+        }
         catch (error: Exception) { mutableState.update { it.copy(busy = false, error = errorKey(error)) } }
     }
 
@@ -169,9 +174,9 @@ class UhdWatchPartyRepository(
         catch (error: Exception) { mutableState.update { it.copy(error = errorKey(error)) } }
     }
 
-    fun status(status: String) {
-        if (status !in setOf("loading", "ready", "buffering", "error", "gesture")) return
-        command("status") { put("status", status) }
+    fun status(status: String): Boolean {
+        if (status !in setOf("loading", "ready", "buffering", "error", "gesture")) return false
+        return command("status") { put("status", status) }
     }
 
     /** Disposal can coincide with a pending playback ack; serialize the final pause after it. */
@@ -228,7 +233,7 @@ class UhdWatchPartyRepository(
                 val request = Request.Builder().url(url).header("Authorization", captured.token)
                     .header("User-Agent", com.novum.tv.data.remote.emby.EmbyClientFactory.BROWSER_USER_AGENT)
                     .header("Cache-Control", "no-store").build()
-                socket = socketFactory.newWebSocket(request, object : WebSocketListener() {
+                val currentSocket = socketFactory.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         if (run != generation || serial != socketSerial) { webSocket.cancel(); return }
                         pendingAt = 0L
@@ -296,10 +301,12 @@ class UhdWatchPartyRepository(
                         } else ended.complete(false)
                     }
                 })
+                if (run != generation || serial != socketSerial) { currentSocket.cancel(); break }
+                socket = currentSocket
                 val heartbeat = launch {
                     while (isActive) {
                         if (!sameOwner()) { ended.complete(true); break }
-                        socket?.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())
+                        currentSocket.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())
                         delay(10_000L)
                     }
                 }
@@ -318,7 +325,9 @@ class UhdWatchPartyRepository(
                     }
                 }
                 val terminal = try { ended.await() } finally {
-                    ackDeadline.cancel(); firstSnapshotDeadline.cancel(); heartbeat.cancel(); socket?.cancel(); socket = null
+                    ackDeadline.cancel(); firstSnapshotDeadline.cancel(); heartbeat.cancel()
+                    currentSocket.cancel()
+                    if (socket === currentSocket) socket = null
                 }
                 if (run != generation) break
                 if (terminal || !sameOwner()) { if (!sameOwner() && roomId != null) reset("session"); break }

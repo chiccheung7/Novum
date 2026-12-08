@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.media3.common.PlaybackException
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

@@ -54,7 +54,7 @@ internal class EngineTrackContinuity {
             textOverride != null -> false
             awaiting(C.TRACK_TYPE_TEXT) -> retained?.textDisabled == true
             text.any { it.selected } -> false
-            receivingHandoff -> retained?.textDisabled == true
+            receivingHandoff -> checkNotNull(retained).textDisabled
             else -> text.isNotEmpty()
         }
         // An intermediate empty track event must not erase an earlier usable handoff.

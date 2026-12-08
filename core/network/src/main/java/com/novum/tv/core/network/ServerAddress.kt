@@ -2,6 +2,7 @@ package com.novum.tv.core.network
 
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /**
  * 服务器地址解析与规范化。
  *
@@ -51,11 +52,7 @@ object ServerAddress {
         }
     }
 
-    /**
-     * 判断输入是否已经包含端口。
-     *
-     * IPv6 字面量（含 `:`）不在此处理范围内：家庭电视场景不会用到。
-     */
+    /** 解析主机、IPv4/IPv6、可选端口与反代子路径。 */
     private fun build(scheme: String, hostAndPort: String): String? {
         // Split the authority before looking for a port. A pasted reverse-proxy
         // URL may carry a query or fragment, and those characters must never be

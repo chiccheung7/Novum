@@ -3,7 +3,6 @@ package com.novum.tv.ui.screen.player
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -238,7 +237,6 @@ fun PlayerScreen(
             // 来源用 onVideoSizeChanged（解码器上报帧尺寸 + SAR/DAR），
             // onTracksChanged 的 format 可能还没带尺寸。
             override fun onTracksChanged(tracks: Tracks) {
-                val activePlan = player.currentMediaItem?.localConfiguration?.tag as? com.novum.tv.model.PlaybackPlan
                 // 手动切轨后的回调可能早于下一帧重组，直接读取同步更新的恢复快照。
                 val rememberedPrefs = viewModel.state.value.rememberedPrefs
                 if (trackContinuity.restore(player)) return
@@ -269,21 +267,14 @@ fun PlayerScreen(
                 val width = videoSize.width.takeIf { it > 0 } ?: return
                 val height = videoSize.height.takeIf { it > 0 } ?: return
                 val displayWidth = width * videoSize.pixelWidthHeightRatio
-                videoAspectRatio = if (videoSize.unappliedRotationDegrees == 90 ||
-                    videoSize.unappliedRotationDegrees == 270
-                ) {
-                    height / displayWidth
-                } else {
-                    displayWidth / height
-                }.coerceIn(0.5f, 4f)
-                // 画面比例排查：解码器实际上报值全量落日志
+                // Media3 applies rotation internally before publishing VideoSize.
+                videoAspectRatio = (displayWidth / height).coerceIn(0.5f, 4f)
                 // 调试构建记录画面尺寸，便于排查比例异常。
                 if (BuildConfig.DEBUG) {
                     android.util.Log.i(
                         VIDEO_LOG_TAG,
                         "size=${videoSize.width}x${videoSize.height} " +
                             "par=${videoSize.pixelWidthHeightRatio} " +
-                            "rot=${videoSize.unappliedRotationDegrees} " +
                             "aspect=$videoAspectRatio",
                     )
                 }

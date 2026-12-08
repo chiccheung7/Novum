@@ -164,7 +164,7 @@ fun NovumToastHost(
         }
     }
 
-    // 自动消失：新消息进来会重启这个 effect，从而重置 2s 计时
+    // 新消息重启展示计时。
     LaunchedEffect(toast?.id) {
         val current = toast ?: return@LaunchedEffect
         delay(TOAST_DURATION_MS)

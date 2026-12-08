@@ -29,7 +29,7 @@ android {
         // navigation-compose 2.10.x 的 AAR 声明 minSdk 24，故下限锁 24（Android TV 7.0）
         minSdk = 24
         targetSdk = 37
-        versionCode = 38
+        versionCode = 39
         // 与 :core:network 的 BuildConfig.VERSION_NAME 同源（gradle/libs.versions.toml 的 novum）
         versionName = libs.versions.novum.get()
 
@@ -111,9 +111,9 @@ android {
     lint {
         abortOnError = true
         checkDependencies = true
-        warningsAsErrors = false
-        // AGP 9.5.0 is pinned because Kotlin 2.4.21/KSP 2.3.13 support ends at
-        // AGP 9.3.1; the newer-version detector is informational for this toolchain.
+        warningsAsErrors = true
+        // Toolchain versions are pinned in the version catalog; newer-version
+        // notices are informational and do not validate this combination.
         disable += "AndroidGradlePluginVersion"
         // API 24–25 仍需要 legacy launcher PNG。
         disable += "IconLauncherShape"

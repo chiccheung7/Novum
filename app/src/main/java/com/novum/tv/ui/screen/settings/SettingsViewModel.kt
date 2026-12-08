@@ -166,17 +166,9 @@ class SettingsViewModel @Inject constructor(
     fun setFrameRateMatching(enabled: Boolean) {
         update { it.copy(frameRateMatching = enabled) }
     }
-
-
-
     fun setParallelBuffering(enabled: Boolean) {
         update { it.copy(parallelBuffering = enabled) }
     }
-
-
-
-
-
     /** 切换「音频直通」。 */
     fun setAudioPassthrough(enabled: Boolean) {
         update { it.copy(audioPassthrough = enabled) }

@@ -41,6 +41,7 @@ class PlayerSoftwareVideoRecoveryTest {
             name = "NovumFfmpegVideoRenderer")))
     }
 
+    @Suppress("DEPRECATION") // Build the renderer-specific exception needed to exercise recovery classification.
     private fun error(mime: String, code: Int = PlaybackException.ERROR_CODE_DECODING_FAILED,
         name: String = "MediaCodecVideoRenderer") = ExoPlaybackException.createForRenderer(
         IllegalStateException("codec"), name, 0, Format.Builder().setSampleMimeType(mime).build(),

@@ -16,9 +16,6 @@
     <string name="uhd_team_members_loaded">已加载 %1$d 名成员。名额占用数见团队概览，成员列表不提供总数。</string>
     <string name="uhd_team_member_summary">到期 %1$s · 已用 %2$s</string>
     <string name="uhd_team_title">团队管理</string>
-    <string name="uhd_team_connected_open">已连接 · 打开</string>
-    <string name="uhd_team_reconnect">已断开 · 重新验证</string>
-    <string name="uhd_team_connect_credential">连接独立管理凭证</string>
     <string name="uhd_team_connect_title">连接团队管理</string>
     <string name="uhd_team_members">团队成员</string>
     <string name="uhd_team_member_detail">成员详情</string>

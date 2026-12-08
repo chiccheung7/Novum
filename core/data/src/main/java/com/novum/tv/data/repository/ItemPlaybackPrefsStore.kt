@@ -243,8 +243,10 @@ class ItemPlaybackPrefsStore(
                 runCatching { json.decodeFromString<Map<String, ItemPrefs>>(text) }
                     .getOrElse {
                         authoritative = false
-                        runCatching {
+                        try {
                             storeFile.copyTo(File(storeFile.path + CORRUPT_SUFFIX), overwrite = true)
+                        } catch (_: Exception) {
+                            // The backup is best-effort; recovery still starts from an empty table.
                         }
                         emptyMap<String, ItemPrefs>()
                     }

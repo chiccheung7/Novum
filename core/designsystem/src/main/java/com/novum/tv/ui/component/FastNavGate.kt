@@ -8,7 +8,7 @@ import androidx.compose.runtime.setValue
 /**
  * 快扫进行中信号：按导航 KeyDown 间隔判断是否快速移动焦点。
  * Coil 拦截器在快扫窗口内延后未命中内存缓存的图片请求；解码与网络请求不占用滚动关键路径。
- * 窗口由 State 驱动，过期时可触发订阅者重算。
+ * 状态记录到期时间；读取方按当前 uptime 判断或等待窗口结束。
  * 相邻按键间隔不超过 [FAST_KEY_INTERVAL_MS] 即判为快扫，窗口时长见 [CLEAR_DELAY_MS]。
  */
 object NovumFastNav {

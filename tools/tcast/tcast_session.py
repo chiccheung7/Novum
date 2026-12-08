@@ -21,7 +21,8 @@ import time
 import urllib.request
 from pathlib import Path
 
-from tcast_push import install_event
+from tcast_push import (apk_route, discover_lan_host, file_sha256, install_event,
+                        lan_ipv4, make_apk_handler)
 
 REMOTE_KEYS = {"up": 11, "down": 12, "left": 13, "right": 14, "ok": 15,
                "back": 16, "menu": 18, "home": 19, "enter": 68}
@@ -38,32 +39,17 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     apk = args.apk.resolve(strict=True)
-    route = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    route.connect((args.tv, 6553))
-    host = args.host_ip or route.getsockname()[0]
-    route.close()
+    host = lan_ipv4(args.host_ip or discover_lan_host(args.tv))
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path.split("?", 1)[0] != "/Novum.apk":
-                self.send_error(404)
-                return
-            self.send_response(200)
-            self.send_header("Content-Type", "application/vnd.android.package-archive")
-            self.send_header("Content-Length", str(apk.stat().st_size))
-            self.end_headers()
-            try:
-                with apk.open("rb") as source:
-                    while chunk := source.read(1024 * 1024):
-                        self.wfile.write(chunk)
-                print("HTTP completed APK transfer", flush=True)
-            except (BrokenPipeError, ConnectionResetError):
-                print("HTTP APK transfer interrupted", flush=True)
+    digest = file_sha256(apk)
+    route_path = apk_route(digest)
 
-        def log_message(self, *unused):
-            pass
+    def on_transfer(client, sent, expected, complete):
+        print("HTTP completed APK transfer" if complete else "HTTP APK transfer interrupted", flush=True)
 
-    server = http.server.ThreadingHTTPServer((host, args.port), Handler)
+    server = http.server.ThreadingHTTPServer(
+        (host, args.port), make_apk_handler(apk, route_path, digest, on_transfer),
+    )
     threading.Thread(target=server.serve_forever, daemon=True).start()
     commands = queue.Queue()
 
@@ -75,21 +61,22 @@ def main():
                 print("Invalid JSON command", flush=True)
 
     threading.Thread(target=read_commands, daemon=True).start()
-    sock = socket.create_connection((args.tv, 6553), timeout=5, source_address=(host, 0))
-    sock.settimeout(0.25)
-    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-
-    def send(message):
-        body = message.encode("utf-8")
-        sock.sendall(struct.pack(">i", len(body)) + body)
-    send("159>>1>>0")
-    url = f"http://{host}:{args.port}/Novum.apk"
-    print("READY no-ADB T-Cast session", flush=True)
-    buffer = b""
-    last_beat = time.monotonic()
-    screenshot_name = "screen"
-    install_request_id = None
+    sock = None
     try:
+        sock = socket.create_connection((args.tv, 6553), timeout=5, source_address=(host, 0))
+        sock.settimeout(0.25)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+
+        def send(message):
+            body = message.encode("utf-8")
+            sock.sendall(struct.pack(">i", len(body)) + body)
+        send("159>>1>>0")
+        url = f"http://{host}:{args.port}{route_path}"
+        print("READY no-ADB T-Cast session", flush=True)
+        buffer = b""
+        last_beat = time.monotonic()
+        screenshot_name = "screen"
+        install_request_id = None
         while True:
             while not commands.empty():
                 command = commands.get_nowait()
@@ -157,7 +144,8 @@ def main():
                         except OSError as error:
                             print("SCREENSHOT error", type(error).__name__, flush=True)
     finally:
-        sock.close()
+        if sock is not None:
+            sock.close()
         server.shutdown()
         server.server_close()
 

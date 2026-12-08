@@ -58,6 +58,9 @@ internal fun UhdTeamSettings(
     fun navigate(target: TeamPage) { if (!state.loading) { viewModel.clearFeedback(); page = target } }
     fun back() {
         confirmation = null
+        // The request may finish after the user has returned to a parent page.
+        // Its success can update data, but must not repeat the abandoned navigation.
+        afterSuccess = null
         page = when (page) {
             TeamPage.Member, TeamPage.Create -> TeamPage.Members
             TeamPage.Edit, TeamPage.Password, TeamPage.Traffic -> TeamPage.Member
@@ -216,7 +219,6 @@ internal fun UhdTeamSettings(
                 }
                 TeamButton(resources.getString(R.string.uhd_team_refresh_covers), !state.loading, viewModel::covers)
             }
-            else -> Unit
         }
     }
     confirmation?.let { current -> NovumConfirmDialog(current.title, current.message, current.confirm, resources.getString(R.string.uhd_team_cancel),

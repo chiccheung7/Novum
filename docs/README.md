@@ -17,6 +17,7 @@
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
+| [0.2.33 发布说明](releases/v0.2.33.md) | 播放设置、同播与账户竞态修复，警告清理及依赖升级 |
 | [0.2.24 发布说明](releases/v0.2.24.md) | 真实 FFmpeg 视频软解与播放设置同步 |
 | [0.2.23 发布说明](releases/v0.2.23.md) | 播放器、详情页、搜索与字幕体验调整 |
 | [0.2.22 发布说明](releases/v0.2.22.md) | ASS 字幕高度与避让、逐作品播放标记及快进步长 |

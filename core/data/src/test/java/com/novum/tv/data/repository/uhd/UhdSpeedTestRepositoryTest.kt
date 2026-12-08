@@ -13,7 +13,6 @@ import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopNovumLogger
-import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.runBlocking

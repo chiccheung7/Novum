@@ -62,7 +62,6 @@ class DefaultPlaybackRepository @Inject constructor(
     private val lineProbe: LineProbe,
     private val strings: MediaStrings,
     private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessionHolder),
-    private val playbackPrefs: ItemPlaybackPrefsStore? = null,
 ) : PlaybackRepository {
 
     override suspend fun plan(

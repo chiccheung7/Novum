@@ -206,7 +206,10 @@ class DelayAudioProcessor(
 
     override fun isEnded(): Boolean = buffered == 0 && inputEnded && !outputBuffer.hasRemaining()
 
-    override fun flush() {
+    @Deprecated("Use flush(StreamMetadata) instead", ReplaceWith("flush(AudioProcessor.StreamMetadata.DEFAULT)"))
+    override fun flush() = flush(AudioProcessor.StreamMetadata.DEFAULT)
+
+    override fun flush(streamMetadata: AudioProcessor.StreamMetadata) {
         buffered = 0
         readPos = 0
         writePos = 0
@@ -227,7 +230,7 @@ class DelayAudioProcessor(
 
     override fun reset() {
         pendingInputFormat = AudioProcessor.AudioFormat.NOT_SET
-        flush()
+        flush(AudioProcessor.StreamMetadata.DEFAULT)
         outputStorage = EMPTY
     }
 

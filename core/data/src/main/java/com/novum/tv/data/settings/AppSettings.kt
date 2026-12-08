@@ -23,7 +23,7 @@ import com.novum.tv.model.DanmuSpeed
  * @param autoSkipMarkers 按当前剧集或影片保存的标记，同时自动跳过片头和片尾。
  * @param seekStepSeconds 快进快退单次步长（秒）；长按加速为该值的三倍。
  * @param pinnedLineUrl 手动锁定的线路地址；空串表示未锁定，由测速选择线路。
- *   切线只影响媒体流域名，API 鉴权域保持不变。
+ *   Emby 切换媒体流线路，UHDNow 切换接入线路并在播放前解析交付域名。
  * @param pinnedLineName 锁定线路的显示名（`data[].name`），与 [pinnedLineUrl]
  *   成对持久化（接口可能不返回 name，回退域名短名展示）。
  * @param pinnedLineAccountKey 锁线所属服务器/用户的稳定摘要；旧版无归属锁线须重新选择。
@@ -74,12 +74,7 @@ data class AppSettings(
     val danmuDensity: Float = 0.7f,
     /** 弹幕显示区域，默认上半屏。 */
     val danmuArea: DanmuArea = DanmuArea.Half,
-    /**
-     * 弹幕字号档位：1=小 2=中 3=大。
-     *
-     * 档位倍率已在 [com.novum.tv.model.DanmuSize] 里整体上移一档——默认的「中」
-     * 就是过去的最大字号（25dp），实机 3 米距离下才够看。
-     */
+    /** 弹幕字号档位：1=小 2=中 3=大，实际尺寸由 [DanmuSize] 定义。 */
     val danmuSize: Int = 2,
     /** 弹幕滚动速度档位：1=慢 2=标准 3=快。 */
     val danmuSpeed: Int = 2,

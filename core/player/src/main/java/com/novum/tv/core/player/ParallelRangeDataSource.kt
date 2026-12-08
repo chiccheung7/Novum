@@ -258,7 +258,7 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
             ensureOpen(expectedGeneration)
             return length
         } catch (error: IOException) {
-            runCatching { source.close() }
+            closeRetiredSource(source)
             synchronized(this) { if (sequential === source) sequential = null }
             throw httpError(error, HttpDataSource.HttpDataSourceException.TYPE_OPEN, dataSpec)
         }
@@ -280,6 +280,12 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
 
     private fun ensureOpen(expectedGeneration: Long) {
         if (closed || generation.get() != expectedGeneration) throw InterruptedIOException("Media request closed")
+    }
+
+    private fun closeRetiredSource(source: HttpDataSource) {
+        try { source.close() } catch (_: Throwable) {
+            // Retired requests must all be closed even if another request's cleanup fails.
+        }
     }
     private fun httpError(error: IOException, type: Int, spec: DataSpec?): IOException = if (error is HttpDataSource.HttpDataSourceException) error
         else spec?.let { HttpDataSource.HttpDataSourceException.createForIOException(error, it, type) } ?: error
@@ -374,7 +380,7 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
                     throw failure
                 } finally {
                     activeSource?.let { source ->
-                        runCatching { source.close() }
+                        closeRetiredSource(source)
                         sources -= source
                     }
                 }
@@ -391,7 +397,7 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
             cancelled.set(true)
             infoReady.completeExceptionally(InterruptedIOException("Media request cancelled"))
             synchronized(this) { chunks.forEach { it.task.cancel(true) }; chunks.clear() }
-            sources.forEach { runCatching { it.close() } }
+            sources.forEach(::closeRetiredSource)
             releaseWhenFinished()
         }
 

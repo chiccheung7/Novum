@@ -6,21 +6,16 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.SubtitleParser
 
-/**
- * No operation subtitle parser.
- */
+/** Consumes a Matroska ASS sample after the native extractor has received it. */
 @UnstableApi
-class AssNoOpSubtitleParser: SubtitleParser {
+class AssNoOpSubtitleParser : SubtitleParser {
     override fun parse(
-        p0: ByteArray,
-        p1: Int,
-        p2: Int,
-        p3: SubtitleParser.OutputOptions,
-        p4: Consumer<CuesWithTiming>
-    ) {
-    }
+        data: ByteArray,
+        offset: Int,
+        length: Int,
+        outputOptions: SubtitleParser.OutputOptions,
+        output: Consumer<CuesWithTiming>,
+    ) = Unit
 
-    override fun getCueReplacementBehavior(): Int {
-        return Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
-    }
+    override fun getCueReplacementBehavior(): Int = Format.CUE_REPLACEMENT_BEHAVIOR_REPLACE
 }

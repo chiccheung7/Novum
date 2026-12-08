@@ -2,8 +2,6 @@ package com.novum.tv.core.data.di
 
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.DefaultAuthRepository
-import com.novum.tv.data.repository.DefaultMediaRepository
-import com.novum.tv.data.repository.DefaultPlaybackRepository
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.repository.ProviderMediaRepository

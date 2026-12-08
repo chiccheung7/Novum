@@ -51,7 +51,7 @@ internal class HomeHeroPool(private val sessions: SessionHolder) {
             // A successful source response defines current membership. Retaining
             // vanished items ahead of fresh ones would fill all 96 catalog slots
             // and prevent new unwatched items from replacing exhausted candidates.
-            previous!!.candidates
+            previous.candidates
                 .filter { old -> sourceItems == null || old.Id in freshById }
                 .map { old -> freshById[old.Id]?.let { mergeHeroMetadata(old, it) } ?: old } + fresh
         } else fresh
@@ -61,13 +61,13 @@ internal class HomeHeroPool(private val sessions: SessionHolder) {
         if (sessions.capture() !== owner) return@withLock emptyList()
         val enriched = heroCandidates(bounded.map { dto -> full?.get(dto.Id)?.let { mergeHeroMetadata(dto, it) } ?: dto })
         val ordered = if (stable) {
-            val previousIds = previous!!.candidates.mapNotNull { it.Id }.toSet()
+            val previousIds = previous.candidates.mapNotNull { it.Id }.toSet()
             enriched.filter { it.Id in previousIds } + weightedHeroOrder(enriched.filterNot { it.Id in previousIds }, now, exposures)
         } else weightedHeroOrder(enriched, now, exposures)
         val selected = ordered.filter {
             it.heroIdentity() !in reserved && (includeWatched || it.UserData?.Played != true && (it.UserData?.PlayedPercentage ?: 0.0) < 100.0)
         }.take(HERO_LIMIT)
-        snapshot = Snapshot(owner, sourceId, includeWatched, if (stable) previous!!.createdAt else now, ordered)
+        snapshot = Snapshot(owner, sourceId, includeWatched, if (stable) previous.createdAt else now, ordered)
         // Count pool inclusion once per replacement, not every progress refresh.
         if (!stable) selected.mapNotNull { it.Id }.forEach { exposures[it] = now }
         while (exposures.size > HERO_EXPOSURE_LIMIT) exposures.remove(exposures.keys.first())

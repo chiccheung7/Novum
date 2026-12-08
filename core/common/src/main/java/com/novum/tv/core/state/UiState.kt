@@ -3,7 +3,7 @@ package com.novum.tv.core.state
 import com.novum.tv.core.error.NovumError
 
 /**
- * 页面级 UI 状态三态封装。
+ * 页面级加载、成功、空数据与错误状态。
  *
  * 约定：每个页面只暴露一个 [UiState]，避免「加载中/有数据/报错」三个布尔量互相打架。
  * 空数据用 [Empty] 显式表达，让空态文案与重试行为可控。

@@ -7,7 +7,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -118,7 +116,7 @@ internal enum class DrawerTab(
 /**
  * 一条可切换的轨道选项。
  *
- * @param id Media3 `TrackGroup.id` 与轨道索引拼成的稳定标识。
+ * @param id 当前 Tracks 中的组索引与轨道索引，仅在配套 runtimeGroup 快照仍匹配时有效。
  * @param label 展示名（音轨语言/声道，字幕语言/名称）。
  * @param selected 是否为当前启用项。
  * @param language ISO 语言码（条目记忆定位轨道用；关闭字幕项为 null）。
@@ -179,12 +177,12 @@ internal class PlayerLiveStats {
 @Composable
 internal fun PlayerSettingsDrawer(
     visible: Boolean,
-    watchPartyAvailable: Boolean = false,
-    onPartyOpenMedia: (String, String) -> Unit = { _, _ -> },
     initialTab: DrawerTab,
     onTabsFocusChanged: (Boolean) -> Unit,
     /** 抽屉容器修饰符（右侧滑入层的对齐锚点等）。 */
     modifier: Modifier = Modifier,
+    watchPartyAvailable: Boolean = false,
+    onPartyOpenMedia: (String, String) -> Unit = { _, _ -> },
     /** 调节行（延迟/字号/高度）是否持有焦点的回调（父层据此放行左右键给无级调节）。 */
     onAdjustFocusChanged: (Boolean) -> Unit = {},
     audioTracks: List<TrackOption>,
@@ -258,7 +256,7 @@ internal fun PlayerSettingsDrawer(
         exit = slideOutHorizontally(tween(DRAWER_ANIM_MS)) { it },
         modifier = modifier,
     ) {
-        // 抽屉常驻组合（AnimatedVisibility 只改显隐），remember 保持上次所在 tab
+        // 退出动画结束后内容离开组合；再次打开从调用方指定页签开始。
         var currentTab by remember { mutableStateOf(initialTab) }
         // 调节行获焦计数：多个调节行间焦点转移时 +1/-1 抵消，避免 false 闪烁
         // 导致父层误吞左右键。>0 = 有调节行获焦 → 父层放行左右键给无级调节。

@@ -27,6 +27,18 @@ internal fun partyCorrection(room: WatchPartyRoom, nowServerMs: Long, localMs: L
     )
 }
 
+/** Only a successfully queued status suppresses retries, and every media epoch starts fresh. */
+internal class WatchPartyStatusPublisher {
+    private var lastSent: Triple<String, Long, String>? = null
+
+    fun reset() { lastSent = null }
+
+    fun publish(room: WatchPartyRoom, status: String, send: (String) -> Boolean) {
+        val key = Triple(room.id, room.epoch, status)
+        if (key != lastSent && send(status)) lastSent = key
+    }
+}
+
 /** All player calls stay on the UI dispatcher. The socket only publishes immutable room state. */
 @Composable
 internal fun WatchPartyPlayback(
@@ -45,10 +57,11 @@ internal fun WatchPartyPlayback(
         var navigatedMedia: Pair<String, String>? = null
         var loadedEpoch: Pair<String, Long>? = null
         var alignedRevision = -1L
-        var lastStatus = ""
+        val statuses = WatchPartyStatusPublisher()
         var lastHostReport = 0L
         while (isActive) {
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                statuses.reset()
                 player.pause()
                 delay(400L)
                 continue
@@ -57,6 +70,7 @@ internal fun WatchPartyPlayback(
             val room = state.room
             if (room != null) {
                 if (!state.connected) {
+                    statuses.reset()
                     player.pause()
                 } else {
                     val target = room.media.encodedItemId to room.media.assetId
@@ -112,18 +126,19 @@ internal fun WatchPartyPlayback(
                                 player.playbackState == Player.STATE_BUFFERING -> "buffering"
                                 else -> "loading"
                             }
-                            if (status != lastStatus && !state.isHost) { repository.status(status); lastStatus = status }
+                            if (!state.isHost) statuses.publish(room, status, repository::status)
+                            else statuses.reset()
                         }
                         else -> player.pause()
                     }
                 }
-            }
+            } else statuses.reset()
             delay(400L)
         }
     }
     DisposableEffect(repository, player, lifecycle) {
         fun pauseHost() {
-            runCatching {
+            try {
                 val current = repository.state.value
                 val room = current.room
                 // The old screen is disposed after a switch ack. Its old position must
@@ -133,6 +148,8 @@ internal fun WatchPartyPlayback(
                     player.pause()
                     repository.pauseWhenLeaving(player.mediaPositionMs(), player.playbackParameters.speed)
                 }
+            } catch (_: Throwable) {
+                // A player retiring concurrently must not prevent lifecycle observer disposal.
             }
         }
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) pauseHost() }

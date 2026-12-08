@@ -11,6 +11,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.view.Display
+import androidx.annotation.RequiresApi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,7 +21,7 @@ import javax.inject.Singleton
  *
  * 探测策略（全部走公开 API，不依赖机型白名单）：
  * - **音频直通**：API 33+ 读取 direct bitstream 能力位，API 29–32 使用 TV direct 探测；
- *   低版本无法可靠判断，一律视为不支持（宁可让服务端转 AAC，也不要出现「选中杜比却没声」）。
+ *   低版本无法可靠判断，能力快照视为不支持，实际输出由本地 AudioSink 协商。
  * - **音频 offload**：独立查询当前 AudioFormat 的 DSP 能力，不从直通能力推断。
  * - **视频解码**：枚举 `MediaCodecList` 的硬件解码器，映射成 Emby 认识的编码名。
  * - **HDR**：读默认显示器的 `HdrCapabilities`。
@@ -60,7 +61,7 @@ class AndroidCapabilityProvider @Inject constructor(
     @Suppress("DEPRECATION")
     private fun detectAudioOutput(): AudioOutputCapabilities {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return AudioOutputCapabilities()
-        return probeAudioOutputCapabilities(PASSTHROUGH_ENCODINGS) { encoding ->
+        return probeAudioOutputCapabilities(AudioApi29.passthroughEncodings) { encoding ->
             val format = AudioFormat.Builder()
                 .setEncoding(encoding)
                 .setSampleRate(PROBE_SAMPLE_RATE)
@@ -137,21 +138,6 @@ class AndroidCapabilityProvider @Inject constructor(
             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
             .build()
 
-        /**
-         * 需要探测的直通编码。
-         *
-         * 只探测压缩格式：PCM 类编码走解码器即可，不涉及「功放解不解得开」的问题。
-         * DTS-HD 用 DTS 家族名声明，实际轨道仍由 Media3 的编码/profile/channel 能力检查。
-         */
-        val PASSTHROUGH_ENCODINGS: List<Pair<String, Int>> = listOf(
-            "ac3" to AudioFormat.ENCODING_AC3,
-            "eac3" to AudioFormat.ENCODING_E_AC3,
-            // minSdk 24 起 ENCODING_DTS 恒定可用，无需再判版本
-            "dts" to AudioFormat.ENCODING_DTS,
-            "dts" to AudioFormat.ENCODING_DTS_HD,
-            "truehd" to AudioFormat.ENCODING_DOLBY_TRUEHD,
-        )
-
         /** MIME → Emby 编码名。 */
         val VIDEO_MIME_TO_CODEC = mapOf(
             "video/avc" to "h264",
@@ -161,6 +147,19 @@ class AndroidCapabilityProvider @Inject constructor(
             "video/mp4v-es" to "mpeg4",
         )
     }
+}
+
+/** Initialized only by the direct audio probe, whose public APIs require Android 10. */
+@RequiresApi(Build.VERSION_CODES.Q)
+private object AudioApi29 {
+    // Probe each compressed format independently; Media3 still checks the actual track profile.
+    val passthroughEncodings: List<Pair<String, Int>> = listOf(
+        "ac3" to AudioFormat.ENCODING_AC3,
+        "eac3" to AudioFormat.ENCODING_E_AC3,
+        "dts" to AudioFormat.ENCODING_DTS,
+        "dts" to AudioFormat.ENCODING_DTS_HD,
+        "truehd" to AudioFormat.ENCODING_DOLBY_TRUEHD,
+    )
 }
 
 private data class VideoDecoderCapabilities(
@@ -173,11 +172,13 @@ private data class VideoDecoderCapabilities(
  * while no hardware HEVC decoder is a definite false. Any confirmed Main10 decoder wins.
  */
 internal fun hevcMain10Support(hardwareDecoderProfiles: List<Set<Int>?>): Boolean? {
-    val main10Profiles = setOf(
-        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10,
-        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10,
-        MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus,
-    )
+    val main10Profiles = buildSet {
+        add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
+        add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
+        }
+    }
     if (hardwareDecoderProfiles.any { profiles -> profiles?.any { it in main10Profiles } == true }) return true
     if (hardwareDecoderProfiles.any { it.isNullOrEmpty() }) return null
     return false
@@ -212,6 +213,7 @@ internal class RouteAwareDeviceCapabilities(
 internal data class AudioEncodingSupport(val passthrough: Boolean = false, val offload: Boolean = false)
 internal data class AudioOutputCapabilities(val passthrough: Set<String> = emptySet(), val offload: Boolean = false)
 
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal fun audioOutputSupportFromDirectFlags(flags: Int) = AudioEncodingSupport(
     passthrough = flags and AudioManager.DIRECT_PLAYBACK_BITSTREAM_SUPPORTED != 0,
     offload = flags and AudioManager.DIRECT_PLAYBACK_OFFLOAD_SUPPORTED != 0,

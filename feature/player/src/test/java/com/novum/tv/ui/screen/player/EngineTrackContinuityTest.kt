@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -10,7 +9,6 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
-import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import java.lang.reflect.Proxy
@@ -261,7 +259,7 @@ class EngineTrackContinuityTest {
 
     private inner class FakePlayer(var tracks: Tracks, plan: PlaybackPlan = plan()) {
         var item: MediaItem? = mediaItem(plan)
-        var parameters = TrackSelectionParameters.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
+        var parameters = TrackSelectionParameters.Builder().build()
         var writes = 0
         var onWrite: (() -> Unit)? = null
         val player: Player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->

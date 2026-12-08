@@ -41,7 +41,7 @@ class HomeFeedRankingTest {
         )
 
         assertFalse(item.hasAnimationLabel())
-        assertEquals(listOf(item), heroRotationPool(listOf(item)))
+        assertEquals(listOf(item), heroCandidates(listOf(item)))
     }
 
     @Test
@@ -55,7 +55,7 @@ class HomeFeedRankingTest {
         // 即使带标签的副本缺少背景图，另一份可展示的副本也不能绕过排除。
         val labeled = ItemDto(Id = "same-item", Tags = listOf("Animation"))
 
-        assertTrue(heroRotationPool(listOf(sparse, labeled)).isEmpty())
-        assertTrue(heroRotationPool(listOf(labeled, sparse)).isEmpty())
+        assertTrue(heroCandidates(listOf(sparse, labeled)).isEmpty())
+        assertTrue(heroCandidates(listOf(labeled, sparse)).isEmpty())
     }
 }

@@ -47,7 +47,6 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumBrowseScaffold
-import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumMediaInfoBlock
 import com.novum.tv.ui.component.NovumScrollableInfoDialog

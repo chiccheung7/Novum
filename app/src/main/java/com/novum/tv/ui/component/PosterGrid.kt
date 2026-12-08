@@ -97,7 +97,7 @@ fun PosterGrid(
             navigationScope.launch {
                 gridState.animateScrollToItem(0)
                 withFrameNanos { }
-                runCatching { firstFocus.requestFocus() }
+                runCatching { firstFocus.requestFocus() }.getOrNull()
             }
         } else {
             onBack?.invoke()

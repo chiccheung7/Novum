@@ -20,6 +20,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +43,9 @@ class UhdTeamViewModel @Inject constructor(
 ) : ViewModel() {
     private val mutable = MutableStateFlow(TeamSettingsState())
     val state = mutable.asStateFlow()
-    init { viewModelScope.launch { repository.authorization.collectLatest { authorization ->
+    init { viewModelScope.launch { repository.authorization.catch { error ->
+        mutable.value = TeamSettingsState(error = teamErrorMessage(context, error))
+    }.collectLatest { authorization ->
         val old = mutable.value
         mutable.value = if (!authorization.connected) TeamSettingsState(authorization = authorization, error = old.error)
             else old.copy(authorization = authorization)
@@ -151,7 +154,7 @@ class UhdTeamViewModel @Inject constructor(
     }
 }
 
-private fun teamErrorMessage(context: Context, error: Exception): String = when (error) {
+private fun teamErrorMessage(context: Context, error: Throwable): String = when (error) {
     is TeamHttpException -> when (error.status) {
         401 -> context.getString(R.string.uhd_team_error_unauthorized)
         403 -> context.getString(R.string.uhd_team_error_forbidden)

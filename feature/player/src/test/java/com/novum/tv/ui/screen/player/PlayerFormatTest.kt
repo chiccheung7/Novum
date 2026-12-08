@@ -3,7 +3,7 @@ package com.novum.tv.ui.screen.player
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Playback speed labels use byte units. */
+/** Network speed labels convert bit rates to byte units. */
 class PlayerFormatTest {
 
     @Test
@@ -19,13 +19,11 @@ class PlayerFormatTest {
         assertEquals("1.0 MB/s", formatSpeed(8_000_000L))
         // 27.4 Mbps ≈ 3.4 MB/s（宽带典型值）
         assertEquals("3.4 MB/s", formatSpeed(27_450_000L))
-        assertEquals("3.4 MB/s", formatSpeed(27_450_000L))
     }
 
     @Test
     fun fallsBackToKilobytesBelowOneMegabyte() {
         // 6.8 Mbps = 850 KB/s
-        assertEquals("850 KB/s", formatSpeed(6_800_000L))
         assertEquals("850 KB/s", formatSpeed(6_800_000L))
     }
 

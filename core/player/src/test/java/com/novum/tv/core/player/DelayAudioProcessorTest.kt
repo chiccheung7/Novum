@@ -16,7 +16,7 @@ import org.junit.Test
  * 1. 运行时改延迟必须立刻生效（原来只在 configure 时读一次 provider）；
  * 2. 输出 buffer 必须 position=0 / limit=有效字节数（原来延迟路径没有 flip）。
  */
-@OptIn(androidx.media3.common.util.UnstableApi::class)
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class DelayAudioProcessorTest {
 
     private val format = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
@@ -26,7 +26,7 @@ class DelayAudioProcessorTest {
         var delayMs = 0L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertTrue("0ms 的 PCM 处理器必须保留在 AudioSink 链中", processor.isActive())
 
         feed(processor, ByteArray(FRAME_BYTES))
@@ -46,7 +46,7 @@ class DelayAudioProcessorTest {
     fun delayedOutputIsReadyForReading() {
         val processor = DelayAudioProcessor { 10L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         // 20ms 输入、10ms 延迟 → 应吐出 10ms
         feed(processor, ByteArray(20 * 48 * FRAME_BYTES))
@@ -61,7 +61,7 @@ class DelayAudioProcessorTest {
         var delayMs = 100L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         feed(processor, ByteArray(100 * 48 * FRAME_BYTES))
         assertEquals(0, processor.output.remaining())
@@ -77,7 +77,7 @@ class DelayAudioProcessorTest {
         var delayMs = -10L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         val tenMsBytes = 10 * 48 * FRAME_BYTES
         val input = ByteArray(2 * tenMsBytes) { (it % 251).toByte() }
@@ -94,7 +94,7 @@ class DelayAudioProcessorTest {
         var delayMs = 10L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val tenMsBytes = 10 * 48 * FRAME_BYTES
 
         feed(processor, ByteArray(2 * tenMsBytes))
@@ -113,7 +113,7 @@ class DelayAudioProcessorTest {
         var delayMs = -10L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         feed(processor, ByteArray(10 * 48 * FRAME_BYTES))
         assertEquals(0, processor.output.remaining())
@@ -129,7 +129,7 @@ class DelayAudioProcessorTest {
         // 10ms 延迟 + 20ms 输入 → 应输出**前** 10ms（延迟队列头），不是后 10ms。
         val processor = DelayAudioProcessor { 10L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val tenMsBytes = 10 * 48 * FRAME_BYTES
         val input = ByteArray(2 * tenMsBytes) { (it % 251).toByte() }
 
@@ -145,7 +145,7 @@ class DelayAudioProcessorTest {
     fun variableChunksKeepSampleOrderAcrossRingWrapAndGrowth() {
         val processor = DelayAudioProcessor { 10L }
         processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val source = ByteArray(400) { it.toByte() }
         val actual = mutableListOf<Byte>()
         var offset = 0
@@ -170,7 +170,7 @@ class DelayAudioProcessorTest {
     fun negativeDelayPassesOnlyTheInputRangeAndReusesOutputStorage() {
         val processor = DelayAudioProcessor { -1L }
         processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val input = ByteBuffer.wrap(ByteArray(24) { it.toByte() }).asReadOnlyBuffer()
         input.position(4)
         input.limit(20)
@@ -192,7 +192,7 @@ class DelayAudioProcessorTest {
         var delayMs = -10L
         val processor = DelayAudioProcessor { delayMs }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val tenMsBytes = 10 * 48 * FRAME_BYTES
 
         feed(processor, ByteArray(tenMsBytes))
@@ -214,7 +214,7 @@ class DelayAudioProcessorTest {
     fun zeroDelayConsumesInputAndExposesEachOutputOnce() {
         val processor = DelayAudioProcessor { 0L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val input = ByteBuffer.allocateDirect(FRAME_BYTES)
             .order(java.nio.ByteOrder.nativeOrder())
             .put(byteArrayOf(1, 2, 3, 4))
@@ -232,11 +232,11 @@ class DelayAudioProcessorTest {
     fun flushAfterEndOfStreamAllowsTheSeekedStreamToContinue() {
         val processor = DelayAudioProcessor { 0L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         processor.queueEndOfStream()
         assertTrue(processor.isEnded())
 
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
 
         assertFalse("seek 后 flush 必须清掉上一段流的 EOS", processor.isEnded())
         feed(processor, ByteArray(FRAME_BYTES))
@@ -248,7 +248,7 @@ class DelayAudioProcessorTest {
     fun endOfStreamWaitsUntilPendingOutputHasBeenRead() {
         val processor = DelayAudioProcessor { 0L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         feed(processor, ByteArray(FRAME_BYTES))
 
         processor.queueEndOfStream()
@@ -262,7 +262,7 @@ class DelayAudioProcessorTest {
     fun configureKeepsTheOldSampleRateUntilFlushAppliesTheNewFormat() {
         val processor = DelayAudioProcessor { 10L }
         processor.configure(format)
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val tenMsBytes = 10 * 48 * FRAME_BYTES
         feed(processor, ByteArray(tenMsBytes))
         assertEquals(0, processor.output.remaining())
@@ -271,7 +271,7 @@ class DelayAudioProcessorTest {
         feed(processor, ByteArray(tenMsBytes))
         assertEquals("旧流排空前仍按 48kHz 的 10ms 处理", tenMsBytes, processor.output.remaining())
 
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         feed(processor, ByteArray(tenMsBytes))
         assertEquals("flush 后 96kHz 的 10ms 需要两倍样本", 0, processor.output.remaining())
     }
@@ -283,11 +283,11 @@ class DelayAudioProcessorTest {
             AudioProcessor.AudioFormat.NOT_SET,
             processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)),
         )
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive())
 
         assertEquals(format, processor.configure(format))
-        processor.flush()
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertTrue(processor.isActive())
         processor.reset()
         assertFalse(processor.isActive())

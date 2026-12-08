@@ -24,4 +24,30 @@ class WatchPartyPlaybackTest {
             assertEquals(120_000L, correction.positionMs)
         }
     }
+
+    @Test fun rejectedStatusIsRetriedUntilTheSocketAcceptsIt() {
+        val publisher = WatchPartyStatusPublisher()
+        var attempts = 0
+        val send: (String) -> Boolean = { attempts++; attempts > 1 }
+
+        publisher.publish(room, "ready", send)
+        publisher.publish(room, "ready", send)
+        publisher.publish(room, "ready", send)
+
+        assertEquals(2, attempts)
+    }
+
+    @Test fun aNewMediaEpochAndAReconnectionRepublishTheSameReadiness() {
+        val publisher = WatchPartyStatusPublisher()
+        val sent = mutableListOf<String>()
+        val send: (String) -> Boolean = { sent += it; true }
+
+        publisher.publish(room, "ready", send)
+        publisher.publish(room.copy(revision = room.revision + 1), "ready", send)
+        publisher.publish(room.copy(epoch = room.epoch + 1), "ready", send)
+        publisher.reset()
+        publisher.publish(room.copy(epoch = room.epoch + 1), "ready", send)
+
+        assertEquals(listOf("ready", "ready", "ready"), sent)
+    }
 }

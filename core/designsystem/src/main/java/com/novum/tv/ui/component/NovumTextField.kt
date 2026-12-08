@@ -8,8 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,8 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
@@ -74,6 +76,8 @@ fun NovumTextField(
         label = "fieldBorder",
     )
     val keyboard = LocalSoftwareKeyboardController.current
+    val field = rememberControlledTextField(value, onValueChange)
+    val keyboardHandler = keyboardActions.asKeyboardActionHandler(imeAction)
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showLabel) {
@@ -84,10 +88,7 @@ fun NovumTextField(
                 color = NovumPalette.PaperMuted,
             )
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
+        val fieldModifier = Modifier
                 .fillMaxWidth()
                 .semantics { contentDescription = label }
                 .clip(NovumShapes.Card)
@@ -102,18 +103,8 @@ fun NovumTextField(
                         keyboard?.show()
                     }
                     false
-                },
-            textStyle = NovumType.Body.copy(color = NovumPalette.Paper),
-            singleLine = true,
-            cursorBrush = SolidColor(NovumPalette.Accent),
-            visualTransformation = if (isPassword) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-            keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType),
-            keyboardActions = keyboardActions,
-            decorationBox = { innerTextField ->
+                }
+        val decorator = TextFieldDecorator { innerTextField ->
                 Box {
                     if (value.isEmpty() && placeholder != null) {
                         Text(
@@ -124,7 +115,33 @@ fun NovumTextField(
                     }
                     innerTextField()
                 }
-            },
-        )
+        }
+        val options = KeyboardOptions(imeAction = imeAction,
+            keyboardType = if (isPassword && keyboardType == KeyboardType.Text) KeyboardType.Password else keyboardType)
+        if (isPassword) {
+            BasicSecureTextField(
+                state = field.state,
+                inputTransformation = field.inputTransformation,
+                modifier = fieldModifier,
+                textStyle = NovumType.Body.copy(color = NovumPalette.Paper),
+                cursorBrush = SolidColor(NovumPalette.Accent),
+                keyboardOptions = options,
+                onKeyboardAction = keyboardHandler,
+                textObfuscationMode = TextObfuscationMode.Hidden,
+                decorator = decorator,
+            )
+        } else {
+            BasicTextField(
+                state = field.state,
+                inputTransformation = field.inputTransformation,
+                modifier = fieldModifier,
+                textStyle = NovumType.Body.copy(color = NovumPalette.Paper),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                cursorBrush = SolidColor(NovumPalette.Accent),
+                keyboardOptions = options,
+                onKeyboardAction = keyboardHandler,
+                decorator = decorator,
+            )
+        }
     }
 }

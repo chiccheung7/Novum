@@ -25,8 +25,8 @@ internal fun EngineVideoSurface(
     player: Player,
     frameRateMatching: Boolean,
     frameRate: Float?,
-    playbackSpeed: Float = 1f,
     modifier: Modifier = Modifier,
+    playbackSpeed: Float = 1f,
 ) {
     val rate = matchingFrameRate(frameRateMatching, frameRate, playbackSpeed)
     // An unknown server frame rate keeps Media3's decoder-based estimation available.
@@ -77,7 +77,7 @@ private fun matchRate(surface: Surface?, rate: Float) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && surface?.isValid == true) {
         val compatibility = if (rate == 0f) Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
             else Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
-        runCatching {
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 // Matching is an explicit user setting; allow TV modes that need a brief black screen.
                 surface.setFrameRate(rate, compatibility, Surface.CHANGE_FRAME_RATE_ALWAYS)
@@ -86,6 +86,8 @@ private fun matchRate(surface: Surface?, rate: Float) {
                 // covers non-seamless changes on televisions that publish those modes.
                 surface.setFrameRate(rate, compatibility)
             }
+        } catch (_: Throwable) {
+            // A rejected vendor frame-rate hint must not interrupt playback or surface cleanup.
         }
     }
 }

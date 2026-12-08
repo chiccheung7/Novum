@@ -4,15 +4,22 @@
 Only Python standard-library modules are required. The downloaded tool stays in .gradle.
 """
 import argparse
+import hashlib
+import json
 from pathlib import Path
+import re
+import shutil
+import struct
+import subprocess
+import urllib.request
+import zipfile
+
 repo=Path(__file__).resolve().parents[2]
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--cache-dir',default=str(repo/'.gradle/av1-fixtures'))
 parser.add_argument('--output-dir',default=str(repo/'ffmpeg-decoder/decoder/src/androidTest/assets/av1'))
 cli_options=parser.parse_args()
 
-from pathlib import Path
-import hashlib, json, subprocess, urllib.request, zipfile
 root=Path(cli_options.cache_dir).resolve()
 root.mkdir(parents=True,exist_ok=True)
 metadata_url='https://pypi.org/pypi/imageio-ffmpeg/0.6.0/json'
@@ -50,9 +57,6 @@ provenance={'metadata_url':metadata_url,'metadata_sha256':hashlib.sha256(metadat
 (root/'encoder-provenance.json').write_text(json.dumps(provenance,indent=2),encoding='utf-8')
 print(json.dumps({'verified_wheel_sha256':actual,'wheel_size':wheel.stat().st_size,'executable':str(output),'executable_sha256':provenance['executable_sha256'],'libaom_encoder':True,'version':(root/'version.txt').read_text(encoding='utf-8').splitlines()[0]},indent=2))
 
-
-from pathlib import Path
-import hashlib, json, re, struct, subprocess
 
 encoder=root/'encoder'/'ffmpeg-win-x86_64-v7.1.exe'
 assert hashlib.sha256(encoder.read_bytes()).hexdigest()=='2ce797a0f88d7f067180338fb227f7b1928ea727bd9a4d7a1d022f7c52af71a3'
@@ -131,7 +135,6 @@ manifest={'content_origin':'Synthetic pixels authored by this script; no third-p
 print(json.dumps({'fixtures':[{k:f[k] for k in ('name','ivf_size','ivf_sha256','bits','transfer','pixel_round_trip_exact','webm_size')} for f in fixtures],'pts_us':manifest['pts_us'],'manifest':str(root/'fixtures-manifest.json')},indent=2))
 
 
-import shutil
 output=Path(cli_options.output_dir).resolve()
 output.mkdir(parents=True,exist_ok=True)
 selected=['av1-sdr8.ivf','av1-sdr10.ivf','av1-pq10.ivf','av1-hlg10.ivf','av1-professional12.ivf','av1-high444.ivf','av1-ycgco10.ivf','av1-sdr8.webm']

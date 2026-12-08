@@ -48,10 +48,7 @@ internal const val HERO_CANDIDATE_LIMIT = 96
 internal const val HOME_LATEST_ROW_LIMIT = 18
 
 /**
- * Hero 只从指定源库取样，按本次请求的新种子洗牌。
- * 仅保留有背景图且不带动画题材/标签的条目，按 id 去重并限制候选池容量。
- *
- * 候选不足 [HERO_LIMIT] 条时返回全部可用条目。
+ * 仅保留有背景图且不带动画题材/标签的影片和剧集，按 id 去重。
  */
 internal fun heroCandidates(items: List<ItemDto>): List<ItemDto> {
     // 同一条目的稀疏副本不能绕过另一份 DTO 已明确给出的动画标签。
@@ -70,9 +67,6 @@ internal fun heroCandidates(items: List<ItemDto>): List<ItemDto> {
     }
     return bestById.values.toList()
 }
-
-internal fun heroRotationPool(items: List<ItemDto>): List<ItemDto> =
-    weightedHeroOrder(heroCandidates(items), System.currentTimeMillis(), emptyMap()).take(HERO_LIMIT)
 
 /** Episodes in either continue-watching endpoint reserve their entire series identity. */
 internal fun ItemDto.heroIdentity(): String? = when (Type) {

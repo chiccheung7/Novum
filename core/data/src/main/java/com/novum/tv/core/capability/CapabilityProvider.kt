@@ -37,33 +37,4 @@ interface CapabilityProvider {
     /** 当前设备能力快照；昂贵的编解码器枚举可缓存，音频路由等可变能力不能永久缓存。 */
     val capabilities: DeviceCapabilities
 
-    /**
-     * 生成声明给服务端的音频编码列表。
-     *
-     * 关闭直通时只声明能软解的基础编码，服务端会把杜比 / DTS 转成 AAC；
-     * 开启时也只声明**本机探测到**的编码，避免声明了却解不出导致无声。
-     *
-     * @param passthroughEnabled 用户设置里的「音频直通」开关。
-     */
-    fun audioCodecDeclaration(passthroughEnabled: Boolean): String {
-        val base = BASE_AUDIO_CODECS.toMutableSet()
-        if (passthroughEnabled) base += capabilities.audioPassthrough
-        return base.joinToString(",")
-    }
-
-    /**
-     * 生成声明给服务端的视频编码列表。
-     *
-     * 探测不到任何硬件解码器时退回 `h264`（所有设备都能软解）。
-     */
-    fun videoCodecDeclaration(failedCodecs: Set<String> = emptySet()): String =
-        capabilities.videoCodecs
-            .filter { it !in failedCodecs }
-            .ifEmpty { setOf("h264") }
-            .joinToString(",")
-
-    companion object {
-        /** 任何设备都能软解的基础音频编码。 */
-        val BASE_AUDIO_CODECS = setOf("aac", "mp3", "flac", "opus")
-    }
 }

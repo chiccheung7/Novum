@@ -12,10 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -53,11 +50,9 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.compose.PlayerSurface
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
@@ -77,21 +72,18 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
-import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumShapes
 
 /**
- * 播放舞台：三层结构 + 按键状态机。
+ * 播放舞台：视频、字幕与控制层，以及遥控器按键状态机。
  *
  * 层级（从下到上，全部常驻）：
- * 1. `PlayerSurface` —— 视频画面
+ * 1. `EngineVideoSurface` —— 视频画面
  * 2. 字幕层 —— 跟随控制条上移，避免被进度条压住
  * 3. `GradientScrim` —— 渐变遮罩，alpha 跟随控制条
  * 4. `PlayerControlOverlay` —— 顶栏 / 进度条 / 按钮行，alpha 显隐、不销毁
@@ -251,7 +243,7 @@ internal fun PlayerStage(
     var interactionTick by remember { mutableIntStateOf(0) }
     var confirmExit by remember { mutableStateOf(false) }
     var scrubTarget by remember { mutableStateOf<Long?>(null) }
-    // 播放设置抽屉（· M4；tab 化）
+    // 播放设置抽屉。
     // 文案在组合期解析（供回调里使用，避免在非组合上下文读资源）
     val reloadingNotice = stringResource(R.string.player_drawer_reloading)
     val subtitleOffLabel = stringResource(R.string.player_drawer_subtitle_off)
@@ -677,6 +669,12 @@ internal fun PlayerStage(
         peeked = false
     }
 
+    fun requestPlayerFocus(requester: FocusRequester) {
+        try { requester.requestFocus() } catch (_: Throwable) {
+            // A queued handoff can outlive its focus target when the player UI changes.
+        }
+    }
+
     // 焦点跟随显隐：显示时落到当前项，隐藏时把焦点收回根节点（避免停在看不见的按钮上）。
     // 确认框关闭后也要靠这里把焦点交还给控制条，否则焦点会停在已被移除的按钮上。
     LaunchedEffect(player, controlsVisible, focusedItem, confirmExit, playbackFailed) {
@@ -694,9 +692,9 @@ internal fun PlayerStage(
             } else {
                 requesters[focusedItem] ?: requesters.getValue(ControlItem.PlayPause)
             }
-            runCatching { requester.requestFocus() }
+            requestPlayerFocus(requester)
         } else {
-            runCatching { rootRequester.requestFocus() }
+            requestPlayerFocus(rootRequester)
         }
     }
 
@@ -706,7 +704,7 @@ internal fun PlayerStage(
     LaunchedEffect(backFocusTick) {
         if (backFocusTick == 0) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { requesters.getValue(ControlItem.Settings).requestFocus() }
+        requestPlayerFocus(requesters.getValue(ControlItem.Settings))
     }
 
     // 「下一集」浮钮只在片尾最终 10 秒窗口落焦：出现得较早时不打断正常播放，
@@ -717,12 +715,12 @@ internal fun PlayerStage(
         if (!nextEpisodeFocusWindow) return@LaunchedEffect
         if (controlsVisible || peeked || drawerVisible || confirmExit) return@LaunchedEffect
         withFrameNanos { }
-        runCatching { nextEpisodeRequester.requestFocus() }
+        requestPlayerFocus(nextEpisodeRequester)
     }
 
     /**
      * 快进/快退共用待跳转位置，连续按键先累计目标再合并请求。
-     * 服务端重建期间播放器仍在旧位置，不能再以旧位置计算下一次跳转。
+     * 本地跳转确认前仍可能读取到先前位置，不能以它计算下一次跳转。
      *
      * @param deltaMs 相对位移。
      */
@@ -837,7 +835,7 @@ internal fun PlayerStage(
             // 不弹退出确认
             nextEpisodeFocused -> {
                 nextEpisodeDismissed = true
-                runCatching { rootRequester.requestFocus() }
+                requestPlayerFocus(rootRequester)
             }
 
             controlsVisible || peeked -> {
@@ -886,19 +884,19 @@ internal fun PlayerStage(
                             return@onPreviewKeyEvent false
 
                         Key.DirectionUp, Key.DirectionDown -> {
-                            runCatching { rootRequester.requestFocus() }
+                            requestPlayerFocus(rootRequester)
                             showControls()
                             return@onPreviewKeyEvent true
                         }
 
                         Key.DirectionLeft -> {
-                            runCatching { rootRequester.requestFocus() }
+                            requestPlayerFocus(rootRequester)
                             seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
 
                         Key.DirectionRight -> {
-                            runCatching { rootRequester.requestFocus() }
+                            requestPlayerFocus(rootRequester)
                             seekBy(seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
@@ -1457,10 +1455,8 @@ private const val CONTROLS_FADE_MS = 200
 /** 精细 seek 的合并窗口：连续按键只发一次 seekTo。 */
 private const val SCRUB_THROTTLE_MS = 120L
 
-/** 等待播放器时间轴确认 seek；未到位时改用服务端重建流。 */
+/** 等待播放器时间轴确认本地跳转；未到位时提示用户。 */
 private const val LOCAL_SEEK_CONFIRM_MS = 750L
-
-/** 控制条快进/后退按钮的步长。 */
 
 /** 临近结束浮出「下一集」按钮的窗口：最后 60 秒。 */
 private const val NEXT_EPISODE_WINDOW_MS = 60_000L

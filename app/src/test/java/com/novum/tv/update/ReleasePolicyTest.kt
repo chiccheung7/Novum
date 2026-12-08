@@ -133,7 +133,7 @@ class ReleasePolicyTest {
 
     @Test
     fun decodesGithubMetadataWithoutSilentlyTruncatingReleaseNotes() {
-        val decoded = Json { ignoreUnknownKeys = true }.decodeFromString<GithubRelease>(
+        val decoded = JSON.decodeFromString<GithubRelease>(
             """{"tag_name":"v0.2.9","body":null,"published_at":"2026-11-29","assets":[{"name":"Novum-release.apk","browser_download_url":"$DOWNLOAD_PREFIX/Novum-release.apk","size":1024,"digest":null}]}""",
         )
         val selected = decoded.toAppRelease(listOf("arm64-v8a"))
@@ -163,5 +163,6 @@ class ReleasePolicyTest {
 
     private companion object {
         const val DOWNLOAD_PREFIX = "https://github.com/chiccheung7/Novum/releases/download/v0.2.9"
+        val JSON = Json { ignoreUnknownKeys = true }
     }
 }

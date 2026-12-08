@@ -37,7 +37,7 @@ import com.novum.tv.ui.theme.NovumType
  * 首页 Hero 区：信息块与大号双 CTA。
  */
 
-/** Hero 信息块宽度（字阶放大后容纳 64sp 标题与三行简介）。 */
+/** Hero 信息块宽度；简介行数随可用高度调整。 */
 private val HERO_INFO_WIDTH = 720.dp
 
 /** Hero 操作间距。 */
@@ -56,7 +56,7 @@ private val HERO_OVERVIEW_TO_CTA = 24.dp
 /**
  * Hero 区在页面级全屏背景 [FullScreenBackdrop] 上展示媒体信息和播放/详情双 CTA。
  * 信息块沿 [NovumDimens.SafeHorizontal] 对齐；播放 CTA 为首焦目标。
- * 内容由页面轮播驱动，普通停留 6 秒、操作区聚焦 9 秒后切换，按键操作会重置计时。
+ * 内容由页面轮播驱动，普通停留 6 秒、操作区聚焦 18 秒后切换，按键操作会重置计时。
  *
  * @param entry 当前展示作品（页面轮播驱动）。
  * @param onPlay 播放当前作品；剧集由页面解析为具体分集。
@@ -185,7 +185,7 @@ internal fun adaptiveHeroOverviewLines(zoneHeight: Dp): Int = when {
 /**
  * 「立即播放」CTA：沿用统一最小高度，宽度由播放图标与文案决定。
  *
- * 电影直接起播；剧集进入详情页选择分集。
+ * 电影直接起播；剧集由页面解析默认播放分集。
  */
 @Composable
 private fun HeroPlayButton(

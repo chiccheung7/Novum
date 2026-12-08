@@ -30,7 +30,7 @@ class OffloadRenderersFactory(
     private val passthrough: Boolean = true,
     /** One-session retry after a supported SDR hardware video decoder fails. */
     private val preferSoftwareVideo: Boolean = false,
-    /** 音频延迟毫秒（音画同步微调，运行时变更经 configure 生效）。 */
+    /** 音频延迟毫秒，PCM 处理器在每批输入时读取当前值。 */
     private val audioDelayMs: () -> Long = { 0L },
 ) : DefaultRenderersFactory(context) {
 

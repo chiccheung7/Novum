@@ -1,5 +1,8 @@
 package com.novum.tv.data.remote.uhd.team
 
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -16,6 +19,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UhdTeamClientTest {
+    @Test fun createMemberIsNotReplayedAfterRetryableServiceError() = runBlocking {
+        val calls = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            calls.incrementAndGet()
+            exchange.requestBody.use { it.readBytes() }
+            exchange.responseHeaders.set("Retry-After", "0")
+            exchange.sendResponseHeaders(503, 2)
+            exchange.responseBody.use { it.write("{}".toByteArray()) }
+            exchange.close()
+        }
+        server.start()
+        try {
+            // Keep Team's HTTPS address validation, routing the test exchange to
+            // this local fixture before OkHttp's retry/follow-up interceptors.
+            val http = OkHttpClient.Builder().retryOnConnectionFailure(false).addInterceptor { chain ->
+                chain.proceed(chain.request().newBuilder().url("http://127.0.0.1:${server.address.port}/").build())
+            }.build()
+            val client = UhdTeamClient(Json, http)
+            val error = runCatching {
+                client.createMember(TeamCredential("https://management.example", "fixture"),
+                    buildJsonObject { put("username", "fixture-member") })
+            }.exceptionOrNull() as TeamHttpException
+            assertEquals(503, error.status)
+            assertEquals("Creating a member must make exactly one HTTP request", 1, calls.get())
+        } finally { server.stop(0) }
+    }
+
     @Test fun teamUsesExplicitManagementCredentialAndPatchWithOnlySubmittedFields() = runBlocking {
         val requests = CopyOnWriteArrayList<Request>()
         val client = client(requests)

@@ -337,6 +337,5 @@ private fun collectHttpUrls(element: JsonElement, out: MutableList<String>) {
 
         is JsonArray -> element.forEach { collectHttpUrls(it, out) }
         is JsonObject -> element.values.forEach { collectHttpUrls(it, out) }
-        else -> Unit
     }
 }

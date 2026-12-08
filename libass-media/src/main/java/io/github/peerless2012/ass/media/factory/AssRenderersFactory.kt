@@ -11,13 +11,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener
 import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.render.AssRenderer
 
-/**
- * @Author peerless2012
- * @Email peerless2012@126.com
- * @DateTime 5/25/25 10:47 PM
- * @Version V1.0
- * @Description
- */
+/** Adds the native ASS renderer to an existing Media3 renderer factory. */
 @UnstableApi
 class AssRenderersFactory(private val assHandler: AssHandler, private val renderersFactory: RenderersFactory): RenderersFactory {
     override fun createRenderers(
@@ -27,7 +21,13 @@ class AssRenderersFactory(private val assHandler: AssHandler, private val render
         textRendererOutput: TextOutput,
         metadataRendererOutput: MetadataOutput
     ): Array<Renderer> {
-        val renderers = renderersFactory.createRenderers(eventHandler, videoRendererEventListener, audioRendererEventListener, textRendererOutput, metadataRendererOutput)
+        val renderers = renderersFactory.createRenderers(
+            eventHandler,
+            videoRendererEventListener,
+            audioRendererEventListener,
+            textRendererOutput,
+            metadataRendererOutput,
+        )
         return (renderers.toMutableList() + AssRenderer(assHandler)).toTypedArray()
     }
 

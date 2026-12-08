@@ -21,7 +21,14 @@ import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopNovumLogger
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -35,7 +42,47 @@ import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class UhdRepositoriesTest {
+    @Test fun queuedNativeActionsCannotBorrowTheNextAccountsCredentials() = runTest {
+        val fixture = Fixture { error("An action from the previous login must not reach HTTP") }
+        val io = StandardTestDispatcher(testScheduler)
+        val media = fixture.media(io)
+        val playback = fixture.playback(io = io)
+        val favorite = async(start = CoroutineStart.UNDISPATCHED) {
+            media.setFavorite(UhdMediaId.encode("movie", "movie-raw"), true)
+        }
+        val plan = async(start = CoroutineStart.UNDISPATCHED) {
+            playback.plan(UhdMediaId.encode("movie", "movie-raw"))
+        }
+        fixture.sessions.update(Session("https://next.example", "next-fixture", "", "", "", "device", ServiceKind.UhdNow))
+        runCurrent()
+
+        assertTrue((favorite.await() as NovumResult.Failure).error is NovumError.Unauthorized)
+        assertTrue((plan.await() as NovumResult.Failure).error is NovumError.Unauthorized)
+        assertTrue(fixture.requests.isEmpty())
+    }
+
+    @Test fun nativeSearchExposesAllReturnedResultsAcrossLocalPages() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("normal")
+            request.url.encodedPath.endsWith("/library/search") ->
+                """{"items":[${media("one")},${media("two")},${media("three")}],"truncated":true}"""
+            else -> error("Unexpected search endpoint")
+        } }
+        val repository = fixture.media()
+        val first = (repository.items(null, 0, 2, searchTerm = "sample") as NovumResult.Success).value
+        val second = (repository.items(null, 2, 2, searchTerm = "sample") as NovumResult.Success).value
+
+        assertEquals(listOf("one", "two"), first.items.map { UhdMediaId.decode(it.id)!!.rawId })
+        assertEquals(true, first.hasMore)
+        assertEquals(listOf("three"), second.items.map { UhdMediaId.decode(it.id)!!.rawId })
+        assertEquals(false, second.hasMore)
+        assertEquals(1, second.receivedCount)
+        assertFalse(first.totalIsExact)
+        assertFalse(second.totalIsExact)
+    }
+
     @Test fun nativeLinePickerProbesEachAccessOriginAndRanksByApiLatency() = runBlocking {
         val fixture = Fixture { request ->
             assertEquals("/api/v1/stream/playback/domains", request.url.encodedPath)
@@ -380,7 +427,13 @@ class UhdRepositoriesTest {
         val client = UhdNowClient(Json, sessions, transport)
         val libraryModes = UhdLibraryModeStore(client, sessions)
         private val dispatchers = object : DispatcherProvider { override val io = Dispatchers.Unconfined; override val main = Dispatchers.Unconfined; override val default = Dispatchers.Unconfined }
-        fun media() = UhdMediaRepository(client, sessions, libraryModes, dispatchers, FakeMediaStrings)
+        private fun dispatchers(io: CoroutineDispatcher) = object : DispatcherProvider {
+            override val io = io
+            override val main = Dispatchers.Unconfined
+            override val default = Dispatchers.Unconfined
+        }
+        fun media(io: CoroutineDispatcher = Dispatchers.Unconfined) =
+            UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings)
         private val lineProbe = LineProbe(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("Native lines must not query Emby")
         }, sessions, NoopNovumLogger, client)
@@ -388,8 +441,8 @@ class UhdRepositoriesTest {
         fun provider() = ProviderMediaRepository(DefaultMediaRepository(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("No Emby endpoint may run")
         }, sessions, dispatchers, FakeMediaStrings, NoopNovumLogger), media(), sessions)
-        fun playback(preferences: AppSettings = AppSettings()) =
-            UhdPlaybackRepository(client, sessions, FakeSettingsRepository(preferences), dispatchers, lineProbe)
+        fun playback(preferences: AppSettings = AppSettings(), io: CoroutineDispatcher = Dispatchers.Unconfined) =
+            UhdPlaybackRepository(client, sessions, FakeSettingsRepository(preferences), dispatchers(io), lineProbe)
     }
 
     private fun fixtureLibrary(mode: String) =

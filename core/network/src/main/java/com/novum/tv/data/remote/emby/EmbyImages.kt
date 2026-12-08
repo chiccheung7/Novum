@@ -7,7 +7,7 @@ import okhttp3.HttpUrl
  * Emby 图片地址构造。
  *
  * 图片路径为 Items/{id}/Images/{type}；maxWidth 指定请求宽度；tag 用作图片版本号以支持缓存失效。
- * 图片请求固定使用 DEFAULT_MAX_WIDTH，服务端未执行缩放时仍可正常返回原图。
+ * 卡片默认请求 DEFAULT_MAX_WIDTH，头像、背景图与 Logo 使用各自的目标尺寸。
  */
 object EmbyImages {
 
@@ -20,7 +20,7 @@ object EmbyImages {
      * @param server 服务器地址，不含尾部斜杠。
      * @param itemId 条目 id。
      * @param tag `ImageTags["Primary"]`，可为空。
-     * @param maxWidth 服务端缩放宽度（恒 [DEFAULT_MAX_WIDTH]，服务端失效时回原图）。
+     * @param maxWidth 服务端缩放宽度，默认 [DEFAULT_MAX_WIDTH]。
      */
     fun primary(
         server: String,

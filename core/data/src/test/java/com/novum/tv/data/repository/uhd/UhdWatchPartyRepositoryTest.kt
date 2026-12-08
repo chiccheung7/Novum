@@ -5,12 +5,14 @@ import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,6 +23,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -28,6 +31,7 @@ import okio.ByteString
 import org.junit.Assert.*
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class UhdWatchPartyRepositoryTest {
     @Test fun snapshotPreservesLeadingZeroInviteAndNativeEpisodeIdentity() {
         val room = parseWatchPartyRoom(Json.parseToJsonElement(roomJson()).jsonObject)
@@ -142,18 +146,79 @@ class UhdWatchPartyRepositoryTest {
         assertFalse(fixture.repo.state.value.reconnecting)
     }
 
+    @Test fun leavingAndRejoiningBeforeOldCleanupDoesNotCancelTheNewSocket() = runBlocking {
+        val dispatcher = ControlledDispatcher()
+        val fixture = Fixture(CoroutineScope(SupervisorJob() + dispatcher))
+        try {
+            fixture.repo.join("04281736")
+            dispatcher.runFirst() // Start the original socket and suspend at ended.await().
+            fixture.frame("snapshot")
+            val oldSocket = fixture.socket
+
+            fixture.repo.leave() // Queue the old connection's cancelled continuation.
+            fixture.repo.join("04281736") // Queue a new connection after that continuation.
+            dispatcher.runLast() // Deliberately start the new socket before cleaning up the old one.
+            val newSocket = fixture.socket
+            assertNotSame(oldSocket, newSocket)
+            assertFalse(newSocket.cancelled)
+            dispatcher.drain() // Run old cleanup after the new socket has been installed.
+
+            assertEquals(2, fixture.connections)
+            assertTrue(oldSocket.cancelled)
+            assertFalse(newSocket.cancelled)
+            fixture.frame("snapshot")
+            assertTrue(fixture.repo.state.value.connected)
+        } finally {
+            fixture.close()
+            dispatcher.drain()
+        }
+    }
+
+    @Test fun cancelledRoomMutationClearsBusyAndLeavesMembershipUsable() = runBlocking {
+        for (leave in listOf(true, false)) {
+            val fixture = Fixture()
+            try {
+                fixture.repo.join("04281736"); fixture.frame("snapshot")
+                fixture.nextMutationCancelled = true
+                val failure = runCatching { if (leave) fixture.repo.leave() else fixture.repo.lock(true) }.exceptionOrNull()
+                assertTrue(failure is kotlinx.coroutines.CancellationException)
+                assertFalse(fixture.repo.state.value.busy)
+                assertTrue(fixture.repo.state.value.connected)
+                assertNotNull(fixture.repo.state.value.room)
+            } finally { fixture.close() }
+        }
+    }
+
+    private class ControlledDispatcher : CoroutineDispatcher() {
+        private val pending = ArrayDeque<Runnable>()
+        override fun dispatch(context: CoroutineContext, block: Runnable) { pending.addLast(block) }
+        fun runFirst() { pending.removeFirst().run() }
+        fun runLast() { pending.removeLast().run() }
+        fun drain() { while (pending.isNotEmpty()) runFirst() }
+    }
+
     private class Fixture(externalScope: CoroutineScope? = null) {
         val holder = SessionHolder().apply { update(Session(server = "https://access.example", token = "fixture-token",
             userId = "host-id", userName = "", serverName = "Fixture", deviceId = "fixture-device", serviceKind = ServiceKind.UhdNow)) }
         val requests = mutableListOf<Request>()
         val scope = externalScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var connections = 0
+        var nextMutationCancelled = false
         lateinit var socket: FakeSocket
         lateinit var listener: WebSocketListener
         val client = UhdNowClient(Json, holder, OkHttpClient.Builder().addInterceptor { chain ->
             requests += chain.request()
+            val body = if (nextMutationCancelled) {
+                nextMutationCancelled = false
+                object : ResponseBody() {
+                    override fun contentType() = "application/json".toMediaType()
+                    override fun contentLength() = 0L
+                    override fun source(): okio.BufferedSource = throw kotlinx.coroutines.CancellationException("Fixture cancelled")
+                    override fun close() = Unit
+                }
+            } else """{"ok":true,"data":{"id":"room-1234567890123456"}}""".toResponseBody("application/json".toMediaType())
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("""{"ok":true,"data":{"id":"room-1234567890123456"}}""".toResponseBody("application/json".toMediaType())).build()
+                .body(body).build()
         }.build())
         val repo = UhdWatchPartyRepository(client, holder, Json, scope, object : WebSocket.Factory {
             override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {

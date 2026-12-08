@@ -29,10 +29,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasContentDescription
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -134,7 +130,7 @@ class PlayerDrawerControlsTest {
     fun openingAndEndingMarkersCanBeSetAndClearedInsidePlaybackWithoutASeparateTab() {
         showDrawer(DrawerTab.Playback)
         composeRule.onAllNodesWithText("跳到目标位置", substring = true).assertCountEquals(0)
-        composeRule.onAllNodesWithText(composeRule.activity.getString(R.string.player_drawer_markers)).assertCountEquals(0)
+        composeRule.onAllNodesWithText("片头片尾").assertCountEquals(0)
         val setIntro = composeRule.activity.getString(R.string.player_marker_intro_action)
         val setOutro = composeRule.activity.getString(R.string.player_marker_outro_action)
         val clearIntro = composeRule.activity.getString(R.string.player_marker_intro_reset_description)

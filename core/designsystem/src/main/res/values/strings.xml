@@ -6,14 +6,11 @@
     <string name="action_cancel">取消</string>
 
     <!-- 登录 -->
-    <string name="login_title">登录</string>
     <string name="login_wordmark">NOVUM</string>
-    <string name="login_welcome">让精彩，\n即刻开场。</string>
     <string name="login_server">服务器地址</string>
     <string name="login_port">端口</string>
     <string name="login_username">用户名</string>
     <string name="login_password">密码</string>
-    <string name="login_remember">记住凭证</string>
     <string name="login_action">登录</string>
     <string name="login_action_loading">正在登录…</string>
     <string name="login_error_server">请填写有效的服务器地址</string>
@@ -186,7 +183,6 @@
     <string name="player_scale_stretch">拉伸</string>
     <string name="player_scale_crop">裁剪</string>
     <string name="player_drawer_overview">简介</string>
-    <string name="player_drawer_markers">片头片尾</string>
     <string name="player_marker_unset">未设置</string>
     <string name="player_drawer_no_overview">暂无简介</string>
     <string name="player_drawer_quality">信息</string>

@@ -73,7 +73,7 @@ class OffloadRenderersFactoryTest {
     fun offloadUsesRealTrackSelectionPreferenceAndPreservesLanguageAndPcmFallback() {
         val context = RuntimeEnvironment.getApplication()
         for ((capable, passthrough) in listOf(true to true, true to false, false to true)) {
-            var parameters = TrackSelectionParameters.Builder(context).setPreferredAudioLanguage("en").build()
+            var parameters = TrackSelectionParameters.Builder().setPreferredAudioLanguage("en").build()
             val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, arguments ->
                 when (method.name) {
                     "getTrackSelectionParameters" -> parameters

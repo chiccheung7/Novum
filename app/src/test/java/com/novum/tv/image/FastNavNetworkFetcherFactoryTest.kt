@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.ImageLoader
 import coil3.Uri
 import coil3.annotation.DelicateCoilApi
+import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.decode.DataSource
 import coil3.fetch.Fetcher
@@ -32,7 +33,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-@OptIn(DelicateCoilApi::class, ExperimentalCoroutinesApi::class)
+@OptIn(DelicateCoilApi::class, ExperimentalCoilApi::class, ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class FastNavNetworkFetcherFactoryTest {

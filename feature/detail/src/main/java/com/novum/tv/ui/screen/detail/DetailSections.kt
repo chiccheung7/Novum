@@ -375,13 +375,10 @@ internal fun CastRow(
             modifier = Modifier.padding(start = NovumDimens.SafeHorizontal),
         )
         Spacer(modifier = Modifier.height(8.dp))
-        // 头像本身不可聚焦，但契约要求页面内所有 LazyRow 统一接入滚动 scope：
-        // 空专注时它是惰性的，不会改变滚动行为（FocusContractTest，家规）
         NovumFocusScrollScope {
             LazyRow(
                 state = listState,
-                // 夹住式边距（Google TV 风格）：视口内缩 46dp，切边恒定不贴物理边
-                // 首卡 = 68 - 10（FocusBleed）+ 10 = 68dp，与标题左界对齐
+                // 视口内缩安全边距减焦点留白，再由内容内边距补齐，使首卡与标题左界对齐。
                 modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal - NovumDimens.FocusBleed),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(

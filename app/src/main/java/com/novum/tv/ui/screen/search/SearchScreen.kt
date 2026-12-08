@@ -185,7 +185,7 @@ fun SearchScreen(
                             category = SearchCategory.All
                             query = selectedQuery
                             onSearchStateChanged(selectedQuery, SearchCategory.All)
-                            runCatching { inputFocus.requestFocus() }
+                            runCatching { inputFocus.requestFocus() }.getOrNull()
                         },
                         onClear = historyViewModel::clear,
                         modifier = Modifier.weight(1f),

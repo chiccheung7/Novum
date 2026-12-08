@@ -12,10 +12,6 @@ import androidx.compose.ui.unit.dp
 /**
  * Novum 线条图标集（24dp 网格，1.8dp 描边，圆头圆角）。
  *
- * 为什么不引 `material-icons-extended`：
- * - 包体多出 1.5MB 以上，且图标风格混杂（有的实心有的线性）；
- * - 电视上图标只用于控制条与动作入口，总数不超过 15 个，手写更可控。
- *
  * 约定：
  * - 全部走 24×24 viewport，描边 1.8dp，端点与拐角均为圆角，与 10-foot 界面的圆润感一致；
  * - 填充色统一为 [Color.Black]，实际颜色由 `Icon(tint = ...)` 覆盖，不要在图标内部写死品牌色；

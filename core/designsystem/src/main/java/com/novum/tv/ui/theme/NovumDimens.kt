@@ -80,9 +80,7 @@ object NovumDimens {
     /**
      * 焦点放大/阴影需要的额外留白，避免被 Lazy 容器裁剪。
      *
-     * 取值依据：1.10× 时单边溢出 = 最大边 × 0.05。16:9 卡（320dp）溢出 8dp、
-     * 2:3 卡（高 266dp）溢出 6.6dp，10dp 覆盖。更宽/更高的卡不要手改这个
-     * 常量：用 [com.novum.tv.ui.theme.NovumFocusTokens.bleed] 按实际尺寸计算
+     * 需要随卡片尺寸变化的留白，用 [com.novum.tv.ui.theme.NovumFocusTokens.bleed] 按实际尺寸计算
      * （网格在布局期由 `maxWidth` 反推卡片宽度后自行计算）。
      */
     val FocusBleed = 10.dp

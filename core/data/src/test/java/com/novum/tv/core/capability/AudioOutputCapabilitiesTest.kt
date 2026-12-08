@@ -14,21 +14,16 @@ class AudioOutputCapabilitiesTest {
             device = { deviceReads++; DeviceCapabilities(videoCodecs = setOf("h264", "hevc"), supportsHdr = true) },
             audio = { audioReads++; output },
         )
-        assertEquals("aac,mp3,flac,opus", provider.audioCodecDeclaration(true))
+        assertEquals(emptySet<String>(), provider.capabilities.audioPassthrough)
         output = AudioOutputCapabilities(setOf("eac3", "truehd"), offload = false)
-        assertEquals("aac,mp3,flac,opus,eac3,truehd", provider.audioCodecDeclaration(true))
+        assertEquals(setOf("eac3", "truehd"), provider.capabilities.audioPassthrough)
         assertFalse(provider.capabilities.supportsAudioOffload)
         output = AudioOutputCapabilities()
-        assertEquals("aac,mp3,flac,opus", provider.audioCodecDeclaration(true))
+        assertEquals(emptySet<String>(), provider.capabilities.audioPassthrough)
         assertEquals(setOf("h264", "hevc"), provider.capabilities.videoCodecs)
         assertTrue(provider.capabilities.supportsHdr)
         assertEquals(1, deviceReads)
         assertEquals(6, audioReads)
-    }
-
-    @Test fun disablingPassthroughDoesNotAdvertiseCurrentReceiverEncodings() {
-        val provider = RouteAwareDeviceCapabilities({ DeviceCapabilities() }, { AudioOutputCapabilities(setOf("dts", "truehd")) })
-        assertEquals("aac,mp3,flac,opus", provider.audioCodecDeclaration(false))
     }
 
     @Test fun bitstreamSupportDoesNotClaimDspOffload() {

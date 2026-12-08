@@ -25,7 +25,6 @@ import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.remote.emby.PlaybackProgressDto
 import java.io.IOException
-import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -45,10 +44,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
-import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import retrofit2.HttpException
-import retrofit2.Response
 
 /**
  * 播放仓储测试：地址选择策略、轨映射、异常兜底、未登录短路。
@@ -901,7 +897,6 @@ class DefaultPlaybackRepositoryTest {
         sessionHolder: SessionHolder? = null,
         dispatcherProvider: DispatcherProvider = dispatchers,
         playbackSync: PlaybackProgressSync? = null,
-        playbackPrefs: ItemPlaybackPrefsStore? = null,
     ): DefaultPlaybackRepository {
         val holder = sessionHolder ?: SessionHolder().apply {
             update(
@@ -926,7 +921,6 @@ class DefaultPlaybackRepositoryTest {
             lineProbe = LevelProbeForTest(provider, holder),
             strings = FakeMediaStrings,
             playbackSync = playbackSync ?: PlaybackProgressSync(holder),
-            playbackPrefs = playbackPrefs,
         )
     }
 }

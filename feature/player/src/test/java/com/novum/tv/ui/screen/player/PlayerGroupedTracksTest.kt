@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -9,7 +8,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
-import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.subtitleLabel
 import com.novum.tv.core.player.buildMediaItem
@@ -311,7 +309,7 @@ class PlayerGroupedTracksTest {
     /** 使用真实 Tracks/参数对象，只替身 Player 访问，不连接媒体地址或启动解码器。 */
     private class FakePlayer(tracks: Tracks) {
         var mediaItem: MediaItem? = null
-        var parameters = TrackSelectionParameters.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
+        var parameters = TrackSelectionParameters.Builder().build()
         var parameterWrites = 0
         val instance: Player = Proxy.newProxyInstance(
             Player::class.java.classLoader,

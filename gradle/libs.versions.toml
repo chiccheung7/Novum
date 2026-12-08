@@ -4,42 +4,44 @@
 [versions]
 # --- 构建工具链 ---
 agp = "9.5.0"
+# Hilt 2.61's metadata reader supports Kotlin metadata only through 2.4.
+#noinspection GradleDependency
 kotlin = "2.4.21"
 
 # --- 应用版本（单一来源）---
-# :app 的 versionName 与 :core:network 写进 X-Emby-Authorization 的 VERSION_NAME
-# 都从这里取：两处手写曾经漂移成 0.2.1 vs 0.1.0，少数网关会校验该字段。
-novum = "0.2.32"
+# App 版本与网络鉴权头的 VERSION_NAME 共用此值。
+novum = "0.2.33"
 
 # --- AndroidX / Compose ---
-composeBom = "2026.11.01"
+composeBom = "2026.12.00"
 coreKtx = "1.19.1"
 activityCompose = "1.13.0"
-lifecycle = "2.11.0"
+lifecycle = "2.11.1"
 navigationCompose = "2.10.2"
 
 # --- Compose for TV ---
 tvFoundation = "1.0.0"
 tvMaterial = "1.1.0"
 # JankStats（debug-only 帧耗时采样）
-metricsPerformance = "1.0.0-beta03"
+metricsPerformance = "1.0.0"
 
 # --- 架构与数据 ---
-hilt = "2.60.1"
+hilt = "2.61"
 hiltNavigationCompose = "1.4.0"
-ksp = "2.3.13"
+ksp = "2.3.15"
 datastore = "1.3.0"
 retrofit = "3.0.0"
 okhttp = "5.5.1"
-okio = "3.18.1"
+okio = "3.18.2"
 coil = "3.6.3"
 media3 = "1.11.1"
 profileInstaller = "1.4.1"
-benchmarkJunit4 = "1.4.1"
-uiautomator = "2.4.0"
+benchmarkJunit4 = "1.5.0"
+uiautomator = "2.4.1"
 kotlinxSerialization = "1.13.0"
 desugarJdkLibs = "2.1.5"
 coroutines = "1.11.0"
+assKt = "0.5.1"
 
 # --- 测试 ---
 junit = "4.13.2"
@@ -51,6 +53,7 @@ androidxTestRunner = "1.7.0"
 espresso = "3.7.0"
 
 [libraries]
+ass-kt = { module = "io.github.peerless2012:ass-kt", version.ref = "assKt" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
 # 基础
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }

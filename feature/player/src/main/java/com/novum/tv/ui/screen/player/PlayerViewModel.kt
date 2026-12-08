@@ -8,7 +8,6 @@ import androidx.navigation.toRoute
 import com.novum.tv.core.capability.CapabilityProvider
 import com.novum.tv.core.data.di.ApplicationScope
 import com.novum.tv.core.designsystem.R
-import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.log.NovumLogger
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.result.runCatchingSuspend
@@ -95,7 +94,7 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1f,
     /** 全局快进/快退步长（秒）。 */
     val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
-    /** 音频 offload 能力位：直通探测非空 → 渲染器工厂开 DSP offload。 */
+    /** 音频能力位：允许渲染器按实际格式进一步查询 DSP offload 支持。 */
     val offloadCapable: Boolean = false,
     /** 音轨语言偏好（设置，空串=自动选最高规格；起播经 ExoPlayer 语言偏好消费）。 */
     val preferredAudioLanguage: String = "",
@@ -158,6 +157,7 @@ class PlayerViewModel @Inject constructor(
     private var markerScope: ItemPlaybackPrefsStore.MarkerScope? = null
     /** A delayed plan response must not replace a marker changed while the request was pending. */
     private var markerRevision = 0L
+    private var manualTrackRevision = 0L
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -210,6 +210,7 @@ class PlayerViewModel @Inject constructor(
      * 快照仍是旧值）→ 切直通触发重载 → 倍速被回写成旧档，播放器按旧速度重建。
      */
     private var speedAdopted = false
+    private var audioPassthroughAdopted = false
 
     /** 首次读取后沿用当前字幕样式，重取计划不覆盖尚未落盘的调节值。 */
     private var subtitleSizeAdopted = false
@@ -236,11 +237,16 @@ class PlayerViewModel @Inject constructor(
      * 这里只负责记忆与状态一致性（回退/重载后仍按记忆档恢复）。
      */
     fun setPlaybackSpeed(speed: Float) {
-        _state.update { it.copy(playbackSpeed = speed) }
+        if (!speed.isFinite()) return
+        // A control interaction can happen while the first plan is still loading. Mark the
+        // value adopted immediately; otherwise that pending plan would later copy the stale
+        // settings snapshot over the user's current speed.
+        speedAdopted = true
+        val value = speed.coerceIn(0.75f, 2f)
+        _state.update { it.copy(playbackSpeed = value) }
         viewModelScope.launch {
-            // 原静默吞错——写失败不阻塞播放，但必须留痕
             runCatchingSuspend {
-                settings.update { it.copy(playbackSpeed = speed) }
+                settings.update { it.copy(playbackSpeed = value) }
             }.onFailure { logger.w(TAG, "倍速偏好写入失败", it) }
         }
     }
@@ -335,8 +341,7 @@ class PlayerViewModel @Inject constructor(
         channels: Int? = null,
         formatId: String? = null,
     ) {
-        if (isText) {
-        }
+        manualTrackRevision++
         val ref = ItemPlaybackPrefsStore.TrackRef(label = label, language = language, rawLabel = rawLabel, channels = channels, formatId = formatId)
         // 轨道变更会立即触发 onTracksChanged。先更新恢复策略的快照，
         // 否则监听器还拿着起播时的旧记忆，会把用户刚选的轨道切回去。
@@ -364,12 +369,7 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 设备是否具备音频直通能力。
-     *
-     * Media3 1.11 起 offload 由播放器按格式自动协商，没有开关可关；
-     * 这个标记只用于信息面板展示与问题排查（例如「有画面没声」时先看这里）。
-     */
+    /** 设备是否声明音频直通能力，同时作为渲染器查询格式级 offload 支持的前提。 */
     val audioPassthroughAvailable: Boolean =
         capability.capabilities.audioPassthrough.isNotEmpty()
 
@@ -660,6 +660,7 @@ class PlayerViewModel @Inject constructor(
             val subtitlesEnabled = snapshot?.subtitleEnabledByDefault ?: true
             // 条目级手动记忆：上次手动选过的版本/字幕/音轨
             // 优先于语言偏好与画质策略；读取失败静默（记忆只是增强，不阻塞播放）
+            val loadedTrackRevision = manualTrackRevision
             var remembered = runCatchingSuspend { playbackPrefs.get(itemId) }.getOrNull()
             val loadedMarkerRevision = markerRevision
             markerScope = playbackPrefs.markerScope(
@@ -678,9 +679,6 @@ class PlayerViewModel @Inject constructor(
                     snapshot?.autoSkipMarkers != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
                     else -> resumeMs
                 }
-            // 倍速只在首次取计划时采纳设置快照；重取计划沿用内存当前档（见 speedAdopted）
-            val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot?.playbackSpeed ?: 1f
-
             // 本次播放已生效的版本优先；路由与条目记忆只决定首次起播版本。
             val versionId = requestedMediaSourceId ?: routeMediaSourceId ?: remembered?.mediaSourceId
             requestedMediaSourceId = versionId
@@ -692,11 +690,18 @@ class PlayerViewModel @Inject constructor(
             currentCoroutineContext().ensureActive()
             when (val result = planResult) {
                 is NovumResult.Success -> {
+                    // A track choice may be made while plan() is suspended. Prefer the
+                    // live in-memory preference so the delayed response cannot restore the
+                    // snapshot captured before that user action.
+                    if (loadedTrackRevision != manualTrackRevision) {
+                        remembered = _state.value.rememberedPrefs ?: remembered
+                    }
                     requestedMediaSourceId = result.value.mediaSourceId ?: versionId
                     method = result.value.method
                     playSessionId = result.value.playSessionId
                     planFileName = result.value.fileName
                     danmuEpisodeId = remembered?.danmuEpisodeId
+                    val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot?.playbackSpeed ?: 1f
                     speedAdopted = true
                     val subtitleSize = if (subtitleSizeAdopted) {
                         _state.value.subtitleSize
@@ -733,8 +738,13 @@ class PlayerViewModel @Inject constructor(
                             subtitleOffsetLevel = subtitleOffsetLevel,
                             introEndMs = if (loadedMarkerRevision == markerRevision) markers?.introEndMs else it.introEndMs,
                             outroStartMs = if (loadedMarkerRevision == markerRevision) markers?.outroStartMs else it.outroStartMs,
-                            audioPassthrough = snapshot?.audioPassthrough ?: true,
+                            audioPassthrough = if (audioPassthroughAdopted) {
+                                _state.value.audioPassthrough
+                            } else snapshot?.audioPassthrough ?: true,
                             playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
+                                audioPassthrough = if (audioPassthroughAdopted) {
+                                    _state.value.audioPassthrough
+                                } else snapshot?.audioPassthrough ?: true,
                                 seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
                                 autoSkipMarkers = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipMarkers else snapshot?.autoSkipMarkers ?: true,
@@ -807,17 +817,18 @@ class PlayerViewModel @Inject constructor(
      * @param resumeAtMs 切换前的播放位置，重载后从此处继续。
      */
     fun setAudioPassthrough(enabled: Boolean, resumeAtMs: Long) {
+        audioPassthroughAdopted = true
+        _state.update { it.copy(
+            audioPassthrough = enabled,
+            playbackSettings = it.playbackSettings.copy(audioPassthrough = enabled),
+        ) }
         viewModelScope.launch {
             // 写失败不阻塞重载（设置落盘异常不应让页面崩掉），但要留痕
             runCatchingSuspend { settings.update { it.copy(audioPassthrough = enabled) } }
                 .onFailure { logger.w(TAG, "音频直通设置写入失败", it) }
             val previous = _state.value.data
             if (previous == null) load(startOverrideMs = resumeAtMs)
-            else {
-                _state.update { it.copy(audioPassthrough = enabled,
-                    playbackSettings = it.playbackSettings.copy(audioPassthrough = enabled)) }
-                retryPlayback(resumeAtMs, previous)
-            }
+            else retryPlayback(resumeAtMs, previous)
         }
     }
 
@@ -825,8 +836,7 @@ class PlayerViewModel @Inject constructor(
      * 播放中切换当前条目的媒体版本。
      *
      * 版本属于当前 item（剧集场景下是具体分集），因此沿用当前播放会话的
-     * 位置并重新取计划；切换版本时清掉只对旧 MediaSource 有效的服务器字幕索引，
-     * 避免服务端把旧轨道索引误套到新版本。
+     * 位置并重新取计划；轨道记忆由新版本中的实际轨道元数据重新匹配。
      */
     fun selectMediaVersion(sourceId: String, positionMs: Long, activePlan: PlaybackPlan? = null) {
         val previous = activePlan ?: _state.value.data ?: return
@@ -929,6 +939,9 @@ class PlayerViewModel @Inject constructor(
 
     /** Persist only playback settings exposed in the local playback drawer. */
     fun setPlaybackSettings(next: com.novum.tv.data.settings.AppSettings, positionMs: Long, activePlan: PlaybackPlan?) {
+        // The settings observer may publish the saved value before update() resumes. Capture
+        // the active stream's policy now so that observation cannot hide a required reload.
+        val previousParallelBuffering = _state.value.playbackSettings.parallelBuffering
         viewModelScope.launch {
             val saved = runCatchingSuspend {
                 settings.update { current -> current.copy(
@@ -941,9 +954,8 @@ class PlayerViewModel @Inject constructor(
                 logger.w(TAG, "播放设置写入失败", it)
                 return@launch
             }
-            val old = _state.value.playbackSettings
             _state.update { it.copy(playbackSettings = saved.copy(seekStepSeconds = it.seekStepSeconds)) }
-            if (old.parallelBuffering != saved.parallelBuffering) retryPlayback(positionMs, activePlan)
+            if (previousParallelBuffering != saved.parallelBuffering) retryPlayback(positionMs, activePlan)
         }
     }
 

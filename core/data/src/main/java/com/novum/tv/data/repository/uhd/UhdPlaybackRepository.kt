@@ -58,81 +58,88 @@ class UhdPlaybackRepository @Inject constructor(
     }
 
     override suspend fun plan(itemId: String, startPositionMs: Long,
-        excludeLine: String?, mediaSourceId: String?): NovumResult<PlaybackPlan> = withContext(dispatchers.io) {
+        excludeLine: String?, mediaSourceId: String?): NovumResult<PlaybackPlan> {
+        // Bind the request before it enters the IO dispatcher. This prevents a queued
+        // playback action from using a newly signed-in account after a switch.
         val owner = sessions.capture()
-        try {
-            val ref = uhdRef(itemId, "movie", "episode")
-            if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) throw UhdHttpException(401)
-            val preferences = settings.settings.first()
-            ensureOwner(owner)
-            val pin = preferences.pinnedLineUrlFor(owner.playbackPrefsNamespace())
-            sessions.setPinnedLineCleartextPermission(pin, owner.playbackPrefsNamespace(),
-                preferences.pinnedCleartextLineFor(owner.playbackPrefsNamespace()) != null)
-            val pinned = uhdAccessBaseUrl(pin)
-            val excluded = uhdAccessBaseUrl(excludeLine)
-            var line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
-                ?: return@withContext unavailable()
-            var identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
-            val delivery = try {
-                client.resolveDomain(line.id, identity)
-            } catch (error: UhdHttpException) {
-                if (error.status != 404) throw error
-                line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
+        if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) {
+            return NovumResult.Failure(NovumError.Unauthorized())
+        }
+        return withContext(dispatchers.io) {
+            try {
+                ensureOwner(owner)
+                val ref = uhdRef(itemId, "movie", "episode")
+                val preferences = settings.settings.first()
+                ensureOwner(owner)
+                val pin = preferences.pinnedLineUrlFor(owner.playbackPrefsNamespace())
+                sessions.setPinnedLineCleartextPermission(pin, owner.playbackPrefsNamespace(),
+                    preferences.pinnedCleartextLineFor(owner.playbackPrefsNamespace()) != null)
+                val pinned = uhdAccessBaseUrl(pin)
+                val excluded = uhdAccessBaseUrl(excludeLine)
+                var line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
                     ?: return@withContext unavailable()
-                identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
-                client.resolveDomain(line.id, identity)
+                var identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
+                val delivery = try {
+                    client.resolveDomain(line.id, identity)
+                } catch (error: UhdHttpException) {
+                    if (error.status != 404) throw error
+                    line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
+                        ?: return@withContext unavailable()
+                    identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
+                    client.resolveDomain(line.id, identity)
+                }
+                ensureOwner(owner)
+                val endpoint = if (ref.kind == "movie") "movies" else "episodes"
+                val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = identity).asObject()
+                val videos = assets.rows("videos").filter { asset ->
+                    if (ref.kind == "movie") asset.text("media_id") == ref.rawId && asset.text("episode_id") == null
+                    else asset.text("episode_id") == ref.rawId
+                }
+                val chosen = if (mediaSourceId != null) videos.firstOrNull { it.text("asset_id") == mediaSourceId }
+                    else chooseVersion(videos, preferences.versionStrategy)
+                chosen ?: return@withContext unavailable()
+                val assetId = chosen.requiredText("asset_id")
+                val url = UhdNowClient.resolveResource(delivery, chosen.requiredText("play_url")) ?: return@withContext unavailable()
+                val external = assets.rows("subtitles").mapNotNull { subtitle ->
+                    val format = subtitle.text("format")?.lowercase() ?: return@mapNotNull null
+                    val mime = subtitleMime(format) ?: return@mapNotNull null
+                    val resolved = subtitle.text("play_url")?.let { UhdNowClient.resolveResource(delivery, it) } ?: return@mapNotNull null
+                    SubtitleSource(subtitle.requiredText("asset_id"), resolved,
+                        (subtitle["languages"] as? kotlinx.serialization.json.JsonArray)?.firstOrNull()?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.takeIf { it.isNotBlank() },
+                        subtitle.text("display_name") ?: subtitle.text("name"), mime)
+                }
+                val audio = chosen.rows("audio_tracks")
+                val subtitles = chosen.rows("subtitle_tracks")
+                val firstAudio = audio.firstOrNull { it.flag("is_default") } ?: audio.firstOrNull()
+                val planId = UUID.randomUUID().toString()
+                val plan = PlaybackPlan(
+                    url = url, method = PlayMethod.DirectPlay,
+                    audioTracks = audio.map { TrackOption(it.int("index") ?: throw SerializationException("UHD audio index missing"), it.trackLabel(), it.text("language")) },
+                    subtitleTracks = subtitles.map { TrackOption(it.int("index") ?: throw SerializationException("UHD subtitle index missing"), it.trackLabel(), it.text("language")) },
+                    subtitles = external,
+                    durationMs = chosen.long("duration")?.takeIf { it > 0 }?.times(1000),
+                    startPositionMs = startPositionMs.coerceIn(0, MAX_POSITION_MS),
+                    videoSpec = VideoSpec(chosen.int("width")?.takeIf { it > 0 }, chosen.int("height")?.takeIf { it > 0 },
+                        chosen.text("encoding"), chosen.long("bit_rate"), frameRate(chosen.text("frame_rate")),
+                        chosen.text("video_range"), chosen.text("container"), firstAudio?.text("codec_name"), firstAudio?.int("channels")),
+                    lineLabel = line.line.name, lineBaseUrl = identity.server,
+                    // This is a local immutable asset binding, never a server-issued play-session token.
+                    playSessionId = planId, fileName = chosen.text("name"), mediaSourceId = assetId,
+                    accountNamespace = owner.playbackPrefsNamespace(),
+                    authorizationOrigin = origin(delivery),
+                )
+                ensureOwner(owner)
+                sessions.setUhdAccessLine(owner, identity.server)
+                synchronized(bindings) {
+                    bindings.entries.removeAll { it.value.owner !== owner }
+                    bindings[planId] = Binding(owner, identity, itemId, ref, assetId)
+                }
+                NovumResult.Success(plan)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                NovumResult.Failure(error.toUhdError())
             }
-            ensureOwner(owner)
-            val endpoint = if (ref.kind == "movie") "movies" else "episodes"
-            val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = identity).asObject()
-            val videos = assets.rows("videos").filter { asset ->
-                if (ref.kind == "movie") asset.text("media_id") == ref.rawId && asset.text("episode_id") == null
-                else asset.text("episode_id") == ref.rawId
-            }
-            val chosen = if (mediaSourceId != null) videos.firstOrNull { it.text("asset_id") == mediaSourceId }
-                else chooseVersion(videos, preferences.versionStrategy)
-            chosen ?: return@withContext unavailable()
-            val assetId = chosen.requiredText("asset_id")
-            val url = UhdNowClient.resolveResource(delivery, chosen.requiredText("play_url")) ?: return@withContext unavailable()
-            val external = assets.rows("subtitles").mapNotNull { subtitle ->
-                val format = subtitle.text("format")?.lowercase() ?: return@mapNotNull null
-                val mime = subtitleMime(format) ?: return@mapNotNull null
-                val resolved = subtitle.text("play_url")?.let { UhdNowClient.resolveResource(delivery, it) } ?: return@mapNotNull null
-                SubtitleSource(subtitle.requiredText("asset_id"), resolved,
-                    (subtitle["languages"] as? kotlinx.serialization.json.JsonArray)?.firstOrNull()?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.takeIf { it.isNotBlank() },
-                    subtitle.text("display_name") ?: subtitle.text("name"), mime)
-            }
-            val audio = chosen.rows("audio_tracks")
-            val subtitles = chosen.rows("subtitle_tracks")
-            val firstAudio = audio.firstOrNull { it.flag("is_default") } ?: audio.firstOrNull()
-            val planId = UUID.randomUUID().toString()
-            val plan = PlaybackPlan(
-                url = url, method = PlayMethod.DirectPlay,
-                audioTracks = audio.map { TrackOption(it.int("index") ?: throw SerializationException("UHD audio index missing"), it.trackLabel(), it.text("language")) },
-                subtitleTracks = subtitles.map { TrackOption(it.int("index") ?: throw SerializationException("UHD subtitle index missing"), it.trackLabel(), it.text("language")) },
-                subtitles = external,
-                durationMs = chosen.long("duration")?.takeIf { it > 0 }?.times(1000),
-                startPositionMs = startPositionMs.coerceIn(0, MAX_POSITION_MS),
-                videoSpec = VideoSpec(chosen.int("width")?.takeIf { it > 0 }, chosen.int("height")?.takeIf { it > 0 },
-                    chosen.text("encoding"), chosen.long("bit_rate"), frameRate(chosen.text("frame_rate")),
-                    chosen.text("video_range"), chosen.text("container"), firstAudio?.text("codec_name"), firstAudio?.int("channels")),
-                lineLabel = line.line.name, lineBaseUrl = identity.server,
-                // This is a local immutable asset binding, never a server-issued play-session token.
-                playSessionId = planId, fileName = chosen.text("name"), mediaSourceId = assetId,
-                accountNamespace = owner.playbackPrefsNamespace(),
-                authorizationOrigin = origin(delivery),
-            )
-            ensureOwner(owner)
-            sessions.setUhdAccessLine(owner, identity.server)
-            synchronized(bindings) {
-                bindings.entries.removeAll { it.value.owner !== owner }
-                bindings[planId] = Binding(owner, identity, itemId, ref, assetId)
-            }
-            NovumResult.Success(plan)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            NovumResult.Failure(error.toUhdError())
         }
     }
 

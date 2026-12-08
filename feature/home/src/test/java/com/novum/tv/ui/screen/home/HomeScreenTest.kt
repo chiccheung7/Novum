@@ -497,8 +497,6 @@ class HomeScreenTest {
         composeRule.onNodeWithText("继续观看").assertIsDisplayed()
         composeRule.onNodeWithText("顺流逆流").assertIsDisplayed()
         composeRule.onNodeWithText("华语电影").assertIsDisplayed()
-        // 分库行第二行 = 「标题 · 发行年份」，标题文本会在卡片标题与副标题
-        // 各出现一次——取首个断言即可
         composeRule.onAllNodesWithText("爱情来了").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("查看全部").assertIsDisplayed()
     }

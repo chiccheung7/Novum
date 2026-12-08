@@ -1,6 +1,7 @@
 package com.novum.tv.data.repository.uhd
 
 import com.novum.tv.core.dispatcher.DispatcherProvider
+import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
@@ -68,7 +69,7 @@ class UhdMediaRepository @Inject constructor(
             // Keyword results have an explicit truncation flag, never an estimated total.
             val page = rows.drop(startIndex).take(limit)
             return@operation MediaPage(page.map { it.mediaItem(identity.server) }, rows.size, page.size,
-                hasMore = false, totalIsExact = !response.flag("truncated"))
+                hasMore = startIndex.toLong() + page.size < rows.size, totalIsExact = !response.flag("truncated"))
         }
         val queries = mapOf("type" to type, "sort_by" to sortName(sortBy), "sort_order" to if (ascending) "asc" else "desc")
         val sources = if (filters == "IsFavorite") {
@@ -274,17 +275,25 @@ class UhdMediaRepository @Inject constructor(
     private fun sortName(raw: String) = when (raw) { "SortName", "Name" -> "title"; "CommunityRating" -> "rating"; "DateCreated" -> "asset_updated_at"; else -> "release_date" }
     private fun endpoint(kind: String) = when (kind) { "movie" -> "movies"; "episode" -> "episodes"; else -> "tv" }
 
-    private suspend fun <T> operation(block: suspend (UhdIdentity) -> T): NovumResult<T> = withContext(dispatchers.io) {
+    private suspend fun <T> operation(block: suspend (UhdIdentity) -> T): NovumResult<T> {
+        // Capture before dispatching. A queued action must remain bound to the account
+        // that initiated it; otherwise an account switch while waiting for the IO
+        // dispatcher could make the action borrow the new token.
         val owner: SessionSnapshot = sessions.capture()
-        try {
-            if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) throw UhdHttpException(401)
-            val result = block(client.capture(owner))
-            if (sessions.capture() !== owner) throw UhdHttpException(401)
-            NovumResult.Success(result)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            NovumResult.Failure(error.toUhdError())
+        if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) {
+            return NovumResult.Failure(NovumError.Unauthorized())
+        }
+        return withContext(dispatchers.io) {
+            try {
+                if (sessions.capture() !== owner) throw UhdHttpException(401)
+                val result = block(client.capture(owner))
+                if (sessions.capture() !== owner) throw UhdHttpException(401)
+                NovumResult.Success(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                NovumResult.Failure(error.toUhdError())
+            }
         }
     }
 }

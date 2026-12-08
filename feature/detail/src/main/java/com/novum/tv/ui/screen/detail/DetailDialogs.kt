@@ -265,7 +265,7 @@ internal fun seasonDisplayName(season: Season): String = if (season.index == 0) 
     stringResource(R.string.season_name, season.index)
 }
 
-/** 季选择浮层宽度（规范：420u ≈ 280dp）。 */
+/** 季选择与整季标记浮层宽度。 */
 private val SEASON_MENU_WIDTH = 360.dp
 
 /** 浮层遮罩（与用户菜单/确认框同一档：轻于确认框、重于普通浮层）。 */

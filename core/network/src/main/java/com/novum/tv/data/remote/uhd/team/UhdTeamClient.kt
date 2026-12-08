@@ -25,6 +25,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
@@ -81,7 +82,7 @@ class UhdTeamClient(private val json: Json, private val http: OkHttpClient) {
             .apply { if (path.isNotEmpty()) addEncodedPathSegments(path); query.forEach { (key, value) -> if (value != null) addQueryParameter(key, value) } }.build()
         val request = Request.Builder().url(url).headers(credential)
             .header("Accept", "application/json")
-            .method(method, if (method in setOf("POST", "PATCH", "PUT")) (body ?: JsonObject(emptyMap())).toString().toRequestBody(JSON) else null).build()
+            .method(method, if (method in setOf("POST", "PATCH", "PUT")) oneShotBody(body ?: JsonObject(emptyMap())) else null).build()
         return execute(request, binary = false) as JsonElement
     }
 
@@ -136,6 +137,19 @@ class UhdTeamClient(private val json: Json, private val http: OkHttpClient) {
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
         private const val MAX_BYTES = 8L * 1024 * 1024
+
+        // Management mutations may create or alter server state. Prevent OkHttp from
+        // replaying a consumed request body after a retryable transport failure.
+        private fun oneShotBody(body: JsonObject): RequestBody {
+            val delegate = body.toString().toRequestBody(JSON)
+            return object : RequestBody() {
+                override fun contentType() = delegate.contentType()
+                override fun contentLength() = delegate.contentLength()
+                override fun isOneShot() = true
+                override fun writeTo(sink: okio.BufferedSink) = delegate.writeTo(sink)
+            }
+        }
+
         fun canonicalBase(value: String): String = base(value).toString().trimEnd('/')
         private fun base(value: String): HttpUrl {
             val url = value.trim().toHttpUrlOrNull() ?: throw IllegalArgumentException("请输入用户后台提供的团队 API 地址。")
@@ -147,7 +161,8 @@ class UhdTeamClient(private val json: Json, private val http: OkHttpClient) {
         }
         private fun defaultHttp() = OkHttpClient.Builder().connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS).writeTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(false).followSslRedirects(false).cache(null).build()
+            .followRedirects(false).followSslRedirects(false).cache(null)
+            .retryOnConnectionFailure(false).build()
     }
 }
 

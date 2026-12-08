@@ -7,6 +7,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -33,5 +34,8 @@ class AppearanceViewModel @Inject constructor(
     val uiScale: StateFlow<Float> = settingsRepository.settings
         .map { it.uiScale }
         .distinctUntilChanged()
+        // A failed settings read already has a retry path in the entry/settings
+        // screens. This eager decoration collector must not crash that UI.
+        .catch { emit(1f) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, 1f)
 }

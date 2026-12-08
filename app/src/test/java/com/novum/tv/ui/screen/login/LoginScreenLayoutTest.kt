@@ -23,8 +23,6 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsNotFocused
-import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -44,10 +42,12 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -126,6 +126,47 @@ class LoginScreenLayoutTest {
         composeRule.onNode(hasText("媒体客户端密码")).assertDoesNotExist()
         assertSecondaryActionsFullyVisible("使用登录码登录")
         savePreview("login-screen-password.png")
+    }
+
+    @Test
+    fun uhdCodeEditingAndMethodSwitchesFollowTheControlledFormState() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+        composeRule.onNode(hasText("UHDNow") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
+        val code = composeRule.onNode(hasContentDescription("8 位登录码") and hasSetTextAction())
+        code.performTextInput("00 12x3456")
+        composeRule.runOnIdle { assertEquals("00123456", viewModel.state.value.loginCode) }
+        code.performTextInputSelection(TextRange(2, 4))
+        code.performTextInput("9 ")
+        composeRule.runOnIdle { assertEquals("0093456", viewModel.state.value.loginCode) }
+        assertEquals(TextRange(3), code.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        code.performTextInput("8")
+        composeRule.runOnIdle { assertEquals("00983456", viewModel.state.value.loginCode) }
+
+        composeRule.onNode(hasText("使用账号密码登录") and hasClickAction()).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("", viewModel.state.value.loginCode) }
+        composeRule.onNode(hasContentDescription("用户名") and hasSetTextAction()).performTextInput("viewer")
+        composeRule.onNode(hasContentDescription("密码") and hasSetTextAction()).performTextInput("typed-password")
+        composeRule.onNode(hasText("收起") and hasClickAction()).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("viewer", viewModel.state.value.username)
+            assertEquals("typed-password", viewModel.state.value.password)
+        }
+        composeRule.onNode(hasText("使用登录码登录") and hasClickAction()).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("", viewModel.state.value.loginCode)
+            assertEquals("", viewModel.state.value.password)
+        }
+        composeRule.onNode(hasText("使用账号密码登录") and hasClickAction()).performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasContentDescription("用户名") and hasSetTextAction()).assertTextEquals("viewer")
+        composeRule.runOnIdle {
+            assertEquals("viewer", viewModel.state.value.username)
+            assertEquals("", viewModel.state.value.password)
+        }
     }
 
     @Test

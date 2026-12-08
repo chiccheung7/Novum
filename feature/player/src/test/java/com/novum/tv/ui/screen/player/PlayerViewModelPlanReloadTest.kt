@@ -5,7 +5,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
-import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.DanmuRepository
 import com.novum.tv.model.DanmuComment
@@ -40,7 +39,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestCoroutineScheduler
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +46,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -129,6 +128,103 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
 
         assertEquals("重取计划必须沿用内存里的当前倍速", 1.5f, viewModel.state.value.playbackSpeed)
+    }
+
+    @Test
+    fun speedChangedWhileTheFirstPlanIsPendingSurvivesTheStaleSnapshot() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val playback = RecordingPlaybackRepository().apply { planGate = gate }
+        val vm = viewModel(playback, StaleSettingsRepository(playbackSpeed = 1f))
+        runCurrent()
+        assertEquals(1, playback.calls.size)
+
+        vm.setPlaybackSpeed(1.5f)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(1.5f, vm.state.value.playbackSpeed)
+    }
+
+    @Test
+    fun speedChangedWhileAPlanReloadIsPendingUsesTheLatestControlValue() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, StaleSettingsRepository(playbackSpeed = 1f))
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        vm.load(startOverrideMs = 20_000L)
+        runCurrent()
+
+        vm.setPlaybackSpeed(2f)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2f, vm.state.value.playbackSpeed)
+        assertEquals(20_000L, playback.calls.last().startPositionMs)
+    }
+
+    @Test
+    fun manualTrackChangedWhileAPlanReloadIsPendingDoesNotRestoreTheOldTrack() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, audioTrack = ItemPlaybackPrefsStore.TrackRef("Old", "en"))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings()), playbackPrefs = prefs)
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        vm.load(startOverrideMs = 20_000L)
+        runCurrent()
+
+        vm.rememberManualTrack(false, "New", "ja", rawLabel = "New", formatId = "audio-2")
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("audio-2", vm.state.value.rememberedPrefs?.audioTrack?.formatId)
+        assertEquals("ja", vm.state.value.rememberedPrefs?.audioTrack?.language)
+    }
+
+    @Test
+    fun audioPassthroughChoiceSurvivesAnExplicitReloadWithAStaleSettingsSnapshot() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, StaleSettingsRepository(playbackSpeed = 1f))
+        advanceUntilIdle()
+
+        vm.setAudioPassthrough(false, 15_000L)
+        advanceUntilIdle()
+        vm.load(startOverrideMs = 20_000L)
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.audioPassthrough)
+        assertFalse(vm.state.value.playbackSettings.audioPassthrough)
+        assertEquals(20_000L, playback.calls.last().startPositionMs)
+    }
+
+    @Test
+    fun aSlowerEarlierPassthroughSaveCannotOverwriteTheLatestControlChoice() = runTest {
+        val firstSave = CompletableDeferred<Unit>()
+        val secondSave = CompletableDeferred<Unit>()
+        val settings = object : SettingsRepository {
+            override val settings = flowOf(AppSettings())
+            var saves = 0
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                if (++saves == 1) firstSave.await() else secondSave.await()
+            }
+        }
+        val vm = viewModel(RecordingPlaybackRepository(), settings)
+        advanceUntilIdle()
+
+        vm.setAudioPassthrough(false, 15_000L)
+        runCurrent()
+        vm.setAudioPassthrough(true, 16_000L)
+        runCurrent()
+        firstSave.complete(Unit)
+        runCurrent()
+
+        assertTrue(vm.state.value.audioPassthrough)
+        assertTrue(vm.state.value.playbackSettings.audioPassthrough)
+        secondSave.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.audioPassthrough)
     }
 
 
@@ -420,6 +516,29 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
         assertEquals(false, vm.state.value.playbackSettings.parallelBuffering)
         assertEquals(3, playback.calls.size)
+    }
+
+    @Test
+    fun parallelBufferPolicyReloadsEvenWhenItsObserverReceivesTheSaveBeforeUpdateReturns() = runTest {
+        val saved = FakeSettingsRepository(AppSettings(parallelBuffering = true))
+        val settings = object : SettingsRepository {
+            override val settings = saved.settings
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                saved.update(transform)
+                yield()
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, settings)
+        advanceUntilIdle()
+
+        vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(parallelBuffering = false),
+            25_000L, vm.state.value.data)
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.playbackSettings.parallelBuffering)
+        assertEquals(2, playback.calls.size)
+        assertEquals(25_000L, playback.calls.last().startPositionMs)
     }
 
 

@@ -27,7 +27,7 @@ kotlin { jvmToolchain(17) }
 dependencies {
     // The MIT Media3 adapter is built from local source against Novum's exact Media3 version.
     // Only the version-independent Kotlin/JNI/native layer comes from Maven Central.
-    api("io.github.peerless2012:ass-kt:0.5.1")
+    api(libs.ass.kt)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     testImplementation(project(":core:testing"))
@@ -73,7 +73,7 @@ val assKtProvenance = configurations.create("assKtProvenance") {
     isCanBeResolved = true
     isTransitive = false
 }
-dependencies.add(assKtProvenance.name, "io.github.peerless2012:ass-kt:0.5.1@aar")
+dependencies.add(assKtProvenance.name, "${libs.ass.kt.get().module}:${libs.versions.assKt.get()}@aar")
 
 val verifyAssKtArtifact = tasks.register<VerifyAssKtArtifact>("verifyAssKtArtifact") {
     artifactFile.set(layout.file(assKtProvenance.elements.map { it.single().asFile }))

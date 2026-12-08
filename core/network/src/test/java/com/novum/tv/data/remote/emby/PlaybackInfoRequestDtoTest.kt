@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackInfoRequestDtoTest {
+    private val json = Json { encodeDefaults = false }
+
     @Test
     fun explicitPlaybackRequestAlwaysRequestsDirectPlayAndDirectStreamWithTranscodingDisabled() {
         val request = PlaybackInfoRequestDto(
@@ -22,7 +24,6 @@ class PlaybackInfoRequestDtoTest {
             EnableTranscoding = false,
             IsPlayback = true,
         )
-        val json = Json { encodeDefaults = false }
         val body = json.parseToJsonElement(json.encodeToString(PlaybackInfoRequestDto.serializer(), request)).jsonObject
 
         assertEquals("source-4k", body.getValue("MediaSourceId").jsonPrimitive.content)
@@ -35,8 +36,8 @@ class PlaybackInfoRequestDtoTest {
 
     @Test
     fun requestHasNoServerSubtitleBurnInOrEncoderProfileFields() {
-        val body = Json { encodeDefaults = false }
-            .parseToJsonElement(Json { encodeDefaults = false }.encodeToString(
+        val body = json
+            .parseToJsonElement(json.encodeToString(
                 PlaybackInfoRequestDto.serializer(), PlaybackInfoRequestDto(),
             )).jsonObject
         assertTrue(body.keys.none { key ->

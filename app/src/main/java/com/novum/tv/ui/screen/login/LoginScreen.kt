@@ -1,7 +1,6 @@
 package com.novum.tv.ui.screen.login
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,8 +12,13 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,6 +41,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
@@ -92,7 +97,7 @@ fun LoginScreen(
     fun launchBrowser() {
         val url = viewModel.beginBrowserLogin() ?: return
         try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
         } catch (_: android.content.ActivityNotFoundException) {
             viewModel.browserUnavailable()
         } catch (_: SecurityException) {
@@ -380,18 +385,34 @@ private fun LoginTextField(value: String, onValueChange: (String) -> Unit, label
                            keyboardActions: KeyboardActions = KeyboardActions.Default) {
     var focused by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val field = rememberControlledTextField(value, onValueChange)
+    val keyboardHandler = keyboardActions.asKeyboardActionHandler(imeAction)
     Column(modifier.fillMaxWidth()) {
         if (showLabel) Text(label, Modifier.padding(bottom = 6.dp), style = NovumType.Caption, color = NovumPalette.PaperMuted)
-        BasicTextField(value, onValueChange, enabled = enabled, singleLine = true,
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.clip(NovumShapes.Card)
+        val fieldModifier = Modifier.fillMaxWidth().semantics { contentDescription = label }.clip(NovumShapes.Card)
                 .background(if (focused) NovumPalette.Paper else NovumPalette.Surface)
                 .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Card).onFocusChanged { focused = it.isFocused }
                 .onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionCenter) keyboard?.show(); false }
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            textStyle = NovumType.Body.copy(color = if (focused) NovumPalette.Ink else NovumPalette.Paper),
-            cursorBrush = SolidColor(if (focused) NovumPalette.Ink else NovumPalette.Paper),
-            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(imeAction = imeAction, keyboardType = keyboardType), keyboardActions = keyboardActions)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
+        val style = NovumType.Body.copy(color = if (focused) NovumPalette.Ink else NovumPalette.Paper)
+        val cursor = SolidColor(if (focused) NovumPalette.Ink else NovumPalette.Paper)
+        val options = KeyboardOptions(imeAction = imeAction,
+            keyboardType = if (isPassword && keyboardType == KeyboardType.Text) KeyboardType.Password else keyboardType)
+        if (isPassword) {
+            BasicSecureTextField(
+                state = field.state, inputTransformation = field.inputTransformation,
+                enabled = enabled, modifier = fieldModifier, textStyle = style, cursorBrush = cursor,
+                textObfuscationMode = TextObfuscationMode.Hidden,
+                keyboardOptions = options, onKeyboardAction = keyboardHandler,
+            )
+        } else {
+            BasicTextField(
+                state = field.state, inputTransformation = field.inputTransformation,
+                enabled = enabled, modifier = fieldModifier, textStyle = style, cursorBrush = cursor,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = options, onKeyboardAction = keyboardHandler,
+            )
+        }
     }
 }
 
@@ -405,32 +426,31 @@ private fun UhdLoginCodeField(
     enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf(TextFieldValue()) }
-    val editor = if (edit.text == value) edit else TextFieldValue(value, TextRange(value.length))
-    val activeCell = editor.selection.end.coerceAtMost(7)
+    val field = rememberControlledTextField(value, onValueChange, InputTransformation {
+        val input = asCharSequence().toString()
+        val digits = input.filter { it in '0'..'9' }.take(8)
+        if (digits != input) {
+            val cursor = selection
+            fun digitOffset(offset: Int) = input.take(offset).count { it in '0'..'9' }.coerceAtMost(digits.length)
+            replace(0, length, digits)
+            selection = TextRange(digitOffset(cursor.start), digitOffset(cursor.end))
+        }
+    })
+    val activeCell = field.state.selection.end.coerceAtMost(7)
     val codeDescription = stringResource(R.string.login_uhd_code_description)
     val progressDescription = stringResource(R.string.login_uhd_code_progress, value.length)
     BasicTextField(
-        value = editor,
+        state = field.state,
         enabled = enabled,
-        onValueChange = { input ->
-            val digits = input.text.filter { it in '0'..'9' }.take(8)
-            fun digitOffset(offset: Int) = input.text.take(offset).count { it in '0'..'9' }
-                .coerceAtMost(digits.length)
-            edit = if (digits == input.text) input else TextFieldValue(
-                digits,
-                TextRange(digitOffset(input.selection.start), digitOffset(input.selection.end)),
-            )
-            if (digits != value) onValueChange(digits)
-        },
-        singleLine = true,
+        inputTransformation = field.inputTransformation,
+        lineLimits = TextFieldLineLimits.SingleLine,
         textStyle = androidx.compose.ui.text.TextStyle(color = Color.Transparent),
         cursorBrush = SolidColor(Color.Transparent),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.NumberPassword,
             imeAction = ImeAction.Done,
         ),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        onKeyboardAction = KeyboardActionHandler { onDone() },
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
@@ -439,7 +459,7 @@ private fun UhdLoginCodeField(
                 contentDescription = codeDescription
                 stateDescription = progressDescription
             },
-        decorationBox = { innerTextField ->
+        decorator = { innerTextField ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
