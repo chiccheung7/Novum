@@ -21,6 +21,7 @@ class ProviderMediaRepository @Inject constructor(
         return action(target)
     }
     override fun supportsNativeFeatures(): Boolean = sessions.capture().serviceKind == ServiceKind.UhdNow
+    override fun supportsFavoriteSorting(): Boolean = target.supportsFavoriteSorting()
     override suspend fun libraries() = target.libraries()
     override suspend fun items(parentId: String?, startIndex: Int, limit: Int, sortBy: String,
         ascending: Boolean, filters: String?, searchTerm: String?, includeItemTypes: String?) =

@@ -35,14 +35,52 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ParallelRangeDataSourceTest {
+    @Test fun smallValidatedFirstRangeServesStartupAndSeekBeforeLaterBodiesFinish() {
+        val bytes = fixtureBytes(4 * CHUNK + 137)
+        for (position in listOf(0L, CHUNK + 101L)) {
+            RangeServer(bytes).use { server ->
+                val laterBodyStarted = CountDownLatch(1)
+                val releaseLaterBodies = CountDownLatch(1)
+                server.beforeBody = { request ->
+                    if (request.start > position) {
+                        laterBodyStarted.countDown()
+                        assertTrue(releaseLaterBodies.await(5, TimeUnit.SECONDS))
+                    }
+                }
+                val source = factory(server).createDataSource()
+                val reader = Executors.newSingleThreadExecutor()
+                try {
+                    source.open(spec(server, position))
+                    assertTrue(laterBodyStarted.await(3, TimeUnit.SECONDS))
+                    val initial = reader.submit<ByteArray> {
+                        val result = ByteArray(PROBE)
+                        var offset = 0
+                        while (offset < result.size) offset += source.read(result, offset, result.size - offset)
+                        result
+                    }.get(2, TimeUnit.SECONDS)
+                    assertArrayEquals(bytes.copyOfRange(position.toInt(), position.toInt() + PROBE), initial)
+                    val first = server.requests.first()
+                    assertEquals("bytes=$position-${position + PROBE - 1}", first.headers["range"])
+                    assertTrue(server.requests.filter { it.start > position }.all { it.headers["if-match"] == ETAG })
+                    releaseLaterBodies.countDown()
+                    assertArrayEquals(bytes.copyOfRange(position.toInt() + PROBE, bytes.size), readAll(source))
+                } finally {
+                    releaseLaterBodies.countDown()
+                    source.close()
+                    reader.shutdownNow()
+                }
+            }
+        }
+    }
+
     @Test fun outOfOrderParallelResponsesReconstructTheFileAndDoNotDoubleCountNetworkBytes() {
         val bytes = fixtureBytes(5 * CHUNK + 137)
         RangeServer(bytes).use { server ->
             val laterStarted = CountDownLatch(1)
             server.beforeBody = { request ->
                 when (request.start) {
-                    CHUNK.toLong() -> assertTrue("A third range should run while the second is waiting", laterStarted.await(4, TimeUnit.SECONDS))
-                    2L * CHUNK -> laterStarted.countDown()
+                    PROBE.toLong() -> assertTrue("A third range should run while the second is waiting", laterStarted.await(4, TimeUnit.SECONDS))
+                    PROBE + CHUNK.toLong() -> laterStarted.countDown()
                 }
             }
             val factory = factory(server)
@@ -85,9 +123,9 @@ class ParallelRangeDataSourceTest {
         val variants = listOf<Pair<String?, String?>>(
             null to null,
             "W/$ETAG" to null,
-            ETAG to "bytes 1-${CHUNK - 1}/${bytes.size}",
-            ETAG to "bytes 0-${CHUNK - 1}/*",
-            ETAG to "bytes 0-${CHUNK - 1}/${CHUNK - 1}",
+            ETAG to "bytes 1-${PROBE - 1}/${bytes.size}",
+            ETAG to "bytes 0-${PROBE - 1}/*",
+            ETAG to "bytes 0-${PROBE - 1}/${PROBE - 1}",
         )
         variants.forEach { (etag, badContentRange) ->
             RangeServer(bytes).use { server ->
@@ -140,7 +178,7 @@ class ParallelRangeDataSourceTest {
             val failures = AtomicInteger()
             server.respond = { request ->
                 val reply = server.fileReply(request)
-                if (request.start == CHUNK.toLong() && failures.getAndIncrement() == 0) {
+                if (request.start == PROBE.toLong() && failures.getAndIncrement() == 0) {
                     reply.copy(body = reply.body.copyOf(37), declaredLength = reply.body.size.toLong())
                 } else reply
             }
@@ -186,7 +224,7 @@ class ParallelRangeDataSourceTest {
                 source.open(spec(server))
                 assertArrayEquals(bytes, readAll(source))
                 assertTrue("The sequential continuation must restart at the next unconsumed byte",
-                    server.requests.any { it.headers["range"] == "bytes=$CHUNK-" })
+                    server.requests.any { it.headers["range"] == "bytes=$PROBE-" })
                 assertTrue("Neither speculative requests nor continuation may drop the entity precondition",
                     server.requests.filter { it.start > 0 }.all { it.headers["if-match"] == ETAG })
             } finally { source.close() }
@@ -216,11 +254,11 @@ class ParallelRangeDataSourceTest {
 
     @Test fun malformedLaterRangeAndChangedLengthFailBeforeAnyOfThatRangeIsReturned() {
         val bytes = fixtureBytes(3 * CHUNK + 43)
-        listOf("bytes 0-${CHUNK - 1}/${bytes.size}", "bytes $CHUNK-${2 * CHUNK - 1}/${bytes.size + 1}").forEach { badRange ->
+        listOf("bytes 0-${CHUNK - 1}/${bytes.size}", "bytes $PROBE-${PROBE + CHUNK - 1}/${bytes.size + 1}").forEach { badRange ->
             RangeServer(bytes).use { server ->
                 server.respond = { request ->
                     val reply = server.fileReply(request)
-                    if (request.start == CHUNK.toLong()) reply.copy(headers = reply.headers + ("Content-Range" to badRange)) else reply
+                    if (request.start == PROBE.toLong()) reply.copy(headers = reply.headers + ("Content-Range" to badRange)) else reply
                 }
                 val source = factory(server).createDataSource()
                 val delivered = ByteArrayOutputStream()
@@ -234,7 +272,7 @@ class ParallelRangeDataSourceTest {
                             delivered.write(buffer, 0, read)
                         }
                     }
-                    assertArrayEquals("Only the validated first range may have reached the demuxer", bytes.copyOfRange(0, CHUNK), delivered.toByteArray())
+                    assertArrayEquals("Only the validated first range may have reached the demuxer", bytes.copyOfRange(0, PROBE), delivered.toByteArray())
                 } finally { source.close() }
             }
         }
@@ -666,6 +704,7 @@ class ParallelRangeDataSourceTest {
     }
 
     private companion object {
+        const val PROBE = 65_536
         const val CHUNK = 1_048_576
         const val ETAG = "\"fixture-v1\""
         fun fixtureBytes(size: Int) = ByteArray(size) { ((it * 31 + (it ushr 9)) xor (it ushr 17)).toByte() }

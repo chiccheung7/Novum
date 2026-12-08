@@ -102,8 +102,8 @@ fun FavoritesScreen(
                 }
             }
 
-            // 排序条提供片名、年份和评分切换。
-            SortBar(
+            // Show only sorting that the current provider can apply to the whole result.
+            if (viewModel.favoriteSortingAvailable) SortBar(
                 sortOption = sortOption,
                 sortDescending = sortDescending,
                 onSortOption = { option ->

@@ -20,7 +20,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -223,9 +222,8 @@ internal fun PlayerStage(
     var subtitleLabel by remember(player) { mutableStateOf("") }
     // 倍速：初始值来自设置记忆（跨片沿用），切档经回调持久化。
     // 仅把值写进 State 不够——播放器实例不会自己套用记忆档，必须显式 setPlaybackSpeed。
-    var speed by remember(plan.url) { mutableFloatStateOf(initialSpeed) }
+    val speed = rememberPlaybackSpeed(player)
     LaunchedEffect(player, initialSpeed) {
-        speed = initialSpeed
         player.setPlaybackSpeed(initialSpeed)
     }
     // 画面缩放模式：按片源重置——切集/换片回到默认「适应」
@@ -1267,7 +1265,6 @@ internal fun PlayerStage(
                 awaitKeyRelease = true,
                 onSelect = { index ->
                     PLAYBACK_SPEEDS.getOrNull(index)?.let { selectedSpeed ->
-                        speed = selectedSpeed
                         player.setPlaybackSpeed(selectedSpeed)
                         onSpeedChanged(selectedSpeed)
                     }

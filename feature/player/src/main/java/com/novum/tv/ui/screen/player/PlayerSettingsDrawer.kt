@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -13,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -26,6 +28,11 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -46,8 +53,12 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.Key
@@ -276,6 +287,9 @@ internal fun PlayerSettingsDrawer(
         }
         // 内容区独立滚动：标题与 tab 固定在上方，翻到列表底部也能直接切 tab
         val contentScroll = rememberScrollState()
+        val contentList = rememberLazyListState()
+        val lazyContent = currentTab == DrawerTab.Episodes || currentTab == DrawerTab.Danmaku
+        var manualDanmuSearch by remember { mutableStateOf(false) }
         BackHandler(enabled = visible, onBack = onClose)
         val focusManager = LocalFocusManager.current
         val drawerScope = rememberCoroutineScope()
@@ -284,8 +298,11 @@ internal fun PlayerSettingsDrawer(
         // fall back to a control behind the drawer.
         NovumInitialFocus(tabFocus, key = initialTab)
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
-        LaunchedEffect(currentTab) {
+        LaunchedEffect(currentTab, currentEpisodeId) {
             contentScroll.scrollTo(0)
+            contentList.scrollToItem(if (currentTab == DrawerTab.Episodes) {
+                episodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
+            } else 0)
         }
         LaunchedEffect(versions.size) {
             if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
@@ -300,6 +317,13 @@ internal fun PlayerSettingsDrawer(
         fun verticalKey(direction: FocusDirection): Boolean {
             if (focusManager.moveFocus(direction)) return true
             val down = direction == FocusDirection.Down
+            if (lazyContent) {
+                if (down && !contentList.canScrollForward || !down && !contentList.canScrollBackward) return false
+                val layout = contentList.layoutInfo
+                val step = (layout.viewportEndOffset - layout.viewportStartOffset) * DRAWER_SCROLL_PAGE_RATIO * if (down) 1f else -1f
+                drawerScope.launch { contentList.animateScrollBy(step, tween(DRAWER_SCROLL_ANIM_MS)) }
+                return true
+            }
             if (down && !contentScroll.canScrollForward) return false
             if (!down && !contentScroll.canScrollBackward) return false
             // 按视口高度的 85% 翻页：一屏多一点，读起来不会"跳过头"
@@ -410,6 +434,30 @@ internal fun PlayerSettingsDrawer(
 
             // ---- 滚动内容区 ----
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (lazyContent) {
+                    LazyColumn(
+                        state = contentList,
+                        modifier = Modifier.fillMaxSize().testTag("player-drawer-list"),
+                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (currentTab == DrawerTab.Episodes) {
+                            if (episodes.isEmpty()) item("episodes-empty") { HintRow(stringResource(R.string.player_drawer_no_episodes)) }
+                            items(episodes, key = { it.id }, contentType = { "episode" }) { episode ->
+                                EpisodeDrawerRow(episode, currentEpisodeId, onSelectEpisode)
+                            }
+                        } else {
+                            item("danmu-controls") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    DanmakuTab(danmu, danmuActions, ::onAdjustFocus, manualDanmuSearch) { manualDanmuSearch = it }
+                                }
+                            }
+                            if (manualDanmuSearch && danmu.config.enabled) {
+                                danmuSearchItems(danmu, danmuActions, danmuSearchPrefill)
+                            }
+                        }
+                    }
+                } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -427,11 +475,7 @@ internal fun PlayerSettingsDrawer(
                             createAssetId = plan.mediaSourceId,
                             onOpenMedia = { item, asset, _ -> onPartyOpenMedia(item, asset) },
                         )
-                        DrawerTab.Episodes -> EpisodesTab(
-                            episodes = episodes,
-                            currentEpisodeId = currentEpisodeId,
-                            onSelectEpisode = onSelectEpisode,
-                        )
+                        DrawerTab.Episodes, DrawerTab.Danmaku -> Unit
 
                         DrawerTab.Versions -> VersionsTab(
                             versions = versions,
@@ -459,13 +503,6 @@ internal fun PlayerSettingsDrawer(
                             subtitleOffsetLevel = subtitleOffsetLevel,
                             onSubtitleOffsetLevelChanged = onSubtitleOffsetLevelChanged,
                             onSelectText = onSelectText,
-                            onAdjustFocus = ::onAdjustFocus,
-                        )
-
-                        DrawerTab.Danmaku -> DanmakuTab(
-                            danmu = danmu,
-                            actions = danmuActions,
-                            prefill = danmuSearchPrefill,
                             onAdjustFocus = ::onAdjustFocus,
                         )
 
@@ -506,9 +543,10 @@ internal fun PlayerSettingsDrawer(
                         }
                     }
                 }
+                }
 
                 // 上下边缘渐隐：提示"上面/下面还有内容"，只读页尤其需要
-                if (contentScroll.canScrollBackward) {
+                if (if (lazyContent) contentList.canScrollBackward else contentScroll.canScrollBackward) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -521,7 +559,7 @@ internal fun PlayerSettingsDrawer(
                             ),
                     )
                 }
-                if (contentScroll.canScrollForward) {
+                if (if (lazyContent) contentList.canScrollForward else contentScroll.canScrollForward) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -535,10 +573,11 @@ internal fun PlayerSettingsDrawer(
                     )
                 }
 
-                DrawerScrollIndicator(
-                    state = contentScroll,
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+                if (lazyContent) {
+                    DrawerScrollIndicator(contentList, Modifier.align(Alignment.CenterEnd))
+                } else {
+                    DrawerScrollIndicator(contentScroll, Modifier.align(Alignment.CenterEnd))
+                }
             }
         }
     }
@@ -558,35 +597,28 @@ internal fun PlayerSettingsDrawer(
  * @param onSelectEpisode 选中某集（外部换集）。
  */
 @Composable
-private fun EpisodesTab(
-    episodes: List<Episode>,
+private fun EpisodeDrawerRow(
+    episode: Episode,
     currentEpisodeId: String?,
     onSelectEpisode: (String) -> Unit,
 ) {
-    if (episodes.isEmpty()) {
-        HintRow(stringResource(R.string.player_drawer_no_episodes))
-        return
-    }
-    // 页签本身就叫「选集」，页内不再重复一遍小标题
-    episodes.forEach { episode ->
-        val runtime = episode.runtimeMinutes
-        val progress = episode.progressRatio
-        val value = when {
-            episode.played -> null
-            progress != null && runtime != null -> stringResource(
-                R.string.detail_episode_remaining,
-                ((runtime * (1f - progress)).toInt()).coerceAtLeast(1),
-            )
-            else -> null
-        }
-        DrawerRow(
-            label = drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
-            value = value,
-            selected = episode.id == currentEpisodeId,
-            played = episode.played,
-            onClick = { onSelectEpisode(episode.id) },
+    val runtime = episode.runtimeMinutes
+    val progress = episode.progressRatio
+    val value = when {
+        episode.played -> null
+        progress != null && runtime != null -> stringResource(
+            R.string.detail_episode_remaining,
+            ((runtime * (1f - progress)).toInt()).coerceAtLeast(1),
         )
+        else -> null
     }
+    DrawerRow(
+        label = drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
+        value = value,
+        selected = episode.id == currentEpisodeId,
+        played = episode.played,
+        onClick = { onSelectEpisode(episode.id) },
+    )
 }
 
 /** 当前播放条目的版本页；剧集数据按当前分集提供，版本切换会保留播放位置。 */
@@ -905,8 +937,9 @@ private fun SubtitleTab(
 private fun DanmakuTab(
     danmu: DanmuSession,
     actions: DanmuActions?,
-    prefill: String,
     onAdjustFocus: (Boolean) -> Unit,
+    manualSearch: Boolean,
+    onManualSearchChanged: (Boolean) -> Unit,
 ) {
     val config = danmu.config
     // 页签就叫「弹幕」，页内不再重复小标题
@@ -1067,22 +1100,23 @@ private fun DanmakuTab(
 
     // ---- 手动搜索：默认收起。开关打开后才显示搜索框 ----
     // 抽屉本来就长，搜索区常驻会让每次看匹配状态都要滚过一整块表单
-    var manualSearch by remember { mutableStateOf(false) }
     NovumSwitchRow(
         text = stringResource(R.string.danmu_search_section),
         checked = manualSearch,
-        onCheckedChange = { manualSearch = it },
+        onCheckedChange = onManualSearchChanged,
         consumeAtBoundary = true,
     )
-    if (!manualSearch) return
+}
+
+private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuActions?, prefill: String) {
     when (val search = danmu.search) {
-        DanmuSearch.Searching -> HintRow(stringResource(R.string.danmu_search_running))
+        DanmuSearch.Searching -> item("search-running") { HintRow(stringResource(R.string.danmu_search_running)) }
 
         is DanmuSearch.Results -> {
             if (search.animes.isEmpty()) {
-                HintRow(stringResource(R.string.danmu_search_empty))
+                item("search-empty") { HintRow(stringResource(R.string.danmu_search_empty)) }
             }
-            search.animes.forEach { anime ->
+            items(search.animes, key = { "anime:${it.bangumiId}" }, contentType = { "anime" }) { anime ->
                 DrawerRow(
                     label = anime.title ?: anime.bangumiId,
                     value = null,
@@ -1093,16 +1127,16 @@ private fun DanmakuTab(
         }
 
         is DanmuSearch.Episodes -> {
-            DrawerRow(
+            item("search-close") { DrawerRow(
                 label = stringResource(R.string.danmu_search_close),
                 value = null,
                 selected = false,
                 onClick = { actions?.closeSearch() },
-            )
+            ) }
             if (search.episodes.isEmpty()) {
-                HintRow(stringResource(R.string.danmu_episodes_empty))
+                item("search-empty") { HintRow(stringResource(R.string.danmu_episodes_empty)) }
             }
-            search.episodes.forEach { episode ->
+            items(search.episodes, key = { "danmu:${it.episodeId}" }, contentType = { "danmu-episode" }) { episode ->
                 val active = (danmu.load as? DanmuLoad.Loaded)?.episodeId == episode.episodeId
                 DrawerRow(
                     label = episode.title ?: episode.episodeId,
@@ -1113,32 +1147,36 @@ private fun DanmakuTab(
             }
         }
 
-        is DanmuSearch.Failed -> {
-            HintRow(danmuErrorMessage(search.error))
-            // 搜索失败时只能退回（重试需要重新输入关键词），文案不能写「重试」
-            DrawerRow(
-                label = stringResource(R.string.danmu_search_close),
-                value = null,
-                selected = false,
-                onClick = { actions?.closeSearch() },
-            )
+        is DanmuSearch.Failed -> item("search-error") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HintRow(danmuErrorMessage(search.error))
+                // 搜索失败时只能退回（重试需要重新输入关键词），文案不能写「重试」
+                DrawerRow(
+                    label = stringResource(R.string.danmu_search_close),
+                    value = null,
+                    selected = false,
+                    onClick = { actions?.closeSearch() },
+                )
+            }
         }
 
-        DanmuSearch.Idle -> {
-            var keyword by remember(prefill) { mutableStateOf(prefill) }
-            NovumTextField(
-                value = keyword,
-                onValueChange = { keyword = it },
-                label = stringResource(R.string.danmu_search_label),
-                imeAction = ImeAction.Search,
-                keyboardActions = KeyboardActions(onSearch = { actions?.searchAnime(keyword) }),
-            )
-            DrawerRow(
-                label = stringResource(R.string.danmu_search_action),
-                value = null,
-                selected = false,
-                onClick = { actions?.searchAnime(keyword) },
-            )
+        DanmuSearch.Idle -> item("search-form") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                var keyword by remember(prefill) { mutableStateOf(prefill) }
+                NovumTextField(
+                    value = keyword,
+                    onValueChange = { keyword = it },
+                    label = stringResource(R.string.danmu_search_label),
+                    imeAction = ImeAction.Search,
+                    keyboardActions = KeyboardActions(onSearch = { actions?.searchAnime(keyword) }),
+                )
+                DrawerRow(
+                    label = stringResource(R.string.danmu_search_action),
+                    value = null,
+                    selected = false,
+                    onClick = { actions?.searchAnime(keyword) },
+                )
+            }
         }
     }
 }
@@ -1426,6 +1464,26 @@ private fun DrawerScrollIndicator(
                 .clip(NovumShapes.Pill)
                 .background(NovumPalette.ScrollbarThumb),
         )
+    }
+}
+
+/** Read lazy item geometry during drawing so scrolling does not recompose the drawer. */
+@Composable
+private fun DrawerScrollIndicator(state: LazyListState, modifier: Modifier = Modifier) {
+    Canvas(modifier.padding(end = 6.dp).width(3.dp).fillMaxHeight()) {
+        if (!state.canScrollBackward && !state.canScrollForward) return@Canvas
+        val info = state.layoutInfo
+        val first = info.visibleItemsInfo.firstOrNull() ?: return@Canvas
+        val last = info.visibleItemsInfo.lastOrNull() ?: return@Canvas
+        val hiddenStart = ((info.viewportStartOffset - first.offset).toFloat() / first.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val visibleEnd = ((info.viewportEndOffset - last.offset).toFloat() / last.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        val visibleItems = last.index - first.index + visibleEnd - hiddenStart
+        val thumb = (visibleItems / info.totalItemsCount.coerceAtLeast(1)).coerceIn(0.08f, 1f)
+        val fraction = ((first.index + hiddenStart) / (info.totalItemsCount - visibleItems).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val radius = CornerRadius(size.width / 2)
+        drawRoundRect(NovumPalette.ScrollbarTrack, cornerRadius = radius)
+        drawRoundRect(NovumPalette.ScrollbarThumb, topLeft = Offset(0f, fraction * size.height * (1 - thumb)),
+            size = Size(size.width, size.height * thumb), cornerRadius = radius)
     }
 }
 

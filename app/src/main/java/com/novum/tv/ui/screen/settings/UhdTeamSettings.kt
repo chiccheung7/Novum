@@ -6,11 +6,15 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -239,7 +243,7 @@ private fun TeamCredentialForm(state: TeamSettingsState, onConnect: (String, Str
 }
 
 @Composable
-private fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery, Boolean) -> Unit,
+internal fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery, Boolean) -> Unit,
     onMore: () -> Unit, onOpen: (JsonObject) -> Unit) {
     val resources = LocalResources.current
     var keyword by remember(state.query.keyword) { mutableStateOf(state.query.keyword) }
@@ -254,10 +258,26 @@ private fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery, 
     SettingRow(resources.getString(R.string.uhd_team_sort_direction), if (state.query.ascending) resources.getString(R.string.uhd_team_ascending) else resources.getString(R.string.uhd_team_descending), { if (!state.loading) onQuery(state.query.copy(ascending = !state.query.ascending), false) })
     if (state.membersNeedRefresh) return
     TeamNote(resources.getString(R.string.uhd_team_members_loaded, state.members.size))
-    state.members.forEach { member -> SettingRow(member.teamText("username"),
-        resources.getString(R.string.uhd_team_member_summary, formatAccountDateTime(member.teamText("expires_at")), gib(member.teamLong("traffic_used_bytes"))), { if (!state.loading) onOpen(member) }) }
-    if (state.members.isEmpty() && !state.loading) TeamNote(resources.getString(R.string.uhd_team_members_empty))
-    if (state.nextCursor != null) TeamButton(resources.getString(R.string.uhd_team_more_members), !state.loading, onMore)
+    val membersScroll = rememberLazyListState()
+    LaunchedEffect(state.query) { membersScroll.scrollToItem(0) }
+    // The settings form itself scrolls; bound this viewport so only visible member rows
+    // are composed, including after multiple pages have been appended.
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).testTag("team-members"),
+        state = membersScroll,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(state.members, key = { it.teamText("id") }) { member ->
+            SettingRow(member.teamText("username"),
+                resources.getString(R.string.uhd_team_member_summary, formatAccountDateTime(member.teamText("expires_at")), gib(member.teamLong("traffic_used_bytes"))), { if (!state.loading) onOpen(member) })
+        }
+        if (state.members.isEmpty() && !state.loading) item(key = "empty") {
+            TeamNote(resources.getString(R.string.uhd_team_members_empty))
+        }
+        if (state.nextCursor != null) item(key = "more") {
+            TeamButton(resources.getString(R.string.uhd_team_more_members), !state.loading, onMore)
+        }
+    }
 }
 
 @Composable private fun TeamMemberInfo(member: JsonObject) {

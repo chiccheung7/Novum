@@ -285,13 +285,21 @@ fun PlayerScreen(
     }
 
     val plan = state.data
+    val actualPlaybackSpeed = rememberPlaybackSpeed(player)
     WatchPartyPlayback(
         repository = watchPartyViewModel.repository, player = player,
         itemId = viewModel.itemId, plan = plan,
+        versionSwitching = state.versionSwitching, versionSwitchError = state.versionSwitchError,
         onOpenMedia = { id, asset -> onOpenEpisode(id, asset, false) },
         onChangeVersion = { asset -> viewModel.selectMediaVersion(asset,
             party.room?.positionMs ?: 0L, player.activePlaybackPlan()) },
     )
+    val versionSwitchErrorText = state.versionSwitchError?.userMessage()
+    LaunchedEffect(state.versionSwitchFailureCount) {
+        if (versionSwitchErrorText != null) {
+            android.widget.Toast.makeText(context, versionSwitchErrorText, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val subtitlesEnabled = state.subtitlesEnabled
     LaunchedEffect(plan) {
         if (plan?.dolbyVisionWarning == true) {
@@ -319,12 +327,12 @@ fun PlayerScreen(
             activity?.let { DisplayModeSwitcher.endSession(it, displaySession) }
         }
     }
-    LaunchedEffect(plan, activity, state.playbackSettings.frameRateMatching, state.playbackSpeed) {
+    LaunchedEffect(plan, activity, state.playbackSettings.frameRateMatching, actualPlaybackSpeed) {
         if (plan == null || activity == null) return@LaunchedEffect
         val spec = plan.videoSpec
         displaySession = DisplayModeSwitcher.beginSession(
             activity, spec?.width, spec?.height,
-            matchingFrameRate(true, spec?.frameRate, state.playbackSpeed).takeIf { it > 0f },
+            matchingFrameRate(true, spec?.frameRate, actualPlaybackSpeed).takeIf { it > 0f },
             frameRateMatching = state.playbackSettings.frameRateMatching,
         )
     }

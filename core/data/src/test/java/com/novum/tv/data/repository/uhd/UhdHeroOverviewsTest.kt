@@ -13,7 +13,11 @@ import com.novum.tv.model.HomeEntry
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.FakeSettingsRepository
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,6 +32,85 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UhdHeroOverviewsTest {
+    @Test
+    fun homeLoadsPlaybackAndFourLibrariesConcurrentlyAndPreservesCollectionOrder() = runBlocking {
+        val firstLibraries = CountDownLatch(4)
+        val playbackStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val active = AtomicInteger()
+        val peak = AtomicInteger()
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[${(1..7).joinToString(",") { """{"id":"library-$it","name":"Library $it"}""" }}]}"""
+            request.url.encodedPath.endsWith("/items") -> {
+                val count = active.incrementAndGet()
+                peak.updateAndGet { maxOf(it, count) }
+                firstLibraries.countDown()
+                try {
+                    check(release.await(5, TimeUnit.SECONDS)) { "Library wave was not released" }
+                    val id = request.url.pathSegments[5]
+                    """{"items":[{"id":"$id","type":"movie","title":"$id"}]}"""
+                } finally { active.decrementAndGet() }
+            }
+            request.url.encodedPath.endsWith("/me/playback-states") -> {
+                playbackStarted.countDown()
+                """{"resume":[{"item_id":"watching","item_type":"movie","title":"Watching","position_ms":10000}],"next_up":[]}"""
+            }
+            else -> homeResponse(request)
+        } }
+        val pending = async(Dispatchers.Default) { fixture.repository().feed() }
+        try {
+            assertTrue("Continue watching must start without waiting for library responses", playbackStarted.await(5, TimeUnit.SECONDS))
+            assertTrue("Four libraries must start before the first response is released", firstLibraries.await(5, TimeUnit.SECONDS))
+        } finally { release.countDown() }
+        val feed = (pending.await() as NovumResult.Success).value
+        assertEquals(4, peak.get())
+        assertEquals((1..7).map { "library-$it" }, feed.latest.map { UhdMediaId.decode(it.libraryId)!!.rawId })
+        assertEquals("Watching", feed.resume!!.items.single().title)
+    }
+
+    @Test
+    fun unavailableLibraryDoesNotHideOtherRowsOrContinueWatching() = runBlocking {
+        val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/broken/items")) 503 else 200 }) { request ->
+            when {
+                request.url.encodedPath.endsWith("/library/collections") ->
+                    """{"items":[{"id":"broken","name":"Unavailable"},{"id":"collection","name":"Library"}]}"""
+                request.url.encodedPath.endsWith("/broken/items") -> "{}"
+                request.url.encodedPath.endsWith("/me/playback-states") ->
+                    """{"resume":[{"item_id":"watching","item_type":"movie","title":"Watching","position_ms":10000}],"next_up":[]}"""
+                request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+                else -> homeResponse(request)
+            }
+        }
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+        assertEquals(listOf("collection"), feed.latest.map { UhdMediaId.decode(it.libraryId)!!.rawId })
+        assertEquals("Watching", feed.resume!!.items.single().title)
+    }
+
+    @Test
+    fun optionalHomeBlocksNeverSwallowAnExpiredSession() = runBlocking {
+        for (endpoint in listOf("/collection/items", "/me/playback-states")) {
+            val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith(endpoint)) 401 else 200 }) { request ->
+                homeResponse(request)
+            }
+            val failure = fixture.repository().feed() as NovumResult.Failure
+            assertTrue(failure.error is NovumError.Unauthorized)
+        }
+    }
+
+    @Test
+    fun unavailableContinueWatchingKeepsTheLibraryRowsAvailable() = runBlocking {
+        val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/me/playback-states")) 503 else 200 }) { request ->
+            when {
+                request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+                else -> homeResponse(request)
+            }
+        }
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+        assertEquals(1, feed.latest.size)
+        assertNull(feed.resume)
+    }
+
     @Test
     fun firstVisibleCollectionSuppliesHeroRegardlessOfTheRecentUpdatesName() = runBlocking {
         val fixture = Fixture { request -> when {

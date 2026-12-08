@@ -15,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import com.novum.tv.core.error.NovumError
@@ -55,6 +58,7 @@ class PlayerDanmuErrorUiTest {
         composeRule.onNodeWithContentDescription("手动搜索")
             .performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("player-drawer-list").performScrollToNode(hasText(message))
         composeRule.onNodeWithText(message).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("关闭搜索").assertExists()
         composeRule.onNodeWithText("该服务器没有弹幕服务或暂无权限").assertDoesNotExist()

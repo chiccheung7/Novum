@@ -19,6 +19,9 @@ interface MediaRepository {
     /** Native-only UI is exposed by an explicit provider, not inferred from request failures. */
     fun supportsNativeFeatures(): Boolean = false
 
+    /** A provider must guarantee ordering across every page before exposing favorite sort controls. */
+    fun supportsFavoriteSorting(): Boolean = true
+
     /**
      * 当前用户可见的媒体库列表。
      *

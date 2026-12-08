@@ -1,0 +1,87 @@
+package com.novum.tv.ui.screen.player
+
+import android.view.KeyEvent as NativeKeyEvent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import com.novum.tv.model.Episode
+import com.novum.tv.model.DanmuConfig
+import com.novum.tv.model.DanmuAnime
+import com.novum.tv.model.DanmuEpisode
+import com.novum.tv.model.PlayMethod
+import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.ui.theme.NovumTheme
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+class PlayerDrawerLazyListTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test fun aThousandEpisodesComposeOnlyVisibleRowsAndDpadTraversesPastTheViewport() {
+        val episodes = (1..1_000).map { index ->
+            Episode("ep-$index", "Bulk $index", 1, index, false, 0L, 24, null, overview = null)
+        }
+        compose.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerSettingsDrawer(
+                        visible = true, initialTab = DrawerTab.Episodes, onTabsFocusChanged = {},
+                        audioTracks = emptyList(), textTracks = emptyList(), passthrough = false,
+                        plan = PlaybackPlan("https://example.test/video", PlayMethod.DirectPlay,
+                            emptyList(), emptyList(), emptyList(), null, 0L),
+                        subtitle = "", audioLabel = "", subtitleLabel = "", onSelectAudio = {},
+                        onSelectText = {}, onTogglePassthrough = {}, episodes = episodes, currentEpisodeId = "ep-900",
+                    )
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(label(900)).assertExists().performSemanticsAction(SemanticsActions.RequestFocus)
+        for (index in 900 until 915) {
+            compose.onNodeWithText(label(index)).performKeyPress(KeyEvent(NativeKeyEvent(
+                0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN, 0)))
+            compose.waitForIdle()
+            compose.onNodeWithText(label(index + 1)).assertIsFocused()
+        }
+        assertTrue(compose.onAllNodes(hasText("Bulk", substring = true)).fetchSemanticsNodes().size < 40)
+        compose.onNodeWithTag("player-drawer-list").performScrollToKey("ep-1000")
+        compose.onNodeWithText(label(1_000)).assertExists()
+    }
+
+    private fun label(index: Int) = drawerEpisodeLabel(1, index, "Bulk $index")
+
+    @Test fun aThousandDanmuMatchesStayLazyAndTheLastMatchRemainsReachable() {
+        val danmu = DanmuSession(config = DanmuConfig(enabled = true),
+            search = DanmuSearch.Episodes(DanmuAnime("anime", "Anime"),
+                (1..1_000).map { DanmuEpisode("match-$it", "Match $it") }))
+        compose.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerSettingsDrawer(
+                        visible = true, initialTab = DrawerTab.Danmaku, onTabsFocusChanged = {},
+                        audioTracks = emptyList(), textTracks = emptyList(), passthrough = false,
+                        plan = PlaybackPlan("https://example.test/video", PlayMethod.DirectPlay,
+                            emptyList(), emptyList(), emptyList(), null, 0L),
+                        subtitle = "", audioLabel = "", subtitleLabel = "", onSelectAudio = {},
+                        onSelectText = {}, onTogglePassthrough = {}, danmu = danmu,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("手动搜索").performScrollTo()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithTag("player-drawer-list").performScrollToKey("danmu:match-1000")
+        compose.onNodeWithText("Match 1000").assertExists()
+        assertTrue(compose.onAllNodes(hasText("Match", substring = true)).fetchSemanticsNodes().size < 40)
+    }
+}

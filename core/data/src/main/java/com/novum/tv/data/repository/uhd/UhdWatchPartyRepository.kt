@@ -9,6 +9,7 @@ import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.session.ServiceKind
 import javax.inject.Inject
 import javax.inject.Singleton
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,7 @@ class UhdWatchPartyRepository(
     private val json: Json,
     private val scope: CoroutineScope,
     private val socketFactory: WebSocket.Factory,
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     @Inject
     constructor(client: UhdNowClient, sessions: SessionHolder, json: Json,
@@ -203,7 +205,7 @@ class UhdWatchPartyRepository(
         val current = state.value
         val room = current.room ?: return false
         if (!current.connected || !sameOwner()) return false
-        val now = System.nanoTime() / 1_000_000L
+        val now = nowMillis()
         if (pendingAt != 0L) {
             if (now - pendingAt >= 3_000L) {
                 mutableState.update { it.copy(connected = false, reconnecting = true) }
@@ -228,6 +230,7 @@ class UhdWatchPartyRepository(
                 val serial = ++socketSerial
                 var retryAfterMillis = 0L
                 val ended = CompletableDeferred<Boolean>()
+                val lastInboundAt = AtomicLong(nowMillis())
                 val url = captured.server.toHttpUrl().newBuilder()
                     .addPathSegments("api/v1/stream/watch-party-socket").addQueryParameter("room_id", id).build()
                 val request = Request.Builder().url(url).header("Authorization", captured.token)
@@ -237,7 +240,9 @@ class UhdWatchPartyRepository(
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         if (run != generation || serial != socketSerial) { webSocket.cancel(); return }
                         pendingAt = 0L
-                        webSocket.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())
+                        if (!webSocket.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())) {
+                            ended.complete(false)
+                        }
                         // Connected only after a valid snapshot, so playback stays paused during reconnect.
                     }
                     override fun onMessage(webSocket: WebSocket, text: String) {
@@ -250,6 +255,7 @@ class UhdWatchPartyRepository(
                                 "snapshot", "ack" -> {
                                     val room = parseWatchPartyRoom(frame["room"]!!.jsonObject)
                                     if (room.id != id) return
+                                    lastInboundAt.set(nowMillis())
                                     if ((frame["type"] as? JsonPrimitive)?.contentOrNull == "ack") pendingAt = 0L
                                     mutableState.update { old ->
                                         if (old.room != null && room.revision < old.room.revision) old
@@ -261,9 +267,13 @@ class UhdWatchPartyRepository(
                                     val sent = (frame["client_ms"] as? JsonPrimitive)?.longOrNull ?: return
                                     val server = (frame["server_ms"] as? JsonPrimitive)?.longOrNull ?: return
                                     val now = System.currentTimeMillis()
-                                    if (now - sent in 0L..10_000L) mutableState.update { it.copy(serverOffsetMs = server - (sent + (now - sent) / 2)) }
+                                    if (now - sent in 0L..10_000L) {
+                                        lastInboundAt.set(nowMillis())
+                                        mutableState.update { it.copy(serverOffsetMs = server - (sent + (now - sent) / 2)) }
+                                    }
                                 }
                                 "error" -> {
+                                    lastInboundAt.set(nowMillis())
                                     pendingAt = 0L
                                     val stale = (frame["code"] as? JsonPrimitive)?.contentOrNull == "PARTY_STALE"
                                     if (!stale) mutableState.update { it.copy(error = "command") }
@@ -306,7 +316,10 @@ class UhdWatchPartyRepository(
                 val heartbeat = launch {
                     while (isActive) {
                         if (!sameOwner()) { ended.complete(true); break }
-                        currentSocket.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())
+                        if (!currentSocket.send(buildJsonObject { put("type", "heartbeat"); put("client_ms", System.currentTimeMillis()) }.toString())) {
+                            ended.complete(false)
+                            break
+                        }
                         delay(10_000L)
                     }
                 }
@@ -318,7 +331,10 @@ class UhdWatchPartyRepository(
                     while (isActive) {
                         delay(1_000L)
                         val pending = pendingAt
-                        if (pending != 0L && System.nanoTime() / 1_000_000L - pending >= 3_000L) {
+                        val now = nowMillis()
+                        // send() may keep succeeding while TCP has stopped receiving. Close
+                        // within the membership grace period even for guests with no commands.
+                        if (now - lastInboundAt.get() >= 20_000L || pending != 0L && now - pending >= 3_000L) {
                             ended.complete(false)
                             break
                         }
@@ -331,7 +347,7 @@ class UhdWatchPartyRepository(
                 }
                 if (run != generation) break
                 if (terminal || !sameOwner()) { if (!sameOwner() && roomId != null) reset("session"); break }
-                val now = System.nanoTime() / 1_000_000L
+                val now = nowMillis()
                 if (state.value.connected) { disconnectedSince = now; attempt = 0 }
                 if (disconnectedSince == 0L) disconnectedSince = now
                 mutableState.update { it.copy(connected = false, busy = false, reconnecting = true) }

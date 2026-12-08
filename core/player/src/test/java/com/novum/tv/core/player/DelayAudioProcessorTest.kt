@@ -2,291 +2,191 @@ package com.novum.tv.core.player
 
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import org.junit.Assert.assertArrayEquals
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
-/**
- * PCM 延迟处理器测试。
- *
- * 锁住两个曾经静默失效的行为：
- * 1. 运行时改延迟必须立刻生效（原来只在 configure 时读一次 provider）；
- * 2. 输出 buffer 必须 position=0 / limit=有效字节数（原来延迟路径没有 flip）。
- */
+/** PCM timeline assertions use nonzero samples, so silence cannot masquerade as lost audio. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class DelayAudioProcessorTest {
+    private val format = AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT)
 
-    private val format = AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT)
+    @Test fun positiveDelayInsertsSilenceAndPreservesEverySampleIncludingTheTail() {
+        val processor = processor { 100L }
+        val input = bytes(4_000)
+        processor.queueInput(ByteBuffer.wrap(input))
+        processor.queueEndOfStream()
 
-    @Test
-    fun increasingDelayAtRuntimeStartsBuffering() {
-        var delayMs = 0L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        assertTrue("0ms 的 PCM 处理器必须保留在 AudioSink 链中", processor.isActive())
-
-        feed(processor, ByteArray(FRAME_BYTES))
-        assertEquals("0 延迟时应直通", FRAME_BYTES, processor.output.remaining())
-
-        delayMs = 100L
-        feed(processor, ByteArray(100 * 48 * FRAME_BYTES))
-
-        assertEquals(
-            "调大延迟后必须开始滞留，而不是继续把全部样本直通出去",
-            0,
-            processor.output.remaining(),
-        )
+        assertFalse(processor.isEnded())
+        assertArrayEquals(ByteArray(400) + input, read(processor))
+        assertTrue(processor.isEnded())
     }
 
-    @Test
-    fun delayedOutputIsReadyForReading() {
-        val processor = DelayAudioProcessor { 10L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-
-        // 20ms 输入、10ms 延迟 → 应吐出 10ms
-        feed(processor, ByteArray(20 * 48 * FRAME_BYTES))
-
-        val out = processor.output
-        assertEquals("输出 position 必须为 0", 0, out.position())
-        assertEquals("输出 limit 必须为有效字节数", 10 * 48 * FRAME_BYTES, out.limit())
+    @Test fun aClipShorterThanTheDelayStillProducesAllOfItsAudio() {
+        val processor = processor { 2_000L }
+        val input = bytes(40)
+        processor.queueInput(ByteBuffer.wrap(input))
+        processor.queueEndOfStream()
+        assertArrayEquals(ByteArray(8_000) + input, read(processor))
+        assertTrue(processor.isEnded())
     }
 
-    @Test
-    fun decreasingDelayBackToZeroResumesPassthrough() {
-        var delayMs = 100L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-
-        feed(processor, ByteArray(100 * 48 * FRAME_BYTES))
-        assertEquals(0, processor.output.remaining())
-
-        delayMs = 0L
-        feed(processor, ByteArray(FRAME_BYTES))
-
-        assertEquals("调回 0 后应恢复直通", FRAME_BYTES, processor.output.remaining())
-    }
-
-    @Test
-    fun negativeDelayDropsLeadingSamplesAndPassesRemainderImmediately() {
-        var delayMs = -10L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-
-        val tenMsBytes = 10 * 48 * FRAME_BYTES
-        val input = ByteArray(2 * tenMsBytes) { (it % 251).toByte() }
-        feed(processor, input)
-
-        val out = processor.output
-        assertEquals("负延迟应只丢开头 10ms，其余立即输出", tenMsBytes, out.remaining())
-        val actual = ByteArray(out.remaining()).also { out.get(it) }
-        assertArrayEquals(input.copyOfRange(tenMsBytes, input.size), actual)
-    }
-
-    @Test
-    fun switchingFromPositiveToNegativeDiscardsBufferedSamples() {
-        var delayMs = 10L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val tenMsBytes = 10 * 48 * FRAME_BYTES
-
-        feed(processor, ByteArray(2 * tenMsBytes))
-        assertEquals(tenMsBytes, processor.output.remaining())
-
-        delayMs = -10L
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("旧缓冲必须丢弃，新输入开头 10ms 也必须丢弃", 0, processor.output.remaining())
-
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("丢弃量用尽后应立即直通", tenMsBytes, processor.output.remaining())
-    }
-
-    @Test
-    fun switchingFromNegativeToZeroResumesPassthrough() {
-        var delayMs = -10L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-
-        feed(processor, ByteArray(10 * 48 * FRAME_BYTES))
-        assertEquals(0, processor.output.remaining())
-
-        delayMs = 0L
-        feed(processor, ByteArray(FRAME_BYTES))
-        assertEquals("调回 0 后不应再有滞留或丢弃", FRAME_BYTES, processor.output.remaining())
-    }
-
-    @Test
-    fun largeInputChunkDoesNotOverwriteBufferedSamples() {
-        // 一批输入大于环形缓冲时不能覆盖尚未读出的旧样本：
-        // 10ms 延迟 + 20ms 输入 → 应输出**前** 10ms（延迟队列头），不是后 10ms。
-        val processor = DelayAudioProcessor { 10L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val tenMsBytes = 10 * 48 * FRAME_BYTES
-        val input = ByteArray(2 * tenMsBytes) { (it % 251).toByte() }
-
-        feed(processor, input)
-
-        val out = processor.output
-        assertEquals(tenMsBytes, out.remaining())
-        val actual = ByteArray(out.remaining()).also { out.get(it) }
-        assertArrayEquals(input.copyOfRange(0, tenMsBytes), actual)
-    }
-
-    @Test
-    fun variableChunksKeepSampleOrderAcrossRingWrapAndGrowth() {
-        val processor = DelayAudioProcessor { 10L }
-        processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val source = ByteArray(400) { it.toByte() }
-        val actual = mutableListOf<Byte>()
+    @Test fun delaySilenceIsInsertedOnceAcrossVariableInputBatches() {
+        val processor = processor { 10L }
+        val input = bytes(400)
+        val actual = ByteArrayOutputStream()
         var offset = 0
-
-        // Small batches wrap the ring; the last batch grows it with unread samples split
-        // across both ends. Every emitted byte must remain in the original PCM order.
         for (size in listOf(28, 24, 16, 20, 16, 296)) {
-            val input = ByteBuffer.wrap(source, offset, size).asReadOnlyBuffer()
-            processor.queueInput(input)
-            assertEquals(input.limit(), input.position())
-            val output = processor.output
-            assertEquals(0, output.position())
-            assertEquals(0, output.remaining() % FRAME_BYTES)
-            while (output.hasRemaining()) actual += output.get()
+            val source = ByteBuffer.wrap(input, offset, size).asReadOnlyBuffer()
+            processor.queueInput(source)
+            assertEquals(source.limit(), source.position())
+            actual.write(read(processor))
             offset += size
         }
-
-        assertArrayEquals(source.copyOfRange(0, source.size - 40), actual.toByteArray())
+        processor.queueEndOfStream()
+        actual.write(read(processor))
+        assertArrayEquals(ByteArray(40) + input, actual.toByteArray())
+        assertTrue(processor.isEnded())
     }
 
-    @Test
-    fun negativeDelayPassesOnlyTheInputRangeAndReusesOutputStorage() {
-        val processor = DelayAudioProcessor { -1L }
-        processor.configure(AudioProcessor.AudioFormat(1_000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val input = ByteBuffer.wrap(ByteArray(24) { it.toByte() }).asReadOnlyBuffer()
-        input.position(4)
-        input.limit(20)
+    @Test fun increasingDelayAtRuntimeInsertsOnlyTheDifference() {
+        var delay = 0L
+        val processor = processor { delay }
+        assertTrue(processor.isActive())
+        assertArrayEquals(bytes(4), feed(processor, bytes(4)))
+        delay = 100L
+        assertArrayEquals(ByteArray(400) + bytes(40), feed(processor, bytes(40)))
+        delay = 200L
+        assertArrayEquals(ByteArray(400) + bytes(40), feed(processor, bytes(40)))
+        assertArrayEquals(bytes(40), feed(processor, bytes(40)))
+    }
 
-        processor.queueInput(input)
+    @Test fun decreasingPositiveDelayDropsOnlyTheDifferenceAcrossInputBatches() {
+        var delay = 100L
+        val processor = processor { delay }
+        feed(processor, bytes(40))
+        delay = 0L
+        assertArrayEquals(ByteArray(0), feed(processor, bytes(240)))
+        val input = bytes(200)
+        assertArrayEquals(input.copyOfRange(160, 200), feed(processor, input))
+        assertArrayEquals(input, feed(processor, input))
+    }
 
-        assertEquals(20, input.position())
+    @Test fun negativeDelayDropsLeadingSamplesAndPassesRemainderImmediately() {
+        val processor = processor { -10L }
+        val input = bytes(80)
+        assertArrayEquals(input.copyOfRange(40, 80), feed(processor, input))
+        assertArrayEquals(input, feed(processor, input))
+    }
+
+    @Test fun switchingFromPositiveToNegativeDropsBothOffsetsWithoutAccumulating() {
+        var delay = 10L
+        val processor = processor { delay }
+        feed(processor, bytes(80))
+        delay = -10L
+        val input = bytes(120)
+        assertArrayEquals(input.copyOfRange(80, 120), feed(processor, input))
+        assertArrayEquals(input, feed(processor, input))
+    }
+
+    @Test fun reducingNegativeDelayRestoresTheDifferenceWithSilence() {
+        var delay = -20L
+        val processor = processor { delay }
+        feed(processor, bytes(80))
+        delay = -10L
+        assertArrayEquals(ByteArray(40) + bytes(40), feed(processor, bytes(40)))
+        delay = 0L
+        assertArrayEquals(ByteArray(40) + bytes(40), feed(processor, bytes(40)))
+        assertArrayEquals(bytes(40), feed(processor, bytes(40)))
+    }
+
+    @Test fun aPendingNegativeDropCanBeCancelledBeforeItHasFullyApplied() {
+        var delay = -100L
+        val processor = processor { delay }
+        assertArrayEquals(ByteArray(0), feed(processor, bytes(40))) // Only -10 ms applied.
+        delay = -10L
+        assertArrayEquals(bytes(40), feed(processor, bytes(40)))
+        delay = 0L
+        assertArrayEquals(ByteArray(40) + bytes(40), feed(processor, bytes(40)))
+    }
+
+    @Test fun increasingNegativeDelayDropsOnlyTheDelta() {
+        var delay = -10L
+        val processor = processor { delay }
+        feed(processor, bytes(40))
+        delay = -20L
+        val input = bytes(80)
+        assertArrayEquals(input.copyOfRange(40, 80), feed(processor, input))
+    }
+
+    @Test fun zeroDelayConsumesOnlyTheInputRangeAndReusesOutputStorage() {
+        val processor = processor { 0L }
+        val source = ByteBuffer.wrap(bytes(24)).asReadOnlyBuffer().apply { position(4); limit(20) }
+        processor.queueInput(source)
+        assertEquals(20, source.position())
         val first = processor.output
-        assertArrayEquals(ByteArray(12) { (it + 8).toByte() }, ByteArray(first.remaining()).also { first.get(it) })
-        val next = byteArrayOf(31, 32, 33, 34)
-        processor.queueInput(ByteBuffer.wrap(next))
-        val second = processor.output
-        org.junit.Assert.assertSame(first, second)
-        assertArrayEquals(next, ByteArray(second.remaining()).also { second.get(it) })
-    }
-
-    @Test
-    fun increasingNegativeDelayDropsOnlyTheDelta() {
-        var delayMs = -10L
-        val processor = DelayAudioProcessor { delayMs }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val tenMsBytes = 10 * 48 * FRAME_BYTES
-
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("首次 -10ms 应丢掉全部输入", 0, processor.output.remaining())
-
-        // -10 → -20：只补丢新增的 10ms，20ms 输入应吐出后 10ms
-        delayMs = -20L
-        val input = ByteArray(2 * tenMsBytes) { (it % 251).toByte() }
-        feed(processor, input)
-        assertEquals("调大提前量只补差额，不能再次丢满目标值", tenMsBytes, processor.output.remaining())
-
-        // -20 → -10：已丢样本无法恢复，但也不能再补丢
-        delayMs = -10L
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("调小提前量不应继续丢样本", tenMsBytes, processor.output.remaining())
-    }
-
-    @Test
-    fun zeroDelayConsumesInputAndExposesEachOutputOnce() {
-        val processor = DelayAudioProcessor { 0L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val input = ByteBuffer.allocateDirect(FRAME_BYTES)
-            .order(java.nio.ByteOrder.nativeOrder())
-            .put(byteArrayOf(1, 2, 3, 4))
-        input.flip()
-
-        processor.queueInput(input)
-
-        assertEquals("未推进输入会让 AudioSink 反复提交同一批音频", input.limit(), input.position())
-        val output = processor.output
-        assertArrayEquals(byteArrayOf(1, 2, 3, 4), ByteArray(output.remaining()).also { output.get(it) })
-        assertEquals("取走后不得再次暴露同一输出", 0, processor.output.remaining())
-    }
-
-    @Test
-    fun flushAfterEndOfStreamAllowsTheSeekedStreamToContinue() {
-        val processor = DelayAudioProcessor { 0L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        processor.queueEndOfStream()
-        assertTrue(processor.isEnded())
-
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-
-        assertFalse("seek 后 flush 必须清掉上一段流的 EOS", processor.isEnded())
-        feed(processor, ByteArray(FRAME_BYTES))
-        assertEquals(FRAME_BYTES, processor.output.remaining())
-        assertFalse(processor.isEnded())
-    }
-
-    @Test
-    fun endOfStreamWaitsUntilPendingOutputHasBeenRead() {
-        val processor = DelayAudioProcessor { 0L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        feed(processor, ByteArray(FRAME_BYTES))
-
-        processor.queueEndOfStream()
-
-        assertFalse("还有输出时不能提前结束流", processor.isEnded())
-        assertEquals(FRAME_BYTES, processor.output.remaining())
-        assertTrue(processor.isEnded())
-    }
-
-    @Test
-    fun configureKeepsTheOldSampleRateUntilFlushAppliesTheNewFormat() {
-        val processor = DelayAudioProcessor { 10L }
-        processor.configure(format)
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        val tenMsBytes = 10 * 48 * FRAME_BYTES
-        feed(processor, ByteArray(tenMsBytes))
+        assertEquals(0, first.position())
+        assertArrayEquals(bytes(24).copyOfRange(4, 20), ByteArray(first.remaining()).also(first::get))
         assertEquals(0, processor.output.remaining())
-
-        processor.configure(AudioProcessor.AudioFormat(96_000, 2, C.ENCODING_PCM_16BIT))
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("旧流排空前仍按 48kHz 的 10ms 处理", tenMsBytes, processor.output.remaining())
-
-        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
-        feed(processor, ByteArray(tenMsBytes))
-        assertEquals("flush 后 96kHz 的 10ms 需要两倍样本", 0, processor.output.remaining())
+        processor.queueInput(ByteBuffer.wrap(bytes(4)))
+        val second = processor.output
+        assertSame(first, second)
+        assertArrayEquals(bytes(4), ByteArray(second.remaining()).also(second::get))
     }
 
-    @Test
-    fun unsupportedEncodingStaysInactiveAndResetClearsTheConfiguration() {
+    @Test fun flushAfterEndOfStreamResetsTheOffsetForTheSeekedTimeline() {
+        val processor = processor { 10L }
+        feed(processor, bytes(40))
+        processor.queueEndOfStream()
+        assertTrue(processor.isEnded())
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        assertFalse(processor.isEnded())
+        assertArrayEquals(ByteArray(40) + bytes(40), feed(processor, bytes(40)))
+    }
+
+    @Test fun configureKeepsTheOldSampleRateUntilFlushAppliesTheNewFormat() {
+        var delay = 0L
+        val processor = processor { delay }
+        processor.configure(AudioProcessor.AudioFormat(2_000, 2, C.ENCODING_PCM_16BIT))
+        delay = 10L
+        assertArrayEquals(ByteArray(40) + bytes(40), feed(processor, bytes(40)))
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        assertArrayEquals(ByteArray(80) + bytes(40), feed(processor, bytes(40)))
+    }
+
+    @Test fun delaysAreRoundedToWholeFramesAt44100Hz() {
+        val processor = DelayAudioProcessor { 1L }
+        processor.configure(AudioProcessor.AudioFormat(44_100, 6, C.ENCODING_PCM_16BIT))
+        processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
+        assertArrayEquals(ByteArray(44 * 12) + bytes(12), feed(processor, bytes(12)))
+    }
+
+    @Test fun emptyInputDoesNotApplyAnOffsetOrErasePendingOutput() {
+        var delay = 0L
+        val processor = processor { delay }
+        processor.queueInput(ByteBuffer.wrap(bytes(4)))
+        delay = 100L
+        processor.queueInput(ByteBuffer.allocate(0))
+        assertArrayEquals(bytes(4), read(processor))
+        assertArrayEquals(ByteArray(400) + bytes(4), feed(processor, bytes(4)))
+    }
+
+    @Test fun reusedOutputStorageIsClearedBeforeWritingSilence() {
+        var delay = 0L
+        val processor = processor { delay }
+        feed(processor, bytes(400))
+        delay = 10L
+        assertArrayEquals(ByteArray(40) + bytes(4), feed(processor, bytes(4)))
+    }
+
+    @Test fun unsupportedEncodingStaysInactiveAndResetClearsConfiguration() {
         val processor = DelayAudioProcessor { 0L }
-        assertEquals(
-            AudioProcessor.AudioFormat.NOT_SET,
-            processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)),
-        )
+        assertEquals(AudioProcessor.AudioFormat.NOT_SET,
+            processor.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT)))
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertFalse(processor.isActive())
-
-        assertEquals(format, processor.configure(format))
+        processor.configure(format)
         processor.flush(AudioProcessor.StreamMetadata.DEFAULT)
         assertTrue(processor.isActive())
         processor.reset()
@@ -294,14 +194,21 @@ class DelayAudioProcessorTest {
         assertFalse(processor.isEnded())
     }
 
-    private fun feed(processor: DelayAudioProcessor, bytes: ByteArray) {
-        val buffer = ByteBuffer.allocateDirect(bytes.size).order(java.nio.ByteOrder.nativeOrder())
-        buffer.put(bytes)
-        buffer.flip()
-        processor.queueInput(buffer)
+    private fun processor(delay: () -> Long) = DelayAudioProcessor(delay).also {
+        it.configure(format)
+        it.flush(AudioProcessor.StreamMetadata.DEFAULT)
     }
-
-    private companion object {
-        const val FRAME_BYTES = 4 // 2 声道 × 16bit
+    private fun bytes(size: Int) = ByteArray(size) { (it % 251 + 1).toByte() }
+    private fun read(processor: DelayAudioProcessor): ByteArray {
+        val output = processor.output
+        assertEquals(0, output.position())
+        assertEquals(0, output.remaining() % 4)
+        return ByteArray(output.remaining()).also(output::get)
+    }
+    private fun feed(processor: DelayAudioProcessor, input: ByteArray): ByteArray {
+        val buffer = ByteBuffer.wrap(input)
+        processor.queueInput(buffer)
+        assertEquals(buffer.limit(), buffer.position())
+        return read(processor)
     }
 }

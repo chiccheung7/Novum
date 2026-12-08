@@ -174,6 +174,56 @@ class UhdWatchPartyRepositoryTest {
         }
     }
 
+    @Test fun silentConnectedGuestReconnectsWithoutWaitingForAnAckOrSocketFailure() = runTest {
+        val fixture = Fixture(backgroundScope) { testScheduler.currentTime + 1L }
+        fixture.repo.join("04281736"); runCurrent()
+        fixture.frame("snapshot", host = "other-host")
+        assertTrue(fixture.repo.status("ready"))
+        fixture.frame("ack", host = "other-host")
+        val oldSocket = fixture.socket
+
+        advanceTimeBy(19_999L); runCurrent()
+        assertTrue(fixture.repo.state.value.connected)
+        advanceTimeBy(1L); runCurrent()
+        assertFalse(fixture.repo.state.value.connected)
+        assertTrue(fixture.repo.state.value.reconnecting)
+        assertTrue(oldSocket.cancelled)
+        advanceTimeBy(1_000L); runCurrent()
+        assertEquals(2, fixture.connections)
+        fixture.frame("snapshot", host = "other-host")
+        assertTrue(fixture.repo.state.value.connected)
+    }
+
+    @Test fun validPongsKeepAnIdleGuestConnectedButMalformedFramesDoNot() = runTest {
+        val fixture = Fixture(backgroundScope) { testScheduler.currentTime + 1L }
+        fixture.repo.join("04281736"); runCurrent()
+        fixture.frame("snapshot", host = "other-host")
+        repeat(4) {
+            advanceTimeBy(10_000L); runCurrent()
+            val now = System.currentTimeMillis()
+            fixture.listener.onMessage(fixture.socket, """{"type":"pong","client_ms":$now,"server_ms":$now}""")
+            assertTrue(fixture.repo.state.value.connected)
+        }
+        advanceTimeBy(10_000L); runCurrent()
+        fixture.listener.onMessage(fixture.socket, """{"type":"pong","client_ms":"invalid"}""")
+        advanceTimeBy(10_000L); runCurrent()
+        assertFalse(fixture.repo.state.value.connected)
+        assertEquals(1, fixture.connections)
+    }
+
+    @Test fun failedHeartbeatEnqueueStartsReconnectImmediately() = runTest {
+        val fixture = Fixture(backgroundScope) { testScheduler.currentTime + 1L }
+        fixture.repo.join("04281736"); runCurrent()
+        fixture.frame("snapshot", host = "other-host")
+        val oldSocket = fixture.socket
+        oldSocket.acceptMessages = false
+        advanceTimeBy(10_000L); runCurrent()
+        assertFalse(fixture.repo.state.value.connected)
+        assertTrue(oldSocket.cancelled)
+        advanceTimeBy(1_000L); runCurrent()
+        assertEquals(2, fixture.connections)
+    }
+
     @Test fun cancelledRoomMutationClearsBusyAndLeavesMembershipUsable() = runBlocking {
         for (leave in listOf(true, false)) {
             val fixture = Fixture()
@@ -197,7 +247,8 @@ class UhdWatchPartyRepositoryTest {
         fun drain() { while (pending.isNotEmpty()) runFirst() }
     }
 
-    private class Fixture(externalScope: CoroutineScope? = null) {
+    private class Fixture(externalScope: CoroutineScope? = null,
+        nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }) {
         val holder = SessionHolder().apply { update(Session(server = "https://access.example", token = "fixture-token",
             userId = "host-id", userName = "", serverName = "Fixture", deviceId = "fixture-device", serviceKind = ServiceKind.UhdNow)) }
         val requests = mutableListOf<Request>()
@@ -226,7 +277,7 @@ class UhdWatchPartyRepositoryTest {
                 this@Fixture.listener = listener
                 return FakeSocket(request).also { socket = it }
             }
-        })
+        }, nowMillis)
         fun frame(type: String, revision: Long = 2, host: String = "host-id") {
             listener.onMessage(socket, """{"type":"$type","room":${roomJson(revision, host)}}""")
         }
@@ -242,9 +293,10 @@ class UhdWatchPartyRepositoryTest {
     private class FakeSocket(private val initialRequest: Request) : WebSocket {
         val sent = mutableListOf<String>()
         var cancelled = false
+        var acceptMessages = true
         override fun request() = initialRequest
         override fun queueSize() = 0L
-        override fun send(text: String): Boolean = sent.add(text)
+        override fun send(text: String): Boolean = acceptMessages && sent.add(text)
         override fun send(bytes: ByteString) = false
         override fun close(code: Int, reason: String?) = true
         override fun cancel() { cancelled = true }

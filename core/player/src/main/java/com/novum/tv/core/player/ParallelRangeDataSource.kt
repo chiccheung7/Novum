@@ -340,7 +340,9 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
 
         private fun schedule(probe: Boolean) {
             val position = nextPosition
-            val size = minOf(CHUNK_BYTES.toLong(),
+            // A small validated first range serves container headers / seek data promptly.
+            // Later ranges keep the larger window for throughput and the same identity rules.
+            val size = minOf((if (probe) PROBE_BYTES else CHUNK_BYTES).toLong(),
                 if (probe && spec.length != C.LENGTH_UNSET.toLong()) spec.length else endPosition - position).toInt()
             val chunk = Chunk(position, size, nextSlot)
             nextSlot = (nextSlot + 1) % PARALLELISM
@@ -442,6 +444,7 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
         error is HttpDataSource.InvalidResponseCodeException && error.responseCode in setOf(400, 405, 416)
 
     companion object {
+        private const val PROBE_BYTES = 65_536
         private const val CHUNK_BYTES = 1_048_576
         private const val PARALLELISM = 3
         private fun HttpDataSource.header(name: String): String? = mediaHeader(responseHeaders, name)

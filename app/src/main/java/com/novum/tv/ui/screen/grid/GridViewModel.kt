@@ -71,6 +71,8 @@ class GridViewModel @Inject constructor(
     private val repository: MediaRepository,
 ) : ViewModel() {
 
+    val favoriteSortingAvailable: Boolean get() = repository.supportsFavoriteSorting()
+
     private val _state = MutableStateFlow<UiState<List<MediaItem>>>(UiState.Loading)
     val state: StateFlow<UiState<List<MediaItem>>> = _state.asStateFlow()
 

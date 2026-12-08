@@ -2,12 +2,32 @@ package com.novum.tv.ui.screen.player
 
 import com.novum.tv.data.repository.uhd.WatchPartyMedia
 import com.novum.tv.data.repository.uhd.WatchPartyRoom
+import com.novum.tv.core.error.NovumError
 import org.junit.Assert.*
 import org.junit.Test
 
 class WatchPartyPlaybackTest {
     private val room = WatchPartyRoom("room", "04281736", "host", WatchPartyMedia("movie", "raw", "asset"),
         emptyList(), "playing", 120_000L, 100_000L, 1.25f, true, 1, 1, 2, false, 10)
+
+    @Test fun aFailedVersionReadRetriesTheUnchangedRoomTargetAfterBackoff() {
+        val retry = WatchPartyVersionRetry()
+        assertTrue(retry.shouldRequest(room, false, null, 0L))
+        assertFalse(retry.shouldRequest(room, true, null, 3_000L))
+        assertFalse(retry.shouldRequest(room, false, NovumError.Network(), 1_999L))
+        assertTrue(retry.shouldRequest(room, false, NovumError.Network(), 2_000L))
+        assertFalse(retry.shouldRequest(room, false, NovumError.Network(), 5_999L))
+        assertTrue(retry.shouldRequest(room, false, NovumError.Network(), 6_000L))
+        retry.reset() // Successful alignment or a reconnection starts a fresh sync attempt.
+        assertTrue(retry.shouldRequest(room, false, null, 6_001L))
+    }
+
+    @Test fun unauthorizedVersionReadsWaitForReconnectionOrANewMediaEpoch() {
+        val retry = WatchPartyVersionRetry()
+        assertTrue(retry.shouldRequest(room, false, null, 0L))
+        assertFalse(retry.shouldRequest(room, false, NovumError.Unauthorized(), 60_000L))
+        assertTrue(retry.shouldRequest(room.copy(epoch = room.epoch + 1), false, null, 60_001L))
+    }
 
     @Test fun followerCompensatesClockAndRateWithoutRepeatedSmallSeeks() {
         val smallDrift = partyCorrection(room, 101_000L, 121_000L)

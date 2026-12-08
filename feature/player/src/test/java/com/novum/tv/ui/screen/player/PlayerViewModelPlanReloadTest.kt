@@ -74,6 +74,114 @@ class PlayerViewModelPlanReloadTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun episodeListSurvivesVersionRendererAndNetworkPlanReplacement() = runTest {
+        val replacements: List<(PlayerViewModel) -> Unit> = listOf(
+            { it.selectMediaVersion("version-b", 10_000L) },
+            { it.setAudioPassthrough(false, 10_000L) },
+            { it.retryPlayback(10_000L) },
+            { it.retryNextLine(10_000L) },
+        )
+        for (replace in replacements) {
+            val episodes = CompletableDeferred<NovumResult<List<Episode>>>()
+            val media = object : MediaRepository by episodeMedia("series") {
+                override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
+                    (episodeMedia("series").detail(itemId) as NovumResult.Success).let {
+                        NovumResult.Success(it.value.copy(seasonIndex = 1))
+                    }
+                override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("season", "S1", 1, 2)))
+                override suspend fun episodes(seriesId: String, seasonId: String?) = episodes.await()
+            }
+            val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "version-a"))
+            val vm = viewModel(playback, FakeSettingsRepository(), media = media,
+                playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined))
+            runCurrent()
+            assertTrue(vm.state.value.data != null)
+            assertTrue(vm.state.value.episodes.isEmpty())
+            playback.nextPlan = plan().copy(mediaSourceId = "version-b")
+            replace(vm)
+            runCurrent()
+            val rows = listOf(episode(ITEM_ID, 1), episode("ep-2", 2))
+            episodes.complete(NovumResult.Success(rows))
+            advanceUntilIdle()
+            assertEquals(rows, vm.state.value.episodes)
+            assertEquals("ep-2", vm.state.value.nextEpisodeId)
+        }
+    }
+
+    @Test
+    fun slowSeriesDecorationDoesNotDelayPlaybackAndArrivesAfterVersionSwitch() = runTest {
+        val series = CompletableDeferred<NovumResult<MediaDetail>>()
+        val media = object : MediaRepository by episodeMedia("series") {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
+                if (itemId == "series") series.await() else episodeMedia("series").detail(itemId)
+        }
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "version-a"))
+        val vm = viewModel(playback, FakeSettingsRepository(), media = media)
+        runCurrent()
+        assertEquals(1, playback.calls.size)
+        assertTrue(vm.state.value.data != null)
+        playback.nextPlan = plan().copy(mediaSourceId = "version-b")
+        vm.selectMediaVersion("version-b", 10_000L)
+        runCurrent()
+        val decoration = (resumedMedia(0L).detail("series") as NovumResult.Success).value
+            .copy(title = "Series title", logoUrl = "https://example.test/logo")
+        series.complete(NovumResult.Success(decoration))
+        advanceUntilIdle()
+        assertEquals("Series title", vm.state.value.title)
+        assertEquals(decoration.logoUrl, vm.state.value.logoUrl)
+        assertEquals("version-b", vm.state.value.data?.mediaSourceId)
+    }
+
+    @Test
+    fun manualDanmuSelectionAndClearingSurviveVersionSwitches() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(itemId = ITEM_ID, danmuEpisodeId = "old")
+        val danmu = object : DanmuRepository by NoopDanmuRepository {
+            override suspend fun comments(episodeId: String) = NovumResult.Success(emptyList<DanmuComment>())
+        }
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "version-a"))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(danmuEnabled = true)),
+            playbackPrefs = prefs, danmuRepository = danmu)
+        advanceUntilIdle()
+        vm.selectDanmuEpisode(DanmuEpisode("new", "New match"))
+        playback.nextPlan = plan().copy(mediaSourceId = "version-b")
+        vm.selectMediaVersion("version-b", 0L)
+        advanceUntilIdle()
+        assertEquals("new", (vm.state.value.danmu.load as DanmuLoad.Loaded).episodeId)
+        assertEquals("new", vm.state.value.rememberedPrefs?.danmuEpisodeId)
+        vm.useDanmuAutoMatch()
+        playback.nextPlan = plan().copy(mediaSourceId = "version-c")
+        vm.selectMediaVersion("version-c", 0L)
+        advanceUntilIdle()
+        assertNull(vm.state.value.rememberedPrefs?.danmuEpisodeId)
+        assertEquals(DanmuLoad.Unmatched, vm.state.value.danmu.load)
+    }
+
+    @Test
+    fun failedVersionSwitchKeepsPlayablePlanExposesErrorAndCanSucceedOnRetry() = runTest {
+        val original = plan().copy(mediaSourceId = "version-a")
+        val playback = RecordingPlaybackRepository(original)
+        val vm = viewModel(playback, FakeSettingsRepository())
+        advanceUntilIdle()
+        playback.planFailure = NovumError.Network()
+        vm.selectMediaVersion("version-b", 10_000L)
+        advanceUntilIdle()
+        assertEquals(original, vm.state.value.data)
+        assertFalse(vm.state.value.versionSwitching)
+        assertTrue(vm.state.value.versionSwitchError is NovumError.Network)
+        assertEquals(1, vm.state.value.versionSwitchFailureCount)
+        playback.planFailure = null
+        playback.nextPlan = plan().copy(mediaSourceId = "version-b")
+        vm.selectMediaVersion("version-b", 10_000L)
+        advanceUntilIdle()
+        assertEquals("version-b", vm.state.value.data?.mediaSourceId)
+        assertNull(vm.state.value.versionSwitchError)
+    }
+
+    private fun episode(id: String, index: Int) = Episode(id, "Episode $index", 1, index,
+        false, 0L, 24, null, overview = null)
+
+    @Test
     fun `切换音频直通会写设置并从当前位置重新取计划`() = runTest {
         val playback = RecordingPlaybackRepository()
         val settings = FakeSettingsRepository(AppSettings())

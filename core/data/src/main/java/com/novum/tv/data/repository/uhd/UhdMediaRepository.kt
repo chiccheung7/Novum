@@ -28,9 +28,14 @@ import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -58,6 +63,7 @@ class UhdMediaRepository @Inject constructor(
     }
     private var cursorOwner: SessionSnapshot? = null
     private val heroOverviews = UhdHeroOverviews(client, sessions)
+    override fun supportsFavoriteSorting(): Boolean = false
     override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation { identity ->
         collections(identity, libraryModes.mode(identity)).map { it.library(identity.server) }
     }
@@ -196,16 +202,27 @@ class UhdMediaRepository @Inject constructor(
         // silently borrowing a different collection after it is hidden.
         val heroSourceId = preferences.homeHeroSourceIdFor(identity.owner?.playbackPrefsNamespace())
             ?: libraries.firstOrNull()?.id
-        val latest = rawLibraries.mapNotNull { library ->
-            val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
-                mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
-            val entries = result.rows("items").map { it.homeEntry(identity.server) }
-            entries.takeIf { it.isNotEmpty() }?.let {
-                val id = UhdMediaId.encode("collection", library.requiredText("id"))
-                HomeLatestRow(id, if (id == heroSourceId) strings.hotRecommendationsTitle() else library.requiredText("name"), it)
+        val (latest, states) = coroutineScope {
+            val permits = Semaphore(4)
+            val playback = async {
+                optionalHomeBlock { client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject() }
+                    ?: JsonObject(emptyMap())
             }
-        }.let { rows -> rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId } }
-        val states = client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject()
+            val rows = rawLibraries.map { library -> async {
+                permits.withPermit {
+                    optionalHomeBlock {
+                        val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
+                            mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
+                        val entries = result.rows("items").map { it.homeEntry(identity.server) }
+                        entries.takeIf { it.isNotEmpty() }?.let {
+                            val id = UhdMediaId.encode("collection", library.requiredText("id"))
+                            HomeLatestRow(id, if (id == heroSourceId) strings.hotRecommendationsTitle() else library.requiredText("name"), it)
+                        }
+                    }
+                }
+            } }.awaitAll().filterNotNull()
+            (rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId }) to playback.await()
+        }
         val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
             states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.id }
         val source = latest.firstOrNull { it.libraryId == heroSourceId }
@@ -228,6 +245,15 @@ class UhdMediaRepository @Inject constructor(
         client.get("library/collections", mapOf("mode" to mode), identity).asObject().rows("items")
     private suspend fun seasonRows(seriesRawId: String, identity: UhdIdentity) =
         client.get(nativePath("tv", seriesRawId, "seasons"), identity = identity).asObject().rows("items")
+
+    private suspend fun <T> optionalHomeBlock(block: suspend () -> T): T? = try {
+        block()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        if (error is UhdHttpException && error.status == 401) throw error
+        null
+    }
 
     /** Translate the existing offset UI into real opaque cursors, retaining only bounded checkpoints. */
     private suspend fun cursorPage(sources: List<CursorSource>, start: Int, limit: Int, identity: UhdIdentity): MediaPage {

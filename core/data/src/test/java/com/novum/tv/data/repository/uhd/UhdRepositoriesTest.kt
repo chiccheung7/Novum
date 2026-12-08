@@ -44,6 +44,16 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UhdRepositoriesTest {
+    @Test fun favoriteSortingCapabilityFollowsTheActiveProviderWithoutScanningTheCatalog() {
+        val fixture = Fixture { error("Capabilities must not make HTTP requests") }
+        val provider = fixture.provider()
+        assertFalse(fixture.media().supportsFavoriteSorting())
+        assertFalse(provider.supportsFavoriteSorting())
+        fixture.sessions.update(Session("https://emby.example", "token", "user", "", "", "device"))
+        assertTrue(provider.supportsFavoriteSorting())
+        assertTrue(fixture.requests.isEmpty())
+    }
+
     @Test fun queuedNativeActionsCannotBorrowTheNextAccountsCredentials() = runTest {
         val fixture = Fixture { error("An action from the previous login must not reach HTTP") }
         val io = StandardTestDispatcher(testScheduler)

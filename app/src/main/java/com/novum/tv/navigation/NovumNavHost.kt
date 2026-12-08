@@ -123,10 +123,9 @@ fun NovumNavHost(
                 onNavigateTab = navigateTab,
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
                 onReauthenticate = {
-                    navController.navigate(LoginRoute(reauthenticate = true)) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
+                    retainedSearchQuery = ""
+                    retainedSearchCategory = SearchCategory.All
+                    navController.resetForAuthentication(reauthenticate = true)
                 },
             )
         }
@@ -266,11 +265,9 @@ fun NovumNavHost(
                 modifier = Modifier.fillMaxSize(),
                 onBack = { navController.popBackStack() },
                 onLoggedOut = {
-                    // 退出后清空回退栈，避免返回键回到已失效的登录态页面
-                    navController.navigate(LoginRoute()) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
+                    retainedSearchQuery = ""
+                    retainedSearchCategory = SearchCategory.All
+                    navController.resetForAuthentication()
                 },
             )
         }
