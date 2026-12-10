@@ -27,11 +27,13 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.novum.tv.model.Episode
+import com.novum.tv.model.CastMember
 import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -43,6 +45,46 @@ import org.robolectric.annotation.GraphicsMode
 class DetailSectionsTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun repeatedPeopleWithDifferentCreditsRemainVisibleAndOpenTheSamePerson() {
+        val opened = mutableListOf<Pair<String, String>>()
+        composeRule.setContent {
+            NovumTheme {
+                CastRow(
+                    cast = listOf(
+                        CastMember("同一人物", "演员", null, id = "person-1"),
+                        CastMember("同一人物", "导演", null, id = "person-1"),
+                    ),
+                    onOpenPerson = { id, name -> opened += id to name },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("同一人物").assertCountEquals(2)
+        composeRule.onNodeWithText("演员").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("导演").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals(listOf("person-1" to "同一人物", "person-1" to "同一人物"), opened)
+        }
+    }
+
+    @Test
+    fun repeatedCreditsWithoutPersonIdsDoNotCrashTheDetailRow() {
+        composeRule.setContent {
+            NovumTheme {
+                CastRow(
+                    cast = List(2) { CastMember("未提供人物编号", "群众演员", null) },
+                    onOpenPerson = { _, _ -> error("没有人物编号的演职员不能打开人物页") },
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("未提供人物编号").assertCountEquals(2)
+        composeRule.onAllNodesWithText("群众演员").assertCountEquals(2)
+    }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)

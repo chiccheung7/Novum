@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -408,8 +409,10 @@ internal fun CastRow(
                     bottom = NovumDimens.FocusBleed,
                 ),
             ) {
-                // 同名同角色的群众演员很常见，必须用 id 作 key，否则重复 key 会让 LazyRow 崩溃
-                items(items = cast, key = { it.id ?: (it.name + it.role.orEmpty()) }) { member ->
+                // A person may have several credits (actor/director), and some
+                // servers repeat credits without an id. Keep every credit while
+                // giving LazyRow a unique, saveable key within this cast list.
+                itemsIndexed(items = cast, key = { index, member -> "$index:${member.id ?: member.name}" }) { _, member ->
                     CastAvatar(member = member, onOpenPerson = onOpenPerson)
                 }
             }
