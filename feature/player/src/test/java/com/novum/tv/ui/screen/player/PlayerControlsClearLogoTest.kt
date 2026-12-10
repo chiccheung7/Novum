@@ -63,6 +63,9 @@ class PlayerControlsClearLogoTest {
     fun successfulLogoReplacesTheTextTitleAndKeepsTheEpisodeTitle() {
         showOverlay(mutableStateOf(validLogo))
 
+        // A configured logo suppresses the fallback immediately; it must not be
+        // visible underneath the image during the network fade-in.
+        assertTrue(composeRule.onAllNodesWithText(TITLE).fetchSemanticsNodes().isEmpty())
         awaitLogo()
         composeRule.onNodeWithText(EPISODE).assertIsDisplayed()
         val bounds = composeRule.onNodeWithContentDescription(TITLE).fetchSemanticsNode().boundsInRoot

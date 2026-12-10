@@ -33,6 +33,7 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumType
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -58,11 +59,15 @@ class NovumMediaInfoBlockTest {
 
     private lateinit var originalImageLoader: ImageLoader
     private lateinit var fixtureImageLoader: ImageLoader
+    private lateinit var pendingLogoStarted: CompletableDeferred<Unit>
+    private lateinit var pendingLogoGate: CompletableDeferred<Unit>
 
     @Before
     fun installImageFixtures() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         originalImageLoader = SingletonImageLoader.get(context)
+        pendingLogoStarted = CompletableDeferred()
+        pendingLogoGate = CompletableDeferred()
         // Android 的 file URI 在 Windows JVM 下会保留盘符前的斜杠。
         // 成功夹具通过 Coil 拦截器返回内存图片；失败夹具仍走真实文件加载链。
         fixtureImageLoader = ImageLoader.Builder(context)
@@ -75,6 +80,15 @@ class NovumMediaInfoBlockTest {
                                 request = chain.request,
                                 dataSource = DataSource.MEMORY,
                             )
+                            PENDING_LOGO_URL -> {
+                                pendingLogoStarted.complete(Unit)
+                                pendingLogoGate.await()
+                                SuccessResult(
+                                    image = ColorImage(color = Color.WHITE, width = 320, height = 100),
+                                    request = chain.request,
+                                    dataSource = DataSource.NETWORK,
+                                )
+                            }
                             else -> chain.proceed()
                         }
                 })
@@ -110,87 +124,59 @@ class NovumMediaInfoBlockTest {
     }
 
     @Test
-    fun logoKeepsTheReadableTitleInTheMetadataLineForHeroAndDetail() {
+    fun logoReplacesTheTextTitleAndKeepsMetadataBelowIt() {
         mountInfoBlock(VALID_LOGO_URL, titleMaxLines = 2, metaParts = listOf("2026", "电影", "8.5"))
 
         val logo = awaitLogoDisplayed()
-        val title = composeRule.onNodeWithText("测试作品").assertIsDisplayed()
-        val layouts = mutableListOf<TextLayoutResult>()
-        title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { action -> action(layouts) }
-
-        composeRule.runOnIdle {
-            val layout = layouts.single().layoutInput
-            assertEquals(NovumType.Body.fontSize, layout.style.fontSize)
-            assertEquals(FontFamily.Default, layout.style.fontFamily)
-            assertEquals(1, layout.maxLines)
-        }
-        assertTrue(title.fetchSemanticsNode().boundsInRoot.top > logo.fetchSemanticsNode().boundsInRoot.bottom)
-        val titleBounds = title.fetchSemanticsNode().boundsInRoot
-        val metadataBounds = composeRule.onNodeWithText(" · 2026 · 电影 · 8.5")
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
+        val metadataBounds = composeRule.onNodeWithText("2026 · 电影 · 8.5")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals(titleBounds.center.y, metadataBounds.center.y, 1f)
-        assertTrue(titleBounds.right <= metadataBounds.left)
+        assertTrue(metadataBounds.top > logo.fetchSemanticsNode().boundsInRoot.bottom)
     }
 
     @Test
-    fun logoWithoutOtherMetadataStillKeepsOneReadableTitle() {
+    fun logoWithoutOtherMetadataDoesNotAddATextTitle() {
         mountInfoBlock(VALID_LOGO_URL)
 
         awaitLogoDisplayed()
-        composeRule.onNodeWithText("测试作品").assertIsDisplayed()
-        assertEquals(1, composeRule.onAllNodesWithText("测试作品").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
     }
 
     @Test
-    fun longTitleEllipsizesBeforeItCanHideTheMetadata() {
-        val longTitle = "这是一个很长很长的作品标题".repeat(8)
-        mountInfoBlock(
-            VALID_LOGO_URL,
-            title = longTitle,
-            metaParts = listOf("2026", "剧集", "8.5"),
-            width = 420.dp,
-        )
+    fun pendingAndFadingLogoNeverShowATextTitle() {
+        mountInfoBlock(PENDING_LOGO_URL, metaParts = listOf("2026", "剧集", "8.5"))
+        composeRule.waitUntil(timeoutMillis = 5_000) { pendingLogoStarted.isCompleted }
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
+        composeRule.onNodeWithText("2026 · 剧集 · 8.5").assertIsDisplayed()
+
+        composeRule.mainClock.autoAdvance = false
+        pendingLogoGate.complete(Unit)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(600)
+        composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
-        val titleNode = composeRule.onNodeWithText(longTitle).assertIsDisplayed()
-        val metadataNode = composeRule.onNodeWithText(" · 2026 · 剧集 · 8.5").assertIsDisplayed()
-        val titleLayouts = mutableListOf<TextLayoutResult>()
-        val metadataLayouts = mutableListOf<TextLayoutResult>()
-        titleNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
-        metadataNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(metadataLayouts) }
-
-        composeRule.runOnIdle {
-            assertTrue(titleLayouts.single().isLineEllipsized(0))
-            assertTrue(!metadataLayouts.single().hasVisualOverflow)
-        }
-        val titleBounds = titleNode.fetchSemanticsNode().boundsInRoot
-        val metadataBounds = metadataNode.fetchSemanticsNode().boundsInRoot
-        assertTrue(titleBounds.width > 0f)
-        assertTrue(titleBounds.right <= metadataBounds.left)
-        assertEquals(titleBounds.center.y, metadataBounds.center.y, 1f)
+        awaitLogoDisplayed()
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
     }
 
     @Test
-    fun oversizedMetadataStillLeavesRoomForTheTitle() {
+    fun oversizedMetadataEllipsizesWithoutAddingATextTitle() {
         val metadata = listOf("2026", "剧集", "非常长的分级与版本信息".repeat(12))
         mountInfoBlock(VALID_LOGO_URL, metaParts = metadata, width = 420.dp)
 
         awaitLogoDisplayed()
-        val titleBounds = composeRule.onNodeWithText("测试作品").assertIsDisplayed()
-            .fetchSemanticsNode().boundsInRoot
-        val metadataNode = composeRule.onNodeWithText(" · " + metadata.joinToString(" · "))
+        composeRule.onNodeWithText("测试作品").assertDoesNotExist()
+        val metadataNode = composeRule.onNodeWithText(metadata.joinToString(" · "))
             .assertIsDisplayed()
         val layouts = mutableListOf<TextLayoutResult>()
         metadataNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
 
         composeRule.runOnIdle { assertTrue(layouts.single().isLineEllipsized(0)) }
-        val metadataBounds = metadataNode.fetchSemanticsNode().boundsInRoot
-        assertTrue(titleBounds.width > 0f)
-        assertTrue(titleBounds.right <= metadataBounds.left)
-        assertEquals(titleBounds.center.y, metadataBounds.center.y, 1f)
     }
 
     @Test
-    fun failedLogoWithSupplementaryTitleFallsBackToOneDisplayTitle() {
+    fun failedLogoWithMetadataFallsBackToOneDisplayTitle() {
         val missingImage = temporaryFolder.newFile("missing-detail-logo.png")
         check(missingImage.delete())
         mountInfoBlock(missingImage.toURI().toString(), metaParts = listOf("2026", "剧集"))
@@ -301,3 +287,4 @@ class NovumMediaInfoBlockTest {
 }
 
 private const val VALID_LOGO_URL = "test://clear-logo"
+private const val PENDING_LOGO_URL = "test://pending-clear-logo"

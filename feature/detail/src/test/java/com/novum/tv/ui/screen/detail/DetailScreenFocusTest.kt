@@ -76,22 +76,32 @@ class DetailScreenFocusTest {
 
     private lateinit var originalImageLoader: ImageLoader
     private lateinit var fixtureImageLoader: ImageLoader
+    private lateinit var pendingLogoStarted: CompletableDeferred<Unit>
+    private lateinit var pendingLogoGate: CompletableDeferred<Unit>
 
     @OptIn(DelicateCoilApi::class)
     @Before
     fun installBackdropFixtures() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         originalImageLoader = SingletonImageLoader.get(context)
+        pendingLogoStarted = CompletableDeferred()
+        pendingLogoGate = CompletableDeferred()
         fixtureImageLoader = ImageLoader.Builder(context).components {
             add(object : Interceptor {
-                override suspend fun intercept(chain: Interceptor.Chain): ImageResult =
-                    if (chain.request.data.toString().startsWith("fixture://")) {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    val requestData = chain.request.data.toString()
+                    if (requestData == "fixture://pending-series-logo") {
+                        pendingLogoStarted.complete(Unit)
+                        pendingLogoGate.await()
+                    }
+                    return if (requestData.startsWith("fixture://")) {
                         SuccessResult(
                             image = ColorImage(android.graphics.Color.DKGRAY, 960, 540),
                             request = chain.request,
                             dataSource = DataSource.MEMORY,
                         )
                     } else chain.proceed()
+                }
             })
         }.build()
         SingletonImageLoader.setUnsafe(fixtureImageLoader)
@@ -128,6 +138,38 @@ class DetailScreenFocusTest {
         mountMovieOverview("简短剧情介绍。")
         composeRule.onNodeWithText("立即播放").assertIsDisplayed()
         composeRule.onNodeWithText("展开简介").assertDoesNotExist()
+    }
+
+    @Test
+    fun seriesLogoSuppressesTheTextTitleWhileLoading() {
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(
+                series().copy(logoUrl = "fixture://pending-series-logo"),
+            )
+        }
+        val viewModel = DetailViewModel(
+            repository = repository,
+            toast = RecordingToastSink(),
+            settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger,
+            appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        composeRule.setContent {
+            NovumTheme {
+                DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = viewModel)
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { pendingLogoStarted.isCompleted }
+        composeRule.onNodeWithText("测试剧集").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("测试剧集").assertExists()
+
+        pendingLogoGate.complete(Unit)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试剧集").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("测试剧集").assertIsDisplayed()
     }
 
     @Test

@@ -9,11 +9,13 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -607,15 +610,28 @@ private fun SeriesPreviewInfo(
     overview: String?,
     onOverviewOverflowChanged: (Boolean) -> Unit,
 ) {
+    var logoFailed by remember(data.logoUrl) { mutableStateOf(false) }
+    val showLogo = !data.logoUrl.isNullOrBlank() && !logoFailed
     Column(Modifier.widthIn(max = 484.dp).testTag("detail-preview")) {
-        Text(
-            text = data.title,
-            style = NovumType.Section,
-            color = NovumPalette.Paper,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
+        if (showLogo) {
+            NovumImage(
+                url = data.logoUrl,
+                contentDescription = data.title,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                modifier = Modifier.width(320.dp).height(52.dp).testTag("detail-preview-logo"),
+                onLoadState = { if (!it) logoFailed = true },
+            )
+        } else {
+            Text(
+                text = data.title,
+                style = NovumType.Section,
+                color = NovumPalette.Paper,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(if (showLogo) 8.dp else 4.dp))
         Text(
             text = episode?.let(::episodeDisplayTitle)
                 ?: detailMetaParts(

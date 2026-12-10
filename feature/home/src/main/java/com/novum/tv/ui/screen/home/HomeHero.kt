@@ -83,19 +83,19 @@ internal fun HeroSection(
                     entry.resolution?.let(::add)
                     addAll(entry.videoFormats.take(2))
                 }
-                var logoReady by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
+                var logoFailed by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
+                val showLogo = !entry.logoUrl.isNullOrBlank() && !logoFailed
                 Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    if (!logoReady) {
+                    if (!showLogo) {
                         Text(entry.title, style = NovumType.Title, color = NovumPalette.Paper,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    if (!entry.logoUrl.isNullOrBlank()) {
+                    if (showLogo) {
                         NovumImage(
                             entry.logoUrl, entry.title, Modifier.width(320.dp).height(52.dp),
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             alignment = Alignment.CenterStart,
-                            onLoadState = { if (!it) logoReady = false },
-                            onSettled = { logoReady = it },
+                            onLoadState = { if (!it) logoFailed = true },
                         )
                     }
                 }

@@ -365,15 +365,12 @@ private const val TAB_TRANSITION_MS = 300
 /** 页签滑移幅度（视口宽的 100%，按页签顺序滑动）。 */
 private const val TAB_SLIDE_RATIO = 1f
 
-/** Browsing keeps the same navigation row; login and video own the full screen. */
-internal fun NavDestination.showsBrowseNavigation(): Boolean =
-    tabIndex() != null || hasRoute<DetailRoute>() || hasRoute<PersonRoute>() || hasRoute<GridRoute>()
+/** The shared tab bar belongs to the seven root pages; child pages use the full canvas. */
+internal fun NavDestination.showsBrowseNavigation(): Boolean = tabIndex() != null
 
 /** Save tab roots without reviving a detail page when its source tab is selected. */
 internal fun NavHostController.navigateBrowseTab(tab: NovumNavTab) {
-    while (currentDestination?.showsBrowseNavigation() == true &&
-        currentDestination?.tabIndex() == null && previousBackStackEntry != null
-    ) {
+    while (currentDestination?.tabIndex() == null && previousBackStackEntry != null) {
         if (!popBackStack()) break
     }
     if (currentDestination?.tabIndex() == tab.ordinal) return

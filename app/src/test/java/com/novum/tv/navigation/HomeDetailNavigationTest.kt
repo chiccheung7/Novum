@@ -25,6 +25,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -104,20 +105,14 @@ class HomeDetailNavigationTest {
             assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<DetailRoute>() == true)
         }
 
-        // Home remains composed during the animation. The same navigation row
-        // must survive its outgoing focus graph at 0ms, the next frame and 300ms.
-        listOf(0L, 16L, 300L).forEach { elapsed ->
-            if (elapsed > 0L) composeRule.mainClock.advanceTimeBy(elapsed)
-            composeRule.waitForIdle()
-            composeRule.onAllNodesWithContentDescription("首页").assertCountEquals(1)
-            composeRule.onNodeWithTag("fixed-navigation").assertIsDisplayed()
-        }
         // The manual clock samples the animation, but NavHost disposes an old
         // entry in the idle work posted after its final frame. Resume automatic
         // advancement to complete that work before asserting disposal/focus.
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home-destination").assertDoesNotExist()
+        composeRule.onAllNodesWithContentDescription("首页").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("fixed-navigation").assertCountEquals(0)
         val playLabel = if (isSeries) "播放 S01E01" else "立即播放"
         composeRule.onNode(hasText(playLabel) and hasAnyAncestor(hasTestTag("detail-destination")))
             .assertIsDisplayed().assertIsFocused()
@@ -129,8 +124,9 @@ class HomeDetailNavigationTest {
         composeRule.runOnIdle {
             assertTrue(navController.currentBackStackEntry?.destination?.hasRoute<HomeRoute>() == true)
         }
-        composeRule.onNodeWithTag("detail-destination").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("detail-destination").assertCountEquals(0)
         composeRule.onAllNodesWithContentDescription("首页").assertCountEquals(1)
+        composeRule.onNodeWithTag("fixed-navigation").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsDisplayed().assertIsFocused()
     }
 

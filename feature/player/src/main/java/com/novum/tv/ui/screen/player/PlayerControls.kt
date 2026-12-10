@@ -104,7 +104,11 @@ internal fun PlayerControlOverlay(
     onActivate: (ControlItem) -> Unit,
     liveStats: PlayerLiveStats? = null,
 ) {
-    var logoLoaded by remember(logoUrl) { mutableStateOf(false) }
+    // A configured ClearLogo owns the title slot while it is loading. Drawing a
+    // text fallback underneath the image makes the two titles overlap during
+    // NovumImage's fade-in. Only fall back after a failed request (or when no
+    // logo URL was provided).
+    var logoFailed by remember(logoUrl) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -122,18 +126,17 @@ internal fun PlayerControlOverlay(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // 标题位：有 ClearLogo 用透明底标题图，无图回落文本标题
-            if (logoUrl != null) {
+            if (!logoUrl.isNullOrBlank() && !logoFailed) {
                 Box(modifier = Modifier.height(PLAYER_LOGO_HEIGHT).fillMaxWidth(PLAYER_LOGO_MAX_WIDTH_RATIO)) {
-                    if (!logoLoaded) PlayerTextTitle(title)
-                NovumImage(
-                    url = logoUrl,
-                    // 标题语义兜底给读屏；无障碍名仍是作品标题
-                    contentDescription = title.ifBlank { null },
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart,
-                    modifier = Modifier.fillMaxSize(),
-                    onLoadState = { logoLoaded = it },
-                )
+                    NovumImage(
+                        url = logoUrl,
+                        // 标题语义兜底给读屏；无障碍名仍是作品标题
+                        contentDescription = title.ifBlank { null },
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        modifier = Modifier.fillMaxSize(),
+                        onLoadState = { if (!it) logoFailed = true },
+                    )
                 }
             } else {
                 PlayerTextTitle(title)

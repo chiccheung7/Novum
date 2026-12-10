@@ -14,11 +14,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -33,10 +33,12 @@ import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
 import coil3.decode.DataSource
 import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertTrue
@@ -55,18 +57,31 @@ class HomeHeroContentLayoutTest {
     @get:Rule val composeRule = createComposeRule()
     private lateinit var previousLoader: ImageLoader
     private lateinit var fixtureLoader: ImageLoader
+    private lateinit var pendingLogoStarted: CompletableDeferred<Unit>
+    private lateinit var pendingLogoGate: CompletableDeferred<Unit>
 
     @Before
     fun installLogoFixture() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         previousLoader = SingletonImageLoader.get(context)
+        pendingLogoStarted = CompletableDeferred()
+        pendingLogoGate = CompletableDeferred()
         fixtureLoader = ImageLoader.Builder(context).components {
             add(object : Interceptor {
-                override suspend fun intercept(chain: Interceptor.Chain): ImageResult = SuccessResult(
-                    image = ColorImage(Color.WHITE, width = 320, height = 100),
-                    request = chain.request,
-                    dataSource = DataSource.MEMORY,
-                )
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    if (chain.request.data == "fixture://pending-logo") {
+                        pendingLogoStarted.complete(Unit)
+                        pendingLogoGate.await()
+                    }
+                    if (chain.request.data == "fixture://failed-logo") {
+                        return ErrorResult(null, chain.request, IllegalStateException("fixture logo failed"))
+                    }
+                    return SuccessResult(
+                        image = ColorImage(Color.WHITE, width = 320, height = 100),
+                        request = chain.request,
+                        dataSource = DataSource.MEMORY,
+                    )
+                }
             })
         }.build()
         SingletonImageLoader.setUnsafe(fixtureLoader)
@@ -83,6 +98,54 @@ class HomeHeroContentLayoutTest {
 
     @Test
     fun loadedLogoPrecedesMetadataAndKeepsBothActionsFullHeight() = checkContent(logo = true, fontScale = 1f)
+
+    @Test
+    fun configuredLogoSuppressesTextTitleWhileImageIsStillLoading() {
+        composeRule.setContent {
+            NovumTheme {
+                HeroSection(
+                    entry = HomeEntry(
+                        id = "movie",
+                        title = "测试作品",
+                        type = "Movie",
+                        logoUrl = "fixture://pending-logo",
+                    ),
+                    onPlay = {},
+                    onDetail = {},
+                    firstFocus = null,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) { pendingLogoStarted.isCompleted }
+        composeRule.onAllNodesWithText("测试作品").assertCountEquals(0)
+        pendingLogoGate.complete(Unit)
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun failedConfiguredLogoFallsBackToTheTextTitle() {
+        composeRule.setContent {
+            NovumTheme {
+                HeroSection(
+                    entry = HomeEntry(
+                        id = "movie",
+                        title = "测试作品",
+                        type = "Movie",
+                        logoUrl = "fixture://failed-logo",
+                    ),
+                    onPlay = {},
+                    onDetail = {},
+                    firstFocus = null,
+                )
+            }
+        }
+
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("测试作品").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("测试作品").assertIsDisplayed()
+    }
 
     @Test
     fun largeTextCanGrowAndScrollWithoutCrushingTheActions() = checkContent(logo = true, fontScale = 2f)
@@ -123,7 +186,7 @@ class HomeHeroContentLayoutTest {
             }
         }
         if (logo) {
-            // The fallback disappears only after the logo has loaded and settled.
+            // A configured logo suppresses the text title from the first composition.
             // Assert the image's geometry rather than accidentally testing fallback text.
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 composeRule.onAllNodesWithText("测试作品").fetchSemanticsNodes().isEmpty()

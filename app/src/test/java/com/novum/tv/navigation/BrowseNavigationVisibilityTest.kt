@@ -22,19 +22,20 @@ class BrowseNavigationVisibilityTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun navigationRemainsVisibleInBrowsingChildrenAndHidesForLoginAndPlayback() {
+    fun navigationShowsOnRootTabsAndHidesOnChildPagesLoginAndPlayback() {
         val nav = setNavigationContent()
         composeRule.runOnIdle { assertEquals(true, nav.currentDestination!!.showsBrowseNavigation()) }
         listOf(
+            HomeRoute to true,
             LibrariesRoute to true,
             FavoritesRoute to true,
             CalendarRoute to true,
             WatchPartyRoute to true,
             SearchRoute to true,
             SettingsRoute to true,
-            DetailRoute("hero-item") to true,
-            PersonRoute("person", "演员") to true,
-            GridRoute("library", "媒体库") to true,
+            DetailRoute("hero-item") to false,
+            PersonRoute("person", "演员") to false,
+            GridRoute("library", "媒体库") to false,
             PlayerRoute("hero-item") to false,
             LoginRoute() to false,
         ).forEach { (route, visible) ->
