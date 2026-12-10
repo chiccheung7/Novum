@@ -139,10 +139,9 @@ class HomeScreenTest {
     fun showsBrandAndTopIcons() {
         mountWithTopBar(emptyFeed)
 
-        // 左上角位置由 Hero ClearLogo 使用。
-        // 首页右上保留导航入口；各一级内页不再重复显示这组图标。
+        // 首页导航固定在内容上方，所有入口使用图标 + 药丸文字。
         composeRule.onNodeWithText("Novum").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("首页").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("首页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("搜索").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("设置").assertIsDisplayed()
@@ -234,10 +233,10 @@ class HomeScreenTest {
         playText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue("应能获取播放文案的实际布局", layouts.isNotEmpty())
         val density = layouts.first().layoutInput.density.density
-        assertEquals("播放按钮随文字及图标、间距、内边距取宽", playTextBounds.width + 80f * density, playBounds.width, 1f)
+        assertEquals("播放按钮随文字及图标、间距、内边距取宽", playTextBounds.width + 62f * density, playBounds.width, 1f)
         assertFalse("播放按钮文案不能截断", layouts.any { it.hasVisualOverflow })
         assertEquals("Hero 按钮保持相同高度", detailBounds.height, playBounds.height, 1f)
-        assertTrue("播放按钮应保留 60dp 的最小高度", playBounds.height >= 60f * density)
+        assertTrue("播放按钮应保留 40dp 的最小高度", playBounds.height >= 40f * density)
         assertTrue("两个 Hero 操作应保留间距", playBounds.right < detailBounds.left)
         // 片名只在信息块中显示一次。
         // （原 logo 位由放大标题补上）
@@ -420,6 +419,7 @@ class HomeScreenTest {
 
         composeRule.runOnIdle { pageVisible.value = true }
         composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
@@ -472,6 +472,7 @@ class HomeScreenTest {
             ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0)),
         )
         composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(1_200L)
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(1_800L)

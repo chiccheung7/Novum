@@ -10,6 +10,15 @@ import androidx.compose.ui.graphics.Color
  */
 object NovumPalette {
 
+    /** 登录流程沿用已确认的中性深色表面，焦点与输入状态独立于影视背景。 */
+    val LoginBackground: Color = Color(0xFF141414)
+    val LoginSurface: Color = Color(0xFF29262D)
+    val LoginFocus: Color = Color(0xFFE7E2EB)
+    val LoginForeground: Color = Color(0xFFF3F2F4)
+    val LoginMuted: Color = Color(0xFFC6C0CB)
+    val LoginOutline: Color = Color(0xFF6B6372)
+    val LoginError: Color = Color(0xFFFFB4AB)
+
     /** 页面底色——OLED 纯黑 #000000（海报墙沉浸感的核心）。 */
     val Ink: Color = Color(0xFF000000)
 

@@ -125,7 +125,7 @@ fun NovumSkeletonCardGrid(
         val cardHeight = cardWidth / aspectRatio + NovumDimens.CardTextBlockMaxHeight(1)
         val bleed = NovumFocusTokens.bleed(maxOf(cardWidth, cardHeight))
         LazyVerticalGrid(
-            columns = if (isPoster) GridCells.Fixed(columns) else GridCells.FixedSize(cardWidth),
+            columns = if (isPoster || maxColumns != null) GridCells.Fixed(columns) else GridCells.FixedSize(cardWidth),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = NovumDimens.SafeHorizontal,

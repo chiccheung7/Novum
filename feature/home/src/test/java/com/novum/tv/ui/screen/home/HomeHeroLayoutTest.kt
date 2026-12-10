@@ -7,16 +7,16 @@ import org.junit.Test
 class HomeHeroLayoutTest {
 
     @Test
-    fun heroZoneAdaptsWithinContentSafeBounds() {
-        assertEquals(360.dp, adaptiveHeroInfoZoneHeight(500.dp))
-        assertEquals(406.dp, adaptiveHeroInfoZoneHeight(700.dp))
-        assertEquals(420.dp, adaptiveHeroInfoZoneHeight(900.dp))
+    fun heroUsesOfficialCanvasGeometry() {
+        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(500.dp))
+        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(700.dp))
+        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(900.dp))
     }
 
     @Test
-    fun overviewUsesFewerLinesOnShortScreens() {
-        assertEquals(3, adaptiveHeroOverviewLines(360.dp))
-        assertEquals(4, adaptiveHeroOverviewLines(400.dp))
-        assertEquals(5, adaptiveHeroOverviewLines(420.dp))
+    fun overviewIsLimitedToTwoLines() {
+        assertEquals(2, adaptiveHeroOverviewLines(360.dp))
+        assertEquals(2, adaptiveHeroOverviewLines(400.dp))
+        assertEquals(2, adaptiveHeroOverviewLines(420.dp))
     }
 }

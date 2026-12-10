@@ -37,7 +37,7 @@ import org.robolectric.annotation.Config
 import kotlinx.coroutines.awaitCancellation
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
 class HomeBackFocusTest {
     @get:Rule val composeRule = createComposeRule()
 

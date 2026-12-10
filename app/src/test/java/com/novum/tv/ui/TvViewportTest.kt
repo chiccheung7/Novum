@@ -6,27 +6,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 视口归一化：过小的画布收敛到 1280×720dp 设计基准，本来就够大的画布保持原样。
+ * 视口归一化：窗口等比例映射到官方 960×540dp 设计基准。
  *
  * 断言口径：归一化后画布 dp 尺寸 = 物理像素 / 新 density。
  */
 class TvViewportTest {
 
-    /** 1080p @ 320dpi：系统画布 960×540，比设计基准小 → 放大到 1280×720。 */
+    /** 1080p @ 320dpi：窗口逻辑画布刚好为 960×540，设计尺寸不变。 */
     @Test
-    fun smallCanvasIsEnlargedToDesignBaseline() {
+    fun fullHdMapsToTheDesignBaseline() {
         val normalized = normalizeTvViewportDensity(
             windowWidthDp = 960f,
             windowHeightDp = 540f,
             systemDensity = Density(2f),
         )
 
-        assertEquals(1.5f, normalized.density, 0.001f)
-        assertEquals(1280f, 1920f / normalized.density, 0.001f)
-        assertEquals(720f, 1080f / normalized.density, 0.001f)
+        assertEquals(2f, normalized.density, 0.001f)
+        assertEquals(960f, 1920f / normalized.density, 0.001f)
+        assertEquals(540f, 1080f / normalized.density, 0.001f)
     }
 
-    /** 1080p @ 480dpi：系统画布只有 640×360，卡片会占半屏 → 收敛到基准。 */
+    /** 1080p @ 480dpi：系统密度更高，但同一设备像素仍对应相同设计画布。 */
     @Test
     fun highDensityTvIsScaledDown() {
         val normalized = normalizeTvViewportDensity(
@@ -35,16 +35,16 @@ class TvViewportTest {
             systemDensity = Density(3f),
         )
 
-        assertEquals(1280f, 1920f / normalized.density, 0.001f)
-        assertEquals(720f, 1080f / normalized.density, 0.001f)
+        assertEquals(960f, 1920f / normalized.density, 0.001f)
+        assertEquals(540f, 1080f / normalized.density, 0.001f)
     }
 
-    /** 画布恰好是设计基准（1080p @ 240dpi）：一像素都不动。 */
+    /** 画布恰好是设计基准（960×540dp）：系统密度保持不变。 */
     @Test
     fun designCanvasIsUntouched() {
         val normalized = normalizeTvViewportDensity(
-            windowWidthDp = 1280f,
-            windowHeightDp = 720f,
+            windowWidthDp = 960f,
+            windowHeightDp = 540f,
             systemDensity = Density(1.5f),
         )
 
@@ -52,49 +52,50 @@ class TvViewportTest {
     }
 
     /**
-     * 4K @ 320dpi：系统画布 1920×1080，本来就比设计基准宽松。
+     * 4K @ 320dpi：同样归一化到 960×540 设计画布。
      *
-     * 必须保持原样——把这类设备也压到 1280 会把原本合适的界面整体放大 1.5 倍，
-     * 正是"所有东西撑满屏幕"的来源。
+     * 分辨率只提高像素精度，不改变控件的相对尺寸。
      */
     @Test
-    fun largeCanvasKeepsSystemDensity() {
+    fun fourKMapsToTheSameDesignBaseline() {
         val normalized = normalizeTvViewportDensity(
             windowWidthDp = 1920f,
             windowHeightDp = 1080f,
             systemDensity = Density(2f),
         )
 
-        assertEquals(2f, normalized.density, 0.001f)
+        assertEquals(4f, normalized.density, 0.001f)
+        assertEquals(960f, 3840f / normalized.density, 0.001f)
+        assertEquals(540f, 2160f / normalized.density, 0.001f)
     }
 
-    /** 画布大得离谱（4K @160dpi = 3840×2160dp）：收敛到 1920×1080 上限，避免字小到看不清。 */
+    /** 逻辑画布远大于目标时仍按比例映射，不扩大 960×540 的组件尺寸。 */
     @Test
-    fun absurdlyLargeCanvasIsCapped() {
+    fun fourKWithLowReportedDensityMapsToTheDesignBaseline() {
         val normalized = normalizeTvViewportDensity(
             windowWidthDp = 3840f,
             windowHeightDp = 2160f,
             systemDensity = Density(1f),
         )
 
-        assertEquals(1920f, 3840f / normalized.density, 0.001f)
-        assertEquals(1080f, 2160f / normalized.density, 0.001f)
+        assertEquals(960f, 3840f / normalized.density, 0.001f)
+        assertEquals(540f, 2160f / normalized.density, 0.001f)
     }
 
-    /** 21:9 超宽屏：高度不足 720 时由高度决定缩放，宽度多出来的部分只多显示内容。 */
+    /** 21:9 超宽屏：高度决定缩放，宽度多出来的部分只多显示内容。 */
     @Test
     fun ultrawideIsDrivenByHeight() {
         val normalized = normalizeTvViewportDensity(
-            windowWidthDp = 1280f,
+            windowWidthDp = 1920f,
             windowHeightDp = 540f,
             systemDensity = Density(2f),
         )
 
-        assertEquals(720f, 1080f / normalized.density, 0.001f)
-        assertTrue("超宽屏不应被压窄", 2560f / normalized.density > 1280f)
+        assertEquals(540f, 1080f / normalized.density, 0.001f)
+        assertTrue("超宽屏不应被压窄", 3840f / normalized.density > 960f)
     }
 
-    /** 4:3 窄屏：宽度不足 1280 时由宽度决定缩放，高度多出来的部分留给内容。 */
+    /** 4:3 窄屏：宽度决定缩放，高度多出来的部分留给内容。 */
     @Test
     fun narrowScreenIsDrivenByWidth() {
         val normalized = normalizeTvViewportDensity(
@@ -103,15 +104,15 @@ class TvViewportTest {
             systemDensity = Density(1f),
         )
 
-        assertEquals(1280f, 1024f / normalized.density, 0.001f)
+        assertEquals(960f, 1024f / normalized.density, 0.001f)
     }
 
     /** 系统字体缩放独立于画布归一化与应用整体界面大小。 */
     @Test
     fun systemFontScaleIsPreserved() {
         val normalized = normalizeTvViewportDensity(
-            windowWidthDp = 1280f,
-            windowHeightDp = 720f,
+            windowWidthDp = 960f,
+            windowHeightDp = 540f,
             systemDensity = Density(2f, fontScale = 1.35f),
         )
 
@@ -122,8 +123,8 @@ class TvViewportTest {
     @Test
     fun userScaleEnlargesUi() {
         val normalized = normalizeTvViewportDensity(
-            windowWidthDp = 1280f,
-            windowHeightDp = 720f,
+            windowWidthDp = 960f,
+            windowHeightDp = 540f,
             systemDensity = Density(1f),
             uiScale = 1.15f,
         )
@@ -136,12 +137,12 @@ class TvViewportTest {
     fun userScaleIsClamped() {
         assertEquals(
             MAX_UI_SCALE,
-            normalizeTvViewportDensity(1280f, 720f, Density(1f), uiScale = 3f).density,
+            normalizeTvViewportDensity(960f, 540f, Density(1f), uiScale = 3f).density,
             0.001f,
         )
         assertEquals(
             MIN_UI_SCALE,
-            normalizeTvViewportDensity(1280f, 720f, Density(1f), uiScale = 0.1f).density,
+            normalizeTvViewportDensity(960f, 540f, Density(1f), uiScale = 0.1f).density,
             0.001f,
         )
     }
@@ -151,5 +152,15 @@ class TvViewportTest {
     fun unmeasuredWindowFallsBackToSystemDensity() {
         val system = Density(3f, fontScale = 1.2f)
         assertEquals(system, normalizeTvViewportDensity(0f, 0f, system))
+    }
+
+    @Test
+    fun invalidMeasurementsNeverProduceAnInvalidDensity() {
+        val system = Density(2f, fontScale = 1.2f)
+        for (invalid in listOf(-1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertEquals(system, normalizeTvViewportDensity(invalid, 540f, system))
+            assertEquals(system, normalizeTvViewportDensity(960f, invalid, system))
+        }
+        assertEquals(2f, normalizeTvViewportDensity(960f, 540f, system, Float.NaN).density, 0.001f)
     }
 }

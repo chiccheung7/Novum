@@ -56,6 +56,8 @@ import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.LocalNovumToast
+import com.novum.tv.ui.component.novumTabContentInset
+import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumNavTab
 import com.novum.tv.ui.component.NovumTopBar
@@ -69,11 +71,11 @@ import kotlinx.coroutines.launch
  * 首页：应用第一屏。
  *
  * 首页由顶栏、Hero、继续观看行和各媒体库内容行组成，内容置于全屏背景之上。
- * 顶栏随列表滚动；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
+ * 顶栏固定在内容上方；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
  *
  * 交互约定：
  * - 进入页面首焦落在 Hero 播放 CTA；无 Hero 时回落到继续观看卡或首个分库卡。
- * - 顶栏随列表滚动；从内容区按上键可自然回到顶栏。
+ * - 顶栏固定在内容上方；从内容区按上键可自然回到顶栏。
  * - 从详情或播放页返回时，静默刷新继续观看和收藏状态。
  * - 内容区按 Back 滚回顶部并聚焦 Hero 播放 CTA；焦点已在 CTA（或无 Hero）时触发二次退出。
  * - 卡片点击进入详情；Hero 播放 CTA 直接播放电影/分集，剧集先解析默认播放集。
@@ -233,7 +235,7 @@ fun HomeScreen(
  *
  * 使用 [NovumBrowseScaffold] 处理首焦、行下标和顶部留白。
  *
- * 顶栏是列表 item 0；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
+ * 顶栏由导航宿主固定；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
  *
  * @param feed 聚合数据。
  * @param focusEpoch 首焦重锚版本号：load 成功后递增，驱动骨架重试首焦。
@@ -267,6 +269,9 @@ fun HomeContent(
     showCalendar: Boolean = false,
 ) {
     val context = LocalContext.current
+    val hostedNavigation = LocalNovumTabNavigation.current
+    val standaloneTabFocus = remember { FocusRequester() }
+    val topBarFocus = hostedNavigation?.selectedTabFocus ?: standaloneTabFocus
 
     // 预取后续 Hero 候选背景图；预取与显示共用解码尺寸以命中内存缓存。
     val density = LocalDensity.current
@@ -304,7 +309,15 @@ fun HomeContent(
     var settledBackdropUrl by remember { mutableStateOf<String?>(null) }
     var heroActionsHaveFocus by remember { mutableStateOf(false) }
     val currentBackdropUrl = displayEntry?.let { it.backdropUrl ?: it.imageUrl }
-    SideEffect { onHeroAvailabilityChanged?.invoke(displayEntry != null) }
+    SideEffect {
+        onHeroAvailabilityChanged?.invoke(displayEntry != null)
+    }
+    LaunchedEffect(isPageVisible) {
+        // Leaving and returning to Home starts a fresh normal countdown. The
+        // focus node can remain mounted while its page is hidden, so clear the
+        // extended confirmation window on both visibility transitions.
+        heroActionsHaveFocus = false
+    }
 
     LaunchedEffect(feed.hero, heroActionsHaveFocus) {
         val heroes = feed.hero
@@ -364,7 +377,7 @@ fun HomeContent(
     val heroRestTopPx = rememberSaveable(backdropDensity.density) { mutableFloatStateOf(Float.NaN) }
     val heroRestBottomPx = rememberSaveable(backdropDensity.density) { mutableFloatStateOf(Float.NaN) }
     val defaultHeroTop = with(backdropDensity) {
-        (NovumDimens.SafeVertical + NovumDimens.TopBarHeight + NovumDimens.RowGap).toPx()
+        0.dp.toPx()
     }
     LaunchedEffect(listState) {
         snapshotFlow {
@@ -417,7 +430,9 @@ fun HomeContent(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) interactionTick++
+                if (event.type == KeyEventType.KeyDown) {
+                    interactionTick++
+                }
                 false // 不消费：只做操作侦测
             },
     ) {
@@ -437,56 +452,34 @@ fun HomeContent(
 
         NovumBrowseScaffold(
             listState = listState,
-            // 顶栏是列表 item 0（随页滚动），列表本身透明叠在全屏背景上
-            topInset = NovumDimens.SafeVertical,
+            topInset = if (displayEntry != null) 0.dp else novumTabContentInset(),
+            focusTopMargin = novumTabContentInset() + NovumDimens.FocusBleed,
             firstFocus = firstFocus,
             focusEpoch = focusEpoch,
             enter = true,
             backgroundColor = Color.Transparent,
         ) {
-            // 顶栏行（item 0）：随列表滚动；背后即全屏背景（顶部遮罩兜可读性）。
-            // 顶栏只留右侧图标行，ClearLogo 下移进 Hero 信息块
-            row(key = "nav") {
-                val topBarScope = rememberCoroutineScope()
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = NovumDimens.SafeHorizontal)
-                        // 焦点进顶栏即整页回顶：bring-into-view 只满足
-                        // 边距就停——顶栏贴着视口顶但列表没到 0，安全区露不出
-                        // 来。聚焦顶栏表示明确的
-                        // 「回最上方」意图，直接整页滚回列表原点
-                        .onFocusChanged { state ->
-                            if (state.hasFocus) {
-                                topBarScope.launch {
-                                    runCatchingSuspend { listState.animateScrollToItem(0) }
-                                }
-                            }
-                        },
-                ) {
-                    // ClearLogo 显示在 Hero 信息块顶部；顶栏仅保留右侧图标行。
-                    NovumTopBar(
-                        current = NovumNavTab.Home,
-                        onNavigateTab = onNavigateTab,
-                        showCalendar = showCalendar,
-                        showWatchParty = showCalendar,
-                    )
-                }
-            }
             if (displayEntry != null) {
                 row(key = HERO_ROW_KEY) {
-                    // Hero 是首屏内容；顶部留白由 [HERO_ZONE_TOP_OFFSET] 控制。
-                    Box(
-                        modifier = Modifier
-                            .padding(top = HERO_ZONE_TOP_OFFSET)
-                            // 操作区获焦后使用较长轮播间隔，离开后恢复普通间隔。
-                            .onFocusChanged { heroActionsHaveFocus = it.hasFocus },
-                    ) {
+                    // Hero 是首屏内容；顶部安全线由宿主固定导航层统一保留。
+                    Box {
                         HeroSection(
                             entry = displayEntry,
                             onPlay = onPlay,
                             onDetail = onOpenDetail,
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
+                            onActionFocusChanged = { heroActionsHaveFocus = it },
+                            topBarFocus = topBarFocus,
+                            pageIndex = heroRotateIndex,
+                            pageCount = feed.hero.size,
+                            onPageChange = { index ->
+                                feed.hero.getOrNull(index)?.let { entry ->
+                                    heroRotateIndex = index
+                                    displayEntry = entry
+                                    interactionTick++
+                                }
+                            },
                         )
                     }
                 }
@@ -524,6 +517,21 @@ fun HomeContent(
                 )
             }
         }
+        if (hostedNavigation == null) {
+            Box(
+                Modifier.align(Alignment.TopCenter)
+                    .padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.SafeVertical),
+            ) {
+                NovumTopBar(
+                    current = NovumNavTab.Home,
+                    onNavigateTab = onNavigateTab,
+                    showCalendar = showCalendar,
+                    showWatchParty = showCalendar,
+                    selectedTabFocus = topBarFocus,
+                    contentFocus = firstFocus,
+                )
+            }
+        }
     }
 }
 
@@ -551,11 +559,8 @@ private const val BACK_TO_TOP_INSTANT_THRESHOLD = 4
 /** 瞬时跳到的目标行（留 1 行给动画）。 */
 private const val BACK_TO_TOP_INSTANT_TARGET = 1
 
-/** Hero 区相对顶栏的顶部留白。 */
-private val HERO_ZONE_TOP_OFFSET = 24.dp
-
-/** 设计预览：1280×720dp 对应1920×1080 @240dpi（tv 三米观看基准）。 */
-@Preview(name = "TV 1080p", widthDp = 1280, heightDp = 720)
+/** 设计预览：960×540dp 官方 TV 画布。 */
+@Preview(name = "TV 1080p", widthDp = 960, heightDp = 540)
 @Composable
 private fun HomeScreenPreview() {
     val entry = HomeEntry(

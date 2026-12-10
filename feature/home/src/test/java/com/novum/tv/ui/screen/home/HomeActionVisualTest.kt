@@ -43,7 +43,7 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Offline pixel preview of the real Hero, with fictional metadata and no network assets. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HomeActionVisualTest {
     @get:Rule
@@ -60,7 +60,7 @@ class HomeActionVisualTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 1f)) {
                 NovumTheme {
-                    Box(Modifier.requiredSize(1280.dp, 720.dp).background(NovumPalette.Ink).padding(top = 120.dp)) {
+                    Box(Modifier.requiredSize(960.dp, 540.dp).background(NovumPalette.Ink).padding(top = 120.dp)) {
                         HeroSection(
                             entry = HomeEntry(
                                 id = "offline-hero",
@@ -89,7 +89,7 @@ class HomeActionVisualTest {
         val textLayouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("立即播放", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayouts) }
-        assertTrue("Playback CTA should fit its icon and four characters", play.width in 160f..200f)
+        assertTrue("Playback CTA should fit its icon and four characters", play.width in 130f..190f)
         assertEquals("Hero actions should keep equal height", detail.height, play.height, 1f)
         assertTrue("Focused playback action should retain a gap to details", play.right < detail.left)
         assertTrue(textLayouts.isNotEmpty())
@@ -101,8 +101,8 @@ class HomeActionVisualTest {
         shadowOf(Looper.getMainLooper()).idleFor(32L, TimeUnit.MILLISECONDS)
         composeRule.activityRule.scenario.onActivity { activity ->
             val view = activity.window.decorView
-            assertEquals(1280, view.width)
-            assertEquals(720, view.height)
+            assertEquals(960, view.width)
+            assertEquals(540, view.height)
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.invalidate()
             view.draw(Canvas(bitmap))

@@ -1,68 +1,53 @@
 package com.novum.tv.ui.screen.home
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Text
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
-import com.novum.tv.ui.component.NovumButton
-import com.novum.tv.ui.component.novumActionButtonWidth
-import com.novum.tv.ui.component.NovumMediaInfoBlock
+import com.novum.tv.ui.component.NovumImage
+import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
+import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
-/**
- * 首页 Hero 区：信息块与大号双 CTA。
- */
-
-/** Hero 信息块宽度；简介行数随可用高度调整。 */
-private val HERO_INFO_WIDTH = 720.dp
-
-/** Hero 操作间距。 */
-private val HERO_CTA_GAP = 20.dp
-
-/** Hero 双 CTA 高度（= 全站统一按钮高度 [NovumDimens.ButtonHeight]）。 */
-private val HERO_CTA_HEIGHT = NovumDimens.ButtonHeight
-
-/** Hero 区在短屏幕收紧最低高度，丰富元信息/大字体可继续向下生长。 */
-private val HERO_INFO_ZONE_MIN_H = 360.dp
-private val HERO_INFO_ZONE_MAX_H = 420.dp
-
-/** 简介 → 双 CTA 间距（CTA 不再沉底，跟简介保持合适距离即可）。 */
-private val HERO_OVERVIEW_TO_CTA = 24.dp
+/** Official 960 × 540 immersive carousel geometry, shared by content and skeleton. */
+internal val HOME_HERO_HEIGHT = 380.dp
+internal val HOME_HERO_CONTENT_WIDTH = 484.dp
+internal val HOME_HERO_BOTTOM = 24.dp
 
 /**
- * Hero 区在页面级全屏背景 [FullScreenBackdrop] 上展示媒体信息和播放/详情双 CTA。
- * 信息块沿 [NovumDimens.SafeHorizontal] 对齐；播放 CTA 为首焦目标。
- * 内容由页面轮播驱动，普通停留 6 秒、操作区聚焦 18 秒后切换，按键操作会重置计时。
- *
- * @param entry 当前展示作品（页面轮播驱动）。
- * @param onPlay 播放当前作品；剧集由页面解析为具体分集。
- * @param onDetail 打开详情页。
- * @param firstFocus 非空时挂到「立即播放」CTA（首焦落点）。
- * @param onPlayFocused 「立即播放」CTA 焦点变化回调（Back 分层状态）。
+ * Information is bottom aligned inside the 380dp featured area. It may grow for
+ * accessibility text instead of compressing the actions or overlapping the next row.
+ * Horizontal keys at the action edges change the slide and keep the action focused.
  */
 @Composable
 internal fun HeroSection(
@@ -71,152 +56,132 @@ internal fun HeroSection(
     onDetail: (String) -> Unit,
     firstFocus: FocusRequester?,
     onPlayFocused: ((Boolean) -> Unit)? = null,
+    onActionFocusChanged: ((Boolean) -> Unit)? = null,
+    topBarFocus: FocusRequester? = null,
+    pageIndex: Int = 0,
+    pageCount: Int = 1,
+    onPageChange: (Int) -> Unit = {},
 ) {
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val zoneHeight = adaptiveHeroInfoZoneHeight(windowHeight)
-    val overviewLines = adaptiveHeroOverviewLines(zoneHeight)
+    val contentTopInset = maxOf(100.dp, novumTabContentInset() + 24.dp)
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = zoneHeight),
+        modifier = Modifier.fillMaxWidth().heightIn(min = adaptiveHeroInfoZoneHeight(windowHeight)),
+        contentAlignment = Alignment.BottomStart,
     ) {
         if (entry != null) {
-            HeroInfoBlock(
-                entry = entry,
-                firstFocus = firstFocus,
-                onPlayFocused = onPlayFocused,
-                overviewLines = overviewLines,
-                onDetail = { onDetail(entry.seriesId ?: entry.id) },
-                onPlay = { onPlay(entry) },
-            )
-        }
-    }
-}
-
-/**
- * Hero 信息块：首页与详情共用 [NovumMediaInfoBlock]，包含标题、元信息、标签、
- * 格式标志和简介；其下方为播放与详情双 CTA。
- *
- * @param entry 当前展示作品。
- * @param firstFocus 非空时挂到「立即播放」CTA（首焦落点）。
- * @param onPlayFocused 「立即播放」CTA 焦点变化回调（Back 分层状态）。
- * @param onDetail 「详情」CTA。
- * @param onPlay 「播放」CTA。
- */
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun HeroInfoBlock(
-    entry: HomeEntry,
-    firstFocus: FocusRequester?,
-    onPlayFocused: ((Boolean) -> Unit)? = null,
-    overviewLines: Int,
-    onDetail: () -> Unit,
-    onPlay: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .width(HERO_INFO_WIDTH)
-            // 与全局内容对齐线一致。
-            .padding(start = NovumDimens.SafeHorizontal),
-    ) {
-        // 信息块由 designsystem 组件渲染；有 ClearLogo 时将文字标题放进元信息行。
-        NovumMediaInfoBlock(
-            title = entry.title,
-            // ClearLogo 放在信息块顶部；无 logo 时显示文字标题。
-            logoUrl = entry.logoUrl,
-            metaParts = buildList {
-                entry.year?.let { add(it.toString()) }
-                when (entry.type) {
-                    "Movie" -> add(stringResource(R.string.home_entry_movie))
-                    "Series" -> add(stringResource(R.string.home_entry_series))
-                }
-                // 分级/分辨率插在类型与片长中间
-                entry.officialRating?.takeIf { it.isNotBlank() }?.let { add(it) }
-                entry.resolution?.let { add(it) }
-                entry.runtimeMinutes?.let { add(formatRuntime(it)) }
-                entry.rating?.takeIf { it > 0f }?.let {
-                    add(String.format(java.util.Locale.US, "%.1f", it))
-                }
-            },
-            genreTags = entry.genres.take(2),
-            // 只显示动态范围；编码类标签不再上屏
-            formatBadges = entry.videoFormats,
-            overview = entry.overview,
-            overviewLines = overviewLines,
-        )
-        // 简介与双 CTA 之间使用固定间距。
-        Spacer(modifier = Modifier.height(HERO_OVERVIEW_TO_CTA))
-        // 大字体时两个操作可自然换行。
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(HERO_CTA_GAP),
-            verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
-        ) {
-            HeroPlayButton(
-                onClick = onPlay,
-                firstFocus = firstFocus,
-                onPlayFocused = onPlayFocused,
-            )
-            NovumButton(
-                onClick = onDetail,
-                centerContent = true,
-                modifier = Modifier
-                    .width(novumActionButtonWidth())
-                    .heightIn(min = HERO_CTA_HEIGHT),
+            Column(
+                modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, top = contentTopInset, bottom = HOME_HERO_BOTTOM)
+                    .width(HOME_HERO_CONTENT_WIDTH),
             ) {
-                Text(
-                    text = stringResource(R.string.home_hero_detail),
-                    style = NovumType.ButtonLg,
-                    maxLines = 1,
-                )
+                val metadata = buildList {
+                    entry.year?.let { add(it.toString()) }
+                    addAll(entry.genres.take(2))
+                    entry.officialRating?.takeIf { it.isNotBlank() }?.let(::add)
+                    entry.runtimeMinutes?.let { add(formatRuntime(it)) }
+                    entry.resolution?.let(::add)
+                    addAll(entry.videoFormats.take(2))
+                }
+                if (metadata.isNotEmpty()) {
+                    Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
+                        color = NovumPalette.PaperMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                }
+                var logoReady by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
+                Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                    if (!logoReady) {
+                        Text(entry.title, style = NovumType.Title, color = NovumPalette.Paper,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (!entry.logoUrl.isNullOrBlank()) {
+                        NovumImage(
+                            entry.logoUrl, entry.title, Modifier.width(320.dp).height(52.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            alignment = Alignment.CenterStart,
+                            onLoadState = { if (!it) logoReady = false },
+                            onSettled = { logoReady = it },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                entry.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                    Text(overview, style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
+                        minLines = 2, maxLines = adaptiveHeroOverviewLines(HOME_HERO_HEIGHT), overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(28.dp))
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HeroAction(onClick = { onPlay(entry) }, primary = true,
+                        modifier = Modifier.then(topBarFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier).then(firstFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
+                            .onFocusChanged { state ->
+                                onPlayFocused?.invoke(state.isFocused)
+                                onActionFocusChanged?.invoke(state.hasFocus)
+                            }
+                            .onPreviewKeyEvent {
+                                if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
+                                    onPageChange((pageIndex - 1 + pageCount) % pageCount); true
+                                } else false
+                            },
+                    ) {
+                        Icon(NovumIcons.Play, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.home_hero_play), style = NovumType.ButtonLg, maxLines = 1)
+                    }
+                    HeroAction(onClick = { onDetail(entry.seriesId ?: entry.id) },
+                        modifier = Modifier.then(topBarFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier).onPreviewKeyEvent {
+                            if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                onPageChange((pageIndex + 1) % pageCount); true
+                            } else false
+                        }.onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) },
+                    ) { Text(stringResource(R.string.home_hero_detail), style = NovumType.ButtonLg, maxLines = 1) }
+                }
+            }
+            if (pageCount > 1) {
+                val pageDescription = stringResource(R.string.home_hero_page_description, pageIndex + 1, pageCount)
+                Row(
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .padding(end = NovumDimens.SafeHorizontal, bottom = HOME_HERO_BOTTOM)
+                        .background(NovumPalette.GlassDeep, NovumShapes.Pill)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .semantics { contentDescription = pageDescription },
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    repeat(pageCount) { index ->
+                        Box(Modifier.size(8.dp).background(if (index == pageIndex) NovumPalette.Paper else NovumPalette.Border, CircleShape))
+                    }
+                }
             }
         }
     }
 }
 
-internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp =
-    (windowHeight * 0.58f).coerceIn(HERO_INFO_ZONE_MIN_H, HERO_INFO_ZONE_MAX_H)
-
-internal fun adaptiveHeroOverviewLines(zoneHeight: Dp): Int = when {
-    zoneHeight < 390.dp -> 3
-    zoneHeight < 410.dp -> 4
-    else -> 5
-}
-
-/**
- * 「立即播放」CTA：沿用统一最小高度，宽度由播放图标与文案决定。
- *
- * 电影直接起播；剧集由页面解析默认播放分集。
- */
+/** Buttons retain 40dp targets at normal text size and expand with system font scale. */
 @Composable
-private fun HeroPlayButton(
+private fun HeroAction(
     onClick: () -> Unit,
-    firstFocus: FocusRequester?,
-    onPlayFocused: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
 ) {
-    NovumButton(
+    Button(
         onClick = onClick,
-        modifier = Modifier
-            .heightIn(min = HERO_CTA_HEIGHT)
-            .then(firstFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
-            .then(
-                if (onPlayFocused != null) {
-                    Modifier.onFocusChanged { onPlayFocused(it.isFocused) }
-                } else {
-                    Modifier
-                },
-            ),
-    ) {
-        Icon(NovumIcons.Play, contentDescription = null, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.home_hero_play),
-            style = NovumType.ButtonLg,
-            maxLines = 1,
-        )
-    }
+        modifier = modifier.heightIn(min = 40.dp),
+        shape = ButtonDefaults.shape(NovumShapes.Pill),
+        scale = ButtonDefaults.scale(focusedScale = 1.05f, pressedScale = 1f),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        colors = ButtonDefaults.colors(
+            containerColor = if (primary) NovumPalette.Paper else NovumPalette.SurfaceHigh,
+            contentColor = if (primary) NovumPalette.Ink else NovumPalette.Paper,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.PaperPressed,
+            pressedContentColor = NovumPalette.Ink,
+        ),
+        content = content,
+    )
 }
 
-/** 片长格式化：小于 60 分钟显示分钟，否则显示小时和分钟。 */
+internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp = HOME_HERO_HEIGHT
+internal fun adaptiveHeroOverviewLines(zoneHeight: Dp): Int = 2
+
 @Composable
 private fun formatRuntime(minutes: Int): String = when {
     minutes < 60 -> stringResource(R.string.media_runtime_minutes, minutes)

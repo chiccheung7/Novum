@@ -28,15 +28,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-xhdpi")
 class LibraryCardSizingTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
     fun directoryFillsThreeLandscapeCardsAcrossThePageAndLoadingCardsMatch() {
         val loading = mutableStateOf(false)
-        mount(1280.dp, loading)
-        composeRule.onNodeWithContentDescription("测试库1").assertIsDisplayed().assertWidthIsEqualTo(368.dp)
+        mount(960.dp, loading)
+        composeRule.onNodeWithContentDescription("测试库1").assertIsDisplayed().assertWidthIsEqualTo(270.667.dp)
         val first = composeRule.onNodeWithContentDescription("测试库1").fetchSemanticsNode().boundsInRoot
         val third = composeRule.onNodeWithContentDescription("测试库3").fetchSemanticsNode().boundsInRoot
         val fourth = composeRule.onNodeWithContentDescription("测试库4").fetchSemanticsNode().boundsInRoot
@@ -46,7 +46,7 @@ class LibraryCardSizingTest {
         assertTrue("第四张卡应进入下一行", fourth.top > first.top)
 
         composeRule.runOnIdle { loading.value = true }
-        composeRule.onNodeWithTag("media-skeleton-card-0").assertIsDisplayed().assertWidthIsEqualTo(368.dp)
+        composeRule.onNodeWithTag("media-skeleton-card-0").assertIsDisplayed().assertWidthIsEqualTo(270.667.dp)
         val skeletonFirst = composeRule.onNodeWithTag("media-skeleton-card-0").fetchSemanticsNode().boundsInRoot
         val skeletonFourth = composeRule.onNodeWithTag("media-skeleton-card-3").fetchSemanticsNode().boundsInRoot
         assertEquals("加载与完成态首卡对齐", first.left, skeletonFirst.left, 1f)
@@ -58,7 +58,7 @@ class LibraryCardSizingTest {
     @Test
     fun narrowDirectoryAndItsSkeletonClampCardsToTheAvailableWidth() {
         val loading = mutableStateOf(false)
-        mount(336.dp, loading)
+        mount(316.dp, loading)
         composeRule.onNodeWithContentDescription("测试库1").assertIsDisplayed().assertWidthIsEqualTo(200.dp)
         val first = composeRule.onNodeWithContentDescription("测试库1").fetchSemanticsNode().boundsInRoot
         val host = composeRule.onNodeWithTag("library-sizing-host").fetchSemanticsNode().boundsInRoot
@@ -71,11 +71,29 @@ class LibraryCardSizingTest {
         assertTrue(skeleton.right <= host.right)
     }
 
+    @Test
+    @Config(qualifiers = "w1280dp-h720dp-xhdpi")
+    fun fractionalPixelCardWidthsKeepAllThreeColumnsInLoadedAndLoadingGrids() {
+        val loading = mutableStateOf(false)
+        mount(1280.dp, loading)
+        val first = composeRule.onNodeWithContentDescription("测试库1").fetchSemanticsNode().boundsInRoot
+        val third = composeRule.onNodeWithContentDescription("测试库3").fetchSemanticsNode().boundsInRoot
+        val host = composeRule.onNodeWithTag("library-sizing-host").fetchSemanticsNode().boundsInRoot
+        assertEquals("卡宽像素取整不能把第三张卡挤到下一行", first.top, third.top, 1f)
+        assertEquals("第三张卡保持右侧安全边距", host.right - (first.left - host.left), third.right, 1f)
+
+        composeRule.runOnIdle { loading.value = true }
+        val skeletonFirst = composeRule.onNodeWithTag("media-skeleton-card-0").fetchSemanticsNode().boundsInRoot
+        val skeletonThird = composeRule.onNodeWithTag("media-skeleton-card-2").fetchSemanticsNode().boundsInRoot
+        assertEquals("骨架保持与完成态相同的列数", skeletonFirst.top, skeletonThird.top, 1f)
+        assertEquals(third.right, skeletonThird.right, 1f)
+    }
+
     private fun mount(width: Dp, loading: androidx.compose.runtime.MutableState<Boolean>) {
         val libraries = (1..6).map { MediaLibrary("library-$it", "测试库$it", "movies", 10, null) }
         composeRule.setContent {
             NovumTheme {
-                Box(Modifier.requiredSize(width, 720.dp).testTag("library-sizing-host")) {
+                Box(Modifier.requiredSize(width, 540.dp).testTag("library-sizing-host")) {
                     if (loading.value) {
                         NovumSkeletonCardGrid(aspectRatio = LANDSCAPE_ASPECT, maxColumns = 3)
                     } else {

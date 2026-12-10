@@ -69,14 +69,14 @@ import org.robolectric.annotation.GraphicsMode
 
 /** Native step-flow acceptance: real TV focus, controlled editors and IME insets. */
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
+@Config(application = Application::class, sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class LoginScreenLayoutTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
     private var observedImeBottomPx = 0
 
     @Test
-    fun protocolPageHasOnlyAvailableProvidersAndRestoresTheSelectedCardOnBack() {
+    fun providerPageHasOnlyAvailableProvidersAndRestoresTheSelectedCardOnBack() {
         showLogin(LoginViewModel(NoopAuthRepository))
         composeRule.onNode(hasText("选择媒体服务")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
@@ -86,7 +86,7 @@ class LoginScreenLayoutTest {
 
         action("Emby").performKeyInput { pressKey(Key.DirectionRight) }
         action("UHDNow").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNode(hasText("如何登录 UHDNow？")).assertIsDisplayed()
+        composeRule.onNode(hasText("选择登录方式")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         action("登录码").assertIsFocused()
         composeRule.onNode(hasText("浏览器授权") and hasClickAction()).assertDoesNotExist()
@@ -94,16 +94,18 @@ class LoginScreenLayoutTest {
         savePreview("login-methods.png")
         pressBack()
         action("UHDNow").assertIsFocused()
+        assertNoBackAction()
     }
 
     @Test
-    fun firstCodeLoginConfiguresOneUrlThenShowsOnlyTheCodeAndClearsItAfterFailure() {
+    fun firstCodeLoginConfiguresSplitServerFieldsThenShowsOnlyTheCodeAndClearsItAfterFailure() {
         val repository = RecordingLoginRepository()
         val viewModel = LoginViewModel(repository)
         showLogin(viewModel)
         chooseUhdMethod("登录码")
-        composeRule.onNode(hasText("连接到 UHDNow")).assertIsDisplayed()
-        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        composeRule.onNode(hasText("设置服务器地址")).assertIsDisplayed()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
+        input("端口").assertTextEquals("443")
         input("服务器地址").assertIsFocused().performTextInput("https://api.example/base")
         savePreview("login-server-setup.png")
         click("保存并继续")
@@ -140,7 +142,7 @@ class LoginScreenLayoutTest {
         action("账号密码").assertIsFocused()
         click("账号密码")
         composeRule.onNode(hasText("账号密码登录")).assertIsDisplayed()
-        composeRule.onNode(hasText("连接到 UHDNow")).assertDoesNotExist()
+        composeRule.onNode(hasText("设置服务器地址")).assertDoesNotExist()
         composeRule.runOnIdle {
             assertEquals("https://api.example/base", viewModel.state.value.server)
             assertEquals("", viewModel.state.value.password)
@@ -156,13 +158,14 @@ class LoginScreenLayoutTest {
         input("用户名").performTextInput("viewer")
         input("密码").performTextInput("private-password")
         click("更换服务器")
-        input("服务器地址").assertTextEquals("https://emby.example:443/emby")
+        input("服务器地址").assertTextEquals("emby.example/emby")
             .performTextReplacement("https://unsaved.example/emby")
         pressBack()
         composeRule.onNode(hasText("账号密码登录")).assertIsDisplayed()
+        action("更换服务器").assertIsFocused()
         composeRule.runOnIdle { assertEquals("https://emby.example:443/emby", viewModel.state.value.server) }
         click("更换服务器")
-        input("服务器地址").assertTextEquals("https://emby.example:443/emby")
+        input("服务器地址").assertTextEquals("emby.example/emby")
             .performTextReplacement("https://new.example/emby")
         click("保存并继续")
         composeRule.runOnIdle {
@@ -288,9 +291,9 @@ class LoginScreenLayoutTest {
         click("Emby")
         configureServer("https://emby.example")
         input("密码").performSemanticsAction(SemanticsActions.RequestFocus)
-        dispatchImeInsets(280)
-        composeRule.runOnIdle { assertEquals(280, observedImeBottomPx) }
-        val keyboardTopPx = 440f
+        dispatchImeInsets(220)
+        composeRule.runOnIdle { assertEquals(220, observedImeBottomPx) }
+        val keyboardTopPx = 320f
         input("密码").performScrollTo().assertIsDisplayed()
         val passwordBounds = input("密码").fetchSemanticsNode().boundsInRoot
         assertTrue(passwordBounds.top >= 0f && passwordBounds.bottom <= keyboardTopPx)
@@ -323,7 +326,106 @@ class LoginScreenLayoutTest {
         assertTrue(bounds.left >= 0f && bounds.right <= 800f && bounds.top >= 0f && bounds.bottom <= 450f)
     }
 
-    private fun showLogin(viewModel: LoginViewModel, width: Int = 1280, height: Int = 720, fontScale: Float = 1f) {
+    @Test
+    fun protocolListUpdatesDefaultPortAndReturnsFocusToItsTrigger() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+        click("Emby")
+        input("服务器地址").assertIsFocused()
+        input("端口").assertTextEquals("443")
+        input("服务器地址").performKeyInput { pressKey(Key.DirectionUp) }
+        action("HTTPS").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        protocolOption("HTTPS").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        protocolOption("HTTP").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        action("HTTP").assertIsFocused()
+        input("端口").assertTextEquals("80")
+        click("HTTP")
+        protocolOption("HTTP").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        protocolOption("HTTPS").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        action("HTTPS").assertIsFocused()
+        input("端口").assertTextEquals("443")
+        assertNoBackAction()
+    }
+
+    @Test
+    fun serverEditorsKeepHorizontalCaretMovementAndInvalidPortRestoresItsFocus() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+        click("Emby")
+        val address = input("服务器地址")
+        address.performTextInput("media.example/proxy")
+        address.performTextInputSelection(TextRange(5))
+        address.performKeyInput { pressKey(Key.DirectionRight) }
+        address.assertIsFocused()
+        assertEquals(TextRange(6), address.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange])
+        address.performImeAction()
+        input("端口").assertIsFocused().performTextReplacement("70000")
+        input("端口").performKeyInput { pressKey(Key.DirectionDown) }
+        action("保存并继续").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        input("端口").assertIsFocused()
+        composeRule.onNode(hasText("端口须为 1–65535")).assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(LoginStep.ConfigureServer, viewModel.state.value.step)
+            assertEquals(LoginUiState.LoginField.Port, viewModel.state.value.missingField)
+        }
+        input("端口").performTextReplacement("9443")
+        input("端口").performImeAction()
+        composeRule.runOnIdle { assertEquals("https://media.example:9443/proxy", viewModel.state.value.server) }
+        assertNoBackAction()
+    }
+
+    @Test
+    fun cancellingHttpConfirmationReturnsToTheLoginActionWithoutSubmitting() {
+        val repository = RecordingLoginRepository()
+        showLogin(LoginViewModel(repository))
+        click("Emby")
+        configureServer("http://tv.local:8096")
+        input("用户名").performTextInput("viewer")
+        input("密码").performTextInput("typed-password")
+        click("登录")
+        action("取消").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        action("登录").assertIsFocused()
+        composeRule.runOnIdle { assertTrue(repository.servers.isEmpty()) }
+    }
+
+    @Test
+    fun phoneCodeHelperShowsOnlyTheConfiguredWebPageAndNeverExchangesACode() {
+        val repository = RecordingLoginRepository()
+        val viewModel = LoginViewModel(repository)
+        showLogin(viewModel)
+        chooseUhdMethod("登录码")
+        configureServer("https://api.example")
+        click("手机获取登录码")
+        input("服务网页地址").assertIsFocused().assertTextEquals("")
+            .performTextInput("http://web.example")
+        click("显示二维码")
+        input("服务网页地址").assertIsFocused()
+        composeRule.onNode(hasText("请输入有效的 HTTPS 网页地址")).assertIsDisplayed()
+        input("服务网页地址").performTextReplacement("https://web.example/login")
+        click("显示二维码")
+        composeRule.onNode(hasContentDescription("UHDNow 登录网页二维码")).assertIsDisplayed()
+        composeRule.onNode(hasText("https://web.example/login")).assertIsDisplayed()
+        composeRule.onNode(hasText("扫码打开网页，获取 8 位登录码后在电视输入")).assertIsDisplayed()
+        action("输入登录码").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals("https://web.example/login", viewModel.state.value.webBase)
+            assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
+            assertTrue(repository.codes.isEmpty())
+            assertTrue(repository.servers.isEmpty())
+        }
+        click("输入登录码")
+        action("手机获取登录码").assertIsFocused()
+        input("8 位登录码").assertIsDisplayed()
+        assertNoBackAction()
+    }
+
+    private fun assertNoBackAction() {
+        listOf("返回", "返回选择服务", "返回选择方式", "返回登录").forEach { text ->
+            composeRule.onNode(hasText(text) and hasClickAction()).assertDoesNotExist()
+        }
+    }
+
+    private fun showLogin(viewModel: LoginViewModel, width: Int = 960, height: Int = 540, fontScale: Float = 1f) {
         composeRule.activityRule.scenario.onActivity { activity ->
             activity.enableEdgeToEdge()
             WindowCompat.getInsetsController(activity.window, activity.window.decorView)
@@ -350,8 +452,8 @@ class LoginScreenLayoutTest {
     private fun dispatchImeInsets(bottomPx: Int) {
         composeRule.activityRule.scenario.onActivity { activity ->
             val decorView = activity.window.decorView
-            assertEquals("IME assertions use the real 1280px window", 1280, decorView.width)
-            assertEquals("IME assertions use the real 720px window", 720, decorView.height)
+            assertEquals("IME assertions use the real 960px window", 960, decorView.width)
+            assertEquals("IME assertions use the real 540px window", 540, decorView.height)
             ViewCompat.dispatchApplyWindowInsets(
                 decorView,
                 WindowInsetsCompat.Builder()
@@ -373,8 +475,8 @@ class LoginScreenLayoutTest {
         assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
         composeRule.activityRule.scenario.onActivity { activity ->
             val view = activity.window.decorView
-            assertEquals("Preview uses the real window", 1280, view.width)
-            assertEquals("Preview uses the real window", 720, view.height)
+            assertEquals("Preview uses the real window", 960, view.width)
+            assertEquals("Preview uses the real window", 540, view.height)
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             fun invalidateTree(node: android.view.View) {
                 node.invalidate()
@@ -392,6 +494,7 @@ class LoginScreenLayoutTest {
     }
 
     private fun action(text: String) = composeRule.onNode(hasText(text) and hasClickAction())
+    private fun protocolOption(text: String) = composeRule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
     private fun input(description: String) = composeRule.onNode(hasContentDescription(description) and hasSetTextAction())
     private fun rememberSwitch() = composeRule.onNode(hasContentDescription("记住登录状态") and hasClickAction())
 
@@ -402,7 +505,7 @@ class LoginScreenLayoutTest {
 
     private fun chooseUhdMethod(text: String) {
         click("UHDNow")
-        composeRule.onNode(hasText("如何登录 UHDNow？")).assertIsDisplayed()
+        composeRule.onNode(hasText("选择登录方式")).assertIsDisplayed()
         click(text)
     }
 

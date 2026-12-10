@@ -13,6 +13,11 @@ snapshot excludes the precompiled FFmpeg decoder AAR from the private
 baseline. It does not grant rights to that omitted binary.
 See docs/third-party-notices.md.
 
+The login QR helper uses ZXing Core 3.5.4.
+Copyright (C) 2010 ZXing authors.
+Licensed under the Apache License, Version 2.0. The license and notice are
+packaged as assets/licenses/ZXing-Apache-2.0.txt and ZXing-NOTICE.txt.
+
 The optional Media3 FFmpeg extension built from this development source also
 incorporates dav1d 1.5.5 for AV1 software decoding under the BSD 2-Clause License.
 Copyright 2018-2025, VideoLAN and dav1d authors. All rights reserved.

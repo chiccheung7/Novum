@@ -1,10 +1,15 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,26 +17,43 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import kotlinx.coroutines.launch
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
+import com.novum.tv.ui.theme.NovumType
 
-/**
- * 顶部导航条：首页右上四个入口（收藏、分类、搜索、设置），左上角可注入 Hero ClearLogo。
- * 点当前页图标为 no-op；退出登录仅在设置页提供。
- *
- * @param current 当前所在页签。
- * @param onNavigateTab 页签导航回调。
- * @param leading 左上角槽位：首页传 Hero ClearLogo。
- */
+/** Transparent, fixed TV tab row. Focus activates a page; Down enters its content. */
 @Composable
 fun NovumTopBar(
     current: NovumNavTab,
@@ -40,98 +62,118 @@ fun NovumTopBar(
     leading: (@Composable () -> Unit)? = null,
     showCalendar: Boolean = false,
     showWatchParty: Boolean = false,
+    selectedTabFocus: FocusRequester? = null,
+    contentFocus: FocusRequester? = null,
 ) {
+    val focusManager = LocalFocusManager.current
+    val navigation = LocalNovumTabNavigation.current
+    val tabs = visibleNovumTabs(showCalendar, showWatchParty)
+    val tabHeight = novumTabHeight()
+    val scope = rememberCoroutineScope()
+    val enterContent = {
+        val requested = navigation?.enterContent() == true ||
+            contentFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
+        if (!requested) focusManager.moveFocus(FocusDirection.Down)
+    }
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            // 最小高度：leading 放大（如 88dp ClearLogo）时行随内容长高
-            .heightIn(min = NovumDimens.TopBarHeight),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (leading != null) {
             leading()
+            Spacer(Modifier.width(16.dp))
         }
-        Spacer(modifier = Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(ICON_GAP)) {
-            NovumTopIcon(
-                icon = NovumIcons.Favorite,
-                label = stringResource(R.string.top_nav_favorites),
-                current = current,
-                target = NovumNavTab.Favorites,
-                onNavigateTab = onNavigateTab,
-            )
-            NovumTopIcon(
-                icon = NovumIcons.Library,
-                label = stringResource(R.string.library_title),
-                current = current,
-                target = NovumNavTab.Libraries,
-                onNavigateTab = onNavigateTab,
-            )
-            if (showCalendar) NovumTopIcon(
-                icon = NovumIcons.Calendar,
-                label = "日历",
-                current = current,
-                target = NovumNavTab.Calendar,
-                onNavigateTab = onNavigateTab,
-            )
-            if (showWatchParty) NovumTopIcon(
-                icon = NovumIcons.WatchParty,
-                label = stringResource(R.string.top_nav_watch_party),
-                current = current,
-                target = NovumNavTab.WatchParty,
-                onNavigateTab = onNavigateTab,
-            )
-            NovumTopIcon(
-                icon = NovumIcons.Search,
-                label = stringResource(R.string.top_nav_search),
-                current = current,
-                target = NovumNavTab.Search,
-                onNavigateTab = onNavigateTab,
-            )
-            NovumTopIcon(
-                icon = NovumIcons.Settings,
-                label = stringResource(R.string.top_nav_settings),
-                current = current,
-                target = NovumNavTab.Settings,
-                onNavigateTab = onNavigateTab,
-            )
+        tabs.forEach { target ->
+            val bringIntoView = androidx.compose.runtime.remember(target) { BringIntoViewRequester() }
+            val label = when (target) {
+                NovumNavTab.Home -> stringResource(R.string.top_nav_home)
+                NovumNavTab.Libraries -> stringResource(R.string.library_title)
+                NovumNavTab.Favorites -> stringResource(R.string.top_nav_favorites)
+                NovumNavTab.Calendar -> stringResource(R.string.top_nav_calendar)
+                NovumNavTab.WatchParty -> stringResource(R.string.top_nav_watch_party)
+                NovumNavTab.Search -> stringResource(R.string.top_nav_search)
+                NovumNavTab.Settings -> stringResource(R.string.top_nav_settings)
+            }
+            val icon = when (target) {
+                NovumNavTab.Home -> NovumIcons.Home
+                NovumNavTab.Libraries -> NovumIcons.Library
+                NovumNavTab.Favorites -> NovumIcons.Favorite
+                NovumNavTab.Calendar -> NovumIcons.Calendar
+                NovumNavTab.WatchParty -> NovumIcons.WatchParty
+                NovumNavTab.Search -> NovumIcons.Search
+                NovumNavTab.Settings -> NovumIcons.Settings
+            }
+            Button(
+                onClick = {
+                    if (current != target) onNavigateTab(target)
+                    enterContent()
+                },
+                modifier = Modifier
+                    .heightIn(min = tabHeight)
+                    .bringIntoViewRequester(bringIntoView)
+                    .then(if (current == target && selectedTabFocus != null) Modifier.focusRequester(selectedTabFocus) else Modifier)
+                    .focusProperties { up = FocusRequester.Cancel }
+                    .onFocusChanged { state ->
+                        if (state.isFocused) {
+                            scope.launch { bringIntoView.bringIntoView() }
+                            // A selected pill may receive the window's initial focus;
+                            // that must not suppress the page's own first-focus target.
+                            // Moving onto a different pill is an explicit navigation
+                            // gesture and keeps focus in the fixed row while the page
+                            // destination is replaced.
+                            if (current != target || navigation?.contentHadFocus == true) {
+                                navigation?.retainHeaderFocus = true
+                                if (current != target) onNavigateTab(target)
+                            }
+                        }
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                            enterContent()
+                            true
+                        } else false
+                    }
+                    .semantics {
+                        contentDescription = label
+                        selected = current == target
+                    },
+                shape = ButtonDefaults.shape(NovumShapes.Pill),
+                scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),
+                colors = ButtonDefaults.colors(
+                    containerColor = if (current == target) NovumPalette.SurfaceHigh else Color.Transparent,
+                    contentColor = NovumPalette.Paper,
+                    focusedContainerColor = NovumPalette.Paper,
+                    focusedContentColor = NovumPalette.Ink,
+                    pressedContainerColor = NovumPalette.PaperPressed,
+                    pressedContentColor = NovumPalette.Ink,
+                ),
+                contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 0.dp, bottom = 0.dp),
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(label, style = NovumType.Button, maxLines = 1)
+            }
         }
     }
 }
 
-/** 顶栏入口复用全站图标按钮的玻璃底、描边与焦点配色，点当前页 no-op。 */
-@Composable
-private fun NovumTopIcon(
-    icon: ImageVector,
-    label: String,
-    current: NovumNavTab,
-    target: NovumNavTab,
-    onNavigateTab: (NovumNavTab) -> Unit,
-) {
-    NovumIconButton(
-        icon = icon,
-        contentDescription = label,
-        size = TOP_ICON_SIZE,
-        onClick = { if (current != target) onNavigateTab(target) },
-    )
-}
-
-/** 顶栏入口图标尺寸：小于全站默认图标钮（64），但要保证 10ft 下可辨认与可聚焦。 */
-private val TOP_ICON_SIZE = 56.dp
-
-/** 顶栏入口图标间距。 */
-private val ICON_GAP = 12.dp
-
-/** 常驻页的顶部导航页签，不含播放器、详情和登录页。 */
+/** Display order is also the source of page transition direction. */
 enum class NovumNavTab {
     Home,
-    Favorites,
     Libraries,
+    Favorites,
     Calendar,
     WatchParty,
     Search,
     Settings,
 }
+
+fun visibleNovumTabs(showCalendar: Boolean, showWatchParty: Boolean): List<NovumNavTab> =
+    NovumNavTab.entries.filter { tab ->
+        (tab != NovumNavTab.Calendar || showCalendar) &&
+            (tab != NovumNavTab.WatchParty || showWatchParty)
+    }
 
 /**
  * 无顶栏页面的统一骨架：全出血底色、安全区内容盒与返回路径。
@@ -150,7 +192,11 @@ fun NovumContentScaffold(
 ) {
     Box(modifier = modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Spacer(modifier = Modifier.height(NovumDimens.SafeVertical))
+            Spacer(modifier = Modifier.height(
+                if (LocalNovumTabNavigation.current?.active == true) {
+                    novumTabContentInset()
+                } else NovumDimens.SafeVertical,
+            ))
             Box(
                 modifier = Modifier
                     .weight(1f)

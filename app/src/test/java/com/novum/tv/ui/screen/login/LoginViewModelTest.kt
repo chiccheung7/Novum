@@ -86,8 +86,8 @@ class LoginViewModelTest {
 
         runCurrent()
 
-        assertEquals(LoginServerInput("http", "tv.local", "8096"), viewModel.state.value.serverInput)
-        assertEquals("http://tv.local:8096", viewModel.state.value.server)
+        assertEquals(LoginServerInput("http", "tv.local", "80"), viewModel.state.value.serverInput)
+        assertEquals("http://tv.local:80", viewModel.state.value.server)
         assertEquals("kid", viewModel.state.value.username)
         assertEquals("pw", viewModel.state.value.password)
         assertTrue(viewModel.state.value.remember)
@@ -257,15 +257,26 @@ class LoginViewModelTest {
     fun protocolChangesResetThePortToTheSelectedProtocolDefault() {
         val viewModel = LoginViewModel(FakeAuthRepository())
         viewModel.onServerChange("tv.local")
+
+        viewModel.onProtocolChange("http")
+
+        assertEquals(LoginServerInput("http", "tv.local", "80"), viewModel.state.value.serverInput)
+        assertEquals("http://tv.local:80", viewModel.state.value.server)
+        viewModel.onProtocolChange("https")
+        assertEquals(LoginServerInput("https", "tv.local", "443"), viewModel.state.value.serverInput)
+    }
+
+    @Test
+    fun protocolChangesPreserveACustomPort() {
+        val viewModel = LoginViewModel(FakeAuthRepository())
+        viewModel.onServerChange("tv.local")
         viewModel.onPortChange("9443")
 
         viewModel.onProtocolChange("http")
 
-        assertEquals(LoginServerInput("http", "tv.local", "8096"), viewModel.state.value.serverInput)
-        assertEquals("http://tv.local:8096", viewModel.state.value.server)
-        viewModel.onPortChange("9000")
+        assertEquals(LoginServerInput("http", "tv.local", "9443"), viewModel.state.value.serverInput)
         viewModel.onProtocolChange("https")
-        assertEquals(LoginServerInput("https", "tv.local", "443"), viewModel.state.value.serverInput)
+        assertEquals(LoginServerInput("https", "tv.local", "9443"), viewModel.state.value.serverInput)
     }
 
     @Test
@@ -389,7 +400,7 @@ class LoginViewModelTest {
 
         viewModel.onProtocolChange("http")
 
-        assertEquals("http://saved.local:8096", viewModel.state.value.server)
+        assertEquals("http://saved.local:80", viewModel.state.value.server)
         assertEquals("", viewModel.state.value.password)
     }
 
@@ -480,7 +491,7 @@ class LoginViewModelTest {
         val url = "http://media.example:9000/emby"
         url.indices.forEach { viewModel.onServerChange(url.take(it + 1)) }
         viewModel.onProtocolChange("https")
-        assertEquals(LoginServerInput("https", "media.example/emby", "443"), viewModel.state.value.serverInput)
+        assertEquals(LoginServerInput("https", "media.example/emby", "9000"), viewModel.state.value.serverInput)
 
         viewModel.onPortChange("8920")
         assertEquals("https://media.example:8920/emby", viewModel.state.value.server)

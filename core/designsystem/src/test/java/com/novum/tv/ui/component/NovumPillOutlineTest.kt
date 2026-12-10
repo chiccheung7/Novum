@@ -57,7 +57,7 @@ class NovumPillOutlineTest {
                     ) {
                         NovumIconButton(
                             icon = NovumIcons.Play, contentDescription = "icon", onClick = {},
-                            modifier = Modifier.testTag("icon"),
+                            modifier = Modifier.size(64.dp).testTag("icon"),
                         )
                         NovumChip(
                             label = "tab", selected = false, onClick = {},

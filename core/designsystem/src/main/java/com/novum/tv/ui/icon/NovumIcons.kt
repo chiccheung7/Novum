@@ -19,6 +19,32 @@ import androidx.compose.ui.unit.dp
  */
 object NovumIcons {
 
+    val Server: ImageVector by lazy {
+        stroked("novum_server") {
+            moveTo(4f, 3f); lineTo(20f, 3f); lineTo(20f, 10f); lineTo(4f, 10f); close()
+            moveTo(4f, 14f); lineTo(20f, 14f); lineTo(20f, 21f); lineTo(4f, 21f); close()
+            moveTo(7f, 6.5f); lineTo(7.1f, 6.5f)
+            moveTo(7f, 17.5f); lineTo(7.1f, 17.5f)
+        }
+    }
+
+    val Edit: ImageVector by lazy {
+        stroked("novum_edit") {
+            moveTo(14f, 5f); lineTo(19f, 10f)
+            moveTo(3f, 21f); lineTo(5f, 14f); lineTo(16f, 3f)
+            quadTo(17f, 2f, 18f, 3f); lineTo(21f, 6f)
+            quadTo(22f, 7f, 21f, 8f); lineTo(10f, 19f); close()
+        }
+    }
+
+    val Key: ImageVector by lazy {
+        stroked("novum_key") {
+            circle(7.5f, 8f, 4.5f)
+            moveTo(11f, 11.5f); lineTo(20f, 20.5f); lineTo(23f, 17.5f)
+            moveTo(16.5f, 17f); lineTo(19f, 14.5f)
+        }
+    }
+
     val WatchParty: ImageVector by lazy {
         stroked("novum_watch_party") {
             circle(8f, 7f, 3f)

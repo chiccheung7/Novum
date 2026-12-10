@@ -4,14 +4,25 @@ import android.content.Context
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -22,6 +33,14 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
+import coil3.ColorImage
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
@@ -36,6 +55,8 @@ import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
+import org.junit.Before
+import org.junit.After
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +73,36 @@ class DetailScreenFocusTest {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    private lateinit var originalImageLoader: ImageLoader
+    private lateinit var fixtureImageLoader: ImageLoader
+
+    @OptIn(DelicateCoilApi::class)
+    @Before
+    fun installBackdropFixtures() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        originalImageLoader = SingletonImageLoader.get(context)
+        fixtureImageLoader = ImageLoader.Builder(context).components {
+            add(object : Interceptor {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult =
+                    if (chain.request.data.toString().startsWith("fixture://")) {
+                        SuccessResult(
+                            image = ColorImage(android.graphics.Color.DKGRAY, 960, 540),
+                            request = chain.request,
+                            dataSource = DataSource.MEMORY,
+                        )
+                    } else chain.proceed()
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(fixtureImageLoader)
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @After
+    fun restoreImageLoader() {
+        SingletonImageLoader.setUnsafe(originalImageLoader)
+        fixtureImageLoader.shutdown()
+    }
 
     @Test
     fun overflowingOverviewOpensScrollableFullTextAndReturnsToItsEntry() {
@@ -211,6 +262,72 @@ class DetailScreenFocusTest {
     }
 
     @Test
+    fun episodeFocusKeepsPreviewAndCardsVisibleWhileUpdatingThenRestoresOnReentry() {
+        val episodes = listOf(
+            Episode("first", "第一集", 1, 1, false, 0L, 45, "fixture://first", overview = "第一集简介"),
+            Episode("second", "第二集", 1, 2, true, 0L, 42, "fixture://second", overview = "第二集简介"),
+        )
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(
+                series().copy(backdropUrl = "fixture://series", overview = "剧集简介"),
+            )
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("season", "第一季", 1, 2)))
+            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(episodes)
+        }
+        val viewModel = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        var playedId: String? = null
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(960.dp, 540.dp).testTag("detail-test-host")) {
+                        DetailScreen(
+                            onBack = {}, onPlay = { id, _, _ -> playedId = id },
+                            onOpenPerson = { _, _ -> }, viewModel = viewModel,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        val preview = composeRule.onNodeWithTag("detail-preview").fetchSemanticsNode().boundsInRoot
+        composeRule.onNodeWithTag("detail-preview-title").assertTextEquals("S01E01 · 第一集").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("第一集简介").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-backdrop:fixture://first").assertExists()
+
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-preview-title").assertTextEquals("S01E02 · 第二集").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("第二集简介").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-preview-meta").assertTextEquals("42 分钟 · 已看完")
+        composeRule.onNodeWithTag("detail-backdrop:fixture://second").assertExists()
+        val card = composeRule.onNodeWithContentDescription("S01E02 · 第二集").fetchSemanticsNode().boundsInRoot
+        val host = composeRule.onNodeWithTag("detail-test-host").fetchSemanticsNode().boundsInRoot
+        assertTrue("预览必须始终固定在集卡上方", preview.bottom < card.top)
+        assertTrue("整张卡及放大底边必须留在540画布内", card.bottom + card.height * 0.05f < host.bottom)
+        composeRule.runOnIdle { assertEquals(null, playedId) }
+
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("剧集简介")
+        composeRule.onNodeWithTag("detail-backdrop:fixture://series").assertExists()
+        composeRule.onNodeWithText("播放 S01E02").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("第二集简介")
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals("second", playedId) }
+    }
+
+    @Test
     fun backLeavesDetailOnTheFirstPressAfterSelectingAnEpisode() {
         val episodes = listOf(
             Episode("ep-1", "第一集", 1, 1, false, 0L, 45, null, overview = null),
@@ -249,6 +366,8 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E02 · 第二集")
             .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.waitForIdle()
+        // 横向浏览分集即预览：信息块显示当前集，确认键尚未触发播放。
+        composeRule.onAllNodesWithText("S01E02 · 第二集").assertCountEquals(2)
 
         composeRule.runOnIdle {
             assertEquals("ep-2", viewModel.state.value.episodeContextId)

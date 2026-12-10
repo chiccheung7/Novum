@@ -108,6 +108,100 @@ class LoginFlowViewModelTest {
     }
 
     @Test
+    fun splitServerSetupUsesProtocolDefaultsAndSavesTheChosenPortAndProxyPath() = runTest {
+        val profiles = FlowProfiles()
+        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
+        runCurrent()
+        viewModel.selectProvider(ServiceKind.UhdNow)
+        viewModel.selectMethod(LoginMethod.Code)
+        assertEquals(LoginServerInput(), viewModel.state.value.serverInput)
+
+        viewModel.onProtocolChange("http")
+        assertEquals("80", viewModel.state.value.serverInput.port)
+        viewModel.onProtocolChange("https")
+        assertEquals("443", viewModel.state.value.serverInput.port)
+        viewModel.onServerChange("[2001:db8::2]/proxy/api")
+        viewModel.onPortChange("9443")
+        viewModel.saveServer()
+        runCurrent()
+
+        assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
+        assertEquals("https://[2001:db8::2]:9443/proxy/api", profiles.read(ServiceKind.UhdNow)?.apiBaseUrl)
+        assertEquals(LoginServerInput("https", "[2001:db8::2]/proxy/api", "9443"), viewModel.state.value.serverInput)
+    }
+
+    @Test
+    fun invalidSplitPortsStayOnSetupWithoutSavingAProfile() = runTest {
+        for (port in listOf("", "0", "65536", "-1", "+443", "443.5", "wrong")) {
+            val profiles = FlowProfiles()
+            val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
+            runCurrent()
+            viewModel.selectProvider(ServiceKind.Emby)
+            viewModel.onServerChange("media.example")
+            viewModel.onPortChange(port)
+            viewModel.saveServer()
+            runCurrent()
+
+            assertEquals("Invalid port: $port", LoginUiState.LoginField.Port, viewModel.state.value.missingField)
+            assertEquals(LoginStep.ConfigureServer, viewModel.state.value.step)
+            assertFalse(viewModel.state.value.loading)
+            assertNull(profiles.read(ServiceKind.Emby))
+        }
+    }
+
+    @Test
+    fun cancellingSplitEditsRestoresTheSavedFieldsAndRetainsAuthenticationInput() = runTest {
+        val profiles = FlowProfiles().apply { save(ServiceKind.Emby, "https://media.example:9443/emby") }
+        val viewModel = LoginViewModel(FlowAuth(
+            rememberedServer = "https://media.example:9443/emby",
+            rememberedUsername = "saved-viewer",
+            rememberedPassword = "private-saved-password",
+        ), profiles = profiles)
+        runCurrent()
+        viewModel.selectProvider(ServiceKind.Emby)
+        assertEquals("private-saved-password", viewModel.state.value.password)
+        viewModel.editServer()
+        assertEquals(LoginServerInput("https", "media.example/emby", "9443"), viewModel.state.value.serverInput)
+
+        viewModel.onProtocolChange("http")
+        viewModel.onServerChange("another.example/new-proxy")
+        viewModel.onPortChange("9000")
+        assertEquals("https://media.example:9443/emby", viewModel.state.value.configuredServer)
+        assertEquals("private-saved-password", viewModel.state.value.password)
+        viewModel.back()
+
+        assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
+        assertEquals(LoginServerInput("https", "media.example/emby", "9443"), viewModel.state.value.serverInput)
+        assertEquals("saved-viewer", viewModel.state.value.username)
+        assertEquals("private-saved-password", viewModel.state.value.password)
+        assertEquals("https://media.example:9443/emby", profiles.read(ServiceKind.Emby)?.apiBaseUrl)
+    }
+
+    @Test
+    fun savingAChangedSplitServerClearsCredentialsOnlyAfterTheSave() = runTest {
+        val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example") }
+        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
+        runCurrent()
+        viewModel.selectProvider(ServiceKind.UhdNow)
+        viewModel.selectMethod(LoginMethod.Password)
+        viewModel.onUsernameChange("viewer")
+        viewModel.onPasswordChange("typed-password")
+        viewModel.editServer()
+        viewModel.onServerChange("new-api.example")
+        viewModel.onPortChange("8443")
+        assertEquals("typed-password", viewModel.state.value.password)
+        assertEquals("https://api.example", viewModel.state.value.server)
+        viewModel.saveServer()
+        runCurrent()
+
+        assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
+        assertEquals("https://new-api.example:8443", viewModel.state.value.server)
+        assertEquals("", viewModel.state.value.username)
+        assertEquals("", viewModel.state.value.password)
+        assertEquals(LoginMethod.Password, viewModel.state.value.loginMethod)
+    }
+
+    @Test
     fun failedCodeExchangeStaysOnCodePageClearsCodeAndKeepsConfiguration() = runTest {
         val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example/base") }
         val auth = FlowAuth(result = failureOf(NovumError.Unauthorized()))
@@ -272,6 +366,44 @@ class LoginFlowViewModelTest {
         assertEquals("private-saved-password", viewModel.state.value.password)
         viewModel.onUsernameChange("another-viewer")
         assertEquals("", viewModel.state.value.password)
+    }
+
+    @Test
+    fun uhdWebBaseCanBeSavedForThePhoneCodeHelperWithoutChangingTheApiServer() = runTest {
+        val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example/base") }
+        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
+        runCurrent()
+        viewModel.selectProvider(ServiceKind.UhdNow)
+        viewModel.selectMethod(LoginMethod.Code)
+
+        assertTrue(viewModel.saveWebBase("https://web.example/login"))
+        runCurrent()
+
+        assertEquals("https://api.example/base", profiles.read(ServiceKind.UhdNow)?.apiBaseUrl)
+        assertEquals("https://web.example/login", profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
+        assertEquals("https://web.example/login", viewModel.state.value.webBase)
+        val restored = LoginViewModel(FlowAuth(), profiles = profiles)
+        runCurrent()
+        assertEquals("https://web.example/login", restored.state.value.webBase)
+        viewModel.editServer()
+        viewModel.onServerChange("new-api.example")
+        viewModel.saveServer()
+        runCurrent()
+        assertEquals("", viewModel.state.value.webBase)
+        assertNull(profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
+    }
+
+    @Test
+    fun phoneCodeHelperRejectsNonHttpsWebAddresses() = runTest {
+        val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example") }
+        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
+        runCurrent()
+        viewModel.selectProvider(ServiceKind.UhdNow)
+        viewModel.selectMethod(LoginMethod.Code)
+
+        assertFalse(viewModel.saveWebBase("http://web.example/login"))
+        assertEquals(LoginUiState.LoginField.WebAddress, viewModel.state.value.missingField)
+        assertNull(profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
     }
 }
 

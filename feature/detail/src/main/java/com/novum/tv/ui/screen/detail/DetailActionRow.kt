@@ -197,6 +197,7 @@ internal fun ActionRow(
                     enabled = playable,
                     icon = NovumIcons.Replay,
                     contentDescription = stringResource(R.string.detail_play_from_head),
+                    size = 64.dp,
                 )
             }
         }

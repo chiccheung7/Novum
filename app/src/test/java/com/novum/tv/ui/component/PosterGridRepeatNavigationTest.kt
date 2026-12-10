@@ -36,7 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-xhdpi")
 class PosterGridRepeatNavigationTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
@@ -126,7 +126,7 @@ class PosterGridRepeatNavigationTest {
             }
         }
         composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
-        // 1280dp 可用宽 1144dp，共六列；包含跨越已组合视口的目标行。
+        // 960dp 画布可用宽 844dp，共六列；包含跨越已组合视口的目标行。
         repeat(4) { row ->
             press(NativeKeyEvent.KEYCODE_DPAD_DOWN, repeatCount = row)
             composeRule.onNodeWithContentDescription("条目 ${(row + 1) * 6}")

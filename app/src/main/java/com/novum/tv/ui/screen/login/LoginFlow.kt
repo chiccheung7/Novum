@@ -38,3 +38,12 @@ internal fun normalizeLoginServer(raw: String, kind: ServiceKind): String? {
         url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
     }
 }
+
+/** The phone helper uses exactly the configured HTTPS web URL, without API/domain guessing. */
+internal fun normalizeLoginWebBase(value: String): String? {
+    val input = value.trim()
+    if (input.any { it.isWhitespace() }) return null
+    return input.toHttpUrlOrNull()?.takeIf {
+        it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null
+    }?.toString()?.trimEnd('/')
+}

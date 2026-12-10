@@ -139,7 +139,7 @@ internal fun LibraryGrid(
                 COLUMN_BOTTOM_SETTLE_DEAD_ZONE,
         ) {
             LazyVerticalGrid(
-                columns = GridCells.FixedSize(cardWidth),
+                columns = GridCells.Fixed(columns),
                 // 首列卡静止位 = 68dp 对齐线；上下留出血：首/末行聚焦放大与漫射
                 // 阴影不被网格视口裁切
                 contentPadding = PaddingValues(

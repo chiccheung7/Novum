@@ -469,8 +469,8 @@ class DetailViewModel @Inject constructor(
 
     /**
      * 分集卡获得焦点或用户确认（「点卡即播放」）：当前集切为该集
-     * 播放/从头播放/已看图标与页面背景随之变化；**标题与简介不变**（剧集详情页
-     * 信息块恒为剧集内容，分集标题/简介在选集卡下方）。选中走「留卡」规则：
+     * 播放/从头播放/已看图标随之变化；页面用选集焦点状态控制背景、标题和简介的沉浸式预览。
+     * 选中走「留卡」规则：
      * [DetailUiState.episodeContextFromEntry] 置 false，页面不抢焦点。
      *
      * @param episodeId 选中的分集 id。

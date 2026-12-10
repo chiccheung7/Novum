@@ -23,11 +23,11 @@ class LoginServerInputTest {
     }
 
     @Test
-    fun fullHttpUrlUsesTheStandardEmbyHttpPort() {
+    fun fullHttpUrlUsesTheStandardHttpPort() {
         val input = LoginServerInput().withAddress("http://tv.local")
 
-        assertEquals(LoginServerInput("http", "tv.local", "8096"), input)
-        assertEquals("http://tv.local:8096", input.url)
+        assertEquals(LoginServerInput("http", "tv.local", "80"), input)
+        assertEquals("http://tv.local:80", input.url)
     }
 
     @Test
@@ -99,6 +99,32 @@ class LoginServerInputTest {
         val input = LoginServerInput("http", "tv.local", "9000").withAddress("")
 
         assertEquals(LoginServerInput("http", "", "9000"), input)
+        assertEquals("", input.url)
+    }
+
+    @Test
+    fun switchingProtocolsFollowsStandardPortsButRetainsCustomPorts() {
+        assertEquals(LoginServerInput("http", "media.example", "80"),
+            LoginServerInput(address = "media.example").withProtocol("HTTP"))
+        assertEquals(LoginServerInput("https", "media.example", "443"),
+            LoginServerInput("http", "media.example", "80").withProtocol("https"))
+        assertEquals(LoginServerInput("https", "media.example", "8096"),
+            LoginServerInput("http", "media.example", "8096").withProtocol("https"))
+    }
+
+    @Test
+    fun composingAnUncommittedUrlNeverDuplicatesItsProtocolOrPort() {
+        assertEquals("http://[2001:db8::1]:8096/emby",
+            LoginServerInput(address = "http://[2001:db8::1]:8096/emby").url)
+        assertEquals("https://media.example:9443/proxy",
+            LoginServerInput(address = "media.example:9443/proxy").url)
+    }
+
+    @Test
+    fun unsupportedUrlSchemesNeverBecomeAnHttpsHost() {
+        val input = LoginServerInput().withAddress("ftp://media.example/path")
+
+        assertEquals("ftp://media.example/path", input.address)
         assertEquals("", input.url)
     }
 }

@@ -139,6 +139,7 @@ class LoginViewModel @Inject constructor(
         _state.update { it.copy(
             serviceKind = kind, loginMethod = method, uhdUseCode = method == LoginMethod.Code,
             configuredServer = profile?.apiBaseUrl, serverDraft = profile?.apiBaseUrl.orEmpty(),
+            webBase = if (kind == ServiceKind.UhdNow) profile?.webBaseUrl ?: it.webBase else it.webBase,
             serverInput = LoginServerInput().withAddress(profile?.apiBaseUrl.orEmpty()),
             username = credentials?.identity?.username.orEmpty(), password = password, loginCode = "", editingServer = false,
             step = if (kind == ServiceKind.UhdNow) LoginStep.ChooseMethod
@@ -166,19 +167,27 @@ class LoginViewModel @Inject constructor(
     fun editServer() {
         savedStateHandle["login.editOrigin"] = _state.value.step.name
         abandonRequest()
-        _state.update { it.copy(step = LoginStep.ConfigureServer, editingServer = true, serverDraft = it.configuredServer.orEmpty()) }
+        _state.update { it.copy(step = LoginStep.ConfigureServer, editingServer = true,
+            serverInput = LoginServerInput().withAddress(it.configuredServer.orEmpty()),
+            serverDraft = it.configuredServer.orEmpty()) }
         rememberRoute()
     }
 
+    /** Compatibility entry point for full-address callers; the native page edits the split fields. */
     fun onServerDraftChange(value: String) {
-        if (_state.value.loading) return
-        _state.update { it.copy(serverDraft = value, missingField = null, networkError = null) }
+        updateServerInput { LoginServerInput().withAddress(value) }
     }
 
     fun saveServer() {
+        if (_state.value.loading) return
+        commitServerInput()
         val current = _state.value
-        if (current.loading) return
-        val normalized = normalizeLoginServer(current.serverDraft, current.serviceKind)
+        val inputError = serverInputError(current.serverInput)
+        if (inputError != null) {
+            _state.update { it.copy(missingField = inputError) }
+            return
+        }
+        val normalized = normalizeLoginServer(current.serverInput.url, current.serviceKind)
         if (normalized == null) {
             _state.update { it.copy(missingField = LoginUiState.LoginField.Server) }
             return
@@ -197,8 +206,8 @@ class LoginViewModel @Inject constructor(
             }
             if (revision != flowRevision) return@launch
             result.fold(onSuccess = { profile ->
-                val changed = current.configuredServer != profile.apiBaseUrl
-                prefilledPasswordIdentity = null
+                val changed = canonicalCredentialServer(current.configuredServer.orEmpty()) != canonicalCredentialServer(profile.apiBaseUrl)
+                if (changed) prefilledPasswordIdentity = null
                 if (changed) rememberedCredentials = rememberedCredentials?.takeUnless {
                     it.identity.serviceKind == current.serviceKind
                 }
@@ -206,6 +215,7 @@ class LoginViewModel @Inject constructor(
                     serverInput = LoginServerInput().withAddress(profile.apiBaseUrl), serverDraft = profile.apiBaseUrl,
                     password = if (changed) "" else it.password, username = if (changed) "" else it.username,
                     loginCode = if (changed) "" else it.loginCode, loading = false,
+                    webBase = if (current.serviceKind == ServiceKind.UhdNow) profile.webBaseUrl.orEmpty() else it.webBase,
                     step = if (current.editingServer && savedStateHandle.get<String>("login.editOrigin") == LoginStep.ChooseMethod.name)
                         LoginStep.ChooseMethod else LoginStep.Authenticate,
                     editingServer = false, missingField = null) }
@@ -228,7 +238,8 @@ class LoginViewModel @Inject constructor(
         }
         val cancelledEdit = current.step == LoginStep.ConfigureServer && current.editingServer
         if (!cancelledEdit) prefilledPasswordIdentity = null
-        _state.update { it.copy(step = next, serverDraft = it.configuredServer.orEmpty(), editingServer = false,
+        _state.update { it.copy(step = next, serverDraft = it.configuredServer.orEmpty(),
+            serverInput = LoginServerInput().withAddress(it.configuredServer.orEmpty()), editingServer = false,
             password = if (cancelledEdit) it.password else "", loginCode = if (cancelledEdit) it.loginCode else "") }
         rememberRoute()
     }
@@ -333,6 +344,8 @@ class LoginViewModel @Inject constructor(
             if (profiles == null && lastServer.isNotBlank()) {
                 profileCache[lastService] = ServerProfile(lastService.name, lastService, lastServer)
             }
+            val webBase = profileCache[ServiceKind.UhdNow]?.webBaseUrl
+                ?: browserAuthorization?.rememberedWebBase.orEmpty().ifBlank { null }
             val preferred = runCatchingSuspend { profiles?.lastProvider() }.getOrNull() ?: lastService
             val savedServerInput = LoginServerInput().withAddress(lastServer)
             val savedCredentialServer = canonicalCredentialServer(lastServer)
@@ -368,6 +381,7 @@ class LoginViewModel @Inject constructor(
                     step = if (!legacyForm && current.step == LoginStep.Authenticate && configuredServer == null)
                         LoginStep.ConfigureServer else current.step,
                     remember = remember,
+                    webBase = webBase ?: current.webBase,
                     prefillComplete = true,
                 )
             }
@@ -438,14 +452,9 @@ class LoginViewModel @Inject constructor(
         updateServerInput { it.withAddress(it.address) }
     }
 
-    /** 切换协议时使用该协议的默认端口。 */
+    /** 切换协议时跟随标准端口，手动填写的非标准端口保留。 */
     fun onProtocolChange(value: String) {
-        val protocol = value.trim().lowercase().removeSuffix("://")
-        updateServerInput {
-            val committed = it.withAddress(it.address)
-            if (committed.protocol == protocol) committed
-            else committed.copy(protocol = protocol, port = LoginServerInput.defaultPort(protocol))
-        }
+        updateServerInput { it.withProtocol(value) }
     }
 
     /** 端口单独编辑，空值与非法范围在提交时提示。 */
@@ -457,19 +466,37 @@ class LoginViewModel @Inject constructor(
         if (_state.value.loading) return
         serverEdited = true
         val serverInput = transform(_state.value.serverInput)
-        val server = serverInput.withAddress(serverInput.address).url
+        val server = serverInput.url
         if (server != _state.value.server) cancelBrowserLogin()
-        val clearPrefilledPassword = prefilledPasswordIdentity?.let {
+        // Server configuration is a draft until saved. Cancelling must restore both the
+        // original address and its credentials, even after changing protocol or port.
+        val editingDraft = _state.value.step == LoginStep.ConfigureServer
+        val clearPrefilledPassword = !editingDraft && prefilledPasswordIdentity?.let {
             it.serviceKind != _state.value.serviceKind || it.server != canonicalCredentialServer(server)
         } == true
         if (clearPrefilledPassword) prefilledPasswordIdentity = null
         _state.update {
             it.copy(
-                configuredServer = null, serverInput = serverInput,
+                configuredServer = if (editingDraft) it.configuredServer else null,
+                serverInput = serverInput, serverDraft = server,
                 password = if (clearPrefilledPassword) "" else it.password,
                 missingField = null,
                 networkError = null,
             )
+        }
+    }
+
+    private fun serverInputError(input: LoginServerInput): LoginUiState.LoginField? {
+        val port = input.port.toIntOrNull()
+        return when {
+            input.address.isBlank() -> LoginUiState.LoginField.Server
+            input.port.isEmpty() || !input.port.all { it in '0'..'9' } ||
+                port == null || port !in 1..65535 -> LoginUiState.LoginField.Port
+            input.protocol != "https" && input.protocol != "http" -> LoginUiState.LoginField.Server
+            input.url.toHttpUrlOrNull()?.let {
+                it.username.isEmpty() && it.password.isEmpty()
+            } != true -> LoginUiState.LoginField.Server
+            else -> null
         }
     }
 
@@ -559,6 +586,33 @@ class LoginViewModel @Inject constructor(
         if (_state.value.loading) return
         cancelBrowserLogin()
         _state.update { it.copy(webBase = value, missingField = null, browserUnavailable = false) }
+    }
+
+    /** Save a user-provided UHDNow web address alongside its API profile, without authentication. */
+    fun saveWebBase(value: String): Boolean {
+        val current = _state.value
+        if (current.loading || current.serviceKind != ServiceKind.UhdNow || current.step != LoginStep.Authenticate ||
+            current.loginMethod != LoginMethod.Code) return false
+        val normalized = normalizeLoginWebBase(value) ?: run {
+            _state.update { it.copy(missingField = LoginUiState.LoginField.WebAddress) }
+            return false
+        }
+        _state.update { it.copy(webBase = normalized, missingField = null, browserUnavailable = false) }
+        val apiBase = _state.value.configuredServer
+        val revision = flowRevision
+        viewModelScope.launch {
+            runCatchingSuspend {
+                profiles?.let { store ->
+                    val profile = store.read(ServiceKind.UhdNow)
+                    if (revision == flowRevision && profile != null && profile.apiBaseUrl == apiBase) {
+                        store.save(ServiceKind.UhdNow, profile.apiBaseUrl, normalized).also {
+                            profileCache[ServiceKind.UhdNow] = it
+                        }
+                    }
+                }
+            }
+        }
+        return true
     }
 
     fun beginBrowserLogin(): String? {

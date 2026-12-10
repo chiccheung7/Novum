@@ -51,6 +51,7 @@ fun NovumBrowseScaffold(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     topInset: Dp = 0.dp,
+    focusTopMargin: Dp = NovumDimens.FocusBleed,
     firstFocus: FocusRequester? = null,
     focusEpoch: Any? = null,
     enter: Boolean = false,
@@ -83,7 +84,7 @@ fun NovumBrowseScaffold(
     Box(modifier = modifier.fillMaxSize().background(backgroundColor)) {
         // 纵向焦点滚动边距：底边覆盖标准卡图下的文字块；预算包含图文间距、文字高度、底部安全区、缩放外溢和落地余摆。
         NovumColumnFocusScrollScope(
-            topMargin = NovumDimens.FocusBleed,
+            topMargin = focusTopMargin,
             bottomMargin = NovumDimens.CardImageToTextGap +
                 NovumDimens.CardTextBlockMaxHeight(1) +
                 NovumDimens.SafeVertical +

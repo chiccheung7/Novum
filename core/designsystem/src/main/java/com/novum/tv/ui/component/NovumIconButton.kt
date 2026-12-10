@@ -50,7 +50,7 @@ fun NovumIconButton(
     onLongClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     selected: Boolean = false,
-    size: Dp = 64.dp,
+    size: Dp = 48.dp,
     /** 未聚焦图标颜色覆盖；聚焦和禁用时仍遵循控件状态配色。 */
     tintOverride: Color? = null,
 ) {

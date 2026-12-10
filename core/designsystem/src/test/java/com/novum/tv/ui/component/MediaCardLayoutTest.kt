@@ -14,10 +14,10 @@ import org.junit.Test
 class MediaCardLayoutTest {
 
     @Test
-    fun landscapeRowsAreLargerWithoutChangingPosterRows() {
-        assertEquals(304f, mediaRowCardWidth(1144.dp, LANDSCAPE_ASPECT).value, EPSILON)
-        assertTrue(mediaRowCardWidth(1144.dp, LANDSCAPE_ASPECT) > mediaCardWidth(1144.dp, 280.dp))
-        assertEquals(mediaCardWidth(1144.dp), mediaRowCardWidth(1144.dp, POSTER_ASPECT))
+    fun landscapeRowsKeepThe960CanvasTargetWithoutChangingPosterRows() {
+        assertEquals(228f, mediaRowCardWidth(844.dp, LANDSCAPE_ASPECT).value, EPSILON)
+        assertTrue(mediaRowCardWidth(844.dp, LANDSCAPE_ASPECT) > mediaCardWidth(844.dp, 210.dp))
+        assertEquals(mediaCardWidth(844.dp), mediaRowCardWidth(844.dp, POSTER_ASPECT))
         assertEquals(200.dp, mediaRowCardWidth(200.dp, LANDSCAPE_ASPECT))
     }
 

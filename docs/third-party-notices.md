@@ -16,6 +16,10 @@
 
 `libass-media/` 包含基于 MIT 许可上游适配层改写并对齐当前 Media3 版本的代码；原生/Kotlin 层使用 `io.github.peerless2012:ass-kt`。libass 为 ISC，FreeType、Fontconfig、HarfBuzz、Expat、libunibreak、dlg 和 LLVM runtime 各自保留原许可。FriBidi 为 LGPL 2.1+，静态合入 `libass.so`；发布仍须提供完整对应原生源码及可重建/替换共享库材料。许可原文见 [licenses](licenses/README.md)，源包和重建流程见 [libass 说明](libass.md)。
 
+## ZXing Core 二维码编码
+
+登录页二维码使用 `com.google.zxing:core:3.5.4`，按 Apache License 2.0 发布。该库只在设备本地编码公开的 HTTPS 网页地址；许可证及版权声明保存在 `app/src/main/assets/licenses/ZXing-Apache-2.0.txt` 和 `ZXing-NOTICE.txt`，随 APK 一起打包。
+
 ## Maven 依赖
 
 AndroidX、Kotlin、Media3、Hilt、Retrofit、OkHttp、Coil 及其他 Gradle 依赖均保持原有许可。精确版本见 [版本目录](../gradle/libs.versions.toml)，完整依赖树可在仓库根目录生成：

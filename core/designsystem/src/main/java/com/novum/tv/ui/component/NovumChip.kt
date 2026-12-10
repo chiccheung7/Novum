@@ -33,8 +33,7 @@ import com.novum.tv.ui.theme.NovumType
  * 短线和底色叠在一起反而显脏，底色本身已经足够区分）；聚焦时白底黑字。
  * 芯片使用 Pill 形状且不缩放，焦点反馈由底色表达。
  *
- * 最小高度 [CHIP_MIN_HEIGHT]（52dp）：官方焦点目标 48dp@960 换算到 1280 画布
- * 约 64dp，芯片作为页签/筛选条取一档略小的稳定高度，避免筛选行比内容行还抢眼。
+ * 最小高度 [CHIP_MIN_HEIGHT]（40dp）：保持焦点目标清楚，同时适配 960×540 画布。
  *
  * @param label 芯片文案。
  * @param selected 是否选中。
@@ -90,10 +89,10 @@ fun NovumChip(
 }
 
 /** 芯片左右内边距：与顶栏页签一致。 */
-private val CHIP_H_PADDING = 20.dp
+private val CHIP_H_PADDING = 14.dp
 
 /** 芯片上下内边距（配合最小高度把文字垂直居中）。 */
-private val CHIP_V_PADDING = 8.dp
+private val CHIP_V_PADDING = 6.dp
 
 /** 芯片最小高度：低于此值在 10ft 距离上焦点目标过小。 */
-private val CHIP_MIN_HEIGHT = 52.dp
+private val CHIP_MIN_HEIGHT = 40.dp

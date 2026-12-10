@@ -127,10 +127,12 @@ class FocusContractTest {
             "顶栏不得挂 tvFocusEffect（贴边放大出屏）",
             !text.contains("tvFocusEffect"),
         )
-        // Back 分层：返回键将焦点交给 Hero 播放 CTA。
+        // The fixed TV tab row now owns focus hand-off to its page content. It may
+        // use a requester and focus observer, but it still cannot own a dialog or
+        // a scale effect at the screen edge.
         assertTrue(
-            "顶栏不得残留 Back 交焦链（rail/页签已退役）",
-            !text.contains("focusRequester") && !text.contains("onFocusChanged"),
+            "顶栏必须只保留页签焦点交接，不得自绘缩放效果",
+            text.contains("onFocusChanged") && text.contains("focusRequester"),
         )
     }
 

@@ -1,7 +1,5 @@
 package com.novum.tv.ui.screen.login
 
-import com.novum.tv.core.network.ServerAddress
-
 /** The three editable parts of a login server, including a reverse-proxy path if present. */
 data class LoginServerInput(
     val protocol: String = "https",
@@ -11,12 +9,13 @@ data class LoginServerInput(
     /** Keep the selected port explicit so the repository cannot choose a different default. */
     val url: String
         get() {
-            val target = address.trim()
+            if (ANY_SCHEME.containsMatchIn(address.trim()) && !SCHEME.containsMatchIn(address.trim())) return ""
+            val committed = withAddress(address)
+            val target = committed.address.trim()
             if (target.isEmpty()) return ""
             val parts = splitAddress(target)
-            val host = if (parts.port == null) parts.host else "${parts.host}:${parts.port}"
             val separator = if (parts.suffix.startsWith('?') || parts.suffix.startsWith('#')) "/" else ""
-            return "${protocol.lowercase()}://$host:${port.trim()}$separator${parts.suffix}"
+            return "${committed.protocol.lowercase()}://${parts.host}:${committed.port.trim()}$separator${parts.suffix}"
         }
 
     /** Accept a pasted URL or host:port while keeping ordinary address edits independent of port. */
@@ -24,7 +23,7 @@ data class LoginServerInput(
         val input = value.trim()
         val scheme = SCHEME.find(input)
         // Unsupported schemes remain invalid address input instead of becoming another HTTP host.
-        if (scheme == null && input.contains("://")) return copy(address = input)
+        if (scheme == null && ANY_SCHEME.containsMatchIn(input)) return copy(address = input)
         val nextProtocol = scheme?.groupValues?.get(1)?.lowercase() ?: protocol
         val target = if (scheme != null) input.substring(scheme.value.length) else input
         val parts = splitAddress(target)
@@ -35,14 +34,27 @@ data class LoginServerInput(
         )
     }
 
+    /** Switching standard protocols updates a default port, while keeping an explicit custom port. */
+    fun withProtocol(value: String): LoginServerInput {
+        val selected = value.trim().lowercase().removeSuffix("://")
+        if (selected != "https" && selected != "http") return this
+        val committed = withAddress(address)
+        if (committed.protocol == selected) return committed
+        return committed.copy(
+            protocol = selected,
+            port = if (committed.port == defaultPort(committed.protocol)) defaultPort(selected) else committed.port,
+        )
+    }
+
     companion object {
         fun defaultPort(protocol: String): String = if (protocol.equals("http", ignoreCase = true)) {
-            ServerAddress.DEFAULT_HTTP_PORT.toString()
+            "80"
         } else {
-            ServerAddress.DEFAULT_HTTPS_PORT.toString()
+            "443"
         }
 
         private val SCHEME = Regex("^(https?)://", RegexOption.IGNORE_CASE)
+        private val ANY_SCHEME = Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE)
 
         private data class AddressParts(val host: String, val suffix: String, val port: String? = null)
 

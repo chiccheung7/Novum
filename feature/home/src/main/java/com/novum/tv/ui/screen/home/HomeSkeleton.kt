@@ -22,6 +22,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.POSTER_ASPECT
+import com.novum.tv.ui.component.novumTabContentInset
+import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumSkeletonBlock
 import com.novum.tv.ui.component.NovumSkeletonCard
 import com.novum.tv.ui.component.NovumSkeletonMediaInfo
@@ -31,7 +33,7 @@ import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 
-/** Same flow as home: four navigation icons, a fixed Hero, resume cards and a poster row. */
+/** Same flow as home: a fixed navigation row, immersive Hero, resume cards and a poster row. */
 @Composable
 fun HomeSkeleton(modifier: Modifier = Modifier) {
     BoxWithConstraints(
@@ -40,29 +42,22 @@ fun HomeSkeleton(modifier: Modifier = Modifier) {
         val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = NovumDimens.SafeVertical, bottom = NovumDimens.SafeVertical),
+            contentPadding = PaddingValues(
+                top = if (LocalNovumTabNavigation.current?.active == true) {
+                    novumTabContentInset()
+                } else NovumDimens.SafeVertical,
+                bottom = NovumDimens.SafeVertical,
+            ),
             verticalArrangement = Arrangement.spacedBy(NovumDimens.RowGap),
             userScrollEnabled = false,
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().height(NovumDimens.TopBarHeight)
-                        .padding(horizontal = NovumDimens.SafeHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Spacer(Modifier.weight(1f))
-                    repeat(4) {
-                        NovumSkeletonBlock(width = 56.dp, height = 56.dp, shape = NovumShapes.Pill)
-                    }
-                }
-            }
-            item {
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(444.dp)
-                        .padding(horizontal = NovumDimens.SafeHorizontal).padding(top = 24.dp),
+                    modifier = Modifier.fillMaxWidth().height(HOME_HERO_HEIGHT)
+                        .padding(start = NovumDimens.SafeHorizontal, top = 120.dp, bottom = HOME_HERO_BOTTOM),
+                    contentAlignment = Alignment.BottomStart,
                 ) {
-                    NovumSkeletonMediaInfo(Modifier.width(720.dp - NovumDimens.SafeHorizontal))
+                    NovumSkeletonMediaInfo(Modifier.width(HOME_HERO_CONTENT_WIDTH))
                 }
             }
             items(listOf(LANDSCAPE_ASPECT, POSTER_ASPECT)) { aspect ->

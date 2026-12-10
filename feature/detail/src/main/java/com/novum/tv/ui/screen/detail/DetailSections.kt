@@ -1,6 +1,7 @@
 package com.novum.tv.ui.screen.detail
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +50,7 @@ import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.component.tvFocusScale
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 
@@ -62,7 +64,8 @@ import com.novum.tv.ui.theme.NovumType
  *
  * 加载失败时显示内联重试；本季无分集时显示明确提示，焦点留在本区域。
  *
- * 分集卡保留简短简介，按一次 OK 直接起播；卡行下不重复整段分集信息。
+ * 沉浸式详情页把简介放在固定预览区，卡片保留集号、画面、观看状态；按 OK 起播。
+ * 独立调用时可通过 showOverviewOnCards 保留卡下的简短简介。
  * 卡文显示集号与标题，以及分集简介；卡图左上角显示剧集 clearlogo。
  * 右上角以绿色对勾标记已看；已看卡片压暗，焦点由卡片描边表达。
  *
@@ -105,6 +108,8 @@ internal fun EpisodeStrip(
     episodesLoading: Boolean = false,
     requestFirstUnplayedFocus: Boolean = false,
     onFirstUnplayedFocused: () -> Unit = {},
+    onPreviewActiveChanged: (Boolean) -> Unit = {},
+    showOverviewOnCards: Boolean = true,
 ) {
     val cardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
     Column {
@@ -202,13 +207,13 @@ internal fun EpisodeStrip(
             }
         }
         if (episodes.isEmpty()) return@Column
-        // 选集行使用全宽视口；contentPadding 与首页行共用 68dp 静止对齐线。
+        // 选集行使用全宽视口；按卡片最大边计算出血，1.1 倍放大不被 LazyRow 裁切。
         // 滚动规格将该对齐线作为边距下限，使首尾卡聚焦后仍与标题对齐。
         val stripPadding = PaddingValues(
             start = NovumDimens.SafeHorizontal,
             end = NovumDimens.SafeHorizontal,
-            top = NovumDimens.FocusBleed,
-            bottom = NovumDimens.FocusBleed,
+            top = NovumFocusTokens.bleed(cardWidth),
+            bottom = NovumFocusTokens.bleed(cardWidth),
         )
         val stripListState = rememberLazyListState()
         // 进场定位「当前集」——滚到该卡；锚点为 null（切季/全部看完）不滚。
@@ -250,6 +255,8 @@ internal fun EpisodeStrip(
                 contentPadding = stripPadding,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onFocusChanged { onPreviewActiveChanged(it.hasFocus) }
+                    .focusGroup()
                     // 分集行向上显式指向操作行（跨信息区几何搜索可能失败）
                     .then(
                         if (upFocus != null) {
@@ -265,10 +272,21 @@ internal fun EpisodeStrip(
                         episode = episode,
                         width = cardWidth,
                         logoUrl = logoUrl,
+                        showOverview = showOverviewOnCards,
                         // 页面根据当前选中集决定切换语境或起播。
                         onClick = { onCardClick(episode.id) },
                         // 焦点落到卡上即刷新该集信息，图标与背景随当前集更新。
                         modifier = Modifier
+                            // The row is a focus group; attach the Up route to each
+                            // card so the focused child has a deterministic return
+                            // path to the primary action.
+                            .then(
+                                if (upFocus != null) {
+                                    Modifier.focusProperties { up = upFocus }
+                                } else {
+                                    Modifier
+                                },
+                            )
                             .onFocusChanged { if (it.isFocused) onFocusSelect(episode.id) }
                             .then(
                                 if (episode.id == firstUnplayedId) {
@@ -310,6 +328,7 @@ private fun EpisodeCard(
     logoUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showOverview: Boolean = true,
 ) {
     val runtime = episode.runtimeMinutes
     val progress = episode.progressRatio
@@ -327,6 +346,7 @@ private fun EpisodeCard(
         title = "S%02dE%02d".format(episode.seasonIndex, episode.index) + " · " + episode.title,
         // 分集简介（卡文行 2，两行省略）
         subtitle = episode.overview,
+        showSubtitle = showOverview,
         width = width,
         // 未看眼睛、已看绿勾：形状和颜色均区分状态。
         badge = null,

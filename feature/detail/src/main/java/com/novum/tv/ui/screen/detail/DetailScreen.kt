@@ -1,14 +1,20 @@
 package com.novum.tv.ui.screen.detail
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -34,6 +41,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -125,20 +134,14 @@ fun DetailScreen(
 }
 
 /**
- * 详情主内容区（挂 [NovumBrowseScaffold]）。
+ * 详情主内容区。电影信息区与演职员随 [NovumBrowseScaffold] 滚动；剧集的信息与
+ * 操作区固定在顶部，选集和演职员单独滚动，确保浏览分集时预览始终可见。
  *
- * 首屏信息区与首页 Hero 使用相同的信息布局：
- * ClearLogo → 大文字标题 → 元信息 → 题材标签 → 格式标志 → 简介 →
- * 主 CTA 操作行（按钮保留详情页设计，不用首页大号双 CTA）。
- * 分区顺序：信息区 → 选集 → 演职员，行间距由骨架
- * spacedBy(RowGap) 统一供给。
- *
- * 信息块始终展示剧集标题、元信息与简介。
- * 有 ClearLogo 时用 logo 替代文字标题；分集标题与简介落到选集卡下方。
- * 焦点卡同步选中集；按一次 OK 即起播，操作行状态随当前集变化，标题与简介保持不动。
+ * 选集焦点时信息块与背景预览当前分集，离开选集行后回到剧集信息。
+ * 有 ClearLogo 时用 logo 替代文字标题；焦点浏览不会触发播放，按 OK 才起播。
  *
  * 焦点路径：播放 → 从头播放（有进度时）→ 收藏 → 标为已看 → 简介（有截断时）→ 版本（有多版本时）→ 分集行。
- * 简介正文与演职员不可聚焦。
+ * 简介正文不可聚焦，演职员头像可进入人物作品页。
  *
  * 电影页操作行以下没有可聚焦内容，上下键用于翻页滚动。
  * 剧集页仍交给焦点系统去选集。翻页滚动是页面知识，留在本层。
@@ -168,6 +171,12 @@ private fun DetailBody(
     val currentEpisode = state.currentEpisode
     // 当前选中卡的焦点索取器。
     val contextEpisodeFocus = remember { FocusRequester() }
+    var episodePreviewActive by remember(data.id) {
+        mutableStateOf(state.episodeContextFromEntry)
+    }
+    val previewEpisode = currentEpisode.takeIf { episodePreviewActive }
+    var informationHasFocus by remember { mutableStateOf(false) }
+    var failedBackdrops by remember(data.id) { mutableStateOf(emptySet<String>()) }
 
     // 从继续观看入口直达当前集时，将首焦交给播放按钮；等待一帧让按钮进入焦点树。
     // 用户在页面内选集时 fromEntry=false，焦点保持在选集卡上。
@@ -193,8 +202,10 @@ private fun DetailBody(
     // 避免直接触发首行「标记整季为已看」。
     var seasonMarkMenuOpen by remember { mutableStateOf(false) }
     var seasonMarkByLongPress by remember { mutableStateOf(false) }
+    var overviewText by remember(data.id) { mutableStateOf("") }
     var overviewOpen by remember(data.id, data.overview) { mutableStateOf(false) }
     var overviewOverflows by remember(data.id, data.overview) { mutableStateOf(false) }
+    var previewOverviewOverflows by remember(currentEpisode?.id) { mutableStateOf(false) }
 
     // 版本选择浮层：优先视频质量为「每次询问」时点击播放先弹出；长按播放或从头播放可手动选版本。
     // 携带待起播位置（null 续播规则 / 0 从头），选中即按该版本起播。
@@ -265,6 +276,10 @@ private fun DetailBody(
                     // 焦点优先：先 moveFocus 探测；成功则消费（防双动作）。
                     // 失败时统一翻页滚动兜底。
                     Key.DirectionDown -> {
+                        if (data.isSeries && informationHasFocus && currentEpisode != null) {
+                            val restored = runCatching { contextEpisodeFocus.requestFocus() }.getOrDefault(false)
+                            if (restored) return@onPreviewKeyEvent true
+                        }
                         // moveFocus 返回 Boolean、不抛——去掉无效 runCatching
                         val moved = focusManager.moveFocus(FocusDirection.Down)
                         if (moved) return@onPreviewKeyEvent true
@@ -285,25 +300,30 @@ private fun DetailBody(
                 }
             },
     ) {
-        // 背景：全出血一层渲染 + 双向遮罩——左侧压暗保证信息区可读
-        // 纵向渐变让滚动内容渐进融进页面底色。
-        // 背景恒剧集级（选中分集时的背景也统一剧集图——
-        // 分集背景/截图不再上背景层；横版主视觉缺失回落剧集海报）
-        val backdrop = data.backdropUrl ?: data.posterUrl
-        if (backdrop != null) {
-            NovumImage(
-                url = backdrop,
-                contentDescription = null,
-                // 与首页 Hero 预取共用同一解码尺寸 → 缓存 key 一致，进详情直接
-                // 命中首页已缓存的图且尺寸稳定，避免翻页重组反复解码大图。
-                requestSize = backdropRequestSize(
-                    windowSize = LocalWindowInfo.current.containerSize,
-                    density = LocalDensity.current,
-                ),
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink))
+        // 背景：全出血一层渲染 + 双向遮罩——左侧压暗保证信息区可读。
+        // 选集获得焦点时优先显示该集截图/主视觉，并用短交叉淡化避免 D-pad
+        // 左右移动时整张背景突然闪切；缺图时稳定回退到季/剧级主视觉。
+        val backdrop = detailBackdropUrl(data, previewEpisode, failedBackdrops)
+        Crossfade(
+            targetState = backdrop,
+            animationSpec = tween(BACKDROP_CROSSFADE_MS),
+            label = "detail-backdrop",
+            modifier = Modifier.fillMaxSize(),
+        ) { url ->
+            if (url != null) {
+                NovumImage(
+                    url = url,
+                    contentDescription = null,
+                    requestSize = backdropRequestSize(
+                        windowSize = LocalWindowInfo.current.containerSize,
+                        density = LocalDensity.current,
+                    ),
+                    onLoadState = { success -> if (!success) failedBackdrops = failedBackdrops + url },
+                    modifier = Modifier.fillMaxSize().testTag("detail-backdrop:" + url),
+                )
+            } else {
+                Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink))
+            }
         }
         Box(
             modifier = Modifier
@@ -329,145 +349,173 @@ private fun DetailBody(
                 ),
         )
 
-        NovumBrowseScaffold(
-            listState = listState,
-            // 全出血背景档：顶部留白 0（背景从 y=0 起），留白由信息区自管
-            firstFocus = playFocus,
-            focusEpoch = data.id,
-            backgroundColor = Color.Transparent,
-        ) {
-            // 首屏信息区与首页 Hero 共用 ClearLogo 和信息块，详情操作按钮保持独立布局。
-            row(key = "info") {
-                Column(
-                    modifier = Modifier
-                        .fillParentMaxWidth()
-                        .padding(
-                            start = NovumDimens.SafeHorizontal,
-                            end = NovumDimens.SafeHorizontal,
-                            // 顶部 54dp（对照主流：详情页标题区起始
-                            // ≈10% 视口高——原 SafeVertical 27dp 仅 3.75%，明显偏顶）
-                            top = DETAIL_INFO_TOP_INSET,
-                            bottom = NovumDimens.SafeVertical,
-                        ),
-                ) {
-                    // 信息块本体 = designsystem 共享 NovumMediaInfoBlock（首页
-                    // Hero 同款）：ClearLogo → 片名与元信息（灰字圆点）
-                    // → 题材标签 → 格式标志 → 简介。
-                    // **恒为剧集内容**——分集标题/简介落到选集卡下方，本块不随
-                    // 当前集切换；logo 与首页同排版（由块内渲染，不再页面自绘）
+        val information: @Composable (Modifier) -> Unit = { infoModifier ->
+            Column(
+                modifier = infoModifier
+                    .fillMaxWidth()
+                    .onFocusChanged {
+                        informationHasFocus = it.hasFocus
+                        if (it.hasFocus) episodePreviewActive = false
+                    }
+                    .focusGroup()
+                    .padding(
+                        start = NovumDimens.SafeHorizontal,
+                        end = NovumDimens.SafeHorizontal,
+                        // 剧集采用紧凑的安全区起点，为540画布下的整行分集留空间。
+                        top = if (data.isSeries) NovumDimens.SafeVertical else DETAIL_INFO_TOP_INSET,
+                        bottom = if (data.isSeries) 12.dp else NovumDimens.SafeVertical,
+                    ),
+            ) {
+                val infoOverview = previewEpisode?.overview?.takeIf(String::isNotBlank) ?: data.overview
+                if (data.isSeries) {
+                    SeriesPreviewInfo(
+                        data = data,
+                        state = state,
+                        episode = previewEpisode,
+                        overview = infoOverview,
+                        onOverviewOverflowChanged = {
+                            overviewOverflows = it
+                            if (previewEpisode != null) previewOverviewOverflows = it
+                        },
+                    )
+                } else {
                     NovumMediaInfoBlock(
                         title = data.title,
                         logoUrl = data.logoUrl,
                         titleMaxLines = 2,
-                        metaParts = detailMetaParts(
-                            data = data,
-                            seasonCount = if (data.isSeries) state.seasons.size else 0,
-                            watchedEpisodeCount = state.watchedEpisodeCount,
-                            totalEpisodeCount = state.totalEpisodeCount,
-                        ),
+                        metaParts = detailMetaParts(data, seasonCount = 0),
                         genreTags = data.genres.take(GENRE_TAGS_COUNT),
-                        // 动态范围（杜比视界/HDR10/…）+ 音频格式徽章（音轨编码）。
-                        // 视频编码仍不上屏（信息噪音），但用户明确要求看到音轨格式。
                         formatBadges = buildList {
                             addAll(data.videoFormats)
                             data.audioProfile?.let { add(it) }
                             data.audioFormat?.let(::audioBadgeLabel)?.let { add(it) }
                         },
-                        overview = data.overview,
+                        overview = infoOverview,
                         onOverviewOverflowChanged = { overviewOverflows = it },
                     )
-                    Spacer(modifier = Modifier.height(26.dp))
-                    Box {
-                        // 单一操作行：播放/已看目标 = 当前集
-                        // （选中集或默认目标集），电影 = 条目自身
-                        ActionRow(
-                            data = data,
-                            episode = currentEpisode,
-                            playFocus = playFocus,
-                            onPlay = actionRequestPlay,
-                            // 长按时选择本次播放版本；从头播放以 0 为起播位置。
-                            onPlayLongClick = longPressPick?.let { open -> { open(null) } },
-                            onReplayLongClick = longPressPick?.let { open -> { open(0L) } },
-                            onToggleFavorite = onToggleFavorite,
-                            onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
-                            onOpenOverview = if (overviewOverflows) ({ overviewOpen = true }) else null,
-                            onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
-                                { openVersionPick(currentEpisode, false, null) }
-                            } else {
-                                null
-                            },
-                            onMarkSeasonMenuOpen = { byLongPress ->
-                                seasonMarkByLongPress = byLongPress
-                                seasonMarkMenuOpen = true
-                            },
-                        )
-                    }
-
-                    // 收藏 / 已看失败：页内联提示（范式：错误不用 Toast），3 秒后自动消失
-                    val inlineFailure = when {
-                        state.favoriteFailed -> stringResource(R.string.detail_favorite_failed)
-                        state.playedFailed -> stringResource(R.string.detail_played_failed)
-                        else -> null
-                    }
-                    if (inlineFailure != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = inlineFailure,
-                            style = NovumType.Caption,
-                            color = NovumPalette.Danger,
-                        )
-                        LaunchedEffect(state.favoriteFailed, state.playedFailed) {
-                            delay(FAVORITE_FAILED_NOTICE_MS)
-                            onConsumeFavoriteFailure()
-                            onConsumePlayedFailure()
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
                 }
-            }
-
-            // 选集（剧集专用）。集简介只在播放页抽屉展示，详情信息区不再重复。
-            if (data.isSeries) {
-                row(key = "episodes") {
-                    EpisodeStrip(
-                        episodes = state.episodes,
-                        episodesEmpty = state.episodes.isEmpty() && !state.episodesFailed && !state.episodesLoading,
-                        episodesFailed = state.episodesFailed,
-                        episodesLoading = state.episodesLoading,
-                        firstUnplayedId = firstUnplayedId,
-                        // 锚点：NextUp 当前集优先（服务端确定的「正在看」）；
-                        // 无 NextUp 提示时才回落到首个有进度的集。
-                        // 反过来的话，早期留下的一点进度会把行首抢到旧集。
-                        anchorEpisodeId = state.currentEpisodeId
-                            ?: state.episodes.firstOrNull { it.progressRatio != null }?.id,
-                        // 已选集或默认播放集显当前描边，焦点浏览时同步预览信息。
-                        selectedEpisodeId = currentEpisode?.id,
-                        // 剧集 clearlogo 挂每张卡图左上角（同剧共用一张）
-                        logoUrl = data.logoUrl,
-                        episodeFocus = episodeFocus,
-                        contextFocus = contextEpisodeFocus,
-                        requestFirstUnplayedFocus = focusEpisodeAfterSeasonSwitch,
-                        onFirstUnplayedFocused = { focusEpisodeAfterSeasonSwitch = false },
-                        // 焦点落到卡上即刷新该集信息；OK 一次直接起播卡片对应集。
-                        onFocusSelect = onSelectEpisode,
-                        selectedSeason = selectedSeason.takeIf { state.seasons.size > 1 },
-                        onOpenSeasonMenu = { seasonMenuOpen = true },
-                        onCardClick = { episodeId ->
-                            state.episodes.firstOrNull { it.id == episodeId }?.let { episode ->
-                                requestPlay(episode, null, false)
-                            }
+                Spacer(modifier = Modifier.height(if (data.isSeries) 16.dp else 26.dp))
+                Box(Modifier.onPreviewKeyEvent { event ->
+                    if (data.isSeries && event.type == KeyEventType.KeyDown &&
+                        event.key == Key.DirectionDown && currentEpisode != null
+                    ) {
+                        runCatching { contextEpisodeFocus.requestFocus() }.getOrDefault(false)
+                    } else false
+                }) {
+                    // 单一操作行：播放/已看目标 = 当前集
+                    // （选中集或默认目标集），电影 = 条目自身
+                    ActionRow(
+                        data = data,
+                        episode = currentEpisode,
+                        playFocus = playFocus,
+                        onPlay = actionRequestPlay,
+                        // 长按时选择本次播放版本；从头播放以 0 为起播位置。
+                        onPlayLongClick = longPressPick?.let { open -> { open(null) } },
+                        onReplayLongClick = longPressPick?.let { open -> { open(0L) } },
+                        onToggleFavorite = onToggleFavorite,
+                        onTogglePlayed = { onTogglePlayed(currentEpisode?.id) },
+                        onOpenOverview = if (overviewOverflows || (data.isSeries && previewOverviewOverflows)) ({
+                            overviewText = if (data.isSeries && state.episodeContextId != null) {
+                                currentEpisode?.overview?.takeIf(String::isNotBlank) ?: data.overview.orEmpty()
+                            } else infoOverview.orEmpty()
+                            overviewOpen = true
+                        }) else null,
+                        onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
+                            { openVersionPick(currentEpisode, false, null) }
+                        } else {
+                            null
                         },
-                        onRetry = onRetryEpisodes,
-                        upFocus = playFocus,
+                        onMarkSeasonMenuOpen = { byLongPress ->
+                            seasonMarkByLongPress = byLongPress
+                            seasonMarkMenuOpen = true
+                        },
                     )
                 }
-            }
 
-            // 演职员：当前季优先（分季换角/客串），季级无数据回落剧集级；电影恒条目级。
-            val cast = state.seasonCast?.takeIf { it.isNotEmpty() } ?: data.cast
-            if (cast.isNotEmpty()) {
-                row(key = "cast") {
-                    CastRow(cast = cast, onOpenPerson = onOpenPerson)
+                // 收藏 / 已看失败：页内联提示（范式：错误不用 Toast），3 秒后自动消失
+                val inlineFailure = when {
+                    state.favoriteFailed -> stringResource(R.string.detail_favorite_failed)
+                    state.playedFailed -> stringResource(R.string.detail_played_failed)
+                    else -> null
+                }
+                if (inlineFailure != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = inlineFailure,
+                        style = NovumType.Caption,
+                        color = NovumPalette.Danger,
+                    )
+                    LaunchedEffect(state.favoriteFailed, state.playedFailed) {
+                        delay(FAVORITE_FAILED_NOTICE_MS)
+                        onConsumeFavoriteFailure()
+                        onConsumePlayedFailure()
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+        Column(Modifier.fillMaxSize()) {
+            // 剧集预览固定在顶部；分集焦点触发的 bring-into-view 只滚动下方内容，
+            // 左右选集时不会把正在更新的标题与简介一起卷出屏幕。
+            if (data.isSeries) information(Modifier)
+            NovumBrowseScaffold(
+                modifier = Modifier.weight(1f),
+                listState = listState,
+                firstFocus = playFocus,
+                focusEpoch = data.id,
+                backgroundColor = Color.Transparent,
+            ) {
+                if (!data.isSeries) {
+                    row(key = "info") { information(Modifier) }
+                }
+                // 选集（剧集专用）。简介显示在固定预览区，卡片保留集号、图像和观看状态。
+                if (data.isSeries) {
+                    row(key = "episodes") {
+                        EpisodeStrip(
+                            episodes = state.episodes,
+                            episodesEmpty = state.episodes.isEmpty() && !state.episodesFailed && !state.episodesLoading,
+                            episodesFailed = state.episodesFailed,
+                            episodesLoading = state.episodesLoading,
+                            firstUnplayedId = firstUnplayedId,
+                            // 锚点：NextUp 当前集优先（服务端确定的「正在看」）；
+                            // 无 NextUp 提示时才回落到首个有进度的集。
+                            // 反过来的话，早期留下的一点进度会把行首抢到旧集。
+                            anchorEpisodeId = state.currentEpisodeId
+                                ?: state.episodes.firstOrNull { it.progressRatio != null }?.id,
+                            // 已选集或默认播放集显当前描边，焦点浏览时同步预览信息。
+                            selectedEpisodeId = currentEpisode?.id,
+                            // 剧集 clearlogo 挂每张卡图左上角（同剧共用一张）
+                            logoUrl = data.logoUrl,
+                            episodeFocus = episodeFocus,
+                            contextFocus = contextEpisodeFocus,
+                            requestFirstUnplayedFocus = focusEpisodeAfterSeasonSwitch,
+                            onFirstUnplayedFocused = { focusEpisodeAfterSeasonSwitch = false },
+                            // 焦点落到卡上即刷新该集信息；OK 一次直接起播卡片对应集。
+                            onFocusSelect = { episodeId ->
+                                episodePreviewActive = true
+                                onSelectEpisode(episodeId)
+                            },
+                            selectedSeason = selectedSeason.takeIf { state.seasons.size > 1 },
+                            onOpenSeasonMenu = { seasonMenuOpen = true },
+                            onCardClick = { episodeId ->
+                                state.episodes.firstOrNull { it.id == episodeId }?.let { episode ->
+                                    requestPlay(episode, null, false)
+                                }
+                            },
+                            onRetry = onRetryEpisodes,
+                            upFocus = playFocus,
+                            onPreviewActiveChanged = { episodePreviewActive = it },
+                            showOverviewOnCards = false,
+                        )
+                    }
+                }
+
+                // 演职员：当前季优先（分季换角/客串），季级无数据回落剧集级；电影恒条目级。
+                val cast = state.seasonCast?.takeIf { it.isNotEmpty() } ?: data.cast
+                if (cast.isNotEmpty()) {
+                    row(key = "cast") {
+                        CastRow(cast = cast, onOpenPerson = onOpenPerson)
+                    }
                 }
             }
         }
@@ -475,7 +523,7 @@ private fun DetailBody(
         if (overviewOpen) {
             NovumScrollableInfoDialog(
                 title = stringResource(R.string.detail_overview_full_title),
-                text = data.overview.orEmpty(),
+                text = overviewText,
                 onDismiss = { overviewOpen = false },
             )
         }
@@ -540,12 +588,111 @@ private const val FAVORITE_FAILED_NOTICE_MS = 3_000L
 /** 「优先视频质量」策略值：每次询问（多版本时播放前弹版本选择层）。 */
 private const val ASK_STRATEGY = "ask"
 
+/** 分集预览背景切换时长；足够表达焦点移动，又不会拖慢连续浏览。 */
+private const val BACKDROP_CROSSFADE_MS = 220
+
 /** 详情页翻页步长：约半屏，保证每按一次都能看到新的整段内容。 */
-private val DETAIL_SCROLL_STEP = 460.dp
+private val DETAIL_SCROLL_STEP = 340.dp
 
 
 /** 详情信息区顶部留白（主流详情页标题区起始 ≈10% 视口高的保守档）。 */
 private val DETAIL_INFO_TOP_INSET = 54.dp
+
+/** 固定的剧集预览信息；主剧名持续可见，分集语境只替换下方信息。 */
+@Composable
+private fun SeriesPreviewInfo(
+    data: MediaDetail,
+    state: DetailUiState,
+    episode: Episode?,
+    overview: String?,
+    onOverviewOverflowChanged: (Boolean) -> Unit,
+) {
+    Column(Modifier.widthIn(max = 484.dp).testTag("detail-preview")) {
+        Text(
+            text = data.title,
+            style = NovumType.Section,
+            color = NovumPalette.Paper,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = episode?.let(::episodeDisplayTitle)
+                ?: detailMetaParts(
+                    data,
+                    seasonCount = state.seasons.size,
+                    watchedEpisodeCount = state.watchedEpisodeCount,
+                    totalEpisodeCount = state.totalEpisodeCount,
+                ).joinToString(" · "),
+            style = NovumType.BodyStrong,
+            color = NovumPalette.Paper,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("detail-preview-title"),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = episode?.let { episodeMetaParts(it).joinToString(" · ") }
+                ?: buildList {
+                    addAll(data.genres.take(GENRE_TAGS_COUNT))
+                    addAll(data.videoFormats)
+                    data.audioProfile?.let(::add)
+                    data.audioFormat?.let(::audioBadgeLabel)?.let(::add)
+                }.joinToString(" · "),
+            style = NovumType.Caption,
+            color = NovumPalette.PaperMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag("detail-preview-meta"),
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = overview.orEmpty(),
+            style = NovumType.Synopsis,
+            color = NovumPalette.PaperMuted,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { onOverviewOverflowChanged(it.hasVisualOverflow) },
+            modifier = Modifier.heightIn(min = 40.dp).testTag("detail-preview-overview"),
+        )
+    }
+}
+
+/** 分集截图优先；图片缺失时回落到分集所属剧集主视觉，再到详情图片。 */
+internal fun detailBackdropUrl(
+    data: MediaDetail,
+    episode: Episode?,
+    failedUrls: Set<String> = emptySet(),
+): String? = listOf(episode?.imageUrl, episode?.seriesWideUrl, data.backdropUrl, data.posterUrl)
+    .firstOrNull { !it.isNullOrBlank() && it !in failedUrls }
+
+/** 信息块中显示的分集标题。 */
+internal fun episodeDisplayTitle(episode: Episode): String =
+    "S%02dE%02d · %s".format(episode.seasonIndex, episode.index, episode.title)
+
+/** 当前分集元信息，优先提供时长和观看状态。 */
+@Composable
+private fun episodeMetaParts(episode: Episode): List<String> = buildList {
+    episode.runtimeMinutes?.takeIf { it > 0 }?.let {
+        add(stringResource(R.string.detail_minutes, it))
+    }
+    episode.progressRatio?.let { progress ->
+        episode.runtimeMinutes?.let { runtime ->
+            add(
+                stringResource(
+                    R.string.detail_episode_remaining,
+                    ((runtime * (1f - progress)).toInt()).coerceAtLeast(1),
+                ),
+            )
+        }
+    } ?: add(
+        stringResource(
+            if (episode.played) R.string.detail_episode_played else R.string.detail_episode_unplayed,
+        ),
+    )
+    episode.audioProfile?.let(::add)
+    episode.audioFormat?.let(::audioBadgeLabel)?.let(::add)
+}
 
 /**
  * 音轨编码徽章展示名：把 Emby 的裸 Codec 值规范成易读标签。

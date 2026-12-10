@@ -10,7 +10,7 @@ kotlin = "2.4.21"
 
 # --- 应用版本（单一来源）---
 # App 版本与网络鉴权头的 VERSION_NAME 共用此值。
-novum = "0.2.35"
+novum = "0.2.36"
 
 # --- AndroidX / Compose ---
 composeBom = "2026.12.00"
@@ -42,6 +42,7 @@ kotlinxSerialization = "1.13.0"
 desugarJdkLibs = "2.1.5"
 coroutines = "1.11.0"
 assKt = "0.5.1"
+zxing = "3.5.4"
 
 # --- 测试 ---
 junit = "4.13.2"
@@ -109,6 +110,7 @@ coil-network-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 tools-desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 
 # 测试

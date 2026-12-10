@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import com.novum.tv.model.MediaItem
@@ -154,7 +153,7 @@ fun PosterGrid(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        // 内容区宽（68dp 对齐线内侧）决定列数；卡宽与首页共用约180dp目标。
+        // 内容区宽决定列数；卡宽、间距与首页和骨架网格共用尺寸令牌。
         val contentWidth = maxWidth - SafeMargin * 2
         val columns = posterColumnCount(contentWidth.value)
         // 卡宽按内容区宽减去列间距后均分，保证网格左右边缘与页头对齐。
@@ -184,7 +183,7 @@ fun PosterGrid(
                 columns = GridCells.Fixed(columns),
                 state = gridState,
                 contentPadding = PaddingValues(
-                    // 首列卡静止位 = 68dp 对齐线（与首页行同垂线）；聚焦放大滑进
+                    // 首列卡静止位与首页安全线对齐；聚焦放大滑进
                     // 对齐线内侧的 padding 区，不会被网格视口裁剪
                     start = SafeMargin,
                     end = SafeMargin,
@@ -350,11 +349,11 @@ internal fun posterColumnCount(
     return mediaGridColumns(contentWidth, minCardWidth, gap)
 }
 
-/** 列间距（guide 布局模板间距峰值 20dp；放大溢出 ≈5dp 仍包得住）。 */
-private val COLUMN_GAP = 20.dp
+/** 显示、骨架与图片预取共用同一列间距。 */
+private val COLUMN_GAP = NovumDimens.CardGap
 
-/** 行间距（规范 32u ≈ 21dp，取整 20dp；小于出血时让位给出血）。 */
-private val ROW_GAP = 20.dp
+/** 行间距小于焦点出血时让位给出血。 */
+private val ROW_GAP = NovumDimens.CardGap
 
 /** 距离末尾多少项时开始预加载。 */
 private const val PRELOAD_DISTANCE = 12

@@ -13,6 +13,8 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsFocused
@@ -120,17 +122,17 @@ class HomeHeroContentLayoutTest {
             }
         }
         val play = composeRule.onNodeWithText("立即播放")
-        play.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(60.dp)
-        composeRule.onNodeWithText("详情").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(60.dp)
+        play.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(40.dp)
+        composeRule.onNodeWithText("详情").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(40.dp)
         val action = play.fetchSemanticsNode().boundsInRoot
         val synopsis = composeRule.onNodeWithText(overview).fetchSemanticsNode().boundsInRoot
         val next = composeRule.onNodeWithText("下一内容区").fetchSemanticsNode().boundsInRoot
         assertTrue("操作区应排列在简介下方", action.top >= synopsis.bottom)
         assertTrue("后续内容不能覆盖操作区", next.top >= action.bottom)
-        composeRule.onNodeWithText("换一批").assertDoesNotExist()
+        composeRule.onAllNodesWithText("换一批").assertCountEquals(0)
         if (checkDetailFocus) {
             val detail = composeRule.onNodeWithText("详情")
-            detail.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(60.dp)
+            detail.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(40.dp)
                 .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
                 .performSemanticsAction(SemanticsActions.OnClick).assertIsFocused()
             val detailBounds = detail.fetchSemanticsNode().boundsInRoot

@@ -12,6 +12,27 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.compose.currentBackStackEntryAsState
+import com.novum.tv.ui.component.LocalNovumTabNavigation
+import com.novum.tv.ui.component.NovumTabNavigationState
+import com.novum.tv.ui.component.novumTabContentInset
+import com.novum.tv.ui.component.NovumTopBar
+import com.novum.tv.ui.theme.NovumDimens
+import com.novum.tv.ui.theme.NovumPalette
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,11 +81,28 @@ fun NovumNavHost(
     modifier: Modifier = Modifier,
     startDestination: Any = HomeRoute,
     navController: NavHostController = rememberNavController(),
+    navigationViewModel: NovumNavigationViewModel = hiltViewModel(),
 ) {
     // Keep only the user's search inputs when the destination is popped. The
     // SearchScreen/ViewModel are recreated on return, so results load afresh.
     var retainedSearchQuery by rememberSaveable { mutableStateOf("") }
     var retainedSearchCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
+
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
+    val tabNavigation = remember { NovumTabNavigationState().apply { active = true } }
+    LaunchedEffect(currentTab) {
+        if (currentTab == null) {
+            tabNavigation.retainHeaderFocus = false
+            tabNavigation.contentHadFocus = false
+        } else if (tabNavigation.retainHeaderFocus) {
+            // Arrow-key activation replaces the destination and therefore the old
+            // focused button. Re-anchor focus on the matching pill after the new
+            // row is composed; the page's initial-focus loop is held by the guard.
+            withFrameNanos { }
+            runCatching { tabNavigation.selectedTabFocus.requestFocus() }
+        }
+    }
 
     val navigateTab: (NovumNavTab) -> Unit = { tab ->
         val route: Any = when (tab) {
@@ -85,10 +123,12 @@ fun NovumNavHost(
         }
     }
 
+    CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation.takeIf { currentTab != null }) {
+    Box(modifier = modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
     ) {
         composable<LoginRoute> {
             val loginDestinationId = navController.currentBackStackEntry?.destination?.id
@@ -107,6 +147,7 @@ fun NovumNavHost(
         }
         composable<HomeRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -131,6 +172,7 @@ fun NovumNavHost(
         }
         composable<LibrariesRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -142,6 +184,7 @@ fun NovumNavHost(
         }
         composable<CalendarRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -152,6 +195,7 @@ fun NovumNavHost(
         }
         composable<WatchPartyRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -221,6 +265,7 @@ fun NovumNavHost(
         }
         composable<FavoritesRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -232,6 +277,7 @@ fun NovumNavHost(
         }
         composable<SearchRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -258,6 +304,7 @@ fun NovumNavHost(
         }
         composable<SettingsRoute>(
             enterTransition = { tabEnterTransition(this) },
+            exitTransition = { tabExitTransition(this) },
             popEnterTransition = { tabEnterTransition(this) },
             popExitTransition = { tabExitTransition(this) },
         ) {
@@ -272,6 +319,25 @@ fun NovumNavHost(
             )
         }
     }
+    // This row is outside NavHost's animated destination: only page content slides.
+    if (currentTab != null) {
+        Box(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .height(novumTabContentInset())
+                .background(Brush.verticalGradient(listOf(NovumPalette.Ink, Color.Transparent))),
+        ) {
+            NovumTopBar(
+                current = currentTab,
+                onNavigateTab = navigateTab,
+                modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, end = NovumDimens.SafeHorizontal, top = NovumDimens.SafeVertical),
+                showCalendar = navigationViewModel.nativeFeaturesAvailable,
+                showWatchParty = navigationViewModel.nativeFeaturesAvailable,
+                selectedTabFocus = tabNavigation.selectedTabFocus,
+            )
+        }
+    }
+    }
+    }
 }
 
 /** 详情页缩放淡入转场时长（毫秒）。 */
@@ -283,8 +349,8 @@ private const val DETAIL_ENTER_SCALE = 0.94f
 /** 页签切换轻滑移转场时长（毫秒）。 */
 private const val TAB_TRANSITION_MS = 300
 
-/** 页签轻滑移幅度（视口宽的 6%：方向可感但不做全宽横扫——双整页同帧渲染成本可控）。 */
-private const val TAB_SLIDE_RATIO = 0.06f
+/** 页签滑移幅度（视口宽的 100%，按页签顺序滑动）。 */
+private const val TAB_SLIDE_RATIO = 1f
 
 /** 页签序（转场方向基准）：顶栏从左到右。 */
 private fun NavDestination.tabIndex(): Int? {
@@ -292,8 +358,8 @@ private fun NavDestination.tabIndex(): Int? {
     val route = route ?: return null
     val classes = listOf(
         HomeRoute::class,
-        FavoritesRoute::class,
         LibrariesRoute::class,
+        FavoritesRoute::class,
         CalendarRoute::class,
         WatchPartyRoute::class,
         SearchRoute::class,
@@ -319,7 +385,7 @@ private fun tabSlideDirection(
     }
 }
 
-/** 页签进场的方向感知轻滑移（淡入 + 6% 滑入）。 */
+/** 页签进场的方向感知横向滑动（全幅滑入）。 */
 private fun tabEnterTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): EnterTransition? {
@@ -329,7 +395,7 @@ private fun tabEnterTransition(
     return fadeIn(fade) + slideInHorizontally(slide) { full -> (full * TAB_SLIDE_RATIO * dir).toInt() }
 }
 
-/** 页签离场的方向感知轻滑移（淡出 + 反向 6% 滑出）。 */
+/** 页签离场的方向感知横向滑动（反向全幅滑出）。 */
 private fun tabExitTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): ExitTransition? {
