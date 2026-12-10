@@ -390,22 +390,16 @@ internal fun NavHostController.navigateBrowseTab(tab: NovumNavTab) {
     }
 }
 
-/** 页签序（转场方向基准）：顶栏从左到右。 */
-private fun NavDestination.tabIndex(): Int? {
-    // 类型安全路由的 destination.route = 路由类的限定名（容错：以简单名结尾亦认）
-    val route = route ?: return null
-    val classes = listOf(
-        HomeRoute::class,
-        LibrariesRoute::class,
-        FavoritesRoute::class,
-        CalendarRoute::class,
-        WatchPartyRoute::class,
-        SearchRoute::class,
-        SettingsRoute::class,
-    )
-    return classes.indexOfFirst { cls ->
-        route == cls.qualifiedName || route.endsWith("." + cls.simpleName)
-    }.takeIf { it >= 0 }
+/** Page-tab order for transitions; typed route checks survive Release obfuscation. */
+internal fun NavDestination.tabIndex(): Int? = when {
+    hasRoute<HomeRoute>() -> NovumNavTab.Home.ordinal
+    hasRoute<LibrariesRoute>() -> NovumNavTab.Libraries.ordinal
+    hasRoute<FavoritesRoute>() -> NovumNavTab.Favorites.ordinal
+    hasRoute<CalendarRoute>() -> NovumNavTab.Calendar.ordinal
+    hasRoute<WatchPartyRoute>() -> NovumNavTab.WatchParty.ordinal
+    hasRoute<SearchRoute>() -> NovumNavTab.Search.ordinal
+    hasRoute<SettingsRoute>() -> NovumNavTab.Settings.ordinal
+    else -> null
 }
 
 /** 页签切换方向（+1 = 往页签序右侧去 / -1 = 往左）；任一端不是页签目的地为 null

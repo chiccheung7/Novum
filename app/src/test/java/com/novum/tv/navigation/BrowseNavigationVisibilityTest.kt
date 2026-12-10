@@ -26,21 +26,24 @@ class BrowseNavigationVisibilityTest {
         val nav = setNavigationContent()
         composeRule.runOnIdle { assertEquals(true, nav.currentDestination!!.showsBrowseNavigation()) }
         listOf(
-            HomeRoute to true,
-            LibrariesRoute to true,
-            FavoritesRoute to true,
-            CalendarRoute to true,
-            WatchPartyRoute to true,
-            SearchRoute to true,
-            SettingsRoute to true,
-            DetailRoute("hero-item") to false,
-            PersonRoute("person", "演员") to false,
-            GridRoute("library", "媒体库") to false,
-            PlayerRoute("hero-item") to false,
-            LoginRoute() to false,
-        ).forEach { (route, visible) ->
+            Triple(HomeRoute, NovumNavTab.Home.ordinal, true),
+            Triple(LibrariesRoute, NovumNavTab.Libraries.ordinal, true),
+            Triple(FavoritesRoute, NovumNavTab.Favorites.ordinal, true),
+            Triple(CalendarRoute, NovumNavTab.Calendar.ordinal, true),
+            Triple(WatchPartyRoute, NovumNavTab.WatchParty.ordinal, true),
+            Triple(SearchRoute, NovumNavTab.Search.ordinal, true),
+            Triple(SettingsRoute, NovumNavTab.Settings.ordinal, true),
+            Triple(DetailRoute("hero-item"), null, false),
+            Triple(PersonRoute("person", "演员"), null, false),
+            Triple(GridRoute("library", "媒体库"), null, false),
+            Triple(PlayerRoute("hero-item"), null, false),
+            Triple(LoginRoute(), null, false),
+        ).forEach { (route, index, visible) ->
             composeRule.runOnIdle { nav.navigate(route) }
-            composeRule.runOnIdle { assertEquals(route.toString(), visible, nav.currentDestination!!.showsBrowseNavigation()) }
+            composeRule.runOnIdle {
+                assertEquals(route.toString(), index, nav.currentDestination!!.tabIndex())
+                assertEquals(route.toString(), visible, nav.currentDestination!!.showsBrowseNavigation())
+            }
         }
     }
 
