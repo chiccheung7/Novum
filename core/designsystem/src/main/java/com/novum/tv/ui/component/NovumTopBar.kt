@@ -53,7 +53,7 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
-/** Transparent, fixed TV tab row. Focus activates a page; Down enters its content. */
+/** Fixed TV tab row. Left/Right browses tabs, OK opens a page, Down enters its content. */
 @Composable
 fun NovumTopBar(
     current: NovumNavTab,
@@ -64,6 +64,7 @@ fun NovumTopBar(
     showWatchParty: Boolean = false,
     selectedTabFocus: FocusRequester? = null,
     contentFocus: FocusRequester? = null,
+    currentTabIsPage: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val navigation = LocalNovumTabNavigation.current
@@ -106,8 +107,14 @@ fun NovumTopBar(
             }
             Button(
                 onClick = {
-                    if (current != target) onNavigateTab(target)
-                    enterContent()
+                    if (current != target || !currentTabIsPage) {
+                        // Keep the row focused until the selected page is ready;
+                        // Down (or OK on the current tab) hands focus to its content.
+                        navigation?.retainHeaderFocus = true
+                        onNavigateTab(target)
+                    } else {
+                        enterContent()
+                    }
                 },
                 modifier = Modifier
                     .heightIn(min = tabHeight)
@@ -119,12 +126,10 @@ fun NovumTopBar(
                             scope.launch { bringIntoView.bringIntoView() }
                             // A selected pill may receive the window's initial focus;
                             // that must not suppress the page's own first-focus target.
-                            // Moving onto a different pill is an explicit navigation
-                            // gesture and keeps focus in the fixed row while the page
-                            // destination is replaced.
+                            // Browsing the row must not replace the page or reset
+                            // focus before the later tabs can be reached.
                             if (current != target || navigation?.contentHadFocus == true) {
                                 navigation?.retainHeaderFocus = true
-                                if (current != target) onNavigateTab(target)
                             }
                         }
                     }

@@ -19,11 +19,14 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,7 @@ import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumDimens
 import androidx.compose.ui.text.TextLayoutResult
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,7 +80,36 @@ class NovumTabFocusTest {
     }
 
     @Test
-    fun focusActivatesTheAdjacentTabAndLateContentWaitsForDown() {
+    fun everyTabIsReachableWithoutNavigatingAndSelectionWaitsForOk() {
+        val navigated = mutableListOf<NovumNavTab>()
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(NovumNavTab.Home) }
+            NovumTheme {
+                Column(Modifier.requiredSize(960.dp, 540.dp)) {
+                    NovumTopBar(
+                        current = selected,
+                        onNavigateTab = { selected = it; navigated += it },
+                        showCalendar = true,
+                        showWatchParty = true,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置").zipWithNext().forEach { (from, to) ->
+            composeRule.onNodeWithContentDescription(from).performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
+            composeRule.onNodeWithContentDescription(to).assertIsFocused().assertIsNotSelected()
+            composeRule.onNodeWithContentDescription("首页").assertIsSelected()
+            composeRule.runOnIdle { assertTrue(navigated.isEmpty()) }
+        }
+        composeRule.onNodeWithContentDescription("设置").performClick()
+        composeRule.onNodeWithContentDescription("设置").assertIsSelected()
+        composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.Settings), navigated) }
+    }
+
+    @Test
+    fun selectingATabKeepsLateContentWaitingForDown() {
         var loaded by mutableStateOf(false)
         composeRule.setContent {
             var selected by remember { mutableStateOf(NovumNavTab.Home) }
@@ -110,11 +143,28 @@ class NovumTabFocusTest {
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
         composeRule.onNodeWithContentDescription("媒体库").assertIsFocused()
+            .assertIsNotSelected().performClick().assertIsSelected()
         composeRule.runOnIdle { loaded = true }
         composeRule.onNodeWithContentDescription("媒体库").assertIsFocused()
         composeRule.onNodeWithContentDescription("媒体库")
             .performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_DOWN))
         composeRule.onNodeWithText("测试内容").assertIsFocused()
+    }
+
+    @Test
+    fun selectingTheSourceTabFromAChildPageReturnsToItsRoot() {
+        val navigated = mutableListOf<NovumNavTab>()
+        composeRule.setContent {
+            NovumTheme {
+                NovumTopBar(
+                    current = NovumNavTab.Home,
+                    onNavigateTab = { navigated += it },
+                    currentTabIsPage = false,
+                )
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.Home), navigated) }
     }
 
     @Test

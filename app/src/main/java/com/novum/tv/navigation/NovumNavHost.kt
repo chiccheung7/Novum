@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.hasRoute
 import androidx.navigation.toRoute
 import com.novum.tv.ui.component.NovumNavTab
 import com.novum.tv.ui.screen.detail.DetailScreen
@@ -90,40 +92,30 @@ fun NovumNavHost(
 
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
-    val tabNavigation = remember { NovumTabNavigationState().apply { active = true } }
-    LaunchedEffect(currentTab) {
+    var lastTab by rememberSaveable { mutableStateOf(NovumNavTab.Home) }
+    val showTopBar = currentEntry?.destination?.showsBrowseNavigation() == true
+    val tabNavigation = remember { NovumTabNavigationState() }
+    SideEffect { tabNavigation.active = showTopBar }
+    LaunchedEffect(currentEntry?.id) {
         if (currentTab == null) {
             tabNavigation.retainHeaderFocus = false
             tabNavigation.contentHadFocus = false
-        } else if (tabNavigation.retainHeaderFocus) {
-            // Arrow-key activation replaces the destination and therefore the old
-            // focused button. Re-anchor focus on the matching pill after the new
-            // row is composed; the page's initial-focus loop is held by the guard.
-            withFrameNanos { }
-            runCatching { tabNavigation.selectedTabFocus.requestFocus() }
+        } else {
+            lastTab = currentTab
+            if (tabNavigation.retainHeaderFocus) {
+                // An explicit tab selection replaces only page content. Keep
+                // focus on its pill until the user enters that content.
+                withFrameNanos { }
+                runCatching { tabNavigation.selectedTabFocus.requestFocus() }
+            }
         }
     }
 
-    val navigateTab: (NovumNavTab) -> Unit = { tab ->
-        val route: Any = when (tab) {
-            NovumNavTab.Home -> HomeRoute
-            NovumNavTab.Favorites -> FavoritesRoute
-            NovumNavTab.Libraries -> LibrariesRoute
-            NovumNavTab.Calendar -> CalendarRoute
-            NovumNavTab.WatchParty -> WatchPartyRoute
-            NovumNavTab.Search -> SearchRoute
-            NovumNavTab.Settings -> SettingsRoute
-        }
-        navController.navigate(route) {
-            // 常驻页同层切换：回退栈只保留首页，按返回键总能一步步回到首页
-            // 保存各页签的 back-stack state，返回首页时不会重新创建加载态页面。
-            popUpTo(HomeRoute) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
+    val navigateTab: (NovumNavTab) -> Unit = navController::navigateBrowseTab
 
-    CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation.takeIf { currentTab != null }) {
+    // Keep one host for incoming and outgoing destinations. Removing this local
+    // during Home's exit used to recreate its standalone row and focus graph.
+    CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation) {
     Box(modifier = modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
@@ -227,6 +219,7 @@ fun NovumNavHost(
             },
         ) {
             DetailScreen(
+                modifier = Modifier.padding(top = novumTabContentInset()),
                 onBack = { navController.popBackStack() },
                 onPlay = { itemId, startPositionMs, mediaSourceId ->
                     navController.navigate(PlayerRoute(itemId, startPositionMs, mediaSourceId))
@@ -320,19 +313,20 @@ fun NovumNavHost(
         }
     }
     // This row is outside NavHost's animated destination: only page content slides.
-    if (currentTab != null) {
+    if (showTopBar) {
         Box(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .height(novumTabContentInset())
                 .background(Brush.verticalGradient(listOf(NovumPalette.Ink, Color.Transparent))),
         ) {
             NovumTopBar(
-                current = currentTab,
+                current = currentTab ?: lastTab,
                 onNavigateTab = navigateTab,
                 modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, end = NovumDimens.SafeHorizontal, top = NovumDimens.SafeVertical),
                 showCalendar = navigationViewModel.nativeFeaturesAvailable,
                 showWatchParty = navigationViewModel.nativeFeaturesAvailable,
                 selectedTabFocus = tabNavigation.selectedTabFocus,
+                currentTabIsPage = currentTab != null,
             )
         }
     }
@@ -351,6 +345,34 @@ private const val TAB_TRANSITION_MS = 300
 
 /** 页签滑移幅度（视口宽的 100%，按页签顺序滑动）。 */
 private const val TAB_SLIDE_RATIO = 1f
+
+/** Browsing keeps the same navigation row; login and video own the full screen. */
+internal fun NavDestination.showsBrowseNavigation(): Boolean =
+    tabIndex() != null || hasRoute<DetailRoute>() || hasRoute<PersonRoute>() || hasRoute<GridRoute>()
+
+/** Save tab roots without reviving a detail page when its source tab is selected. */
+internal fun NavHostController.navigateBrowseTab(tab: NovumNavTab) {
+    while (currentDestination?.showsBrowseNavigation() == true &&
+        currentDestination?.tabIndex() == null && previousBackStackEntry != null
+    ) {
+        if (!popBackStack()) break
+    }
+    if (currentDestination?.tabIndex() == tab.ordinal) return
+    val route: Any = when (tab) {
+        NovumNavTab.Home -> HomeRoute
+        NovumNavTab.Libraries -> LibrariesRoute
+        NovumNavTab.Favorites -> FavoritesRoute
+        NovumNavTab.Calendar -> CalendarRoute
+        NovumNavTab.WatchParty -> WatchPartyRoute
+        NovumNavTab.Search -> SearchRoute
+        NovumNavTab.Settings -> SettingsRoute
+    }
+    navigate(route) {
+        popUpTo(HomeRoute) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
 
 /** 页签序（转场方向基准）：顶栏从左到右。 */
 private fun NavDestination.tabIndex(): Int? {
