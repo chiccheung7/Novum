@@ -10,7 +10,7 @@ kotlin = "2.4.21"
 
 # --- 应用版本（单一来源）---
 # App 版本与网络鉴权头的 VERSION_NAME 共用此值。
-novum = "0.2.36"
+novum = "0.2.37"
 
 # --- AndroidX / Compose ---
 composeBom = "2026.12.00"
