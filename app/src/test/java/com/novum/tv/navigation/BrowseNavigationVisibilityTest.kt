@@ -3,10 +3,10 @@ package com.novum.tv.navigation
 import android.app.Application
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.navigation.NavHostController
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import androidx.navigation.hasRoute
 import com.novum.tv.ui.component.NovumNavTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
