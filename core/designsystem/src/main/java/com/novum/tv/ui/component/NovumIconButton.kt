@@ -1,28 +1,25 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
+import androidx.tv.material3.IconButton
+import androidx.tv.material3.IconButtonDefaults
+import androidx.tv.material3.Border
+import androidx.compose.foundation.BorderStroke
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
@@ -40,7 +37,6 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param selected 无障碍选中态；图标变体表达状态，底色仍与同行按钮一致。
  * @param size 正方形按钮尺寸。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NovumIconButton(
     icon: ImageVector,
@@ -57,40 +53,35 @@ fun NovumIconButton(
     var focused by remember { mutableStateOf(false) }
     // semantics lambda 里 receiver 的 contentDescription 属性会遮蔽同名参数，先取别名
     val description = contentDescription
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .size(size)
-            // 图标按钮聚焦缩放比例与全站按钮一致。
-            .tvFocusScale(NovumFocusTokens.ButtonScale)
+    IconButton(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        enabled = enabled,
+        modifier = modifier.size(size)
+            .focusProperties { canFocus = enabled }
             .onFocusChanged { focused = it.isFocused }
-            // 与 Hero CTA 一样，在内容裁剪外绘制描边，保留圆弧外沿的抗锯齿像素。
-            .border(
-                width = 1.dp,
-                color = if (focused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = NovumShapes.Pill,
-            )
-            .clip(NovumShapes.Pill)
-            .background(
-                when {
-                    focused -> NovumPalette.Paper
-                    enabled -> NovumPalette.Glass
-                    else -> NovumPalette.GlassDisabled
-                },
-            )
-            .combinedClickable(
-                enabled = enabled,
-                role = Role.Button,
-                onLongClick = onLongClick,
-                onClick = onClick,
-            )
-            // 无障碍描述挂在可点击容器上（整钮一个语义节点）；Icon 本身 cd 置空，
-            // 避免双层播报（tv.material3.Icon 的语义节点在测试里也不可靠）。
-            // 用属性键显式赋值：同名参数会遮蔽扩展属性 contentDescription
             .semantics {
                 this[SemanticsProperties.ContentDescription] = listOf(description)
                 this[SemanticsProperties.Selected] = selected
             },
+        scale = IconButtonDefaults.scale(
+            focusedScale = NovumFocusTokens.ButtonScale,
+            pressedScale = 1f,
+        ),
+        shape = IconButtonDefaults.shape(NovumShapes.Pill),
+        border = IconButtonDefaults.border(
+            border = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Pill),
+        ),
+        colors = IconButtonDefaults.colors(
+            containerColor = NovumPalette.Glass,
+            contentColor = NovumPalette.Paper,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.PaperPressed,
+            pressedContentColor = NovumPalette.Ink,
+            disabledContainerColor = NovumPalette.GlassDisabled,
+            disabledContentColor = NovumPalette.PaperMuted,
+        ),
     ) {
         Icon(
             imageVector = icon,

@@ -95,19 +95,29 @@ fun NovumNavHost(
     val currentEntry by navController.currentBackStackEntryAsState()
     val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
     var lastTab by rememberSaveable { mutableStateOf(NovumNavTab.Home) }
+    var initialBrowseFocusRequested by remember { mutableStateOf(false) }
     val showTopBar = currentEntry?.destination?.showsBrowseNavigation() == true
     val tabNavigation = remember { NovumTabNavigationState() }
     SideEffect {
         tabNavigation.active = showTopBar
         tabNavigation.scrollOwner = currentEntry
+        // JetStream enters browsing through the selected tab. Content's automatic
+        // first focus must not scroll a restored/enlarged Home before the user acts.
+        if (currentTab != null && !initialBrowseFocusRequested) {
+            tabNavigation.retainHeaderFocus = true
+        }
         if (!showTopBar) tabNavigation.headerFocused = false
     }
     LaunchedEffect(currentEntry?.id) {
         if (currentTab == null) {
             tabNavigation.retainHeaderFocus = false
             tabNavigation.contentHadFocus = false
+            if (currentEntry?.destination?.hasRoute<LoginRoute>() == true) {
+                initialBrowseFocusRequested = false
+            }
         } else {
             lastTab = currentTab
+            initialBrowseFocusRequested = true
             if (tabNavigation.retainHeaderFocus) {
                 // An explicit tab selection replaces only page content. Keep
                 // focus on its pill until the user enters that content.
@@ -417,7 +427,7 @@ private fun tabSlideDirection(
 }
 
 /** 页签进场的方向感知横向滑动（全幅滑入）。 */
-private fun tabEnterTransition(
+internal fun tabEnterTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): EnterTransition? {
     val dir = tabSlideDirection(scope.initialState, scope.targetState) ?: return null
@@ -427,7 +437,7 @@ private fun tabEnterTransition(
 }
 
 /** 页签离场的方向感知横向滑动（反向全幅滑出）。 */
-private fun tabExitTransition(
+internal fun tabExitTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): ExitTransition? {
     val dir = tabSlideDirection(scope.initialState, scope.targetState) ?: return null

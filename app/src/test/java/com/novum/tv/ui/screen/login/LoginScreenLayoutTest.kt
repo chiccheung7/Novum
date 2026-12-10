@@ -82,6 +82,10 @@ class LoginScreenLayoutTest {
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         action("Emby").assertIsFocused()
         composeRule.onNode(hasText("Jellyfin")).assertDoesNotExist()
+        listOf("连接已有的 Emby 或 UHDNow 服务", "连接自己的媒体库", "使用 UHDNow 账号登录", "首次登录需设置服务器",
+            "方向键选择　　OK 确认　　遥控器返回上一步").forEach { text ->
+            composeRule.onNode(hasText(text)).assertDoesNotExist()
+        }
         savePreview("login-providers.png")
 
         action("Emby").performKeyInput { pressKey(Key.DirectionRight) }
@@ -89,6 +93,9 @@ class LoginScreenLayoutTest {
         composeRule.onNode(hasText("选择登录方式")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         action("登录码").assertIsFocused()
+        listOf("选择一种方式继续", "在其他设备获取八位数字码", "使用 UHDNow 账号登录").forEach { text ->
+            composeRule.onNode(hasText(text)).assertDoesNotExist()
+        }
         composeRule.onNode(hasText("浏览器授权") and hasClickAction()).assertDoesNotExist()
         composeRule.onNode(hasText("网页授权登录") and hasClickAction()).assertDoesNotExist()
         savePreview("login-methods.png")
@@ -389,33 +396,25 @@ class LoginScreenLayoutTest {
     }
 
     @Test
-    fun phoneCodeHelperShowsOnlyTheConfiguredWebPageAndNeverExchangesACode() {
+    fun codePageHasNoPhoneHelperAndDownMovesDirectlyToRemember() {
         val repository = RecordingLoginRepository()
         val viewModel = LoginViewModel(repository)
         showLogin(viewModel)
         chooseUhdMethod("登录码")
         configureServer("https://api.example")
-        click("手机获取登录码")
-        input("服务网页地址").assertIsFocused().assertTextEquals("")
-            .performTextInput("http://web.example")
-        click("显示二维码")
-        input("服务网页地址").assertIsFocused()
-        composeRule.onNode(hasText("请输入有效的 HTTPS 网页地址")).assertIsDisplayed()
-        input("服务网页地址").performTextReplacement("https://web.example/login")
-        click("显示二维码")
-        composeRule.onNode(hasContentDescription("UHDNow 登录网页二维码")).assertIsDisplayed()
-        composeRule.onNode(hasText("https://web.example/login")).assertIsDisplayed()
-        composeRule.onNode(hasText("扫码打开网页，获取 8 位登录码后在电视输入")).assertIsDisplayed()
-        action("输入登录码").assertIsFocused()
+        composeRule.onNode(hasText("手机获取登录码")).assertDoesNotExist()
+        composeRule.onNode(hasText("显示二维码")).assertDoesNotExist()
+        composeRule.onNode(hasContentDescription("服务网页地址")).assertDoesNotExist()
+        composeRule.onNode(hasContentDescription("UHDNow 登录网页二维码")).assertDoesNotExist()
+        composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
+        input("8 位登录码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        input("8 位登录码").assertIsFocused()
         composeRule.runOnIdle {
-            assertEquals("https://web.example/login", viewModel.state.value.webBase)
             assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
             assertTrue(repository.codes.isEmpty())
             assertTrue(repository.servers.isEmpty())
         }
-        click("输入登录码")
-        action("手机获取登录码").assertIsFocused()
-        input("8 位登录码").assertIsDisplayed()
         assertNoBackAction()
     }
 

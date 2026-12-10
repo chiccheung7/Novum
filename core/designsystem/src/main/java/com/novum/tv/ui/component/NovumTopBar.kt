@@ -2,15 +2,10 @@ package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,20 +39,20 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Tab
+import androidx.tv.material3.TabDefaults
+import androidx.tv.material3.TabRow
+import androidx.tv.material3.TabRowDefaults
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /** Shared TV tab row. Left/Right opens the focused page; Down/OK enters its content. */
@@ -74,11 +73,13 @@ fun NovumTopBar(
     val tabs = visibleNovumTabs(showCalendar, showWatchParty)
     val tabHeight = novumTabHeight()
     val scope = rememberCoroutineScope()
-    // Every pill keeps the same two requester nodes when selection changes:
-    // one for horizontal keys, and one for the shared selected-tab entry point.
-    // Update the latter's requester in place rather than adding/removing modifiers.
+    // Stable requester nodes survive page transitions while the selected entry binding changes.
     val tabFocus = remember { NovumNavTab.entries.associateWith { FocusRequester() } }
     val tabEntryFocus = remember { NovumNavTab.entries.associateWith { FocusRequester() } }
+    // A child page keeps its source tab when focus first returns to the row.
+    // Remember focus choices synchronously so reversing before recomposition
+    // can still return from a newly requested tab to that source destination.
+    var latestRequestedTab by remember(currentTabIsPage) { mutableStateOf(current) }
     val enterContent = {
         if (navigation?.active == true) {
             // During an animated page change, wait for the current page's target.
@@ -93,7 +94,6 @@ fun NovumTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .onFocusChanged { state ->
                 if (navigation != null && navigation.headerFocused != state.hasFocus) {
                     navigation.headerFocused = state.hasFocus
@@ -108,96 +108,106 @@ fun NovumTopBar(
             leading()
             Spacer(Modifier.width(16.dp))
         }
-        tabs.forEach { target ->
-            val bringIntoView = remember(target) { BringIntoViewRequester() }
-            val label = when (target) {
-                NovumNavTab.Home -> stringResource(R.string.top_nav_home)
-                NovumNavTab.Libraries -> stringResource(R.string.library_title)
-                NovumNavTab.Favorites -> stringResource(R.string.top_nav_favorites)
-                NovumNavTab.Calendar -> stringResource(R.string.top_nav_calendar)
-                NovumNavTab.WatchParty -> stringResource(R.string.top_nav_watch_party)
-                NovumNavTab.Search -> stringResource(R.string.top_nav_search)
-                NovumNavTab.Settings -> stringResource(R.string.top_nav_settings)
-            }
-            val icon = when (target) {
-                NovumNavTab.Home -> NovumIcons.Home
-                NovumNavTab.Libraries -> NovumIcons.Library
-                NovumNavTab.Favorites -> NovumIcons.Favorite
-                NovumNavTab.Calendar -> NovumIcons.Calendar
-                NovumNavTab.WatchParty -> NovumIcons.WatchParty
-                NovumNavTab.Search -> NovumIcons.Search
-                NovumNavTab.Settings -> NovumIcons.Settings
-            }
-            Button(
-                onClick = {
-                    if (current != target || !currentTabIsPage) {
-                        // Keep the row focused until the selected page is ready;
-                        // Down (or OK on the current tab) hands focus to its content.
-                        navigation?.retainHeaderFocus = true
-                        onNavigateTab(target)
-                    } else {
-                        enterContent()
-                    }
-                },
-                modifier = Modifier
-                    .heightIn(min = tabHeight)
-                    .bringIntoViewRequester(bringIntoView)
-                    .focusRequester(tabFocus.getValue(target))
-                    .focusRequester(
-                        if (current == target && selectedTabFocus != null) selectedTabFocus
-                        else tabEntryFocus.getValue(target),
+        TabRow(
+            selectedTabIndex = tabs.indexOf(current).coerceAtLeast(0),
+            containerColor = Color.Transparent,
+            contentColor = NovumPalette.Paper,
+            separator = { Spacer(Modifier.width(4.dp)) },
+            indicator = { positions, hasFocus ->
+                positions.getOrNull(tabs.indexOf(current))?.let { position ->
+                    TabRowDefaults.PillIndicator(
+                        currentTabPosition = position,
+                        doesTabRowHaveFocus = hasFocus,
+                        activeColor = NovumPalette.Paper,
+                        inactiveColor = NovumPalette.SurfaceHigh,
                     )
-                    .focusProperties { up = FocusRequester.Cancel }
-                    .onFocusChanged { state ->
-                        if (state.isFocused) {
-                            scope.launch { bringIntoView.bringIntoView() }
-                            // A selected pill may receive the window's initial focus;
-                            // that must not suppress the page's own first-focus target.
-                            // Key navigation below switches pages only after focus
-                            // has reached the stable target node.
+                }
+            },
+        ) {
+            tabs.forEachIndexed { index, target ->
+                key(target) {
+                    val label = when (target) {
+                        NovumNavTab.Home -> stringResource(R.string.top_nav_home)
+                        NovumNavTab.Libraries -> stringResource(R.string.library_title)
+                        NovumNavTab.Favorites -> stringResource(R.string.top_nav_favorites)
+                        NovumNavTab.Calendar -> stringResource(R.string.top_nav_calendar)
+                        NovumNavTab.WatchParty -> stringResource(R.string.top_nav_watch_party)
+                        NovumNavTab.Search -> stringResource(R.string.top_nav_search)
+                        NovumNavTab.Settings -> stringResource(R.string.top_nav_settings)
+                    }
+                    val icon = when (target) {
+                        NovumNavTab.Home -> NovumIcons.Home
+                        NovumNavTab.Libraries -> NovumIcons.Library
+                        NovumNavTab.Favorites -> NovumIcons.Favorite
+                        NovumNavTab.Calendar -> NovumIcons.Calendar
+                        NovumNavTab.WatchParty -> NovumIcons.WatchParty
+                        NovumNavTab.Search -> NovumIcons.Search
+                        NovumNavTab.Settings -> NovumIcons.Settings
+                    }
+                    Tab(
+                        selected = current == target,
+                        onFocus = {
                             if (current != target || navigation?.contentHadFocus == true) {
                                 navigation?.retainHeaderFocus = true
                             }
-                        }
-                    }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionLeft, Key.DirectionRight -> {
-                                val step = if (event.key == Key.DirectionRight) 1 else -1
-                                tabs.getOrNull(tabs.indexOf(target) + step)?.let { next ->
-                                    navigation?.retainHeaderFocus = true
-                                    if (tabFocus.getValue(next).requestFocus()) onNavigateTab(next)
+                            // As in JetStream: focus chooses a page; DPAD Center enters it.
+                            // The host ignores its current destination. Calling it for every
+                            // focus event also handles a direction reversal before recomposition.
+                            val previousRequest = latestRequestedTab
+                            latestRequestedTab = target
+                            if (currentTabIsPage || current != target || previousRequest != target) {
+                                onNavigateTab(target)
+                            }
+                        },
+                        onClick = {
+                            if (current != target || !currentTabIsPage) {
+                                navigation?.retainHeaderFocus = true
+                                onNavigateTab(target)
+                            } else enterContent()
+                        },
+                        modifier = Modifier
+                            .heightIn(min = tabHeight)
+                            .focusRequester(tabFocus.getValue(target))
+                            .focusRequester(
+                                if (current == target && selectedTabFocus != null) selectedTabFocus
+                                else tabEntryFocus.getValue(target),
+                            )
+                            .focusProperties {
+                                up = FocusRequester.Cancel
+                                if (index == 0) left = FocusRequester.Cancel
+                                if (index == tabs.lastIndex) right = FocusRequester.Cancel
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionDown -> {
+                                        enterContent()
+                                        true
+                                    }
+                                    else -> false
                                 }
-                                // Do not let an edge key leave the row or also move focus.
-                                true
                             }
-                            Key.DirectionDown -> {
-                                enterContent()
-                                true
-                            }
-                            else -> false
+                            .semantics {
+                                contentDescription = label
+                            },
+                        colors = TabDefaults.pillIndicatorTabColors(
+                            contentColor = NovumPalette.Paper,
+                            inactiveContentColor = NovumPalette.Paper,
+                            selectedContentColor = NovumPalette.Paper,
+                            focusedContentColor = NovumPalette.Ink,
+                            focusedSelectedContentColor = NovumPalette.Ink,
+                        ),
+                    ) {
+                        Row(
+                            Modifier.padding(start = 12.dp, end = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(label, style = NovumType.Button, maxLines = 1)
                         }
                     }
-                    .semantics {
-                        contentDescription = label
-                        selected = current == target
-                    },
-                shape = ButtonDefaults.shape(NovumShapes.Pill),
-                scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-                colors = ButtonDefaults.colors(
-                    containerColor = if (current == target) NovumPalette.SurfaceHigh else Color.Transparent,
-                    contentColor = NovumPalette.Paper,
-                    focusedContainerColor = NovumPalette.Paper,
-                    focusedContentColor = NovumPalette.Ink,
-                    pressedContainerColor = NovumPalette.PaperPressed,
-                    pressedContentColor = NovumPalette.Ink,
-                ),
-                contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 0.dp, bottom = 0.dp),
-            ) {
-                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(label, style = NovumType.Button, maxLines = 1)
+                }
             }
         }
     }

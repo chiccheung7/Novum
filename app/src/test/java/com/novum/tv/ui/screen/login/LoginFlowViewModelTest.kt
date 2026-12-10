@@ -368,43 +368,6 @@ class LoginFlowViewModelTest {
         assertEquals("", viewModel.state.value.password)
     }
 
-    @Test
-    fun uhdWebBaseCanBeSavedForThePhoneCodeHelperWithoutChangingTheApiServer() = runTest {
-        val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example/base") }
-        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
-        runCurrent()
-        viewModel.selectProvider(ServiceKind.UhdNow)
-        viewModel.selectMethod(LoginMethod.Code)
-
-        assertTrue(viewModel.saveWebBase("https://web.example/login"))
-        runCurrent()
-
-        assertEquals("https://api.example/base", profiles.read(ServiceKind.UhdNow)?.apiBaseUrl)
-        assertEquals("https://web.example/login", profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
-        assertEquals("https://web.example/login", viewModel.state.value.webBase)
-        val restored = LoginViewModel(FlowAuth(), profiles = profiles)
-        runCurrent()
-        assertEquals("https://web.example/login", restored.state.value.webBase)
-        viewModel.editServer()
-        viewModel.onServerChange("new-api.example")
-        viewModel.saveServer()
-        runCurrent()
-        assertEquals("", viewModel.state.value.webBase)
-        assertNull(profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
-    }
-
-    @Test
-    fun phoneCodeHelperRejectsNonHttpsWebAddresses() = runTest {
-        val profiles = FlowProfiles().apply { save(ServiceKind.UhdNow, "https://api.example") }
-        val viewModel = LoginViewModel(FlowAuth(), profiles = profiles)
-        runCurrent()
-        viewModel.selectProvider(ServiceKind.UhdNow)
-        viewModel.selectMethod(LoginMethod.Code)
-
-        assertFalse(viewModel.saveWebBase("http://web.example/login"))
-        assertEquals(LoginUiState.LoginField.WebAddress, viewModel.state.value.missingField)
-        assertNull(profiles.read(ServiceKind.UhdNow)?.webBaseUrl)
-    }
 }
 
 private class FlowProfiles(

@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -43,6 +44,7 @@ import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.NovumBrandLockup
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumConfirmDialog
@@ -589,10 +591,9 @@ private fun SectionContent(
                 }
 
                 SettingsSection.About -> {
-                    InfoRow(
-                        label = stringResource(R.string.settings_app_name),
-                        value = "Novum",
-                    )
+                    InfoRow(label = stringResource(R.string.settings_app_name)) {
+                        NovumBrandLockup(height = 22.dp)
+                    }
                     InfoRow(
                         label = stringResource(R.string.settings_version),
                         value = BuildConfig.VERSION_NAME,
@@ -684,7 +685,11 @@ internal fun SettingRow(
 
 /** 只读信息行：标签与尾值均沿用设置行的 20dp 水平内边距。 */
 @Composable
-private fun InfoRow(label: String, value: String) {
+private fun InfoRow(
+    label: String,
+    value: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -698,13 +703,19 @@ private fun InfoRow(label: String, value: String) {
             style = NovumType.Body,
             color = NovumPalette.Paper,
         )
-        Text(
-            text = value,
-            modifier = Modifier.weight(1f),
-            textAlign = TextAlign.End,
-            style = NovumType.Body,
-            color = NovumPalette.Paper,
-        )
+        if (trailingContent != null) {
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                trailingContent()
+            }
+        } else if (value != null) {
+            Text(
+                text = value,
+                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.End,
+                style = NovumType.Body,
+                color = NovumPalette.Paper,
+            )
+        }
     }
 }
 

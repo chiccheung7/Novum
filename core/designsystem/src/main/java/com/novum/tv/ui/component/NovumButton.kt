@@ -1,6 +1,6 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ButtonScale
+import androidx.tv.material3.Border
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import com.novum.tv.ui.theme.NovumDimens
@@ -56,7 +57,6 @@ fun NovumButton(
     Button(
         onClick = onClick,
         modifier = modifier
-            .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Pill)
             .heightIn(min = BUTTON_MIN_HEIGHT)
             // Surface 不向内部 Row 传递最小高度；先按内容确定按钮实际高度，
             // 再由 InnerContent 填满可用高度，使 60dp 下限和外部定高都真正居中。
@@ -66,6 +66,9 @@ fun NovumButton(
         scale = scale,
         // 首页双 CTA 与详情页播放/选季统一使用胶囊形。
         shape = ButtonDefaults.shape(NovumShapes.Pill),
+        border = ButtonDefaults.border(
+            border = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Pill),
+        ),
         // Keep the 40dp TV control target compact at the 960dp design baseline.
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         colors = ButtonDefaults.colors(

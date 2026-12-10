@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -14,6 +16,9 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.result.NovumResult
@@ -52,7 +57,9 @@ class SettingsHomeTest {
         openSourcePicker()
         composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog())).assertIsSelected()
         composeRule.onNodeWithText("电影").assertIsDisplayed()
-        composeRule.onNodeWithText("全库追新").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("全库追新").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
 
         composeRule.runOnIdle {
             assertEquals("recent", runBlocking { settings.settings.first() }.homeHeroSourceId)
@@ -65,7 +72,9 @@ class SettingsHomeTest {
         val settings = showHomeSettings(sourceId = "recent")
 
         openSourcePicker()
-        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
 
         composeRule.runOnIdle {
             val saved = runBlocking { settings.settings.first() }
@@ -91,7 +100,9 @@ class SettingsHomeTest {
 
         composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
         openSourcePicker()
-        composeRule.onNodeWithText("全库追新").performClick()
+        composeRule.onNodeWithText("全库追新")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
 
         composeRule.runOnIdle {
             val saved = runBlocking { settings.settings.first() }

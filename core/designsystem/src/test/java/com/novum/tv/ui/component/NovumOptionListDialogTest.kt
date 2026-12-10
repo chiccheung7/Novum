@@ -119,7 +119,8 @@ class NovumOptionListDialogTest {
         composeRule.runOnIdle { assertEquals(0, selections) }
         composeRule.onNodeWithText("关闭").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1080p · SDR").assertIsFocused().performClick()
+        composeRule.onNodeWithText("1080p · SDR").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { assertEquals(1, selections) }
     }
 

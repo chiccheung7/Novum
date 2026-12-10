@@ -15,9 +15,11 @@
 | [Media3 增强](media3-enhancements.md) | 当前音频路由、直通、offload、字幕和视频边界 |
 | [libass 字幕渲染](libass.md) | 原生 ASS/SSA 管道、Media3 对齐、硬件解码隔离、完整源码与许可 |
 | [品牌资源](brand.md) | 图标和 TV banner 的母版与生成工具 |
-| [登录流程重设计](login-redesign.md) | 协议选择、登录方式、首次服务器配置与跨设备授权的设计提案 |
+| [登录流程](login-redesign.md) | 服务与方式选择、服务器配置、凭据输入和焦点返回路径 |
+| [Android TV 原生组件复用](android-tv-components.md) | 官方组件与项目用途映射，以及轮播和播放器面板的保留范围 |
 | [安全问题](security.md) | 敏感数据处理和漏洞报告 |
 | [第三方资产与许可](third-party-notices.md) | 字体、FFmpeg、libass 和 Maven 依赖许可说明 |
+| [0.2.39 发布说明](releases/v0.2.39.md) | 官方 TV 组件、统一品牌栏、登录码布局和登录精简 |
 | [0.2.38 发布说明](releases/v0.2.38.md) | 顶部标签随页面滚动、左右移焦切页与 Hero 标题顺序 |
 | [0.2.37 发布说明](releases/v0.2.37.md) | 固定浏览导航、遥控器确认切页和详情重复演职员崩溃修复 |
 | [0.2.36 发布说明](releases/v0.2.36.md) | 960×540 TV 界面、固定标签导航、沉浸式选集与手机扫码登录码 |

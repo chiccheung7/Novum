@@ -2,7 +2,7 @@
 
 Novum 是面向 **Android TV 7.0 / API 24 及以上设备**的开源 Emby 与 UHDNow 客户端，使用 Kotlin、Jetpack Compose for TV 与 Media3。浏览、搜索、收藏、详情、选集和播放器均围绕电视遥控器设计。
 
-登录页可选择 Emby 或 UHDNow，服务器地址可折叠修改。Emby 使用服务器地址和账号登录；UHDNow 使用 API 地址和八位登录码、账号密码或同设备浏览器网页授权登录。网页地址与 API 地址分别配置；电视可显示二维码，手机扫码打开配置的 HTTPS 网页，获取八位登录码后在电视输入。登录后，UHDNow 自动播放线路优先采用 API 延迟较低的可用线路，也可以在设置中手动锁定。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)，源码版本与安装构建编号分别见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 和 [`app/build.gradle.kts`](app/build.gradle.kts)。
+登录分为选择媒体服务、选择登录方式、配置服务器和输入凭据；首次保存服务器后可直接继续登录，再次进入时复用各服务的配置。Emby 使用账号密码；UHDNow 支持手输八位登录码或账号密码。登录页各步骤共用与应用图标同源的放映机标识和路径字标；八位登录码输入区采用更宽的码格与清晰留白。页面只保留必要字段和操作，不提供手机扫码获取登录码或浏览器授权入口。登录后，UHDNow 自动播放线路优先采用 API 延迟较低的可用线路，也可以在设置中手动锁定。可安装版本及附件见 [GitHub Releases](https://github.com/chiccheung7/Novum/releases/latest)，源码版本与安装构建编号分别见 [`gradle/libs.versions.toml`](gradle/libs.versions.toml) 和 [`app/build.gradle.kts`](app/build.gradle.kts)。
 
 UHDNow 首页 Hero 从“全库追新”选取，并补取电影或整剧简介；该列表在首页显示为“热播推荐”，排在“继续观看”之后。首页“同播”入口可凭邀请码加入房间，播放器抽屉可创建房间。房主控制片源和时间轴，各成员沿用自己的线路、音轨和字幕。内置弹幕支持自动匹配和手动选择。
 
@@ -178,6 +178,6 @@ ASS/SSA 字幕由 libass 在本地渲染，不再提供服务端烧录选项；�
 | `tools/` | Docker 入口、品牌资源与 T-Cast 工具 |
 | `docs/` | 维护文档；`docs/local/` 是 Git 忽略的本机记录 |
 
-从 [文档索引](docs/README.md) 查看贡献、安全、品牌资源与工作区维护说明。反馈问题时附应用版本、设备和复现步骤，移除账号、令牌、服务器及私人媒体地址。
+界面优先复用官方 Compose for TV 组件，映射及保留业务逻辑的原因见 [Android TV 原生组件复用](docs/android-tv-components.md)。从 [文档索引](docs/README.md) 查看贡献、安全、品牌资源与工作区维护说明。反馈问题时附应用版本、设备和复现步骤，移除账号、令牌、服务器及私人媒体地址。
 
 Novum 自有代码使用 [Apache License 2.0](LICENSE)；第三方代码、字体、libass 原生依赖和可选 Media3 FFmpeg 扩展沿用各自许可。参见 [`NOTICE`](NOTICE)、[第三方声明](docs/third-party-notices.md)、[libass 许可原件](docs/licenses/README.md) 与 [Inter OFL 原件](core/designsystem/INTER-OFL.txt)。

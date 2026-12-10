@@ -99,7 +99,11 @@ class NovumTabFocusTest {
                     Column(Modifier.requiredSize(960.dp, 540.dp)) {
                         NovumTopBar(
                             current = selected,
-                            onNavigateTab = { selected = it; navigated += it },
+                            onNavigateTab = { tab ->
+                                // Match navigateBrowseTab: repeated focus on the active
+                                // destination does not create another navigation entry.
+                                if (selected != tab) { selected = tab; navigated += tab }
+                            },
                             showCalendar = true,
                             showWatchParty = true,
                             selectedTabFocus = navigation.selectedTabFocus,
@@ -134,7 +138,11 @@ class NovumTabFocusTest {
             NovumTheme {
                 NovumTopBar(
                     current = selected,
-                    onNavigateTab = { selected = it; navigated += it },
+                    onNavigateTab = { tab ->
+                                // Match navigateBrowseTab: repeated focus on the active
+                                // destination does not create another navigation entry.
+                                if (selected != tab) { selected = tab; navigated += tab }
+                            },
                     showCalendar = true,
                     showWatchParty = true,
                 )
@@ -147,6 +155,108 @@ class NovumTabFocusTest {
         }
         composeRule.onNodeWithContentDescription("设置").assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { assertEquals(NovumNavTab.entries.drop(1), navigated) }
+    }
+
+    @Test
+    fun rapidRightThenLeftReturnsToHomeBeforePageRecomposition() {
+        assertRapidDirectionReversal(
+            keys = listOf(Key.DirectionRight, Key.DirectionLeft),
+            finalLabel = "首页",
+            expectedNavigations = listOf(NovumNavTab.Libraries, NovumNavTab.Home),
+        )
+    }
+
+    @Test
+    fun rapidRightLeftRightFinishesOnTheLastFocusedPageBeforeRecomposition() {
+        assertRapidDirectionReversal(
+            keys = listOf(Key.DirectionRight, Key.DirectionLeft, Key.DirectionRight),
+            finalLabel = "媒体库",
+            expectedNavigations = listOf(NovumNavTab.Libraries, NovumNavTab.Home, NovumNavTab.Libraries),
+        )
+    }
+
+    private fun assertRapidDirectionReversal(
+        keys: List<Key>,
+        finalLabel: String,
+        expectedNavigations: List<NovumNavTab>,
+    ) {
+        val navigated = mutableListOf<NovumNavTab>()
+        val navigation = NovumTabNavigationState().apply { active = true }
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(NovumNavTab.Home) }
+            // The app restores the selected tab after its destination changes.
+            // A stale callback must not turn that restoration into a lost key.
+            LaunchedEffect(selected) {
+                withFrameNanos { }
+                navigation.selectedTabFocus.requestFocus()
+            }
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTheme {
+                    NovumTopBar(
+                        current = selected,
+                        onNavigateTab = { tab ->
+                            if (selected != tab) { selected = tab; navigated += tab }
+                        },
+                        showCalendar = true,
+                        showWatchParty = true,
+                        selectedTabFocus = navigation.selectedTabFocus,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
+        // One input batch deliberately allows no composition/idle boundary between keys.
+        composeRule.onRoot().performKeyInput { keys.forEach { pressKey(it) } }
+        composeRule.onNodeWithContentDescription(finalLabel).assertIsFocused().assertIsSelected()
+        composeRule.runOnIdle { assertEquals(expectedNavigations, navigated) }
+    }
+
+    @Test
+    fun rapidRightThenLeftFromAChildReturnsToItsSourceRoot() {
+        val navigated = mutableListOf<NovumNavTab>()
+        val navigation = NovumTabNavigationState().apply { active = true }
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(NovumNavTab.Home) }
+            var rootPage by remember { mutableStateOf(false) }
+            LaunchedEffect(selected, rootPage) {
+                if (rootPage) {
+                    withFrameNanos { }
+                    navigation.selectedTabFocus.requestFocus()
+                }
+            }
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTheme {
+                    NovumTopBar(
+                        current = selected,
+                        currentTabIsPage = rootPage,
+                        selectedTabFocus = navigation.selectedTabFocus,
+                        onNavigateTab = { tab ->
+                            // Match navigation from a detail page: selecting a destination
+                            // removes the child, then same-root requests are ignored.
+                            if (!rootPage || selected != tab) {
+                                rootPage = true
+                                selected = tab
+                                navigated += tab
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+        composeRule.runOnIdle {
+            assertTrue("Returning focus to the source tab must leave its child open", navigated.isEmpty())
+        }
+        composeRule.onRoot().performKeyInput {
+            pressKey(Key.DirectionRight)
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
+        composeRule.runOnIdle {
+            assertEquals(listOf(NovumNavTab.Libraries, NovumNavTab.Home), navigated)
+        }
     }
 
     @Test
@@ -168,14 +278,13 @@ class NovumTabFocusTest {
         composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.runOnIdle { selectedFocus.requestFocus() }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
-        // A direct request for a different pill must not be intercepted by an
-        // onEnter handler on the parent group, even while selection is unchanged.
+        // Direct focus requests also select the page, as TV Material Tab.onFocus specifies.
         composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.onNodeWithContentDescription("收藏")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-            .assertIsFocused()
+            .assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { selectedFocus.requestFocus() }
-        composeRule.onNodeWithContentDescription("首页").assertIsFocused()
+        composeRule.onNodeWithContentDescription("收藏").assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { selected = NovumNavTab.Search }
         composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.runOnIdle { selectedFocus.requestFocus() }

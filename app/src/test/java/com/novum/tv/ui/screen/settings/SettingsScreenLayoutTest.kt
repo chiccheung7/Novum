@@ -266,7 +266,7 @@ class SettingsScreenLayoutTest {
         showSettings()
         selectSection("关于")
 
-        composeRule.onNodeWithText("Novum").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Novum").assertIsDisplayed()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
         composeRule.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").assertIsDisplayed()

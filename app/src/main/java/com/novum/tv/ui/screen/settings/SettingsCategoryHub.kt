@@ -1,8 +1,6 @@
 package com.novum.tv.ui.screen.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -15,19 +13,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
+import androidx.tv.material3.Card
+import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
@@ -85,22 +81,30 @@ internal fun SettingsCategoryHub(
 
 @Composable
 private fun SettingsCategoryCard(section: SettingsSection, onClick: () -> Unit, modifier: Modifier, focus: FocusRequester?) {
-    var focused by remember { mutableStateOf(false) }
-    val color = if (focused) NovumPalette.Ink else NovumPalette.Paper
-    Column(
-        modifier.heightIn(min = 180.dp)
-            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(NovumShapes.Large)
-            .background(if (focused) NovumPalette.Paper else NovumPalette.Glass)
-            .border(1.dp, if (focused) NovumPalette.Paper else NovumPalette.Border, NovumShapes.Large)
-            .clickable(onClick = onClick)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Card(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 180.dp)
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
+        shape = CardDefaults.shape(shape = NovumShapes.Large),
+        colors = CardDefaults.colors(
+            containerColor = NovumPalette.Glass,
+            contentColor = NovumPalette.Paper,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.Paper,
+            pressedContentColor = NovumPalette.Ink,
+        ),
+        scale = CardDefaults.scale(focusedScale = 1f),
+        border = CardDefaults.border(
+            border = Border(BorderStroke(1.dp, NovumPalette.Border), shape = NovumShapes.Large),
+            focusedBorder = Border(BorderStroke(1.dp, NovumPalette.Paper), shape = NovumShapes.Large),
+        ),
     ) {
-        Icon(section.icon(), contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
-        Text(stringResource(section.labelRes), style = NovumType.Section, color = color)
-        Text(stringResource(section.descriptionRes()), style = NovumType.Caption, color = color)
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(section.icon(), contentDescription = null, modifier = Modifier.size(28.dp))
+            Text(stringResource(section.labelRes), style = NovumType.Section)
+            Text(stringResource(section.descriptionRes()), style = NovumType.Caption)
+        }
     }
 }
 

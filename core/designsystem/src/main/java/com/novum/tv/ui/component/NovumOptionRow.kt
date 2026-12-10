@@ -2,7 +2,6 @@ package com.novum.tv.ui.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -21,9 +20,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -31,13 +31,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Border
+import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
+import androidx.tv.material3.LocalContentColor
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
@@ -93,9 +95,24 @@ fun NovumOptionRow(
     /** 单选列表允许长名称换行；带行尾值的设置行保持默认单行。 */
     textMaxLines: Int = 1,
 ) {
+    if (!adjustable) {
+        NovumSelectableOptionRow(
+            text = text,
+            selected = selected,
+            onClick = onClick,
+            modifier = modifier,
+            value = value,
+            focusRequester = focusRequester,
+            onFocused = onFocused,
+            alwaysOpaque = alwaysOpaque,
+            enabled = enabled,
+            played = played,
+            textMaxLines = textMaxLines,
+        )
+        return
+    }
     var focused by remember { mutableStateOf(false) }
-    // 调节行没有"选中"语义：值本身就是状态，选中标记只会让人以为还能 OK 切换
-    val marked = selected && !adjustable
+    // 调节行使用独立的方向键控制与数值条，没有可选列表的选中语义。
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
@@ -103,43 +120,17 @@ fun NovumOptionRow(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
             .clip(NovumShapes.Card)
-            // 底框两级：聚焦使用全站白底焦点语义，选中项用淡白底（面板本身是玻璃黑，
-            // 旧版 Glass 叠上去几乎看不见选中）
-            .background(
-                when {
-                    // 只有"选项"聚焦才整行反白；调节行是"当前值"，反白会误导成可选中
-                    focused && !adjustable -> NovumPalette.Paper
-                    marked -> NovumPalette.RowSelected
-                    else -> Color.Transparent
-                },
-            )
             .border(
                 width = 2.dp,
-                color = if (focused && adjustable) NovumPalette.Paper else Color.Transparent,
+                color = if (focused) NovumPalette.Paper else Color.Transparent,
                 shape = NovumShapes.Card,
             )
-            // 选中竖条画在行内左侧：形状标记比明度差更抗远距离与低对比屏幕
-            .drawBehind {
-                if (!marked || focused) return@drawBehind
-                val barWidth = 4.dp.toPx()
-                val inset = 12.dp.toPx()
-                drawRoundRect(
-                    color = NovumPalette.Paper,
-                    topLeft = Offset(0f, inset),
-                    size = Size(barWidth, size.height - inset * 2),
-                    cornerRadius = CornerRadius(barWidth / 2f),
-                )
-            }
             // 不可操作的行不进入焦点链（clickable(enabled=false) 不产生焦点节点）
             .clickable(enabled = enabled, onClick = onClick)
-            .semantics {
-                if (!adjustable) this[SemanticsProperties.Selected] = selected
-            }
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         val textColor = when {
             !enabled -> NovumPalette.PaperFaint
-            focused && !adjustable -> NovumPalette.Ink
             focused -> NovumPalette.Paper
             alwaysOpaque -> NovumPalette.Paper
             else -> interactiveTextColor(focused = false, selected = selected)
@@ -170,7 +161,7 @@ fun NovumOptionRow(
                 )
             }
             // 没有控制条的旧调用保留方向提示。
-            val showChevrons = adjustable && segmentCount == null && adjustmentFraction == null
+            val showChevrons = segmentCount == null && adjustmentFraction == null
             if (showChevrons) {
                 AdjustChevron(direction = -1, visible = focused, color = textColor)
                 Spacer(modifier = Modifier.width(6.dp))
@@ -195,11 +186,90 @@ fun NovumOptionRow(
             Icon(
                 imageVector = NovumIcons.CheckFilled,
                 contentDescription = stringResource(R.string.detail_episode_played),
-                tint = if (focused && !adjustable) NovumPalette.Ink else NovumPalette.Paper,
+                tint = NovumPalette.Paper,
                 modifier = Modifier.size(24.dp),
             )
         }
     }
+}
+
+/** Official TV list item owns selection, focus, click and disabled semantics. */
+@Composable
+private fun NovumSelectableOptionRow(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    value: String?,
+    focusRequester: FocusRequester?,
+    onFocused: ((Boolean) -> Unit)?,
+    alwaysOpaque: Boolean,
+    enabled: Boolean,
+    played: Boolean,
+    textMaxLines: Int,
+) {
+    var focused by remember { mutableStateOf(false) }
+    ListItem(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            // Unavailable tracks stay outside the remote's focus chain.
+            .focusProperties { canFocus = enabled }
+            .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
+            .drawWithContent {
+                drawContent()
+                if (selected && !focused) {
+                    val barWidth = 4.dp.toPx()
+                    val inset = 12.dp.toPx()
+                    drawRoundRect(
+                        color = NovumPalette.Paper,
+                        topLeft = Offset(0f, inset),
+                        size = Size(barWidth, (size.height - inset * 2).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(barWidth / 2f),
+                    )
+                }
+            },
+        shape = ListItemDefaults.shape(NovumShapes.Card),
+        // Drawer rows fill their panel; scaling would overlap the neighboring rows.
+        scale = ListItemDefaults.scale(focusedScale = 1f),
+        border = ListItemDefaults.border(focusedDisabledBorder = Border.None),
+        colors = ListItemDefaults.colors(
+            containerColor = Color.Transparent,
+            contentColor = if (alwaysOpaque) NovumPalette.Paper else NovumPalette.PaperMuted,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.PaperPressed,
+            pressedContentColor = NovumPalette.Ink,
+            selectedContainerColor = NovumPalette.RowSelected,
+            selectedContentColor = NovumPalette.Paper,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = NovumPalette.PaperFaint,
+        ),
+        headlineContent = {
+            Text(
+                text = text,
+                style = NovumType.Body,
+                color = LocalContentColor.current,
+                maxLines = textMaxLines.coerceAtLeast(1),
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
+            )
+        },
+        trailingContent = if (value != null || played) ({
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (value != null) {
+                    Text(value, style = NovumType.Caption, color = LocalContentColor.current,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (played) {
+                    if (value != null) Spacer(Modifier.width(12.dp))
+                    Icon(NovumIcons.CheckFilled, stringResource(R.string.detail_episode_played), Modifier.size(24.dp))
+                }
+            }
+        }) else null,
+    )
 }
 
 /** 调节行 `‹ ›` 槽位宽度：恒定占位，聚焦淡入时文字不位移。 */

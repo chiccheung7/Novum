@@ -41,7 +41,7 @@ import org.robolectric.annotation.Config
  * 图标导航接线、顶栏 DOWN 下移焦点行为、Hero 信息块（双 CTA：播放 CTA
  * 电影/剧集播放回调、详情 CTA）、继续观看行、「查看全部」接线。
  *
- * 顶栏是列表 item 0，随页面内容滚动。
+ * 这些接线测试使用独立预览顶栏；共享导航宿主的滚动行为另见 HomeHostedNavigationTest。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1920dp-h1080dp-xhdpi")
@@ -94,7 +94,7 @@ class HomeScreenTest {
         composeRule.runOnIdle { assertEquals("无导航副作用的按键 repeat 不应使整页重组", before, compositions) }
     }
 
-    /** 顶栏 + 内容的标准测试挂载（首页真实结构：顶栏是列表 item 0）。 */
+    /** 独立首页预览中的顶栏与内容。 */
     private fun mountWithTopBar(
         feed: HomeFeed,
         onNavigateTab: (NovumNavTab) -> Unit = {},
@@ -152,8 +152,10 @@ class HomeScreenTest {
     fun nativeHomeOffersWatchPartyNavigation() {
         val received = mutableListOf<NovumNavTab>()
         mountWithTopBar(emptyFeed, onNavigateTab = received::add, nativeFeatures = true)
+        // The native TV tab row may focus its selected item when first mounted.
+        composeRule.runOnIdle { received.clear() }
         composeRule.onNodeWithContentDescription("同播").assertIsDisplayed()
-            .performSemanticsAction(SemanticsActions.OnClick)
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.WatchParty), received) }
     }
 
@@ -166,17 +168,19 @@ class HomeScreenTest {
     }
 
     @Test
-    fun navigateTabWhenIconClicked() {
+    fun focusingEachTabSelectsItsPage() {
         val received = mutableListOf<NovumNavTab>()
         mountWithTopBar(emptyFeed, onNavigateTab = { received.add(it) })
 
-        // 语义点击派发：验证「图标 → 回调」接线正确（cd 挂在图标钮容器上）
-        composeRule.onNodeWithContentDescription("搜索").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { received.clear() }
+        composeRule.onNodeWithContentDescription("搜索")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         composeRule.waitForIdle()
 
         assertEquals(
-            "图标点击应按序触发导航回调",
+            "标签获得焦点应按序切换页面",
             listOf(NovumNavTab.Search, NovumNavTab.Favorites),
             received,
         )

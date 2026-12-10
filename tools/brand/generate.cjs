@@ -38,10 +38,13 @@ function vectorDocument(paths, comment) {
 async function main() {
   const banner = await fs.readFile(sourcePath, 'utf8');
   const mark = banner.match(/<g\b[^>]*\bid="novum-mark"[^>]*>([\s\S]*?)<\/g>/)?.[1];
+  const wordmarkTag = banner.match(/<g\b[^>]*\bid="novum-wordmark"[^>]*>/)?.[0];
+  const wordmark = banner.match(/<g\b[^>]*\bid="novum-wordmark"[^>]*>([\s\S]*?)<\/g>/)?.[1];
+  const markTag = banner.match(/<g\b[^>]*\bid="novum-mark"[^>]*>/)?.[0];
   const backgroundTag = banner.match(/<path\b[^>]*\bid="brand-background"[^>]*\/>/)?.[0];
   const background = backgroundTag && attributes(backgroundTag).fill;
-  if (!mark || !/^#[\da-f]{6}$/i.test(background || '')) {
-    throw new Error('Master SVG must contain novum-mark and a solid brand-background.');
+  if (!mark || !markTag || !wordmark || !wordmarkTag || !/^#[\da-f]{6}$/i.test(background || '')) {
+    throw new Error('Master SVG must contain novum-mark, novum-wordmark and a solid brand-background.');
   }
   const markPaths = [...mark.matchAll(/<path\b[^>]*\/>/g)].map(m => attributes(m[0]));
   if (!markPaths.length || markPaths.some(p => !p.d || !/^#[\da-f]{6}$/i.test(p.fill || ''))) {
@@ -56,6 +59,48 @@ async function main() {
   await fs.mkdir(drawable, { recursive: true });
   await fs.writeFile(path.join(drawable, 'ic_launcher_foreground.xml'),
     vectorDocument(androidPaths, 'Flat Novum projector mark.'));
+
+  // The in-app lockup uses the exact mark and outlined letter paths from the banner master.
+  // Its viewport crops the master canvas to the artwork bounds, removing its banner whitespace.
+  const [markTransform, wordmarkTransform] = [markTag, wordmarkTag].map(tag => attributes(tag).transform);
+  const transform = value => {
+    const match = value?.match(/^translate\(([-\d.]+)(?:\s+([-\d.]+))?\)(?:\s*scale\(([-\d.]+)\))?$/);
+    if (!match) throw new Error(`Unsupported brand group transform: ${value}`);
+    return { x: match[1], y: match[2] || '0', scale: match[3] || '1' };
+  };
+  const markGroup = transform(markTransform);
+  const wordmarkGroup = transform(wordmarkTransform);
+  const wordmarkPaths = [...wordmark.matchAll(/<path\b[^>]*\/>/g)].map(m => attributes(m[0]));
+  if (!wordmarkPaths.length || wordmarkPaths.some(p => !p.d || !p.stroke || !p['stroke-width'])) {
+    throw new Error('The wordmark must contain outlined vector paths.');
+  }
+  const lockupPaths = [
+    `    <group android:translateX="-67" android:translateY="-117">`,
+    `        <group android:translateX="${markGroup.x}" android:translateY="${markGroup.y}" android:scaleX="${markGroup.scale}" android:scaleY="${markGroup.scale}">`,
+    ...markPaths.map(p =>
+      `            <path android:fillColor="${p.fill}" ` +
+      (p['fill-rule'] === 'evenodd' ? 'android:fillType="evenOdd" ' : '') +
+      `android:pathData="${p.d}" />`,
+    ),
+    `        </group>`,
+    `        <group android:translateX="${wordmarkGroup.x}" android:translateY="${wordmarkGroup.y}">`,
+    ...wordmarkPaths.map(p =>
+      `            <path android:fillColor="#00000000" android:strokeColor="${p.stroke}" ` +
+      `android:strokeWidth="${p['stroke-width']}" android:strokeLineCap="${p['stroke-linecap']}" ` +
+      `android:strokeLineJoin="${p['stroke-linejoin']}" android:pathData="${p.d}" />`,
+    ),
+    `        </group>`,
+    `    </group>`,
+  ];
+  const lockup = `<?xml version="1.0" encoding="utf-8"?>\n` +
+    `<!-- Generated from the shared Novum icon and wordmark paths in the brand master. -->\n` +
+    `<vector xmlns:android="http://schemas.android.com/apk/res/android"\n` +
+    `    android:width="105dp" android:height="28dp"\n` +
+    `    android:viewportWidth="489" android:viewportHeight="130">\n` +
+    lockupPaths.join('\n') + '\n</vector>\n';
+  const sharedDrawable = path.join(root, 'core/designsystem/src/main/res/drawable');
+  await fs.mkdir(sharedDrawable, { recursive: true });
+  await fs.writeFile(path.join(sharedDrawable, 'novum_brand_lockup.xml'), lockup);
   await fs.writeFile(path.join(drawable, 'ic_launcher_background.xml'),
     vectorDocument([`    <path android:fillColor="${background}" android:pathData="M0,0 H108 V108 H0 Z" />`],
       'Solid adaptive-icon background.'));

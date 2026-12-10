@@ -165,7 +165,7 @@ class DetailScreenFocusTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("收藏")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-            .performClick()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("已收藏").assertIsFocused()
         composeRule.runOnIdle { assertEquals("首次进入和普通重组均不重复请求", 1, detailCalls) }

@@ -588,33 +588,6 @@ class LoginViewModel @Inject constructor(
         _state.update { it.copy(webBase = value, missingField = null, browserUnavailable = false) }
     }
 
-    /** Save a user-provided UHDNow web address alongside its API profile, without authentication. */
-    fun saveWebBase(value: String): Boolean {
-        val current = _state.value
-        if (current.loading || current.serviceKind != ServiceKind.UhdNow || current.step != LoginStep.Authenticate ||
-            current.loginMethod != LoginMethod.Code) return false
-        val normalized = normalizeLoginWebBase(value) ?: run {
-            _state.update { it.copy(missingField = LoginUiState.LoginField.WebAddress) }
-            return false
-        }
-        _state.update { it.copy(webBase = normalized, missingField = null, browserUnavailable = false) }
-        val apiBase = _state.value.configuredServer
-        val revision = flowRevision
-        viewModelScope.launch {
-            runCatchingSuspend {
-                profiles?.let { store ->
-                    val profile = store.read(ServiceKind.UhdNow)
-                    if (revision == flowRevision && profile != null && profile.apiBaseUrl == apiBase) {
-                        store.save(ServiceKind.UhdNow, profile.apiBaseUrl, normalized).also {
-                            profileCache[ServiceKind.UhdNow] = it
-                        }
-                    }
-                }
-            }
-        }
-        return true
-    }
-
     fun beginBrowserLogin(): String? {
         if (_state.value.loading) return null
         commitServerInput()

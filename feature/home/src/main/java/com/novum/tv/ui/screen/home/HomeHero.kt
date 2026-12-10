@@ -3,7 +3,6 @@ package com.novum.tv.ui.screen.home
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +26,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.CarouselDefaults
+import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
@@ -49,6 +50,7 @@ internal val HOME_HERO_BOTTOM = 24.dp
  * accessibility text instead of compressing the actions or overlapping the next row.
  * Horizontal keys at the action edges change the slide and keep the action focused.
  */
+@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun HeroSection(
     entry: HomeEntry?,
@@ -136,18 +138,15 @@ internal fun HeroSection(
             }
             if (pageCount > 1) {
                 val pageDescription = stringResource(R.string.home_hero_page_description, pageIndex + 1, pageCount)
-                Row(
+                CarouselDefaults.IndicatorRow(
+                    itemCount = pageCount,
+                    activeItemIndex = pageIndex,
                     modifier = Modifier.align(Alignment.BottomEnd)
                         .padding(end = NovumDimens.SafeHorizontal, bottom = HOME_HERO_BOTTOM)
                         .background(NovumPalette.GlassDeep, NovumShapes.Pill)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .semantics { contentDescription = pageDescription },
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    repeat(pageCount) { index ->
-                        Box(Modifier.size(8.dp).background(if (index == pageIndex) NovumPalette.Paper else NovumPalette.Border, CircleShape))
-                    }
-                }
+                )
             }
         }
     }
