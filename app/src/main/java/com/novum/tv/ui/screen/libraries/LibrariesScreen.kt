@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,8 +35,10 @@ import com.novum.tv.ui.component.NovumGridFocusScrollScope
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumSkeletonCardGrid
 import com.novum.tv.ui.component.NovumStateView
+import com.novum.tv.ui.component.NovumTabScrollBinding
 import com.novum.tv.ui.component.mediaGridCardWidth
 import com.novum.tv.ui.component.mediaGridColumnsForMinimumWidth
+import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
@@ -114,6 +117,8 @@ internal fun LibraryGrid(
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val gridState = rememberLazyGridState()
+    NovumTabScrollBinding(gridState)
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val gap = NovumDimens.CardGap
         val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
@@ -140,13 +145,14 @@ internal fun LibraryGrid(
         ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns),
+                state = gridState,
                 // 首列卡静止位 = 68dp 对齐线；上下留出血：首/末行聚焦放大与漫射
                 // 阴影不被网格视口裁切
                 contentPadding = PaddingValues(
                     start = NovumDimens.SafeHorizontal,
                     end = NovumDimens.SafeHorizontal,
                     top = bleed,
-                    bottom = NovumDimens.SafeVertical,
+                    bottom = NovumDimens.SafeVertical + novumTabScrollBottomInset(),
                 ),
                 horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalArrangement = Arrangement.spacedBy(rowGap),

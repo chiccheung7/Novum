@@ -4,27 +4,56 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumType
 
-/** Shared by the fixed navigation and the page beneath it. */
+/** Shared by the navigation and the page beneath it. */
 @Stable
 class NovumTabNavigationState {
     val selectedTabFocus = FocusRequester()
     var active by mutableStateOf(false)
     var retainHeaderFocus by mutableStateOf(false)
     var contentHadFocus = false
-    private val contentTargets = linkedMapOf<Any, FocusRequester>()
+    var scrollOwner by mutableStateOf<Any?>(null)
+    var headerFocused by mutableStateOf(false)
+    private val scrollSources = mutableStateMapOf<Any, TabScrollSource>()
+
+    // Read the scroll states directly: focus bring-into-view and scrollToItem do
+    // not necessarily dispatch nested-scroll events on TV.
+    val scrollOffsetPx: Float
+        get() = if (headerFocused) 0f else currentScrollSource()?.offsetPx?.invoke() ?: 0f
+
+    internal fun registerScrollSource(key: Any, source: TabScrollSource) {
+        scrollSources[key] = source
+    }
+
+    internal fun unregisterScrollSource(key: Any) {
+        scrollSources.remove(key)
+    }
+
+    private fun currentScrollSource(): TabScrollSource? = scrollSources.values
+        .lastOrNull { scrollOwner == null || it.owner == scrollOwner }
+
+    suspend fun revealHeader() {
+        currentScrollSource()?.scrollToTop?.invoke()
+    }
+
+    private val contentTargets = linkedMapOf<Any, Pair<Any?, FocusRequester>>()
     private val enteredTargets = mutableSetOf<Any>()
 
-    fun registerContentTarget(owner: Any, requester: FocusRequester) {
-        contentTargets[owner] = requester
+    fun isCurrentPage(owner: Any?): Boolean = scrollOwner == null || owner == scrollOwner
+
+    fun registerContentTarget(owner: Any, requester: FocusRequester, pageOwner: Any? = null) {
+        contentTargets[owner] = pageOwner to requester
     }
 
     fun unregisterContentTarget(owner: Any) {
@@ -33,15 +62,19 @@ class NovumTabNavigationState {
     }
 
     fun enterContent(): Boolean {
-        retainHeaderFocus = false
-        return contentTargets.entries.toList().asReversed().any { (owner, requester) ->
-            runCatching { requester.requestFocus() }.getOrDefault(false).also { success ->
-                if (success) {
-                    enteredTargets += owner
-                    lastEnteredOwner = owner
+        return contentTargets.entries.toList().asReversed()
+            .filter { isCurrentPage(it.value.first) }
+            .any { (owner, target) ->
+                val requester = target.second
+                runCatching { requester.requestFocus() }.getOrDefault(false).also { success ->
+                    if (success) {
+                        retainHeaderFocus = false
+                        contentHadFocus = true
+                        enteredTargets += owner
+                        lastEnteredOwner = owner
+                    }
                 }
             }
-        }
     }
 
     private var lastEnteredOwner: Any? = null
@@ -54,8 +87,16 @@ class NovumTabNavigationState {
     }
 }
 
+internal class TabScrollSource(
+    val owner: Any,
+    val offsetPx: () -> Float,
+    val scrollToTop: suspend () -> Unit,
+)
+
 /** Null in standalone screen previews; the app supplies a single stable tab bar. */
 val LocalNovumTabNavigation = staticCompositionLocalOf<NovumTabNavigationState?> { null }
+
+internal val LocalNovumCollapsingTabInset = staticCompositionLocalOf { false }
 
 /** 32dp at default text size, with room for accessibility line height. */
 @Composable
@@ -66,3 +107,26 @@ fun novumTabHeight(): Dp = maxOf(
 
 @Composable
 fun novumTabContentInset(): Dp = NovumDimens.SafeVertical + novumTabHeight() + 20.dp
+
+/** Reclaim the tab row's space as it scrolls out of the page. */
+@Composable
+fun novumVisibleTabContentInset(): Dp {
+    val fullInset = novumTabContentInset()
+    val offset = LocalNovumTabNavigation.current?.scrollOffsetPx ?: 0f
+    return with(LocalDensity.current) { (fullInset.toPx() - offset).coerceAtLeast(0f).toDp() }
+}
+
+/** Keep the scroller's range stable while the surrounding top inset shrinks. */
+@Composable
+fun novumTabScrollBottomInset(): Dp =
+    if (LocalNovumCollapsingTabInset.current && LocalNovumTabNavigation.current?.active == true) {
+        novumTabContentInset() - novumVisibleTabContentInset()
+    } else 0.dp
+
+/** Move the shared row with its page while keeping its focus nodes mounted. */
+@Composable
+fun Modifier.novumTabScrollOffset(): Modifier {
+    val navigation = LocalNovumTabNavigation.current ?: return this
+    val limit = with(LocalDensity.current) { novumTabContentInset().toPx() }
+    return graphicsLayer { translationY = -navigation.scrollOffsetPx.coerceIn(0f, limit) }
+}

@@ -57,6 +57,7 @@ import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.novumTabContentInset
+import com.novum.tv.ui.component.novumVisibleTabContentInset
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumNavTab
@@ -453,7 +454,7 @@ fun HomeContent(
         NovumBrowseScaffold(
             listState = listState,
             topInset = if (displayEntry != null) 0.dp else novumTabContentInset(),
-            focusTopMargin = novumTabContentInset() + NovumDimens.FocusBleed,
+            focusTopMargin = novumVisibleTabContentInset() + NovumDimens.FocusBleed,
             firstFocus = firstFocus,
             focusEpoch = focusEpoch,
             enter = true,

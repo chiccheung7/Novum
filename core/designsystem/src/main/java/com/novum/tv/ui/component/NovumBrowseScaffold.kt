@@ -58,6 +58,7 @@ fun NovumBrowseScaffold(
     backgroundColor: Color = NovumPalette.Ink,
     content: NovumBrowseScope.() -> Unit,
 ) {
+    NovumTabScrollBinding(listState)
     // 机制①：首焦重试 + 重锚（统一走共享实现）
     if (firstFocus != null) {
         NovumInitialFocus(firstFocus, key = focusEpoch ?: firstFocus)
@@ -127,7 +128,7 @@ fun NovumBrowseScaffold(
                 contentPadding = PaddingValues(
                     top = topInset,
                     // 底部安全区由区块间距与垂直安全区组成，确保末行文字滚动到底时仍留有安全边距。
-                    bottom = NovumDimens.SectionGap + NovumDimens.SafeVertical,
+                    bottom = NovumDimens.SectionGap + NovumDimens.SafeVertical + novumTabScrollBottomInset(),
                 ),
             ) {
                 // 机制②：注册域每次列表重建时新建，cursor 从 0 起确定性计数

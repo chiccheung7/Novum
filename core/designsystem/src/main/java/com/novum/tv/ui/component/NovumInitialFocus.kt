@@ -13,6 +13,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * 页面初始焦点抓取。
@@ -34,27 +35,29 @@ import kotlinx.coroutines.isActive
 @Composable
 fun NovumInitialFocus(requester: FocusRequester, key: Any? = requester) {
     val navigation = LocalNovumTabNavigation.current
+    val pageOwner = LocalLifecycleOwner.current
     val inputModeManager = LocalInputModeManager.current
     val focusOwner = remember { Any() }
     var focusAcquired by remember(key) { mutableStateOf(false) }
     // An outgoing tab remains composed during NavHost's animation. Removing its
     // navigation local must not turn false into a new initial-focus request.
     val retainHeaderFocus = navigation?.let { it.active && it.retainHeaderFocus } == true
-    DisposableEffect(navigation, requester) {
-        navigation?.registerContentTarget(focusOwner, requester)
+    DisposableEffect(navigation, requester, pageOwner) {
+        navigation?.registerContentTarget(focusOwner, requester, pageOwner)
         onDispose { navigation?.unregisterContentTarget(focusOwner) }
     }
-    LaunchedEffect(key, retainHeaderFocus) {
+    LaunchedEffect(key, retainHeaderFocus, navigation?.scrollOwner) {
         // Switching tabs must leave focus in the fixed row until Down/OK is pressed.
         // A successful hand-off stays complete until the caller changes its key;
         // returning to the header or changing its host cannot steal focus back.
-        if (focusAcquired || retainHeaderFocus) return@LaunchedEffect
+        if (focusAcquired || retainHeaderFocus || navigation?.isCurrentPage(pageOwner) == false) return@LaunchedEffect
         // A Dialog is a separate Android window. On TV/Android 15 the first composition can
         // happen before that window has received focus, so a single post-frame request is
         // legitimately rejected. Keep trying for a short, bounded hand-off window; the loop
         // exits immediately when the requester accepts focus.
         repeat(INITIAL_FOCUS_ATTEMPTS) {
-            if (!isActive || navigation?.let { it.active && it.retainHeaderFocus } == true) return@LaunchedEffect
+            if (!isActive || navigation?.isCurrentPage(pageOwner) == false ||
+                navigation?.let { it.active && it.retainHeaderFocus } == true) return@LaunchedEffect
             // Dialog owns another input manager and Android may restore its initial touch
             // mode after the first composition. Request keyboard mode immediately before
             // each attempt so the focus request is not discarded by that transition.

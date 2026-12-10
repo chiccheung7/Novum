@@ -47,6 +47,8 @@ import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.component.NovumStateView
+import com.novum.tv.ui.component.NovumTabScrollBinding
+import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.LinePickerViewModel
 import com.novum.tv.ui.currentLine
 import com.novum.tv.ui.component.LocalNovumToast
@@ -296,6 +298,7 @@ private fun SectionContent(
     onOpenLinePicker: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
+    NovumTabScrollBinding(scrollState)
 
     // 语言与画质偏好浮层。
     var langPrefDialog by remember { mutableStateOf<LangPrefKind?>(null) }
@@ -372,7 +375,8 @@ private fun SectionContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(scrollState),
+                .verticalScroll(scrollState)
+                .padding(bottom = novumTabScrollBottomInset()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when (section) {

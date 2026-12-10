@@ -1,6 +1,7 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +56,7 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
-/** Fixed TV tab row. Left/Right browses tabs, OK opens a page, Down enters its content. */
+/** Shared TV tab row. Left/Right opens the focused page; Down/OK enters its content. */
 @Composable
 fun NovumTopBar(
     current: NovumNavTab,
@@ -71,13 +74,33 @@ fun NovumTopBar(
     val tabs = visibleNovumTabs(showCalendar, showWatchParty)
     val tabHeight = novumTabHeight()
     val scope = rememberCoroutineScope()
+    // Every pill keeps the same two requester nodes when selection changes:
+    // one for horizontal keys, and one for the shared selected-tab entry point.
+    // Update the latter's requester in place rather than adding/removing modifiers.
+    val tabFocus = remember { NovumNavTab.entries.associateWith { FocusRequester() } }
+    val tabEntryFocus = remember { NovumNavTab.entries.associateWith { FocusRequester() } }
     val enterContent = {
-        val requested = navigation?.enterContent() == true ||
-            contentFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } == true
-        if (!requested) focusManager.moveFocus(FocusDirection.Down)
+        if (navigation?.active == true) {
+            // During an animated page change, wait for the current page's target.
+            navigation.enterContent()
+        } else {
+            val requested = contentFocus?.let {
+                runCatching { it.requestFocus() }.getOrDefault(false)
+            } == true
+            if (!requested) focusManager.moveFocus(FocusDirection.Down)
+        }
     }
     Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .onFocusChanged { state ->
+                if (navigation != null && navigation.headerFocused != state.hasFocus) {
+                    navigation.headerFocused = state.hasFocus
+                    if (state.hasFocus) scope.launch { navigation.revealHeader() }
+                }
+            }
+            .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -86,7 +109,7 @@ fun NovumTopBar(
             Spacer(Modifier.width(16.dp))
         }
         tabs.forEach { target ->
-            val bringIntoView = androidx.compose.runtime.remember(target) { BringIntoViewRequester() }
+            val bringIntoView = remember(target) { BringIntoViewRequester() }
             val label = when (target) {
                 NovumNavTab.Home -> stringResource(R.string.top_nav_home)
                 NovumNavTab.Libraries -> stringResource(R.string.library_title)
@@ -119,25 +142,42 @@ fun NovumTopBar(
                 modifier = Modifier
                     .heightIn(min = tabHeight)
                     .bringIntoViewRequester(bringIntoView)
-                    .then(if (current == target && selectedTabFocus != null) Modifier.focusRequester(selectedTabFocus) else Modifier)
+                    .focusRequester(tabFocus.getValue(target))
+                    .focusRequester(
+                        if (current == target && selectedTabFocus != null) selectedTabFocus
+                        else tabEntryFocus.getValue(target),
+                    )
                     .focusProperties { up = FocusRequester.Cancel }
                     .onFocusChanged { state ->
                         if (state.isFocused) {
                             scope.launch { bringIntoView.bringIntoView() }
                             // A selected pill may receive the window's initial focus;
                             // that must not suppress the page's own first-focus target.
-                            // Browsing the row must not replace the page or reset
-                            // focus before the later tabs can be reached.
+                            // Key navigation below switches pages only after focus
+                            // has reached the stable target node.
                             if (current != target || navigation?.contentHadFocus == true) {
                                 navigation?.retainHeaderFocus = true
                             }
                         }
                     }
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                            enterContent()
-                            true
-                        } else false
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft, Key.DirectionRight -> {
+                                val step = if (event.key == Key.DirectionRight) 1 else -1
+                                tabs.getOrNull(tabs.indexOf(target) + step)?.let { next ->
+                                    navigation?.retainHeaderFocus = true
+                                    if (tabFocus.getValue(next).requestFocus()) onNavigateTab(next)
+                                }
+                                // Do not let an edge key leave the row or also move focus.
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                enterContent()
+                                true
+                            }
+                            else -> false
+                        }
                     }
                     .semantics {
                         contentDescription = label
@@ -181,7 +221,7 @@ fun visibleNovumTabs(showCalendar: Boolean, showWatchParty: Boolean): List<Novum
     }
 
 /**
- * 无顶栏页面的统一骨架：全出血底色、安全区内容盒与返回路径。
+ * 浏览页面的统一骨架：全出血底色、安全区内容盒与返回路径。
  * 底部安全区由宿主或滚动容器二选一持有；顶部安全区由本骨架持有。
  *
  * @param contentHorizontalPadding 正文水平边距。
@@ -199,7 +239,7 @@ fun NovumContentScaffold(
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(modifier = Modifier.height(
                 if (LocalNovumTabNavigation.current?.active == true) {
-                    novumTabContentInset()
+                    novumVisibleTabContentInset()
                 } else NovumDimens.SafeVertical,
             ))
             Box(
@@ -208,7 +248,9 @@ fun NovumContentScaffold(
                     .fillMaxWidth()
                     .padding(horizontal = contentHorizontalPadding),
             ) {
-                content()
+                CompositionLocalProvider(LocalNovumCollapsingTabInset provides true) {
+                    content()
+                }
             }
             if (bottomPadding > 0.dp) {
                 Spacer(modifier = Modifier.height(bottomPadding))

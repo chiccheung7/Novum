@@ -31,6 +31,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.component.novumTabContentInset
+import com.novum.tv.ui.component.NovumContentScaffold
+import com.novum.tv.ui.component.novumTabScrollOffset
 import com.novum.tv.ui.component.NovumTopBar
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
@@ -95,7 +97,11 @@ fun NovumNavHost(
     var lastTab by rememberSaveable { mutableStateOf(NovumNavTab.Home) }
     val showTopBar = currentEntry?.destination?.showsBrowseNavigation() == true
     val tabNavigation = remember { NovumTabNavigationState() }
-    SideEffect { tabNavigation.active = showTopBar }
+    SideEffect {
+        tabNavigation.active = showTopBar
+        tabNavigation.scrollOwner = currentEntry
+        if (!showTopBar) tabNavigation.headerFocused = false
+    }
     LaunchedEffect(currentEntry?.id) {
         if (currentTab == null) {
             tabNavigation.retainHeaderFocus = false
@@ -106,6 +112,7 @@ fun NovumNavHost(
                 // An explicit tab selection replaces only page content. Keep
                 // focus on its pill until the user enters that content.
                 withFrameNanos { }
+                tabNavigation.revealHeader()
                 runCatching { tabNavigation.selectedTabFocus.requestFocus() }
             }
         }
@@ -218,8 +225,8 @@ fun NovumNavHost(
                     )
             },
         ) {
+            NovumContentScaffold(contentHorizontalPadding = 0.dp, bottomPadding = 0.dp) {
             DetailScreen(
-                modifier = Modifier.padding(top = novumTabContentInset()),
                 onBack = { navController.popBackStack() },
                 onPlay = { itemId, startPositionMs, mediaSourceId ->
                     navController.navigate(PlayerRoute(itemId, startPositionMs, mediaSourceId))
@@ -229,6 +236,7 @@ fun NovumNavHost(
                     navController.navigate(PersonRoute(personId, personName))
                 },
             )
+            }
         }
         composable<PersonRoute> { backStackEntry ->
             val route: PersonRoute = backStackEntry.toRoute()
@@ -317,6 +325,7 @@ fun NovumNavHost(
         Box(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .height(novumTabContentInset())
+                .novumTabScrollOffset()
                 .background(Brush.verticalGradient(listOf(NovumPalette.Ink, Color.Transparent))),
         ) {
             NovumTopBar(

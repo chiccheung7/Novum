@@ -33,6 +33,8 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
+import com.novum.tv.ui.component.NovumTabScrollBinding
+import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
@@ -48,9 +50,14 @@ internal fun SettingsCategoryHub(
     val sections = SettingsSection.entries.filter { it != SettingsSection.Team || nativeFeaturesAvailable }
     val returnSection = sections.firstOrNull { it.name == lastSection } ?: sections.first()
     val returnFocus = remember { FocusRequester() }
+    val scrollState = rememberScrollState()
+    NovumTabScrollBinding(scrollState)
     NovumInitialFocus(returnFocus)
     NovumNoScrollDeadZone {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = novumTabScrollBottomInset()),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
             Text(stringResource(R.string.top_nav_settings), style = NovumType.Title, color = NovumPalette.Paper)
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val fontScale = LocalDensity.current.fontScale

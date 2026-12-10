@@ -159,7 +159,10 @@ class HomeDetailNavigationTest {
             val currentEntry by navController.currentBackStackEntryAsState()
             val navigation = remember { NovumTabNavigationState() }
             val showNavigation = currentEntry?.destination?.showsBrowseNavigation() == true
-            SideEffect { navigation.active = showNavigation }
+            SideEffect {
+                navigation.active = showNavigation
+                navigation.scrollOwner = currentEntry
+            }
             NovumTheme {
                 CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
                     Box(Modifier.fillMaxSize()) {

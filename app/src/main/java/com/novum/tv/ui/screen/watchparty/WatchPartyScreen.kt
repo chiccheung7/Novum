@@ -15,6 +15,8 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
+import com.novum.tv.ui.component.NovumTabScrollBinding
+import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.screen.player.WatchPartyPanel
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -26,10 +28,12 @@ fun WatchPartyScreen(
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
+    val scrollState = rememberScrollState()
+    NovumTabScrollBinding(scrollState)
     NovumContentScaffold(modifier) {
         NovumNoScrollDeadZone {
             Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                Modifier.fillMaxSize().verticalScroll(scrollState).padding(bottom = novumTabScrollBottomInset()),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Text(

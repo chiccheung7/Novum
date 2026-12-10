@@ -71,6 +71,7 @@ fun PosterGrid(
     onBack: (() -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
+    NovumTabScrollBinding(gridState)
     val firstFocus = remember { FocusRequester() }
     var focusedIndex by remember { mutableIntStateOf(-1) }
     var returnedToTopAfterBack by remember { mutableStateOf(false) }
@@ -189,7 +190,7 @@ fun PosterGrid(
                     end = SafeMargin,
                     // top 必须同样预留：第一行卡片向上放大，缺这段会被网格视口裁掉顶边
                     top = bleed,
-                    bottom = NovumDimens.SafeVertical,
+                    bottom = NovumDimens.SafeVertical + novumTabScrollBottomInset(),
                 ),
                 horizontalArrangement = Arrangement.spacedBy(COLUMN_GAP),
                 verticalArrangement = Arrangement.spacedBy(rowSpacing),

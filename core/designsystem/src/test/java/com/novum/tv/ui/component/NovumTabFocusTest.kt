@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,7 +23,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -82,32 +83,107 @@ class NovumTabFocusTest {
     }
 
     @Test
-    fun everyTabIsReachableWithoutNavigatingAndSelectionWaitsForOk() {
+    fun everyTabOpensOnHorizontalFocusAndRemainsReachableInBothDirections() {
+        val navigated = mutableListOf<NovumNavTab>()
+        val navigation = NovumTabNavigationState().apply { active = true }
+        composeRule.setContent {
+            var selected by remember { mutableStateOf(NovumNavTab.Home) }
+            // Match NavHost's post-navigation focus restoration. Requester
+            // modifier nodes remain mounted while their entry binding changes.
+            LaunchedEffect(selected) {
+                withFrameNanos { }
+                navigation.selectedTabFocus.requestFocus()
+            }
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTheme {
+                    Column(Modifier.requiredSize(960.dp, 540.dp)) {
+                        NovumTopBar(
+                            current = selected,
+                            onNavigateTab = { selected = it; navigated += it },
+                            showCalendar = true,
+                            showWatchParty = true,
+                            selectedTabFocus = navigation.selectedTabFocus,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
+        val labels = listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置")
+        labels.zipWithNext().forEach { (from, to) ->
+            composeRule.onNodeWithContentDescription(from).performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
+            composeRule.onNodeWithContentDescription(to).assertIsFocused().assertIsSelected()
+        }
+        labels.asReversed().zipWithNext().forEach { (from, to) ->
+            composeRule.onNodeWithContentDescription(from).performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_LEFT))
+            composeRule.onNodeWithContentDescription(to).assertIsFocused().assertIsSelected()
+        }
+        // Edges stay in the row and do not issue a redundant navigation.
+        composeRule.onNodeWithContentDescription("首页").performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_LEFT))
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals(NovumNavTab.entries.drop(1) + NovumNavTab.entries.asReversed().drop(1), navigated)
+        }
+    }
+
+    @Test
+    fun rapidHorizontalKeysReachTheLastTabBeforePageRecomposition() {
         val navigated = mutableListOf<NovumNavTab>()
         composeRule.setContent {
             var selected by remember { mutableStateOf(NovumNavTab.Home) }
             NovumTheme {
-                Column(Modifier.requiredSize(960.dp, 540.dp)) {
-                    NovumTopBar(
-                        current = selected,
-                        onNavigateTab = { selected = it; navigated += it },
-                        showCalendar = true,
-                        showWatchParty = true,
-                    )
-                }
+                NovumTopBar(
+                    current = selected,
+                    onNavigateTab = { selected = it; navigated += it },
+                    showCalendar = true,
+                    showWatchParty = true,
+                )
             }
         }
         composeRule.onNodeWithContentDescription("首页")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置").zipWithNext().forEach { (from, to) ->
-            composeRule.onNodeWithContentDescription(from).performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
-            composeRule.onNodeWithContentDescription(to).assertIsFocused().assertIsNotSelected()
-            composeRule.onNodeWithContentDescription("首页").assertIsSelected()
-            composeRule.runOnIdle { assertTrue(navigated.isEmpty()) }
+        composeRule.onRoot().performKeyInput {
+            repeat(NovumNavTab.entries.size - 1) { pressKey(Key.DirectionRight) }
         }
-        composeRule.onNodeWithContentDescription("设置").performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNodeWithContentDescription("设置").assertIsSelected()
-        composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.Settings), navigated) }
+        composeRule.onNodeWithContentDescription("设置").assertIsFocused().assertIsSelected()
+        composeRule.runOnIdle { assertEquals(NovumNavTab.entries.drop(1), navigated) }
+    }
+
+    @Test
+    fun sharedFocusEntryFollowsSelectionAndDoesNotRedirectDirectRequests() {
+        val selectedFocus = FocusRequester()
+        var selected by mutableStateOf(NovumNavTab.Home)
+        composeRule.setContent {
+            NovumTheme {
+                Column {
+                    NovumTopBar(
+                        current = selected,
+                        onNavigateTab = { selected = it },
+                        selectedTabFocus = selectedFocus,
+                    )
+                    NovumButton(onClick = {}) { Text("内容") }
+                }
+            }
+        }
+        composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { selectedFocus.requestFocus() }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
+        // A direct request for a different pill must not be intercepted by an
+        // onEnter handler on the parent group, even while selection is unchanged.
+        composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+        composeRule.runOnIdle { selectedFocus.requestFocus() }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused()
+        composeRule.runOnIdle { selected = NovumNavTab.Search }
+        composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { selectedFocus.requestFocus() }
+        composeRule.onNodeWithContentDescription("搜索").assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText("内容").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
     }
 
     @Test
@@ -145,7 +221,7 @@ class NovumTabFocusTest {
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
         composeRule.onNodeWithContentDescription("媒体库").assertIsFocused()
-            .assertIsNotSelected().performKeyInput { pressKey(Key.DirectionCenter) }.assertIsSelected()
+            .assertIsSelected()
         composeRule.runOnIdle { loaded = true }
         composeRule.onNodeWithContentDescription("媒体库").assertIsFocused()
         composeRule.onNodeWithContentDescription("媒体库")

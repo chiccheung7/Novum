@@ -81,11 +81,6 @@ internal fun HeroSection(
                     entry.resolution?.let(::add)
                     addAll(entry.videoFormats.take(2))
                 }
-                if (metadata.isNotEmpty()) {
-                    Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
-                }
                 var logoReady by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
                 Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     if (!logoReady) {
@@ -101,6 +96,11 @@ internal fun HeroSection(
                             onSettled = { logoReady = it },
                         )
                     }
+                }
+                if (metadata.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
+                        color = NovumPalette.PaperMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(20.dp))
                 entry.overview?.takeIf { it.isNotBlank() }?.let { overview ->

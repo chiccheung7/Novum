@@ -19,6 +19,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -78,10 +79,10 @@ class HomeHeroContentLayoutTest {
     }
 
     @Test
-    fun richMetadataKeepsBothActionsFullHeight() = checkContent(logo = false, fontScale = 1f)
+    fun titlePrecedesMetadataAndKeepsBothActionsFullHeight() = checkContent(logo = false, fontScale = 1f)
 
     @Test
-    fun logoAndRichMetadataKeepBothActionsFullHeight() = checkContent(logo = true, fontScale = 1f)
+    fun loadedLogoPrecedesMetadataAndKeepsBothActionsFullHeight() = checkContent(logo = true, fontScale = 1f)
 
     @Test
     fun largeTextCanGrowAndScrollWithoutCrushingTheActions() = checkContent(logo = true, fontScale = 2f)
@@ -121,6 +122,24 @@ class HomeHeroContentLayoutTest {
                 }
             }
         }
+        if (logo) {
+            // The fallback disappears only after the logo has loaded and settled.
+            // Assert the image's geometry rather than accidentally testing fallback text.
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                composeRule.onAllNodesWithText("测试作品").fetchSemanticsNodes().isEmpty()
+            }
+        }
+        val heading = if (logo) {
+            composeRule.onNodeWithContentDescription("测试作品")
+        } else {
+            composeRule.onNodeWithText("测试作品")
+        }
+        val headingBounds = heading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val metadataBounds = composeRule.onNodeWithText("2026", substring = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val initialSynopsis = composeRule.onNodeWithText(overview).fetchSemanticsNode().boundsInRoot
+        assertTrue("标题或 Logo 应排列在数据栏上方", headingBounds.bottom <= metadataBounds.top)
+        assertTrue("数据栏应排列在简介上方", metadataBounds.bottom <= initialSynopsis.top)
         val play = composeRule.onNodeWithText("立即播放")
         play.performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(40.dp)
         composeRule.onNodeWithText("详情").performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(40.dp)
