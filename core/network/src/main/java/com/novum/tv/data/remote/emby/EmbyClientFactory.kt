@@ -1,6 +1,8 @@
 package com.novum.tv.data.remote.emby
 
 import com.novum.tv.core.network.ServerAddress
+import com.novum.tv.data.session.ServiceKind
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -62,9 +64,7 @@ class EmbyClientFactory @Inject constructor(
     }
 
     override fun api(baseUrl: String, session: SessionSnapshot): EmbyApi {
-        return createApi(baseUrl, Call.Factory { request ->
-            httpClient.newCall(request.newBuilder().tag(SessionSnapshot::class.java, session).build())
-        })
+        return createApi(baseUrl, httpClient, session)
     }
 
     private fun createHttpClient(): OkHttpClient =
@@ -86,13 +86,20 @@ class EmbyClientFactory @Inject constructor(
             .addCleartextOriginGuard(sessionHolder)
             .build()
 
-    private fun createApi(baseUrl: String, callFactory: Call.Factory): EmbyApi =
-        Retrofit.Builder()
-            .baseUrl(ServerAddress.toBaseUrl(baseUrl))
-            .callFactory(callFactory)
+    private fun createApi(baseUrl: String, client: OkHttpClient, owner: SessionSnapshot? = null): EmbyApi {
+        val base = ServerAddress.toBaseUrl(baseUrl).toHttpUrl()
+        return Retrofit.Builder()
+            .baseUrl(base)
+            .callFactory(Call.Factory { request ->
+                val session = owner ?: sessionHolder.capture()
+                val builder = request.newBuilder().tag(SessionSnapshot::class.java, session)
+                if (session.serviceKind == ServiceKind.Jellyfin) builder.url(request.url.jellyfinApiUrl(base))
+                client.newCall(builder.build())
+            })
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
             .create(EmbyApi::class.java)
+    }
 
     companion object {
         internal const val MAX_CACHED_SERVERS = 8

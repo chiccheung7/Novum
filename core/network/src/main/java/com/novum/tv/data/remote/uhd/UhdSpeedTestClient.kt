@@ -2,8 +2,9 @@ package com.novum.tv.data.remote.uhd
 
 import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.SessionHolder
-import com.novum.tv.data.remote.emby.addCleartextOriginGuard
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ProtocolException
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -16,6 +17,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okio.BufferedSource
 
 data class UhdSpeedSample(
     val downloadedBytes: Long, val elapsedMs: Long, val averageMbps: Double,
@@ -26,6 +28,11 @@ data class UhdSpeedMeasurement(
     val peakMbps: Double, val sampleCount: Int,
 )
 
+/** Never pass an HTTP exception containing the session URL or response text into settings. */
+class UhdSpeedTransferException(val reason: Reason) : IOException(reason.name) {
+    enum class Reason { Timeout, Compressed, UnexpectedSize, Connection }
+}
+
 /** Binary transfer for the Stream speed-test contract. Bodies are counted, never retained. */
 @Singleton
 class UhdSpeedTestClient(
@@ -33,10 +40,14 @@ class UhdSpeedTestClient(
     private val http: OkHttpClient,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
-    @Inject constructor(sessions: SessionHolder) : this(sessions, OkHttpClient.Builder()
-        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS)
-        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).cache(null)
-        .addCleartextOriginGuard(sessions).build())
+    @Inject constructor(sessions: SessionHolder, client: UhdNowClient) : this(sessions, client.speedTestTransport()
+        // At 5 Mbps, 100 MiB takes 168 s. Keep the idle timeout separate from the whole-call budget.
+        .readTimeout(15, TimeUnit.SECONDS).callTimeout(5, TimeUnit.MINUTES)
+        .addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            // A 503 + Retry-After: 0 would replay this billable GET even with connection retries off.
+            if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
+        }.build())
 
     suspend fun download(
         identity: UhdIdentity,
@@ -61,7 +72,7 @@ class UhdSpeedTestClient(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(IOException("Speed test transfer failed"))
+                    if (continuation.isActive) continuation.resumeWithException(e.transferFailure(call))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -70,56 +81,74 @@ class UhdSpeedTestClient(
                             if (sessions.capture() !== owner) throw UhdHttpException(401)
                             if (response.code != 200) throw UhdHttpException(response.code,
                                 retryAfterSeconds = response.header("Retry-After")?.toLongOrNull()?.coerceAtLeast(0))
-                            if (response.header("Content-Encoding")?.let { !it.equals("identity", true) } == true)
-                                throw IOException("Compressed speed test response")
-                            // The API defines the body size; Content-Length is not a byte counter.
-                            val source = response.body.source()
-                            val started = nanoTime()
-                            var windowStarted = started
-                            var windowBytes = 0L
-                            var received = 0L
-                            var peak = 0.0
-                            var samples = 0
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                if (!continuation.isActive || call.isCanceled()) throw IOException("Speed test cancelled")
+                            if (response.headers("Content-Encoding").any { !it.equals("identity", true) })
+                                throw UhdSpeedTransferException(UhdSpeedTransferException.Reason.Compressed)
+                            val measurement = measure(response.body.source(), expectedBytes, onSample) {
+                                if (!continuation.isActive || call.isCanceled()) throw InterruptedIOException()
                                 if (sessions.capture() !== owner) throw UhdHttpException(401)
-                                val count = source.read(buffer)
-                                if (count < 0) break
-                                received += count
-                                windowBytes += count
-                                if (received > expectedBytes) throw IOException("Speed test body exceeds requested size")
-                                val now = nanoTime()
-                                val windowNanos = now - windowStarted
-                                if (windowNanos >= SAMPLE_NANOS) {
-                                    val instant = mbps(windowBytes, windowNanos)
-                                    peak = maxOf(peak, instant)
-                                    samples++
-                                    onSample(UhdSpeedSample(received, elapsedMs(now - started),
-                                        mbps(received, now - started), instant, peak))
-                                    windowStarted = now
-                                    windowBytes = 0
-                                }
-                            }
-                            val ended = nanoTime()
-                            if (received != expectedBytes) throw IOException("Incomplete speed test response")
-                            if (windowBytes > 0) {
-                                val instant = mbps(windowBytes, ended - windowStarted)
-                                peak = maxOf(peak, instant)
-                                samples++
-                                onSample(UhdSpeedSample(received, elapsedMs(ended - started),
-                                    mbps(received, ended - started), instant, peak))
                             }
                             if (sessions.capture() !== owner) throw UhdHttpException(401)
-                            val measurement = UhdSpeedMeasurement(received, elapsedMs(ended - started),
-                                mbps(received, ended - started), peak, samples)
                             if (continuation.isActive) continuation.resume(measurement)
+                        } catch (error: IOException) {
+                            if (continuation.isActive) continuation.resumeWithException(error.transferFailure(call))
                         } catch (error: Exception) {
                             if (continuation.isActive) continuation.resumeWithException(error)
                         }
                     }
                 }
             })
+        }
+    }
+
+    private fun IOException.transferFailure(call: Call): IOException = when {
+        this is UhdHttpException || this is UhdSpeedTransferException -> this
+        this is InterruptedIOException || call.isCanceled() -> UhdSpeedTransferException(UhdSpeedTransferException.Reason.Timeout)
+        this is ProtocolException -> UhdSpeedTransferException(UhdSpeedTransferException.Reason.UnexpectedSize)
+        else -> UhdSpeedTransferException(UhdSpeedTransferException.Reason.Connection)
+    }
+
+    private fun measure(
+        source: BufferedSource,
+        expectedBytes: Long,
+        onSample: (UhdSpeedSample) -> Unit,
+        checkActive: () -> Unit,
+    ): UhdSpeedMeasurement {
+        // Count the time to read every payload byte, including the first block. Exclude setup and EOF framing.
+        val started = nanoTime()
+        var received = 0L
+        var windowStart = started
+        var windowStartBytes = 0L
+        var previousStart = started
+        var previousStartBytes = 0L
+        var peak = 0.0
+        var samples = 0
+        while (true) {
+            checkActive()
+            // A slow or bursty link may take several sample windows to fill 64 KiB. Count bytes
+            // as they arrive, and discard them in place without copying into a ByteArray.
+            if (!source.request(1)) throw UhdSpeedTransferException(UhdSpeedTransferException.Reason.UnexpectedSize)
+            val count = minOf(source.buffer.size, 64 * 1024L, expectedBytes - received)
+            source.skip(count)
+            received += count
+            val now = nanoTime()
+            val complete = received == expectedBytes
+            val shortWindow = now - windowStart < SAMPLE_NANOS
+            if (shortWindow && !complete) continue
+            if (complete && !source.exhausted()) throw UhdSpeedTransferException(UhdSpeedTransferException.Reason.UnexpectedSize)
+            checkActive()
+            // Merge a sub-250 ms tail with the preceding window so a buffered burst cannot set a false peak.
+            val instant = if (shortWindow) mbps(received - previousStartBytes, now - previousStart)
+                else mbps(received - windowStartBytes, now - windowStart)
+            val average = mbps(received, now - started)
+            peak = maxOf(peak, instant, average)
+            samples++
+            val elapsed = elapsedMs(now - started)
+            onSample(UhdSpeedSample(received, elapsed, average, instant, peak))
+            if (complete) return UhdSpeedMeasurement(received, elapsed, average, peak, samples)
+            previousStart = windowStart
+            previousStartBytes = windowStartBytes
+            windowStart = now
+            windowStartBytes = received
         }
     }
 

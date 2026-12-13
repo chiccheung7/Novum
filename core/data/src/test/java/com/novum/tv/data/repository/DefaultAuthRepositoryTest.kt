@@ -17,6 +17,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.UserDto
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.SessionStore
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.remote.uhd.UhdNowClient
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -164,6 +165,47 @@ class DefaultAuthRepositoryTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun jellyfinLoginUsesModernAuthorizationHeaderAndPersistsTheSelectedProvider() = runTest(dispatcher) {
+        val seen = CopyOnWriteArrayList<Pair<String, String?>>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            seen += exchange.requestURI.path to exchange.requestHeaders.getFirst("Authorization")
+            exchange.requestBody.use { it.readBytes() }
+            val body = if (exchange.requestURI.path.endsWith("AuthenticateByName"))
+                """{"AccessToken":"jellyfin-token","User":{"Id":"jellyfin-user","Name":"viewer"}}"""
+            else """{"ServerName":"Jellyfin fixture"}"""
+            val bytes = body.toByteArray()
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val holder = SessionHolder()
+            val clients = EmbyClientFactory(Json { ignoreUnknownKeys = true }, holder)
+            val store = FakeSessionStore()
+            val repository = DefaultAuthRepository(clients, store, holder, dispatchers, FakeMediaStrings)
+
+            val result = repository.loginProviderForIntent(
+                repository.beginLoginIntent(), baseUrl, "viewer", "secret", ServiceKind.Jellyfin, remember = true,
+            )
+            clients.api(baseUrl, holder.capture()).publicInfo()
+
+            assertTrue(result is NovumResult.Success)
+            assertEquals(ServiceKind.Jellyfin, holder.capture().serviceKind)
+            assertEquals(ServiceKind.Jellyfin, store.saved?.serviceKind)
+            assertEquals("secret", store.rememberedPassword)
+            assertEquals(listOf("/System/Info/Public", "/Users/AuthenticateByName", "/System/Info/Public"), seen.map { it.first })
+            assertTrue(seen.all { it.second.orEmpty().startsWith("MediaBrowser Client=\"Novum\"") })
+            assertTrue(seen.all { it.second.orEmpty().contains("DeviceId=\"device-1\"") })
+            assertFalse(seen.first().second.orEmpty().contains("Token="))
+            assertFalse(seen[1].second.orEmpty().contains("Token="))
+            assertTrue(seen.last().second.orEmpty().endsWith(", Token=\"jellyfin-token\""))
+        } finally { server.stop(0) }
     }
 
     @Test
@@ -683,6 +725,12 @@ private class FakeSessionStore : SessionStore {
         rememberedPassword: String?,
     ) {
         saved = Session(server, token, userId, userName, serverName, "device-1")
+        this.rememberedPassword = rememberedPassword
+        afterSave()
+    }
+
+    override suspend fun saveSession(value: Session, rememberedPassword: String?) {
+        saved = value
         this.rememberedPassword = rememberedPassword
         afterSave()
     }

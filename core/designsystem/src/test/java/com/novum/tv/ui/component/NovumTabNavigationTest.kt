@@ -5,13 +5,13 @@ import org.junit.Test
 
 class NovumTabNavigationTest {
     @Test
-    fun tabsFollowContentOrderAndHideUhdOnlyPagesForEmby() {
+    fun tabsFollowContentOrderAndHideUhdOnlyPagesForEmbyAndJellyfin() {
         assertEquals(
             listOf(
                 NovumNavTab.Home,
                 NovumNavTab.Libraries,
-                NovumNavTab.Favorites,
                 NovumNavTab.Search,
+                NovumNavTab.Favorites,
                 NovumNavTab.Settings,
             ),
             visibleNovumTabs(showCalendar = false, showWatchParty = false),
@@ -20,10 +20,10 @@ class NovumTabNavigationTest {
             listOf(
                 NovumNavTab.Home,
                 NovumNavTab.Libraries,
+                NovumNavTab.Search,
                 NovumNavTab.Favorites,
                 NovumNavTab.Calendar,
                 NovumNavTab.WatchParty,
-                NovumNavTab.Search,
                 NovumNavTab.Settings,
             ),
             visibleNovumTabs(showCalendar = true, showWatchParty = true),

@@ -123,6 +123,7 @@ private object ProfileKeys {
 
     fun forProvider(kind: ServiceKind): ProviderKeys = ProviderKeys(when (kind) {
         ServiceKind.Emby -> "emby"
+        ServiceKind.Jellyfin -> "jellyfin"
         ServiceKind.UhdNow -> "uhdnow"
     })
 }

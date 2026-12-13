@@ -204,6 +204,23 @@ class LinePickerViewModelTest {
     }
 
     @Test
+    fun explicitRefreshReprobesWithinThePlaybackCacheTtl() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val calls = CopyOnWriteArrayList<String>()
+        val viewModel = viewModel(FakeSettingsRepository(), holder, recordingProvider(calls))
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
+        viewModel.ensureLoaded()
+        viewModel.pickerState.first { it.showList }
+        viewModel.ensureLoaded()
+        runCurrent()
+        assertEquals(1, calls.size)
+        viewModel.refresh()
+        runCurrent()
+        viewModel.pickerState.first { it.showList }
+        assertEquals(2, calls.size)
+    }
+
+    @Test
     fun aNewAccountReplacesTheSameViewModelsCachedDirectoryAndPinnedProjection() = runTest {
         val holder = SessionHolder().apply { update(session()) }
         val settings = FakeSettingsRepository(pinnedSettings(holder))

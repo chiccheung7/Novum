@@ -8,6 +8,7 @@ import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.remote.uhd.UhdSpeedTestClient
+import com.novum.tv.data.remote.uhd.UhdSpeedTransferException
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
@@ -15,6 +16,8 @@ import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopNovumLogger
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -107,18 +110,61 @@ class UhdSpeedTestRepositoryTest {
     }
 
     @Test fun reportFailureKeepsLocalResultAndDoesNotRepeatAnyBillableOrWritingRequest() = runBlocking {
-        val f = Fixture(reportStatus = 503)
-        val result = f.repository.measure() as NovumResult.Success
-        assertFalse(result.value.reportSubmitted)
-        assertEquals(1, f.requests.count { it.url.encodedPath.endsWith("/download") })
+        for (status in listOf(401, 503)) {
+            val f = Fixture(reportStatus = status)
+            val result = f.repository.measure {
+                if (it.reporting) assertEquals(it.sample?.downloadedBytes, f.repository.latest()?.measurement?.downloadedBytes)
+            } as NovumResult.Success
+            assertFalse(result.value.reportSubmitted)
+            assertEquals(1, f.requests.count { it.url.encodedPath.endsWith("/download") })
+            assertEquals(1, f.requests.count { it.url.encodedPath.endsWith("/report") })
+            assertSame(result.value, f.repository.latest())
+        }
+    }
+
+    @Test fun missingPinnedLineNeverChargesForATestOnAnotherLine() = runBlocking {
+        val f = Fixture(pinned = "https://gone.example")
+        val failed = f.repository.measure() as NovumResult.Failure
+        assertEquals(404, (failed.error as NovumError.Server).code)
+        assertFalse(f.requests.any { "/speed-test/" in it.url.encodedPath })
+        assertNull(f.repository.latest())
+    }
+
+    @Test fun changingLinesDuringPreparationDoesNotDownloadOnThePreviousLine() = runBlocking {
+        for (phase in listOf(UhdSpeedTestPhase.Session, UhdSpeedTestPhase.Download)) {
+            val f = Fixture(pinned = "https://access.example")
+            val failed = f.repository.measure { progress ->
+                if (progress.phase == phase) runBlocking {
+                    f.settings.update { it.copy(pinnedLineUrl = "https://second.example") }
+                }
+            } as NovumResult.Failure
+            assertEquals(409, (failed.error as NovumError.Server).code)
+            assertEquals(if (phase == UhdSpeedTestPhase.Session) 0 else 1,
+                f.requests.count { it.url.encodedPath.endsWith("/session") })
+            assertFalse(f.requests.any { it.url.encodedPath.endsWith("/download") || it.url.encodedPath.endsWith("/report") })
+            assertNull(f.repository.latest())
+        }
+    }
+
+    @Test fun cancellingBeforeReportKeepsTheLocalReadingAndReleasesTheTestLock() = runBlocking {
+        val f = Fixture()
+        val job = launch { f.repository.measure { if (it.reporting) cancel() } }
+        job.join()
+        assertTrue(job.isCancelled)
+        val local = requireNotNull(f.repository.latest())
+        assertFalse(local.reportSubmitted)
+        assertEquals(UhdSpeedTestClient.TOTAL_BYTES, local.measurement.downloadedBytes)
+        assertFalse(f.requests.any { it.url.encodedPath.endsWith("/report") })
+        assertTrue(f.repository.measure() is NovumResult.Success)
         assertEquals(1, f.requests.count { it.url.encodedPath.endsWith("/report") })
-        assertNotNull(f.repository.latest())
     }
 
     @Test fun truncatedAndOversizedBodiesAreNeverReportedAsCompleteMeasurements() = runBlocking {
         for (size in listOf(UhdSpeedTestClient.TOTAL_BYTES - 1, UhdSpeedTestClient.TOTAL_BYTES + 1)) {
             val f = Fixture(bodyBytes = size)
-            assertTrue(f.repository.measure() is NovumResult.Failure)
+            val failed = f.repository.measure() as NovumResult.Failure
+            val error = (failed.error as NovumError.Network).cause as UhdSpeedTransferException
+            assertEquals(UhdSpeedTransferException.Reason.UnexpectedSize, error.reason)
             assertFalse(f.requests.any { it.url.encodedPath.endsWith("/report") })
             assertNull(f.repository.latest())
         }
@@ -157,6 +203,7 @@ class UhdSpeedTestRepositoryTest {
         val downloadStatus: Int = 200,
         val resolveFirstMissing: Boolean = false,
         val switchDuringBody: Boolean = false,
+        val pinned: String = "",
     ) {
         val sessions = SessionHolder().apply {
             update(Session("https://access.example", "fixture-speed-token", "user", "", "", "device", ServiceKind.UhdNow))
@@ -212,6 +259,8 @@ class UhdSpeedTestRepositoryTest {
         private val lineProbe = LineProbe(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("Speed tests must not query Emby")
         }, sessions, NoopNovumLogger, client)
-        val repository = UhdSpeedTestRepository(client, transfer, sessions, lineProbe, FakeSettingsRepository(AppSettings()))
+        val settings = FakeSettingsRepository(AppSettings(pinnedLineUrl = pinned,
+            pinnedLineAccountKey = requireNotNull(sessions.playbackPrefsNamespace())))
+        val repository = UhdSpeedTestRepository(client, transfer, sessions, lineProbe, settings)
     }
 }

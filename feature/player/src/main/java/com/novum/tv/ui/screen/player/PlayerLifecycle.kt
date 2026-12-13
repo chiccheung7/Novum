@@ -13,6 +13,7 @@ import androidx.media3.common.Player
 internal fun observePlayerLifecycle(
     player: Player,
     lifecycle: Lifecycle,
+    resumeAutomatically: Boolean = true,
     onPlaybackIntent: (Boolean) -> Unit = {},
 ): () -> Unit {
     var resumeOnStart = false
@@ -38,7 +39,7 @@ internal fun observePlayerLifecycle(
     val observer = LifecycleEventObserver { _, event ->
         when (event) {
             Lifecycle.Event.ON_START -> {
-                if (resumeOnStart) {
+                if (resumeOnStart && resumeAutomatically) {
                     resumeOnStart = false
                     player.play()
                 }

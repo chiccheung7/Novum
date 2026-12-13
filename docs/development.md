@@ -1,177 +1,42 @@
-# 开发与 Docker 编译环境
+# 开发与构建
 
-构建基线核对日期：2026-12-08。以下版本来自当前代码和 `.github/workflows/ci.yml`；升级时以这些文件为准。文末 Docker 历史检查保留原日期。
+安装 JDK 17、Android SDK Platform 37.1 和 Build Tools 36.0.0。将 `ANDROID_HOME` 指向 SDK，或在本机 `local.properties` 中填写 `sdk.dir`。使用项目自带的 Gradle Wrapper，依赖版本见[版本目录](../gradle/libs.versions.toml)。
 
-## 当前构建基线
+## 本地构建与检查
 
-| 工具或组件 | 项目当前值 | 配置位置 |
-| --- | --- | --- |
-| JDK | 17 | CI、各模块 `jvmToolchain(17)` |
-| Gradle | 9.6.0 | `gradle/wrapper/gradle-wrapper.properties`（含 SHA-256） |
-| Android Gradle Plugin | 9.5.0 | `gradle/libs.versions.toml` |
-| Kotlin | 2.4.21 | 版本目录、根 `build.gradle.kts` |
-| Android SDK Platform | `platforms;android-37.1` | 各模块 `compileSdk`、CI |
-| Android SDK Build Tools | `36.0.0` | CI、Dockerfile 的安装包参数 |
-| Android 最低版本 | API 24 | 各模块 `minSdk` |
-| 可选 FFmpeg NDK / CMake | `26.3.11579264` / `3.22.1` | `ffmpeg-decoder/` |
-| 可选 FFmpeg 源码 | 官方 `6.0.1` 归档，固定 SHA-256 | `ffmpeg-decoder/build.sh`、[扩展说明](ffmpeg.md) |
-| AV1 静态解码依赖 | 官方 dav1d `1.5.5` 归档，固定 SHA-256 | `ffmpeg-decoder/build_dav1d.py` |
-| Dav1d 构建工具 | Python `3.10+`、Meson `1.12.1`（固定 wheel SHA-256）、Ninja、pkg-config | Ninja 可使用 SDK CMake `3.22.1` 附带版本；[扩展说明](ffmpeg.md) |
-
-不需要单独安装系统 Gradle。Wrapper 从 Gradle 官方地址下载对应发行包并校验 SHA-256；
-如所处网络无法访问官方发行站，可在本机改为可信镜像，但必须保留版本和校验值。
-
-## 本机构建
-
-应用使用 Media3 播放。版本号与构建编号分别以版本目录和 `app/build.gradle.kts` 为准。
-
-准备 JDK 17 和上述 Android SDK 包；在本机 `local.properties` 中设置 `sdk.dir`，
-或设置适用的 Android SDK 环境变量。不要将机器路径、签名配置或密钥提交到 Git。
-
-Windows PowerShell：
+在 Windows PowerShell 运行以下命令。Linux 或 macOS 将 `.\gradlew.bat` 换成 `./gradlew`，将 `python` 换成 `python3`。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain
+python -m unittest discover -s tools -p 'test_*.py'
+python -m unittest discover -s tools/tcast -p 'test_*.py'
 ```
 
-Linux / macOS：
+两个 ARM 架构的 APK 在 `app/build/outputs/apk/debug/`。Release 签名使用本机未跟踪的 `keystore.properties`。不同签名的安装包不能互相覆盖。CI 运行工具测试、单元测试、Debug Lint 和打包，真机范围见[电视检查表](tv-playback-validation.md)。
 
-```sh
-./gradlew :app:assembleDebug
-./gradlew testDebugUnitTest :app:lintDebug :app:assembleDebug --max-workers=2 --console=plain
-```
+源码仓库不提交预编译 FFmpeg AAR。未安装扩展时仍可用平台解码。需要本地软解回退时，先按 [FFmpeg 说明](ffmpeg.md)构建 `app/libs/media3-ffmpeg-decoder.aar`，再打包应用。
 
-`app/libs/media3-ffmpeg-decoder.aar` 是未入库的
-可选本地二进制。没有该 AAR 时仍可构建 App，但 Media3 不具备本扩展的音频/视频软件兜底，
-实际兼容能力还取决于设备和具体输出链路。需要 Media3 本地软解时按下文重建扩展；
-本扩展的视频输出是 SDR EGL/YUV（8-bit）及 RGBA8 回退，不应当作 HDR/DV 软件输出支持。
+## Docker 构建
 
-## 用 Docker 快速准备另一台机器
-
-Docker 镜像提供 Android 编译和检查环境。`tools/docker/sync-excludes` 不导入宿主机的 build 目录。可选 FFmpeg AAR 也不随源码自动提供；没有该文件仍可构建 App，但不包含此扩展提供的软件解码回退。
-
-产物为 APK / 测试报告。Android Studio、电视设备、
-模拟器、ADB 调试和画面验收仍在宿主机进行。
-
-前提：已安装并启动 Docker，支持 Linux 容器与 Docker Compose v2，能够访问 Google
-Android SDK、Gradle、Google Maven 和 Maven Central。建议给 Docker 至少 8 GB 内存，
-首次下载 SDK、依赖与缓存还需预留数 GB 磁盘。镜像指定 `linux/amd64`，因为采用的
-Linux Android 工具链面向 x86-64；ARM 宿主需要 Docker 的 amd64 模拟支持，速度会降低。
-
-先阅读并同意 [Android SDK 许可条款](https://developer.android.com/studio/terms)。
-只有在构建者确认接受后，才执行下面带许可参数的命令；默认不传参数会拒绝构建镜像。
-
-在仓库根目录运行（PowerShell / Bash 均可）：
+阅读并接受 Android SDK 许可后，可以运行以下命令。开发镜像默认构建 Debug APK，也可在 `dev` 后追加 Gradle 任务。
 
 ```sh
 docker compose build --build-arg ACCEPT_ANDROID_SDK_LICENSES=yes dev
 docker compose run --rm dev
-```
-
-默认执行 `:app:assembleDebug`。与 CI 对齐的检查命令：
-
-```sh
 docker compose run --rm dev testDebugUnitTest :app:lintDebug :app:assembleDebug
 ```
 
-入口默认增加 `--no-daemon --max-workers=2 --console=plain`，可继续附加 Gradle 参数。
-可交互检查容器中的工作副本：
+[容器配置](../compose.yaml)只读挂载源码，独立保存工作副本和缓存，将 APK 和报告导出到 `docker-output/`。本机 SDK 路径和签名材料不随源码同步，详见[排除清单](../tools/docker/sync-excludes)。
 
-```sh
-docker compose run --rm dev bash
-```
+## TCL 电视安装
 
-编辑代码应在宿主机进行；容器每次启动会重新同步源文件，容器内的源码改动不会回写宿主机。
-
-Linux 上首次运行前，设置输出文件的 UID / GID：
-
-```sh
-export NOVUM_UID="$(id -u)"
-export NOVUM_GID="$(id -g)"
-mkdir -p docker-output
-```
-
-容器入口仅在初始化工作卷时使用 root，随后以该 UID / GID 构建；默认均为 1000，
-不接受 0。Windows / macOS 的 Docker Desktop 通常无需设置这两个值。
-请从普通开发用户运行上述 Linux 命令。
-
-## 文件与缓存如何处理
-
-- Docker 构建上下文仅包含 Dockerfile 与 `tools/docker/`，镜像不包含源码、SDK 的
-  Windows 副本、签名密钥、`.git` 或本机 Gradle 缓存。
-- 运行时将当前仓库只读挂载到 `/source`，再按 `tools/docker/sync-excludes` 同步到
-  独立 `/workspace` 卷。`local.properties`、`keystore.properties`、密钥目录、
-  `.env`、主机构建目录等不进入工作副本。容器仅在自己的工作副本写入 Linux SDK 路径，
-  并统一 Wrapper / FFmpeg 脚本的换行与执行权限。
-- `/source` 是整个仓库的只读挂载；仓库内本地文件依然能由容器进程读取。因此仅使用
-  自己信任的本项目镜像，或在干净的源码克隆中运行。
-- Gradle 缓存、工作副本和用户目录分别使用 Compose 命名卷，重复运行可复用下载、
-  编译结果与 debug 签名。它们与主机 SDK、全局 Gradle 缓存相互独立。
-- 各模块 `build/outputs`、`build/reports`、`build/test-results` 会在退出时导出到
-  `docker-output/` 的相同相对路径，失败时也尽可能导出诊断报告。默认 APK 为
-  `docker-output/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
-- 输出目录和工作卷会保留先前产物；是否成功请以本次命令退出码和报告时间为准。
-  `docker compose run --rm dev clean :app:assembleDebug` 可先清理容器工作副本中的构建结果。
-- `dev` 与 `ffmpeg` 服务共享工作卷，请顺序运行，避免同时写入同一套 Gradle / 原生构建目录。
-- Compose 默认项目名为 `novum-dev`。同机使用多个源码克隆时，为每个克隆统一指定
-  不同的项目名，例如 `docker compose -p novum-feature run --rm dev`；该克隆的 build、run
-  和 down 命令均使用相同的 `-p` 值，避免共用工作卷和 debug 签名。
-- 此环境默认用于 debug、测试、lint 和无本机签名的 release 构建；正式签名仍按单独的
-  发布流程处理。容器的 debug 签名也可能与主机不同，覆盖安装已签名 APK 可能失败。
-
-默认无需 `.env`。当前 Compose 只插值 `NOVUM_UID` / `NOVUM_GID`（默认均为 `1000`）；
-可选 `.env` 用于这两个配置，其他变量不会自动传入容器。Emby 与 UHDNow 的地址和凭据
-在应用登录页配置，容器 SDK 固定安装在 `/opt/android-sdk`。
-SDK 许可仍通过上述显式 `--build-arg ACCEPT_ANDROID_SDK_LICENSES=yes` 参数传入。
-
-产物安装只能使用宿主机的 T-Cast 脚本，不能直接执行 `adb install`。Platform Tools 仅用于弹窗识别和安装内容核验，步骤见
-[README 的电视安装说明](../README.md#5-安装到电视)。构建产物在电视上运行，并连接登录时配置的媒体服务。
-
-查看空间占用用 `docker system df`。确实需要重置本项目容器缓存时再执行：
-
-```sh
-docker compose down --volumes
-```
-
-该命令删除本项目的三个命名卷，包括容器内的 debug 签名；保留仓库和宿主机
-`docker-output/`。不要使用全局 `docker system prune` 来代替项目清理。
-
-## 可选：在容器内重建 FFmpeg 音视频扩展
-
-原生工具链另设 `ffmpeg` target / Compose `native` profile，不增加日常镜像的 NDK 负担。
-FFmpeg 的源码、许可和解码器范围见 [扩展构建说明](ffmpeg.md)。
-
-```sh
-docker compose --profile native build --build-arg ACCEPT_ANDROID_SDK_LICENSES=yes ffmpeg
-docker compose --profile native run --rm ffmpeg
-```
-
-成功后，AAR 导出到 `docker-output/app/libs/media3-ffmpeg-decoder.aar`。
-将它复制回宿主机的 `app/libs/`，再启动普通 App 构建：
+支持 T-Cast 的电视可通过宿主机上的[安装工具](../tools/tcast/tcast_push.py)接收 APK。这个工具用于安装应用，手机投送影片请看 [DLNA 使用指南](services.md)。准备 Python 3.11 及以上版本和 Android Platform Tools，确认电视与电脑可以互访、已授权 ADB 连接，并把下面的示例地址和 APK 路径换成实际值。
 
 ```powershell
-# Windows PowerShell
-New-Item -ItemType Directory -Force app/libs | Out-Null
-Copy-Item docker-output/app/libs/media3-ffmpeg-decoder.aar app/libs/
-docker compose run --rm dev
+$env:ADB_PATH = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$tvIp = '192.0.2.10'
+python .\tools\tcast\tcast_push.py $tvIp .\app\build\outputs\apk\debug\app-arm64-v8a-debug.apk
 ```
 
-```sh
-# Linux / macOS
-mkdir -p app/libs
-cp docker-output/app/libs/media3-ffmpeg-decoder.aar app/libs/
-docker compose run --rm dev
-```
-
-此 AAR 保持不入库。脚本固定下载官方 FFmpeg `6.0.1`、dav1d `1.5.5` 归档和 Meson `1.12.1`
-wheel 并核对 SHA-256，默认构建
-`armeabi-v7a` 与 `arm64-v8a`，显式参数可增加模拟器 ABI。静态库缓存按源码归档、
-NDK/API、ABI、解码器配置和脚本指纹验证；旧音频库不会跳过新增视频与 swscale 的构建。
-源码及原生缓存保留在工作卷，本机下载目录由同步规则排除。归档校验值、只编原生库的
-`--native-only` 入口和可选 ABI 命令见 [扩展说明](ffmpeg.md)。固定源码不意味着跨工具链
-逐字节复现历史 AAR；发布仍需记录对应源码、构建参数和产物 SHA-256，并遵守各组件许可。
-
-## 版本维护
-
-升级 Android SDK、JDK 或 Gradle 时，保持本机、Docker 和 CI 的构建配置一致。实际验证以本次执行结果为准；构建脚本和可选原生扩展的使用方法见各自文档。
+32 位系统请改用 `app-armeabi-v7a-debug.apk`。容器产物路径加上 `docker-output/` 前缀。设置 `TV_AUTO_CONFIRM=0` 可改为在电视上手动确认安装。

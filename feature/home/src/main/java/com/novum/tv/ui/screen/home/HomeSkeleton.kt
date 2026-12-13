@@ -23,10 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.POSTER_ASPECT
 import com.novum.tv.ui.component.novumTabContentInset
-import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumSkeletonBlock
 import com.novum.tv.ui.component.NovumSkeletonCard
-import com.novum.tv.ui.component.NovumSkeletonMediaInfo
 import com.novum.tv.ui.component.mediaRowCardWidth
 import com.novum.tv.ui.component.mediaGridColumns
 import com.novum.tv.ui.theme.NovumDimens
@@ -39,25 +37,32 @@ fun HomeSkeleton(modifier: Modifier = Modifier) {
     BoxWithConstraints(
         modifier = modifier.fillMaxSize().background(NovumPalette.Ink).clipToBounds(),
     ) {
+        val heroHeight = adaptiveHeroInfoZoneHeight(maxHeight)
         val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                top = if (LocalNovumTabNavigation.current?.active == true) {
-                    novumTabContentInset()
-                } else NovumDimens.SafeVertical,
                 bottom = NovumDimens.SafeVertical,
             ),
-            verticalArrangement = Arrangement.spacedBy(NovumDimens.RowGap),
+            verticalArrangement = Arrangement.spacedBy(HOME_ROW_GAP),
             userScrollEnabled = false,
         ) {
             item {
                 Box(
-                    modifier = Modifier.fillMaxWidth().height(HOME_HERO_HEIGHT)
-                        .padding(start = NovumDimens.SafeHorizontal, top = 120.dp, bottom = HOME_HERO_BOTTOM),
+                    modifier = Modifier.fillMaxWidth().height(heroHeight)
+                        .padding(start = NovumDimens.SafeHorizontal, top = novumTabContentInset() + 4.dp, bottom = HOME_HERO_BOTTOM),
                     contentAlignment = Alignment.BottomStart,
                 ) {
-                    NovumSkeletonMediaInfo(Modifier.width(HOME_HERO_CONTENT_WIDTH))
+                    Column(Modifier.width(HOME_HERO_CONTENT_WIDTH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        NovumSkeletonBlock(width = 220.dp, height = 48.dp)
+                        NovumSkeletonBlock(width = 256.dp, height = 18.dp)
+                        NovumSkeletonBlock(modifier = Modifier.fillMaxWidth(), height = 40.dp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            listOf(134.dp, 98.dp, 40.dp).forEach {
+                                NovumSkeletonBlock(width = it, height = 40.dp, shape = NovumShapes.Pill)
+                            }
+                        }
+                    }
                 }
             }
             items(listOf(LANDSCAPE_ASPECT, POSTER_ASPECT)) { aspect ->
@@ -65,14 +70,16 @@ fun HomeSkeleton(modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth().padding(horizontal = NovumDimens.SafeHorizontal),
                     verticalArrangement = Arrangement.spacedBy(NovumDimens.TitleToRow),
                 ) {
-                    NovumSkeletonBlock(width = 144.dp, height = 35.dp)
+                    NovumSkeletonBlock(width = 144.dp, height = 28.dp)
                     Row(
                         modifier = Modifier.padding(vertical = NovumDimens.FocusBleed),
                         horizontalArrangement = Arrangement.spacedBy(NovumDimens.CardGap),
                     ) {
-                        val target = if (aspect == POSTER_ASPECT) NovumDimens.PosterCardWidth else NovumDimens.CardWidth
-                        repeat(mediaGridColumns(contentWidth.value, target.value)) {
-                            NovumSkeletonCard(mediaRowCardWidth(contentWidth, aspect), aspectRatio = aspect)
+                        val poster = aspect == POSTER_ASPECT
+                        val columns = if (poster) mediaGridColumns(contentWidth.value) else homeResumeColumns(contentWidth)
+                        val width = if (poster) mediaRowCardWidth(contentWidth, aspect) else homeResumeCardWidth(contentWidth)
+                        repeat(columns) {
+                            NovumSkeletonCard(width, aspectRatio = aspect)
                         }
                     }
                 }

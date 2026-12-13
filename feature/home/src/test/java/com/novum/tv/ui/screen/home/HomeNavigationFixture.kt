@@ -2,12 +2,9 @@ package com.novum.tv.ui.screen.home
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry
@@ -15,15 +12,14 @@ import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.component.novumTabContentFocus
 
-/** Mount the production modal host around a HomeContent fixture. */
+/** Mount the production header around a HomeContent fixture. */
 @Composable
 internal fun HomeNavigationFixture(
-    initialDrawerFocus: Boolean = false,
+    initialTabFocus: Boolean = false,
     nativeFeatures: Boolean = false,
     onNavigate: (NovumNavTab) -> Unit = {},
     content: @Composable () -> Unit,
@@ -31,29 +27,13 @@ internal fun HomeNavigationFixture(
     val navigation = remember {
         NovumTabNavigationState().apply {
             active = true
-            modalDrawer = true
-            retainHeaderFocus = initialDrawerFocus
+            retainHeaderFocus = initialTabFocus
         }
     }
     CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
-        NovumNavigationDrawer(
-            current = NovumNavTab.Home,
-            enabled = true,
-            navigation = navigation,
-            onNavigate = onNavigate,
-            showCalendar = nativeFeatures,
-            showWatchParty = nativeFeatures,
-        ) {
-            Box(
-                Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth)
-                    .novumTabContentFocus(),
-            ) { content() }
-        }
-    }
-    LaunchedEffect(navigation) {
-        if (initialDrawerFocus) {
-            withFrameNanos { }
-            navigation.selectedTabFocus.requestFocus()
+        Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxSize().novumTabContentFocus()) { content() }
+            NovumBrowseHeader(NovumNavTab.Home, onNavigate, nativeFeatures)
         }
     }
 }

@@ -19,7 +19,7 @@ object NovumDimens {
     val CardWidth = 228.dp
     val PosterCardWidth = 135.dp
     val CardImageToTextGap = 8.dp
-    const val FocusScale = 1.10f
+    const val FocusScale = NovumFocusTokens.ButtonScale
     val CardGap = 16.dp
     val FocusBleed = 8.dp
 

@@ -7,16 +7,18 @@ import org.junit.Test
 class HomeHeroLayoutTest {
 
     @Test
-    fun heroUsesOfficialCanvasGeometry() {
-        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(500.dp))
-        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(700.dp))
-        assertEquals(380.dp, adaptiveHeroInfoZoneHeight(900.dp))
+    fun heroScalesWithinUsableHeights() {
+        assertEquals(284.dp, adaptiveHeroInfoZoneHeight(400.dp))
+        assertEquals(297f, adaptiveHeroInfoZoneHeight(540.dp).value, 0.1f)
+        assertEquals(594.dp, adaptiveHeroInfoZoneHeight(1080.dp))
+        assertEquals(600.dp, adaptiveHeroInfoZoneHeight(1200.dp))
     }
 
     @Test
-    fun overviewIsLimitedToTwoLines() {
-        assertEquals(2, adaptiveHeroOverviewLines(360.dp))
-        assertEquals(2, adaptiveHeroOverviewLines(400.dp))
-        assertEquals(2, adaptiveHeroOverviewLines(420.dp))
+    fun fourCardsAndTheirGapsFitTheSafeArea() {
+        assertEquals(199.dp, homeResumeCardWidth(844.dp))
+        assertEquals(3, homeResumeColumns(600.dp))
+        assertEquals(2, homeResumeColumns(480.dp))
+        assertEquals(1, homeResumeColumns(280.dp))
     }
 }

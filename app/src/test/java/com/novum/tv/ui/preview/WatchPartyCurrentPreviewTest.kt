@@ -42,8 +42,7 @@ import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.component.NovumTabScrollBinding
@@ -154,10 +153,10 @@ class WatchPartyCurrentPreviewTest {
             put("image", image.name)
             put("width", 1280)
             put("height", 720)
-            put("source", "WatchPartyPageContent + exact WatchPartyScreen scaffold/scroll/padding + NovumNavigationDrawer")
+            put("source", "WatchPartyPageContent + exact WatchPartyScreen scaffold/scroll/padding + NovumBrowseHeader")
             put("state", if (scene == Scene.Lobby) "lobby" else if (scene == Scene.Host) "connected-host" else "connected-member")
             put("dataNote", "离线虚构房间/成员/邀请码；不构造仓储，不执行HTTP或WebSocket，不使用外部图片。")
-            put("navigation", "production closed 80dp navigation rail")
+            put("navigation", "production top navigation")
             put("backTarget", "home")
             put("scrollNote", "生产纵向滚动首屏；超出视口的管理按钮不伪造可见热点。")
             put("hotspots", buildJsonArray { hotspots.forEach { add(it) } })
@@ -170,19 +169,15 @@ class WatchPartyCurrentPreviewTest {
     private fun CurrentWatchPartyScreen(state: WatchPartyState) {
         val navigation = remember {
             NovumTabNavigationState().apply {
-                modalDrawer = true
                 active = true
                 headerAvailable = true
             }
         }
         CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
-            NovumNavigationDrawer(
-                current = NovumNavTab.WatchParty, enabled = true, navigation = navigation,
-                onNavigate = {}, showCalendar = true, showWatchParty = true,
-            ) {
+            Box(Modifier.fillMaxSize()) {
                 val scroll = rememberScrollState()
                 NovumTabScrollBinding(scroll)
-                NovumContentScaffold(Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth)
+                NovumContentScaffold(Modifier.fillMaxSize()
                     .novumTabContentFocus()) {
                     NovumNoScrollDeadZone {
                         Column(Modifier.fillMaxSize().verticalScroll(scroll)
@@ -196,6 +191,7 @@ class WatchPartyCurrentPreviewTest {
                         }
                     }
                 }
+                NovumBrowseHeader(NovumNavTab.WatchParty, {}, nativeFeaturesAvailable = true)
             }
         }
     }

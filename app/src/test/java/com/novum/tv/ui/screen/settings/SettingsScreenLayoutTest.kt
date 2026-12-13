@@ -56,8 +56,7 @@ import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.preview.saveCurrentPagePreview
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
 import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumTabNavigationState
@@ -563,16 +562,12 @@ class SettingsScreenLayoutTest {
                     Box(Modifier.requiredSize(width.dp, height.dp)) {
                         if (includeNavigation) {
                             val navigation = remember {
-                                NovumTabNavigationState().apply { active = true; modalDrawer = true; headerAvailable = true }
+                                NovumTabNavigationState().apply { active = true; headerAvailable = true }
                             }
                             CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
-                                NovumNavigationDrawer(
-                                    current = NovumNavTab.Settings, enabled = true, navigation = navigation,
-                                    onNavigate = {}, showCalendar = true, showWatchParty = true,
-                                ) {
-                                    SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines,
-                                        modifier = Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth).novumTabContentFocus())
-                                }
+                                SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines,
+                                    modifier = Modifier.fillMaxSize().novumTabContentFocus())
+                                NovumBrowseHeader(NovumNavTab.Settings, {}, nativeFeaturesAvailable = true)
                             }
                         } else {
                             SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines)

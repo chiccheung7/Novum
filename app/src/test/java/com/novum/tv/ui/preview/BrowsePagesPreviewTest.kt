@@ -40,8 +40,7 @@ import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.screen.calendar.CalendarContent
@@ -175,7 +174,7 @@ class BrowsePagesPreviewTest {
             put("source", scene.source)
             put("state", "success-with-content")
             put("dataNote", "离线虚构示例数据；所有 imageUrl 为 null，海报为生产组件真实占位，无网络请求。")
-            put("navigation", if (scene.rootTab != null) "production closed 80dp navigation rail" else "production subpage without rail")
+            put("navigation", if (scene.rootTab != null) "production top navigation" else "production subpage without header")
             put("backTarget", if (scene == Scene.Person) "detail" else if (scene == Scene.Grid) "libraries" else "home")
             put("hotspots", buildJsonArray { hotspots.forEach { add(it) } })
         }
@@ -188,19 +187,14 @@ class BrowsePagesPreviewTest {
         val isRoot = scene.rootTab != null
         val navigation = remember {
             NovumTabNavigationState().apply {
-                modalDrawer = true
                 active = isRoot
                 headerAvailable = isRoot
             }
         }
         CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
-            NovumNavigationDrawer(
-                current = scene.rootTab ?: NovumNavTab.Libraries,
-                enabled = isRoot, navigation = navigation, onNavigate = {},
-                showCalendar = true, showWatchParty = true,
-            ) {
-                content(if (isRoot) Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth)
-                    .novumTabContentFocus() else Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize()) {
+                content(if (isRoot) Modifier.fillMaxSize().novumTabContentFocus() else Modifier.fillMaxSize())
+                scene.rootTab?.let { NovumBrowseHeader(it, {}, nativeFeaturesAvailable = true) }
             }
         }
     }

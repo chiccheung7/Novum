@@ -1,9 +1,16 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.media3.common.Player
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
 import com.novum.tv.core.error.NovumError
+import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.model.PlaybackPlan
 
 /** Local playback retries one transient network failure, then presents the error. */
@@ -12,20 +19,46 @@ internal enum class PlaybackRecoveryAction {
     ShowFailure,
 }
 
-/** Software video cannot repair audio, network, extractor or DRM failures. */
+/** Keep a working fallback through a line/URL refresh, without imposing it on other versions. */
+internal class SoftwareVideoRecovery(private val supports: (Format) -> Boolean = FfmpegVideoSupport::supports) {
+    private var fallback by mutableStateOf<PlaybackSource?>(null)
+
+    // Keep the current engine during the temporary Loading/Error state between plans.
+    fun prefersSoftware(plan: PlaybackPlan?): Boolean = fallback?.let {
+        plan == null || it.matches(PlaybackSource(plan))
+    } == true
+
+    fun onPlanApplied(plan: PlaybackPlan) {
+        // A later retry of the new version may pass through Loading with a null plan.
+        if (fallback != null && !prefersSoftware(plan)) fallback = null
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun tryFallback(plan: PlaybackPlan, error: PlaybackException?, currentVideoFormat: Format?): Boolean {
+        if (prefersSoftware(plan) || !isHardwareVideoDecoderFailure(error, currentVideoFormat)) return false
+        val format = (error as? ExoPlaybackException)?.rendererFormat ?: currentVideoFormat ?: return false
+        if (!supports(format)) return false
+        fallback = PlaybackSource(plan)
+        return true
+    }
+}
+
+/** A missing renderer format can use the selected track only for the platform video renderer. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal fun isHardwareVideoDecoderFailure(error: PlaybackException?): Boolean {
-    val rendererError = error as? androidx.media3.exoplayer.ExoPlaybackException ?: return false
-    return rendererError.type == androidx.media3.exoplayer.ExoPlaybackException.TYPE_RENDERER &&
-        rendererError.rendererName != "NovumFfmpegVideoRenderer" &&
-        androidx.media3.common.MimeTypes.isVideo(rendererError.rendererFormat?.sampleMimeType) &&
-        rendererError.errorCode in setOf(
+internal fun isHardwareVideoDecoderFailure(error: PlaybackException?, currentVideoFormat: Format? = null): Boolean {
+    val rendererError = error as? ExoPlaybackException ?: return false
+    val format = rendererError.rendererFormat ?: currentVideoFormat ?: return false
+    return rendererError.type == ExoPlaybackException.TYPE_RENDERER &&
+        rendererError.rendererName == "MediaCodecVideoRenderer" &&
+        MimeTypes.isVideo(format.sampleMimeType) && when (rendererError.errorCode) {
             PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FAILED,
             PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-        )
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> true
+            else -> false
+        }
 }
+
 internal fun resolvePlaybackRecovery(
     networkError: NovumError? = null,
     networkRetryUsed: Boolean = false,

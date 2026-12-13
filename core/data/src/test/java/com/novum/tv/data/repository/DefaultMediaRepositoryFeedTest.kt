@@ -52,6 +52,18 @@ class DefaultMediaRepositoryFeedTest {
     }
 
     @Test
+    fun repeatedViewsDoNotIssueDuplicateRequestsOrProduceRepeatedRowKeys() = runTest(dispatcher) {
+        val api = FeedApi(libraryItems = defaultLibraries() + defaultLibraries())
+        val repository = repository(api)
+        val libraries = (repository.libraries() as NovumResult.Success).value
+        assertEquals(defaultLibraries().map { it.Id }, libraries.map { it.id })
+        val feed = (repository.feed() as NovumResult.Success).value
+        assertEquals(feed.libraries.size, api.latestCalls.size)
+        assertEquals(listOf(SOURCE_LIBRARY_ID, MOVIE_LIBRARY_ID, TV_LIBRARY_ID), feed.latest.map { it.libraryId })
+        assertEquals(1, api.latestCalls.count { it.parentId == SOURCE_LIBRARY_ID })
+    }
+
+    @Test
     fun decoratedMixedSourceMovesFirstAndKeepsOtherRowsAndResumeInTheirOriginalOrder() = runTest(dispatcher) {
         val feed = feed(FeedApi())
 

@@ -56,6 +56,29 @@ class LoginFlowViewModelTest {
     }
 
     @Test
+    fun jellyfinUsesItsOwnServerProfileAndPasswordProviderFlow() = runTest {
+        val profiles = FlowProfiles()
+        val auth = FlowAuth()
+        val viewModel = LoginViewModel(auth, profiles = profiles)
+        runCurrent()
+
+        viewModel.selectProvider(ServiceKind.Jellyfin)
+        assertEquals(LoginStep.ConfigureServer, viewModel.state.value.step)
+        viewModel.onServerDraftChange("https://jellyfin.example")
+        viewModel.saveServer()
+        runCurrent()
+        assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
+        viewModel.onUsernameChange("viewer")
+        viewModel.onPasswordChange("secret")
+        viewModel.submit()
+        runCurrent()
+
+        assertEquals(ServiceKind.Jellyfin, auth.submittedProvider)
+        assertEquals("https://jellyfin.example:443", profiles.read(ServiceKind.Jellyfin)?.apiBaseUrl)
+        assertNull(profiles.read(ServiceKind.Emby))
+    }
+
+    @Test
     fun returningToEitherProviderReusesOnlyItsOwnConfiguredServer() = runTest {
         val profiles = FlowProfiles().apply {
             save(ServiceKind.Emby, "http://emby.example:8096/emby")
@@ -411,7 +434,13 @@ private class FlowAuth(
     private val rememberedPassword: String? = null,
 ) : AuthRepository {
     val submittedCodes = mutableListOf<String?>()
+    var submittedProvider: ServiceKind? = null
     override suspend fun login(rawServer: String, username: String, password: String, remember: Boolean): NovumResult<Session> = result
+    override suspend fun loginProviderForIntent(intent: com.novum.tv.data.repository.LoginIntent, rawServer: String,
+        username: String, password: String, serviceKind: ServiceKind, remember: Boolean): NovumResult<Session> {
+        submittedProvider = serviceKind
+        return result
+    }
     override suspend fun loginUhd(rawServer: String, username: String, password: String, code: String?, remember: Boolean): NovumResult<Session> {
         submittedCodes += code
         return result

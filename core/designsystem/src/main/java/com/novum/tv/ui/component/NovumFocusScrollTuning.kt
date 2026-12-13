@@ -168,15 +168,13 @@ fun NovumFocusScrollScope(
     val deadZonePx = with(density) { deadZone.toPx() }
     // 布局尺寸不包含 graphicsLayer 缩放溢出，按 overflowRatio 扩展边界。
     val overflowRatio = (NovumFocusTokens.CardScale - 1f) / 2f
-    val navigation = LocalNovumTabNavigation.current
-    val spec = remember(marginPx, paddingStartPx, paddingEndPx, overflowRatio, deadZonePx, navigation) {
+    val spec = remember(marginPx, paddingStartPx, paddingEndPx, overflowRatio, deadZonePx) {
         object : BringIntoViewSpec {
             override fun calculateScrollDistance(
                 offset: Float,
                 size: Float,
                 containerSize: Float,
             ): Float {
-                if (navigation?.restoringContentFocus == true) return 0f
                 val raw = focusScrollDistance(
                     offset,
                     size,
@@ -236,12 +234,11 @@ fun NovumGridFocusScrollScope(
     val topPx = with(LocalDensity.current) { topMargin.toPx() }
     val bottomPx = with(LocalDensity.current) { bottomMargin.toPx() }
     val bottomDeadZonePx = with(LocalDensity.current) { COLUMN_BOTTOM_SETTLE_DEAD_ZONE.toPx() }
-    val navigation = LocalNovumTabNavigation.current
-    val collapsingNavigation = navigation.takeIf { includeTabInset && it?.modalDrawer != true }
+    val collapsingNavigation = LocalNovumTabNavigation.current.takeIf { includeTabInset }
     val tabInsetPx = with(LocalDensity.current) { novumTabContentInset().toPx() }
-    // 缩放单侧溢出比例：整卡浮起 1.10 → 每侧多探出 5% 边长
+    // 根据卡片实际焦点缩放预留两侧出血。
     val overflowRatio = (NovumFocusTokens.CardScale - 1f) / 2f
-    val spec = remember(topPx, bottomPx, bottomDeadZonePx, overflowRatio, navigation, collapsingNavigation, tabInsetPx) {
+    val spec = remember(topPx, bottomPx, bottomDeadZonePx, overflowRatio, collapsingNavigation, tabInsetPx) {
         // Read scroll position when calculating the focus scroll, not while
         // composing Home. A changing header must not rebuild the entire page
         // and replace its BringIntoViewSpec on every animation frame.
@@ -250,7 +247,6 @@ fun NovumGridFocusScrollScope(
             bottomPx = bottomPx,
             overflowRatio = overflowRatio,
             bottomDeadZonePx = bottomDeadZonePx,
-            scrollSuppressed = { navigation?.restoringContentFocus == true },
         )
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
@@ -296,7 +292,6 @@ private fun asymmetricBringIntoViewSpec(
     bottomPx: Float,
     overflowRatio: Float = 0f,
     bottomDeadZonePx: Float = 0f,
-    scrollSuppressed: () -> Boolean = { false },
 ): BringIntoViewSpec =
     object : BringIntoViewSpec {
         override fun calculateScrollDistance(
@@ -304,7 +299,6 @@ private fun asymmetricBringIntoViewSpec(
             size: Float,
             containerSize: Float,
         ): Float {
-            if (scrollSuppressed()) return 0f
             val maxOffset = containerSize - size
             if (maxOffset <= 0f) return 0f
             // 缩放溢出补偿：聚焦后视觉边界比布局边界多探出这么多

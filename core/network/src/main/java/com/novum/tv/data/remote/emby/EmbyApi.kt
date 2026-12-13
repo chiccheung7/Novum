@@ -8,10 +8,10 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 /**
- * Emby REST 接口（服务端 4.9.x）。
+ * Emby-compatible media server REST interface (Emby and Jellyfin).
  *
  * 约定：
- * - 鉴权头 `X-Emby-Token` 与 `X-Emby-Authorization` 由 [EmbyClientFactory] 的拦截器统一注入；
+ * - Emby 与 Jellyfin 的鉴权头由 [EmbyClientFactory] 按当前会话协议统一注入；
  * - 所有方法都是 `suspend`，异常由 [com.novum.tv.data.repository.AuthRepository] 统一映射为领域错误；
  * - 字段名保持 Emby 原始大小写（`PascalCase`），避免序列化适配成本。
  */

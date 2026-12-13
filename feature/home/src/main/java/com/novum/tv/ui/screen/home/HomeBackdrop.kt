@@ -1,28 +1,43 @@
 package com.novum.tv.ui.screen.home
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.Image
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.novum.tv.model.HomeEntry
-import com.novum.tv.ui.component.NovumImage
+import coil3.SingletonImageLoader
+import coil3.compose.asPainter
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import com.novum.tv.core.image.collectPrefetchWindow
+import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumPalette
 
@@ -37,7 +52,7 @@ import com.novum.tv.ui.theme.NovumPalette
  * 遮罩维持内容可读性：顶部压暗、底部渐入页面底色，左侧压暗信息区。
  *
  *
- * Crossfade 只包图片层；占位与遮罩保持在图片层之外。
+ * 图片就绪后再淡入，避免弱网切换作品时先淡出到黑屏。
  *
  * @param entry 当前背景条目；null 时显示灰渐变占位。
  * @param progress 背景联动进度；绘制层读取 State 时只触发重绘，不触发重组。
@@ -48,42 +63,92 @@ internal fun FullScreenBackdrop(
     entry: HomeEntry?,
     progress: State<Pair<Float, Float>>,
     driftPx: Float,
-    onBackdropSettled: (String) -> Unit,
+    onBackdropSettled: (String?) -> Unit,
 ) {
-    // The image, cinematic scrim and background color are separate layers. The
-    // featured artwork starts at x202 in a 960dp viewport; no baked-in lettering.
+    val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Box(
-            modifier = Modifier.fillMaxWidth().height(HOME_HERO_HEIGHT)
+            modifier = Modifier.fillMaxWidth().height(adaptiveHeroInfoZoneHeight(height) + 76.dp)
                 .graphicsLayer {
                     alpha = 1f - progress.value.second
                     translationY = -progress.value.first * driftPx
                 },
         ) {
-            Box(Modifier.fillMaxSize().padding(start = 202.dp).clipToBounds()) {
-                Crossfade(
-                    targetState = entry?.let { it.backdropUrl ?: it.imageUrl },
-                    animationSpec = tween(durationMillis = HERO_BACKDROP_FADE_MS),
-                    label = "homeBackdropImage",
-                ) { backdrop ->
-                    if (backdrop != null) {
-                        NovumImage(
-                            url = backdrop,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            requestSize = heroBackdropPixelSize(
-                                LocalWindowInfo.current.containerSize, LocalDensity.current,
-                            ),
-                            onSettled = { onBackdropSettled(backdrop) },
-                        )
-                    }
-                }
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                HeroArtwork(entry?.heroImageUrl, onBackdropSettled)
             }
             Box(Modifier.fillMaxSize().background(BACKDROP_HORIZONTAL_MASK))
             Box(Modifier.fillMaxSize().background(BACKDROP_VERTICAL_MASK))
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = BACKDROP_DIM_MAX * progress.value.first }
                 .background(NovumPalette.Ink))
         }
+    }
+}
+
+internal val HomeEntry.heroImageUrl: String?
+    get() = backdropUrl?.takeIf(String::isNotBlank) ?: imageUrl?.takeIf(String::isNotBlank)
+
+/** Keep one neighbor in each direction. A shared image never competes with the visible request. */
+internal fun adjacentHeroImages(pages: List<HomeEntry>, index: Int): List<String> {
+    if (pages.size < 2 || index !in pages.indices) return emptyList()
+    val current = pages[index].heroImageUrl
+    return listOfNotNull(
+        pages[(index + 1) % pages.size].heroImageUrl,
+        pages[(index + pages.lastIndex) % pages.size].heroImageUrl,
+    ).distinct().filterNot { it == current }
+}
+
+@Composable
+internal fun PrefetchHeroBackdrops(pages: List<HomeEntry>, index: Int) {
+    val context = LocalContext.current
+    val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
+    val window by rememberUpdatedState(adjacentHeroImages(pages, index))
+    LaunchedEffect(context, size) {
+        val loader = SingletonImageLoader.get(context)
+        snapshotFlow { window }.collectPrefetchWindow { url ->
+            runCatchingSuspend {
+                loader.execute(ImageRequest.Builder(context).data(url).size(size.width, size.height).build())
+            }
+        }
+    }
+}
+
+/** Keep the last completed image until the next load succeeds. Rapid paging cancels pending work. */
+@Composable
+internal fun HeroArtwork(url: String?, onSettled: (String?) -> Unit) {
+    val context = LocalContext.current
+    val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
+    val notify by rememberUpdatedState(onSettled)
+    var previous by remember { mutableStateOf<Painter?>(null) }
+    var current by remember { mutableStateOf<Painter?>(null) }
+    val alpha = remember { Animatable(1f) }
+    LaunchedEffect(context, size, url) {
+        // An interrupted blend must not leave the newest frame half transparent during the next fetch.
+        if (current != null) {
+            previous = null
+            alpha.snapTo(1f)
+        }
+        notify(null)
+        val image = url?.let {
+            val request = ImageRequest.Builder(context).data(it).size(size.width, size.height).build()
+            val result = runCatchingSuspend { SingletonImageLoader.get(context).execute(request) }.getOrNull()
+            (result as? SuccessResult)?.image?.asPainter(context)
+        }
+        previous = current ?: previous
+        current = image
+        alpha.snapTo(0f)
+        if (image != null || previous != null) alpha.animateTo(1f, tween(HERO_BACKDROP_FADE_MS))
+        previous = null
+        notify(url)
+    }
+    previous?.let { painter ->
+        Image(painter, null, Modifier.fillMaxSize().graphicsLayer {
+            this.alpha = if (current == null) 1f - alpha.value else 1f
+        }, contentScale = ContentScale.Crop)
+    }
+    current?.let { painter ->
+        Image(painter, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value },
+            contentScale = ContentScale.Crop)
     }
 }
 
@@ -160,7 +225,7 @@ internal fun visibleHeroBackdropProgress(
 
 /** The bottom ends exactly in the page color above the continue-watching row. */
 private val BACKDROP_VERTICAL_MASK = Brush.verticalGradient(
-    0f to NovumPalette.Ink.copy(alpha = 0.3f),
+    0f to NovumPalette.Ink.copy(alpha = 0.7f),
     0.35f to Color.Transparent,
     0.72f to NovumPalette.Ink.copy(alpha = 0.25f),
     1f to NovumPalette.Ink,
@@ -168,9 +233,9 @@ private val BACKDROP_VERTICAL_MASK = Brush.verticalGradient(
 
 /** Keep the left content column independent from the brightness of the artwork. */
 private val BACKDROP_HORIZONTAL_MASK = Brush.horizontalGradient(
-    0f to NovumPalette.Ink,
-    0.21f to NovumPalette.Ink,
-    0.37f to NovumPalette.Ink.copy(alpha = 0.65f),
+    0f to NovumPalette.Ink.copy(alpha = 0.90f),
+    0.28f to NovumPalette.Ink.copy(alpha = 0.67f),
+    0.48f to NovumPalette.Ink.copy(alpha = 0.42f),
     0.68f to NovumPalette.Ink.copy(alpha = 0.1f),
     1f to Color.Transparent,
 )
@@ -180,9 +245,7 @@ private val BACKDROP_HORIZONTAL_MASK = Brush.horizontalGradient(
 /** Hero 行注册键，供布局注册和背景进度计算共用。 */
 internal const val HERO_ROW_KEY = "hero"
 
-/** 背景图上探比例：视差下沉不露底（静止基准位绘制期补偿一半）。 */
-
-/** 背景视差滞后下沉上限（f=1 时；48dp < 上探余量 90dp，永不露底）。 */
+/** 向上滚动时的最大背景位移。 */
 internal val BACKDROP_DRIFT_DP = 24.dp
 
 /** 背景联动完全展开时的最大遮罩 alpha。 */

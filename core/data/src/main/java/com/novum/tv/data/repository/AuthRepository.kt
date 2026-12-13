@@ -30,6 +30,14 @@ interface AuthRepository {
         remember: Boolean = false,
     ): NovumResult<Session> = login(rawServer, username, password, remember)
 
+    /** Login against an Emby-compatible server, keeping the selected wire protocol explicit. */
+    suspend fun loginProviderForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String,
+        serviceKind: ServiceKind, remember: Boolean = false,
+    ): NovumResult<Session> = if (serviceKind == ServiceKind.Emby || serviceKind == ServiceKind.Jellyfin)
+        loginForIntent(intent, rawServer, username, password, remember)
+    else NovumResult.Failure(NovumError.Unknown())
+
     suspend fun loginUhdForIntent(
         intent: LoginIntent, rawServer: String, username: String = "", password: String = "",
         code: String? = null, remember: Boolean = true,

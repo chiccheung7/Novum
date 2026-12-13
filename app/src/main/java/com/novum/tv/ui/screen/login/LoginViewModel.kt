@@ -558,10 +558,11 @@ class LoginViewModel @Inject constructor(
             val result = if (current.serviceKind == ServiceKind.UhdNow) authRepository.loginUhdForIntent(
                 intent = intent, rawServer = current.server, username = current.username, password = current.password,
                 code = current.loginCode.takeIf { codeLogin }, remember = current.remember,
-            ) else authRepository.loginForIntent(
+            ) else authRepository.loginProviderForIntent(
                 intent = intent, rawServer = current.server,
                 username = current.username,
                 password = current.password,
+                serviceKind = current.serviceKind,
                 remember = current.remember,
             )
             if (revision != flowRevision) return@launch

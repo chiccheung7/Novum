@@ -159,8 +159,7 @@ fun PosterGrid(
     val returnFocusOwner = remember { Any() }
     DisposableEffect(tabNavigation, lifecycleOwner, suppressInitialFocus, returnTargetRequester, focusOnEnter, items.isNotEmpty()) {
         if (focusOnEnter && suppressInitialFocus && items.isNotEmpty()) {
-            // Keep drawer/tab entry available while the usual initial-focus
-            // composable is suppressed; entering content should use this card.
+            // Keep the current card available for entry from the tab bar after a detail return.
             tabNavigation?.registerContentTarget(returnFocusOwner, returnTargetRequester, lifecycleOwner)
         }
         onDispose { tabNavigation?.unregisterContentTarget(returnFocusOwner) }
@@ -414,9 +413,7 @@ fun PosterGrid(
                                 if (it.hasFocus) {
                                     focusedIndex = layoutIndex
                                     if (suppressInitialFocus && !detailReturnPending) {
-                                        // The drawer may lose its saved focused child after
-                                        // a refresh. Keep its fallback on the last browsed
-                                        // card, rather than the earlier detail-entry card.
+                                        // A refresh can remove the selected card while the tab bar has focus.
                                         returnItemId = item.id
                                         returnContentIndex = index
                                     }

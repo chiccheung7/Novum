@@ -1,6 +1,17 @@
 package com.novum.tv.ui.screen.home
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.intercept.Interceptor
+import coil3.request.ImageResult
+import coil3.request.SuccessResult
 import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,13 +22,11 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -33,7 +42,6 @@ import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
-import com.novum.tv.ui.component.NovumNavigationRailWidth
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -54,18 +62,18 @@ class HomeHostedNavigationTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun initialHeroFocusAndContentScrollingKeepTheCollapsedRailVisible() = verifyHomeNavigation("首页推荐作品")
+    fun initialFocusCanMoveBetweenHeaderHeroAndContent() = verifyHomeNavigation("首页推荐作品")
 
     @Test
-    fun aTwoLineHeroTitleKeepsTheRailVisibleBeforeAndAfterBrowsing() =
+    fun twoLineTitleLeavesTheHeaderAccessible() =
         verifyHomeNavigation("一部具有很长标题的推荐作品与一段足够换行的电影名称")
 
     @Test
-    fun aTwoLineTitleAtLargerInterfaceSizeKeepsTheRailVisible() =
+    fun twoLineTitleAtLargerInterfaceSizeKeepsTheHeaderAccessible() =
         verifyHomeNavigation("一部具有很长标题的推荐作品与一段足够换行的电影名称", uiScale = 1.2f)
 
     @Test
-    fun theMaximumAllowedInterfaceSizeWaitsForRightBeforeEnteringTheHero() =
+    fun maximumInterfaceSizeWaitsForDownBeforeEnteringTheHero() =
         verifyHomeNavigation(
             "一部具有很长标题的推荐作品与一段足够换行的电影名称",
             uiScale = 1.6f,
@@ -73,34 +81,73 @@ class HomeHostedNavigationTest {
         )
 
     @Test
-    fun playLeftOpensTheModalDrawerWithoutChangingTheDisplayedHero() {
-        val feed = fixture("当前推荐").let { home ->
-            home.copy(hero = home.hero + HomeEntry("next-hero", "下一部推荐", type = "Movie"))
-        }
-        composeRule.setContent {
-            NovumTheme {
-                HomeNavigationFixture {
-                    HomeContent(
-                        feed = feed,
-                        onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
-                        isPageVisible = false,
-                    )
-                }
+    @OptIn(DelicateCoilApi::class)
+    fun fourResumeCardsFitUnderTheHeroAndUpReachesTheHeader() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val original = SingletonImageLoader.get(context)
+        val art = (0..4).associate { index ->
+            "fixture://art$index" to requireNotNull(javaClass.getResourceAsStream("/art/art$index.jpg")).use {
+                BitmapFactory.decodeStream(it).asImage()
             }
         }
-        composeRule.onNodeWithText("立即播放").assertIsFocused()
-        savePreview("home-modal-collapsed.png")
-        composeRule.onNodeWithText("立即播放").performKeyInput { pressKey(Key.DirectionLeft) }
-
-        composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()
-        composeRule.onNodeWithText("当前推荐").assertIsDisplayed()
-        composeRule.onNodeWithText("下一部推荐").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsDisplayed()
-        savePreview("home-modal-expanded.png")
-
-        composeRule.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.onNodeWithText("立即播放").assertIsFocused()
-        composeRule.onNodeWithText("当前推荐").assertIsDisplayed()
+        val loaded = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val loader = ImageLoader.Builder(context).components {
+            add(object : Interceptor {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    val key = chain.request.data.toString()
+                    val image = art.getValue(key)
+                    loaded.add(key)
+                    return SuccessResult(image, chain.request, DataSource.MEMORY)
+                }
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(loader)
+        try {
+            val titles = listOf("末班列车", "风的边界", "山林之声", "远星计划")
+            val resume = titles.mapIndexed { i, title ->
+                HomeEntry("movie$i", title, type = "Movie", imageUrl = "fixture://art${i + 1}",
+                    progress = listOf(0.33f, 0.74f, 0.15f, 0.35f)[i], remainingMinutes = listOf(70, 34, 76, 92)[i])
+            }
+            val feed = fixture("雾海来信").let { home ->
+                home.copy(hero = listOf(home.hero.first().copy(
+                    backdropUrl = "fixture://art0", genres = listOf("剧情", "悬疑"), resolution = "4K",
+                    videoFormats = listOf("HDR"), runtimeMinutes = 117,
+                    overview = "停航七年后，灯塔又亮了。回岛的邮差带着最后一封信，去寻找一个早已消失的村庄。",
+                ), HomeEntry("next-hero", "下一部推荐", type = "Movie")), resume = HomeRow(HOME_ROW_RESUME, resume))
+            }
+            var favoriteId: String? = null
+            composeRule.setContent {
+                NovumTheme {
+                    HomeNavigationFixture {
+                        HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
+                            isPageVisible = false, onFavorite = { entry, _ -> favoriteId = entry.id })
+                    }
+                }
+            }
+            val play = composeRule.onNodeWithText("立即播放")
+            play.assertIsFocused()
+            composeRule.waitUntil(5_000) { loaded.size == 5 }
+            composeRule.mainClock.advanceTimeBy(800L)
+            titles.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+            val last = composeRule.onNodeWithText("剩余 92 分钟").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("The last caption must fit without scrolling", last.right <= 904.dp && last.bottom <= 524.dp)
+            savePreview("home-feature.png")
+            play.performKeyInput { pressKey(Key.DirectionUp) }
+            composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsDisplayed()
+            savePreview("home-navigation.png")
+            composeRule.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionDown) }
+            play.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            composeRule.onNodeWithText("详情").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            composeRule.onNodeWithContentDescription("加入收藏").assertIsFocused()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.runOnIdle { assertEquals("hero", favoriteId) }
+            composeRule.onNodeWithContentDescription("加入收藏").performKeyInput { pressKey(Key.DirectionRight) }
+            composeRule.onNodeWithText("下一部推荐").assertIsDisplayed()
+        } finally {
+            SingletonImageLoader.setUnsafe(original)
+            loader.shutdown()
+        }
     }
 
     @Test
@@ -121,7 +168,7 @@ class HomeHostedNavigationTest {
         }
         composeRule.onNodeWithText("立即播放").assertIsFocused()
         val before = composeRule.runOnIdle { homeCompositions }
-        // Sample successive scroll frames with the real modal host mounted.
+        // Sample successive scroll frames with the shared header mounted.
         repeat(12) { frame ->
             composeRule.runOnIdle { runBlocking { listState.scrollToItem(0, (frame + 1) * 8) } }
             composeRule.waitForIdle()
@@ -141,7 +188,7 @@ class HomeHostedNavigationTest {
                 CompositionLocalProvider(
                     LocalDensity provides Density(density.density * uiScale, density.fontScale),
                 ) {
-                    HomeNavigationFixture(initialDrawerFocus = initialTabFocus) {
+                    HomeNavigationFixture(initialTabFocus = initialTabFocus) {
                         HomeContent(
                             feed = fixture(title),
                             onOpenDetail = {},
@@ -171,51 +218,18 @@ class HomeHostedNavigationTest {
             assertEquals("Initial hero focus must not scroll the home page", 0, listState.firstVisibleItemIndex)
             assertEquals("Initial hero focus must not scroll the page", 0, listState.firstVisibleItemScrollOffset)
         }
-        assertEquals(0.dp, composeRule.onNodeWithTag("modal-navigation-rail").getUnclippedBoundsInRoot().top)
-
         if (initialTabFocus) {
-            composeRule.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionRight) }
+            composeRule.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionDown) }
             composeRule.onNodeWithText("立即播放").assertIsFocused().assertIsDisplayed()
-            composeRule.runOnIdle {
-                assertTrue(
-                    "The enlarged Hero must scroll only after the user enters its action area",
-                    listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0,
-                )
-            }
-            assertTrue(
-                "The persistent rail must remain fixed when the enlarged Hero scrolls",
-                composeRule.onNodeWithTag("modal-navigation-rail").getUnclippedBoundsInRoot().top == 0.dp,
-            )
         }
         composeRule.onNodeWithText("立即播放").performKeyInput { pressKey(Key.DirectionDown) }
-        composeRule.waitForIdle()
-        composeRule.runOnIdle {
-            assertTrue(
-                "Browsing down to a content row should scroll the page",
-                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0,
-            )
-        }
-        composeRule.onNodeWithContentDescription("继续观看作品").assertIsFocused()
-        assertEquals(0.dp, composeRule.onNodeWithTag("modal-navigation-rail").getUnclippedBoundsInRoot().top)
-
-        val beforeDrawer = composeRule.runOnIdle {
-            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-        }
-        // LEFT at the page boundary opens the official overlay without moving content.
-        composeRule.onNodeWithContentDescription("继续观看作品")
-            .performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNodeWithContentDescription("继续观看作品").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("继续观看作品").performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("立即播放").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(beforeDrawer, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
-        }
-        assertEquals(0.dp, composeRule.onNodeWithTag("modal-navigation-rail").getUnclippedBoundsInRoot().top)
-
-        // RIGHT restores the card the user was browsing, at its original scroll position.
-        composeRule.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.onNodeWithContentDescription("继续观看作品").assertIsFocused().assertIsDisplayed()
-        composeRule.onNodeWithTag("modal-navigation-rail").assertWidthIsEqualTo(NovumNavigationRailWidth)
-        composeRule.runOnIdle {
-            assertEquals(beforeDrawer, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
         }
     }
 

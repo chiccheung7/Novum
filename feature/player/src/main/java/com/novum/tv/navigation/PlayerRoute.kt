@@ -17,4 +17,6 @@ data class PlayerRoute(
     val startPositionMs: Long? = null,
     /** 指定版本（详情页版本选择）；null = 按画质策略/服务端默认。 */
     val mediaSourceId: String? = null,
+    /** Opaque handle only. Signed media URLs must stay out of saved navigation state. */
+    val externalSessionId: String? = null,
 )

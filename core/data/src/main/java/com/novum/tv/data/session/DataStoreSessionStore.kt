@@ -209,7 +209,7 @@ private fun Preferences.toSession(secretCipher: SessionSecretCipher): Session? {
     val userId = this[SessionKeys.UserId].orEmpty()
     val kind = runCatching { ServiceKind.valueOf(this[SessionKeys.ServiceKind].orEmpty()) }
         .getOrDefault(ServiceKind.Emby)
-    if (server.isBlank() || token.isBlank() || (kind == ServiceKind.Emby && userId.isBlank())) return null
+    if (server.isBlank() || token.isBlank() || (kind != ServiceKind.UhdNow && userId.isBlank())) return null
     return Session(
         server = server,
         token = token,

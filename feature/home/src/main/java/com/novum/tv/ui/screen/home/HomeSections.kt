@@ -12,6 +12,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import com.novum.tv.ui.component.mediaGridCardWidth
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.withFrameNanos
@@ -55,7 +58,8 @@ internal fun HomeSectionRow(
 ) {
     // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存
     val density = LocalDensity.current
-    val cardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
+    val contentWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } - NovumDimens.SafeHorizontal * 2
+    val cardWidth = homeResumeCardWidth(contentWidth)
     val prefetchSize = remember(density, cardWidth) {
         cardRequestSize(cardWidth, LANDSCAPE_ASPECT, density)
     }
@@ -198,12 +202,17 @@ private fun EntryCard(
     /** 副标题覆盖（分库行用「发行年份 · 题材」）；null = 用 entry.subtitle。 */
     subtitleOverride: String? = null,
 ) {
-    // 副标题：显式覆盖（分库行「发行年份 · 题材」）优先；继续观看行不再把剩余
-    // 时间拼进第二行——参考详情页选集卡，移到卡图进度条上方
-    // （progressText，与进度条错层展示）
-    val subtitle = subtitleOverride ?: entry.subtitle
+    val remaining = entry.remainingMinutes?.takeIf { showProgress }?.let {
+        stringResource(R.string.home_remaining_minutes, it)
+    }
+    val subtitle = when {
+        remaining == null -> subtitleOverride ?: entry.subtitle
+        entry.seriesId != null -> listOfNotNull(remaining, entry.subtitle).joinToString(" · ")
+        else -> remaining
+    }
     NovumCard(
         title = entry.title,
+        alignTextStart = true,
         subtitle = subtitle,
         badge = if (showProgress && entry.isNextUp) {
             stringResource(R.string.home_next_up)
@@ -218,11 +227,6 @@ private fun EntryCard(
         // 分库行海报卡不挂（只针对继续观看行）
         logoUrl = if (usePoster) null else entry.logoUrl,
         progress = entry.progress.takeIf { showProgress },
-        // 剩余时长：继续观看行参考详情页选集卡，文案放卡图
-        // 进度条上方；数据层只在有进度时才产 remainingMinutes，海报卡恒 null
-        progressText = entry.remainingMinutes
-            ?.takeIf { showProgress }
-            ?.let { stringResource(R.string.home_remaining_minutes, it) },
         width = width,
         aspectRatio = if (usePoster) POSTER_ASPECT else LANDSCAPE_ASPECT,
         // 继续观看行（16:9）要两行文字；分库行第二行走 subtitleOverride
@@ -232,6 +236,15 @@ private fun EntryCard(
     )
 }
 
-/** 区块标题文案：首页现存唯一区块是「继续观看」。 */
+/** Keep four full cards in the TV safe area. Enlarged UI falls back to fewer columns. */
+internal fun homeResumeColumns(width: Dp) = when {
+    width < 320.dp -> 1
+    width < 500.dp -> 2
+    width < 720.dp -> 3
+    else -> 4
+}
+
+internal fun homeResumeCardWidth(width: Dp) = mediaGridCardWidth(width, homeResumeColumns(width))
+
 @Composable
 private fun rowTitle(): String = stringResource(R.string.home_row_resume)

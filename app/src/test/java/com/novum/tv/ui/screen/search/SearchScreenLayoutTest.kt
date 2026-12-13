@@ -41,8 +41,7 @@ import com.novum.tv.ui.preview.saveCurrentPagePreview
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumNavTab
 import com.novum.tv.ui.component.NovumTabNavigationState
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
 import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.screen.grid.GridViewModel
 import com.novum.tv.ui.theme.NovumTheme
@@ -88,7 +87,7 @@ class SearchScreenLayoutTest {
     }
 
     @Test
-    fun searchToolsShareOneRowBesideTheModalNavigationRail() {
+    fun searchToolsShareOneRowBelowTheHeader() {
         showSearch()
         val input = composeRule.onNode(hasSetTextAction()).assertIsFocused().assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
@@ -166,7 +165,6 @@ class SearchScreenLayoutTest {
         val grid = GridViewModel(repository)
         val navigation = NovumTabNavigationState().apply {
             active = true
-            modalDrawer = true
             retainHeaderFocus = true
         }
         composeRule.activityRule.scenario.onActivity { activity ->
@@ -181,19 +179,16 @@ class SearchScreenLayoutTest {
                         withFrameNanos { }
                         navigation.selectedTabFocus.requestFocus()
                     }
-                    NovumNavigationDrawer(
-                        current = NovumNavTab.Search, enabled = true, navigation = navigation,
-                        onNavigate = {}, showCalendar = true, showWatchParty = true,
-                    ) {
-                        Box(Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth).novumTabContentFocus()) {
-                            SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history, initialQuery = query)
-                        }
+                    Box(Modifier.fillMaxSize()) {
+                        SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history,
+                            initialQuery = query, modifier = Modifier.fillMaxSize().novumTabContentFocus())
+                        NovumBrowseHeader(NovumNavTab.Search, {}, nativeFeaturesAvailable = true)
                     }
                 }
             }
         }
         composeRule.onNodeWithContentDescription("搜索").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionRight) }
+            .performKeyInput { pressKey(Key.DirectionDown) }
     }
 
     private fun savePreview(filename: String) {

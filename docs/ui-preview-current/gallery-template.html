@@ -1,3 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Novum · Android TV 界面预览</title>
+<style>
+  :root { color-scheme: dark; background:#0a0a0a; color:#f5f5f7; --muted-foreground:#c6c6cb; --blue:#fff; --orange:#f5f5f7 }
+  body { max-width:1180px; margin:0 auto; padding:clamp(12px,3vw,40px); font:14px/1.6 system-ui,sans-serif }
+  h1 { margin:0 0 20px; font-size:22px }
+  select, textarea, .btn { color:inherit; font:inherit; padding:8px 12px; border:1px solid #3a3a3c; border-radius:7px; background:#141418; min-width:0; box-sizing:border-box }
+  textarea, select { width:100% }
+  .btn, select { cursor:pointer }
+  .btn:hover, .btn:focus-visible { background:#2a2a2a }
+  .btn:disabled { opacity:.5; cursor:default }
+  dialog { width:min(1100px,88vw); box-sizing:border-box; background:#141418; border:1px solid #3a3a3c }
+</style>
+<h1>Novum · Android TV 界面预览</h1>
 <section id="novum-current-preview" aria-label="Novum 当前界面预览">
   <style>
     #novum-current-preview {
@@ -12,7 +29,6 @@
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
       gap: 12px;
-      padding-inline-end: 96px;
       margin-bottom: 12px;
     }
     #novum-current-preview .novum-field { min-width: 0; display: grid; gap: 5px; }
@@ -161,7 +177,6 @@
       let history = [];
       let notes = Object.create(null);
       let showHotspots = false;
-      let hostTimer;
       let renderedGroup = "";
 
       const announce = text => { ui.status.textContent = text; };
@@ -205,20 +220,10 @@
         };
       }
       const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
-      function persist(immediate = false) {
+      function persist() {
         const value = snapshot();
         if (bytes(value) > storageLimit) return false;
         try { localStorage.setItem(storageKey, JSON.stringify(value)); } catch (_) {}
-        clearTimeout(hostTimer);
-        const writeHost = () => {
-          try {
-            if (window.openai && typeof window.openai.setWidgetState === "function") {
-              Promise.resolve(window.openai.setWidgetState(value)).catch(() => {});
-            }
-          } catch (_) {}
-        };
-        if (immediate) writeHost();
-        else hostTimer = setTimeout(writeHost, 350);
         return true;
       }
       function restore(value) {
@@ -234,11 +239,7 @@
         notes = restoredNotes;
         return true;
       }
-      let restored = false;
-      try { restored = restore(window.openai?.widgetState); } catch (_) {}
-      if (!restored) {
-        try { restore(JSON.parse(localStorage.getItem(storageKey) || "null")); } catch (_) {}
-      }
+      try { restore(JSON.parse(localStorage.getItem(storageKey) || "null")); } catch (_) {}
 
       function render() {
         const state = states.get(selected);
@@ -306,7 +307,7 @@
       }
 
       function openHotspot(target) {
-        // Saving a server edit returns to its original form. First-time Emby
+        // Saving a server edit returns to its original form. Emby and Jellyfin
         // setup uses a password, while the UHDNow code flow uses a login code.
         if (selected === "login-server" && target === "login-code") {
           const origin = history.at(-1);
@@ -326,7 +327,7 @@
         ui["copy-fallback"].hidden = true;
         announce("");
         render();
-        persist(true);
+        persist();
         ui.state.focus({ preventScroll: true });
       }
       ui.group.addEventListener("change", () => {
@@ -342,7 +343,7 @@
       ui["show-hotspots"].addEventListener("change", () => {
         showHotspots = ui["show-hotspots"].checked;
         ui.stage.dataset.hotspots = String(showHotspots);
-        persist(true);
+        persist();
       });
       ui.image.addEventListener("load", renderHotspots);
       ui.image.addEventListener("error", () => error("此页截图无法显示，请切换页面重试。"));
@@ -417,16 +418,8 @@
           ui["zoom-dialog"].close();
         }
       });
-      window.addEventListener("openai:set_globals", event => {
-        const value = event.detail?.globals?.widgetState;
-        if (restore(value)) {
-          clearTimeout(hostTimer);
-          ui["copy-fallback"].hidden = true;
-          announce("");
-          render();
-        }
-      });
       render();
     })();
   </script>
 </section>
+</html>

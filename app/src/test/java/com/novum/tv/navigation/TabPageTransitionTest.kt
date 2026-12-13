@@ -111,7 +111,7 @@ class TabPageTransitionTest {
             }
         }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused()
-        val labels = listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置")
+        val labels = listOf("首页", "媒体库", "搜索", "收藏", "日历", "同播", "设置")
         val tabs = NovumNavTab.entries
         composeRule.mainClock.autoAdvance = false
         fun move(from: Int, to: Int) {

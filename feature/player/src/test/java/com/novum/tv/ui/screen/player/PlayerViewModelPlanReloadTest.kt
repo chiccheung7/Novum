@@ -3,6 +3,7 @@ package com.novum.tv.ui.screen.player
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.novum.tv.core.cast.CastSession
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
@@ -72,6 +73,48 @@ class PlayerViewModelPlanReloadTest {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun castRetriesUseOnlyTheInMemorySourceAndNeverReportToAnAccount() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs, externalSessionId = "cast-1")
+        val source = CastSession("cast-1", "https://media.example/stream?sig=test", "Movie", "application/vnd.apple.mpegurl",
+            positionMs = 40_000L, started = true)
+        vm.bindExternalCast(source.copy(id = "old"))
+        vm.bindExternalCast(source.copy(started = false))
+        vm.load()
+        advanceUntilIdle()
+        assertNull(vm.state.value.data)
+        vm.bindExternalCast(source)
+        assertEquals(40_000L, vm.state.value.data?.startPositionMs)
+        assertEquals(1, vm.state.value.playbackAttempt)
+        vm.bindExternalCast(source.copy(positionMs = 42_000L))
+        assertEquals(1, vm.state.value.playbackAttempt)
+        vm.retryPlayback(40_000L)
+        assertEquals(2, vm.state.value.playbackAttempt)
+        vm.retryNextLine(44_000L)
+        vm.selectMediaVersion("server-version", 0L)
+        vm.setAudioPassthrough(false, 45_000L)
+        vm.rememberManualTrack(isText = true, label = "Caption", language = "eng")
+        vm.onStarted(40_000L)
+        vm.onProgress(41_000L)
+        vm.onStopped(42_000L)
+        vm.onFinished(43_000L)
+        advanceUntilIdle()
+        val plan = requireNotNull(vm.state.value.data)
+        assertEquals(source.url, plan.url)
+        assertEquals(source.mimeType, plan.sourceMimeType)
+        assertEquals(45_000L, plan.startPositionMs)
+        assertNull(plan.accountNamespace)
+        assertNull(plan.authorizationOrigin)
+        vm.bindExternalCast(source.copy(retryRevision = 1L, positionMs = 50_000L))
+        assertEquals(50_000L, vm.state.value.data?.startPositionMs)
+        assertEquals(source.mimeType, vm.state.value.data?.sourceMimeType)
+        assertNull(prefs.get(ITEM_ID))
+        assertTrue(playback.calls.isEmpty())
+        assertTrue(playback.reports.isEmpty())
+    }
 
     @Test
     fun pendingInitialPlanCannotOverwriteLiveDanmuControlsAndSearch() = runTest {
@@ -939,6 +982,7 @@ class PlayerViewModelPlanReloadTest {
         startPositionMs: Long? = null,
         danmuRepository: DanmuRepository = NoopDanmuRepository,
         routeItemId: String = ITEM_ID,
+        externalSessionId: String? = null,
     ) = PlayerViewModel(
         playback = playback,
         media = media,
@@ -960,6 +1004,7 @@ class PlayerViewModelPlanReloadTest {
         savedStateHandle = SavedStateHandle(
             buildMap {
                 put("itemId", routeItemId)
+                externalSessionId?.let { put("externalSessionId", it) }
                 startPositionMs?.let { put("startPositionMs", it) }
                 mediaSourceId?.let { put("mediaSourceId", it) }
             },

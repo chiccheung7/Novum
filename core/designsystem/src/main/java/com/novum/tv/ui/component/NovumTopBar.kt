@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,6 +33,18 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.produceState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.isActive
+import java.util.Date
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -45,7 +56,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Icon
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabDefaults
 import androidx.tv.material3.TabRow
@@ -55,10 +65,63 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.novum.tv.core.designsystem.R
-import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+
+/** The header and page content share one focus owner and one scroll position. */
+@Composable
+fun NovumBrowseHeader(
+    current: NovumNavTab,
+    onNavigateTab: (NovumNavTab) -> Unit,
+    nativeFeaturesAvailable: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val navigation = checkNotNull(LocalNovumTabNavigation.current)
+    // Back can change the selected page without a horizontal key on the row.
+    // Don't interrupt a held key that has already moved beyond that page.
+    LaunchedEffect(current) {
+        withFrameNanos { }
+        if (navigation.retainHeaderFocus && (navigation.pendingTab == null || navigation.pendingTab == current)) {
+            navigation.selectedTabFocus.requestFocus()
+        }
+    }
+    NovumTopBar(
+        current = current,
+        onNavigateTab = onNavigateTab,
+        showCalendar = nativeFeaturesAvailable,
+        showWatchParty = nativeFeaturesAvailable,
+        selectedTabFocus = navigation.selectedTabFocus,
+        modifier = modifier.novumTabScrollOffset()
+            .background(HeaderShade)
+            .padding(horizontal = NovumDimens.SafeHorizontal)
+            .padding(top = NovumDimens.SafeVertical / 2, bottom = 16.dp),
+    )
+}
+
+private val HeaderShade = Brush.verticalGradient(
+    0f to NovumPalette.Scrim,
+    0.48f to NovumPalette.Ink.copy(alpha = 0.42f),
+    1f to Color.Transparent,
+)
+
+/** Only the clock recomposes at a minute boundary. Pause while the app is in the background. */
+@Composable
+private fun HeaderClock() {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    fun localTime() = android.text.format.DateFormat.getTimeFormat(context).format(Date())
+    val time by produceState(initialValue = localTime(), context, owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                value = localTime()
+                delay(60_000L - System.currentTimeMillis() % 60_000L)
+            }
+        }
+    }
+    Text(time, style = NovumType.CardTitle, color = NovumPalette.Paper, maxLines = 1,
+        modifier = Modifier.testTag("novum-header-clock"))
+}
 
 /** Shared TV tab row. Left/Right opens the focused page; Down/OK enters its content. */
 @Composable
@@ -66,7 +129,6 @@ fun NovumTopBar(
     current: NovumNavTab,
     onNavigateTab: (NovumNavTab) -> Unit,
     modifier: Modifier = Modifier,
-    leading: (@Composable () -> Unit)? = null,
     showCalendar: Boolean = false,
     showWatchParty: Boolean = false,
     selectedTabFocus: FocusRequester? = null,
@@ -170,27 +232,26 @@ fun NovumTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(16.dp))
-        }
+        NovumBrandLockup(height = 28.dp)
+        Spacer(Modifier.width(14.dp))
         TabRow(
+            modifier = Modifier.weight(1f),
             selectedTabIndex = tabs.indexOf(current).coerceAtLeast(0),
             containerColor = Color.Transparent,
             contentColor = NovumPalette.Paper,
             separator = { Spacer(Modifier.width(4.dp)) },
             indicator = { positions, hasFocus ->
-                val indicated = if (hasFocus) latestRequestedTab else current
-                positions.getOrNull(tabs.indexOf(indicated))?.let { position ->
+                // Inside the tabs, a solid focus pill replaces the resting underline.
+                if (hasFocus) positions.getOrNull(tabs.indexOf(latestRequestedTab))?.let { position ->
                     // The stock spring follows ordinary presses. During a held
                     // key the capsule follows actual focus in the same frame,
                     // instead of leaving a white trail across intermediate tabs.
-                    key(if (repeatNavigation) indicated else null) {
+                    key(if (repeatNavigation) latestRequestedTab else null) {
                         TabRowDefaults.PillIndicator(
                             currentTabPosition = position,
                             doesTabRowHaveFocus = hasFocus,
                             activeColor = NovumPalette.Paper,
-                            inactiveColor = NovumPalette.SurfaceHigh,
+                            inactiveColor = Color.Transparent,
                         )
                     }
                 }
@@ -206,15 +267,6 @@ fun NovumTopBar(
                         NovumNavTab.WatchParty -> stringResource(R.string.top_nav_watch_party)
                         NovumNavTab.Search -> stringResource(R.string.top_nav_search)
                         NovumNavTab.Settings -> stringResource(R.string.top_nav_settings)
-                    }
-                    val icon = when (target) {
-                        NovumNavTab.Home -> NovumIcons.Home
-                        NovumNavTab.Libraries -> NovumIcons.Library
-                        NovumNavTab.Favorites -> NovumIcons.Favorite
-                        NovumNavTab.Calendar -> NovumIcons.Calendar
-                        NovumNavTab.WatchParty -> NovumIcons.WatchParty
-                        NovumNavTab.Search -> NovumIcons.Search
-                        NovumNavTab.Settings -> NovumIcons.Settings
                     }
                     Tab(
                         selected = current == target,
@@ -290,27 +342,36 @@ fun NovumTopBar(
                                 contentDescription = label
                             },
                         colors = TabDefaults.pillIndicatorTabColors(
-                            contentColor = NovumPalette.Paper,
-                            inactiveContentColor = NovumPalette.Paper,
+                            contentColor = NovumPalette.PaperMuted,
+                            inactiveContentColor = NovumPalette.PaperMuted,
                             selectedContentColor = NovumPalette.Paper,
                             focusedContentColor = NovumPalette.Ink,
                             focusedSelectedContentColor = NovumPalette.Ink,
                         ),
                     ) {
-                        Row(
-                            Modifier
-                                .height(tabHeight)
-                                .padding(horizontal = 20.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Box(
+                            modifier = Modifier.height(tabHeight).padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(label, style = NovumType.ButtonLg, maxLines = 1)
+                            Text(
+                                text = label,
+                                style = NovumType.Button,
+                                maxLines = 1,
+                                modifier = Modifier.drawBehind {
+                                    if (target == current && navigation?.headerFocused != true) {
+                                        val y = size.height + 3.dp.toPx()
+                                        drawLine(NovumPalette.Accent, Offset(0f, y), Offset(size.width, y),
+                                            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+                                    }
+                                },
+                            )
                         }
                     }
                 }
             }
         }
+        Spacer(Modifier.width(12.dp))
+        HeaderClock()
     }
 }
 
@@ -318,10 +379,10 @@ fun NovumTopBar(
 enum class NovumNavTab {
     Home,
     Libraries,
+    Search,
     Favorites,
     Calendar,
     WatchParty,
-    Search,
     Settings,
 }
 
@@ -349,7 +410,7 @@ fun NovumContentScaffold(
     Box(modifier = modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(modifier = Modifier.height(
-                if (LocalNovumTabNavigation.current?.active == true && LocalNovumTabNavigation.current?.modalDrawer != true) {
+                if (LocalNovumTabNavigation.current?.active == true) {
                     novumVisibleTabContentInset()
                 } else NovumDimens.SafeVertical,
             ))

@@ -45,6 +45,7 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.uhd.UhdSpeedTestClient
+import com.novum.tv.data.remote.uhd.UhdSpeedTransferException
 import com.novum.tv.data.repository.uhd.UhdSpeedTestPhase
 import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestRepository
@@ -130,10 +131,11 @@ class UhdSpeedTestViewModel @Inject constructor(private val repository: UhdSpeed
 
     fun cancel() {
         if (!mutable.value.running) return
+        val completed = if (mutable.value.progress?.reporting == true) repository.latest() else null
         generation.incrementAndGet()
         job?.cancel()
         job = null
-        mutable.update { it.copy(running = false, progress = null, cancelled = true) }
+        mutable.update { it.copy(running = false, progress = null, result = completed, cancelled = completed == null) }
     }
 }
 
@@ -196,7 +198,12 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
     val result = state.result
     val measuredSize = if (state.running) state.progress?.sizeMiB ?: state.selectedSizeMiB
         else result?.sizeMiB ?: state.selectedSizeMiB
-    val speed = if (state.running) sample?.instantMbps else result?.measurement?.averageMbps
+    val averaged = state.progress?.reporting == true || (!state.running && result != null)
+    val speed = when {
+        !state.running -> result?.measurement?.averageMbps
+        averaged -> sample?.averageMbps
+        else -> sample?.instantMbps
+    }
     val peak = if (state.running) sample?.peakMbps else result?.measurement?.peakMbps
     val downloaded = if (state.running) sample?.downloadedBytes ?: 0L else result?.measurement?.downloadedBytes ?: 0L
     val totalBytes = UhdSpeedTestClient.totalBytes(measuredSize)
@@ -212,8 +219,14 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
         val detail = listOfNotNull(line, result?.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
         if (detail.isNotBlank()) Text(detail, style = NovumType.Caption, color = NovumPalette.PaperMuted)
 
-        SpeedGauge(speed, peak, averaged = !state.running && result != null,
+        SpeedGauge(speed, peak, averaged = averaged,
             modifier = Modifier.align(Alignment.CenterHorizontally))
+        val elapsed = if (state.running) sample?.elapsedMs else result?.measurement?.elapsedMs
+        if (speed != null && elapsed != null) {
+            Text(stringResource(R.string.uhd_speed_equivalent, rate(speed / 8), elapsed),
+                style = NovumType.Caption, color = NovumPalette.PaperMuted,
+                modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
 
         SpeedStatistics(peak, downloaded, measuredSize)
         Canvas(Modifier.fillMaxWidth().height(5.dp).testTag("uhd-speed-progress")
@@ -238,10 +251,23 @@ private fun speedStatus(state: UhdSpeedTestState): String = when {
         UhdSpeedTestPhase.Download -> R.string.uhd_speed_downloading
         UhdSpeedTestPhase.Report -> R.string.uhd_speed_reporting
     })
-    state.error != null -> state.error.userMessage()
+    state.error != null -> speedError(state.error)
     state.result != null -> stringResource(if (state.result.reportSubmitted) R.string.uhd_speed_complete else R.string.uhd_speed_report_failed)
     state.cancelled -> stringResource(R.string.uhd_speed_cancelled)
     else -> stringResource(R.string.uhd_speed_ready)
+}
+
+@Composable
+private fun speedError(error: NovumError): String {
+    // The speed repository supplies local, actionable server messages including the 429 cooldown.
+    if (error is NovumError.Server && !error.message.isNullOrBlank()) return error.message.orEmpty()
+    val transfer = (error as? NovumError.Network)?.cause as? UhdSpeedTransferException
+    return when (transfer?.reason) {
+        UhdSpeedTransferException.Reason.Timeout -> stringResource(R.string.uhd_speed_timeout)
+        UhdSpeedTransferException.Reason.Compressed -> stringResource(R.string.uhd_speed_compressed)
+        UhdSpeedTransferException.Reason.UnexpectedSize -> stringResource(R.string.uhd_speed_unexpected_size)
+        else -> error.userMessage()
+    }
 }
 
 @Composable

@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import shutil
 
 from PIL import Image
 
@@ -18,8 +17,8 @@ DETAIL = "feature/detail/build/reports/ui-preview/"
 PLAYER = "feature/player/build/reports/ui-preview/"
 
 GROUPS = [
-    ("home", "首页", [("home", "收起导航", HOME + "home-modal-collapsed.png"),
-                              ("home-nav", "展开导航", HOME + "home-modal-expanded.png")]),
+    ("home", "首页", [("home", "推荐影片", HOME + "home-feature.png"),
+                              ("home-nav", "顶部导航", HOME + "home-navigation.png")]),
     ("libraries", "媒体库", [("libraries", "媒体库列表", APP + "current-libraries.png")]),
     ("grid", "分类列表", [("grid", "分类作品", APP + "current-grid.png")]),
     ("favorites", "收藏", [("favorites", "收藏作品", APP + "current-favorites.png")]),
@@ -127,15 +126,15 @@ def target_for(state: str, label: str, previous: str | None, navigation: bool = 
         if "播放" in label: return "player"
         if state == "detail" and ("演员" in label or "演职" in label): return "detail-cast"
         if state != "detail" and label: return "person"
-    if state == "home":
+    if state in ("home", "home-nav"):
         if "播放" in label: return "player"
-        if "详情" in label or "推荐" in label or "继续观看" in label: return "detail"
+        if label not in ("加入收藏", "取消收藏"): return "detail"
     if state.startswith("watchparty"):
         if "进入同播播放" in label: return "player"
         if primary in ("退出同播房间", "结束所有人的同播"): return "watchparty"
     if state == "login":
         if label == "UHDNow": return "login-methods"
-        if label == "Emby": return "login-server"
+        if label in ("Emby", "Jellyfin"): return "login-server"
     if state == "login-methods":
         if "登录码" in label: return "login-server"
         if "密码" in label: return "login-password"
@@ -172,8 +171,7 @@ def load_states() -> tuple[dict, list]:
                 w = float(item.get("width", item.get("right", x) - x))
                 h = float(item.get("height", item.get("bottom", y) - y))
                 root_page = group_id in ("home", "libraries", "favorites", "calendar", "watchparty", "search", "settings", "team")
-                navigation = root_page and x <= 12.5 and w <= 256.5
-                if state_id == "home-nav" and not navigation: continue
+                navigation = root_page and y < 0.1 * height and item.get("label") in NAV
                 target = target_for(state_id, item.get("label", ""), previous, navigation)
                 if not target or target == state_id: continue
                 if w > 0 and h > 0:
@@ -197,34 +195,28 @@ def load_states() -> tuple[dict, list]:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--inline", type=Path, required=True)
+    parser.add_argument("--inline", type=Path, default=ROOT / "docs/ui-preview-current/index.html")
     args = parser.parse_args()
     folder = ROOT / "docs/ui-preview-current"
     template = (folder / "gallery-template.html").read_text(encoding="utf-8")
     assert template.count("__NOVUM_DATA__") == 1
     data, sources = load_states()
-    (folder / "sources.json").write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
-    # Preserve the exact PNGs for review; inline images use smaller WebP encodings only.
-    assets = folder / "assets"
-    assets.mkdir(exist_ok=True)
+    # Keep full-resolution captures and their checksums with the test reports.
+    report = ROOT / "build/reports/ui-preview/sources.json"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
+    max_width, quality = 960, 88
     for group in data["groups"]:
         for state in group["states"]:
-            shutil.copyfile(ROOT / state["image"], assets / (state["id"] + ".png"))
-    for max_width, quality in [(960, 88), (900, 85), (840, 82), (800, 80)]:
-        for group in data["groups"]:
-            for state in group["states"]:
-                with Image.open(assets / (state["id"] + ".png")) as image:
-                    image.thumbnail((max_width, max_width * state["height"] // state["width"]))
-                    buffer = io.BytesIO()
-                    image.convert("RGB").save(buffer, format="WEBP", quality=quality, method=6)
-                state["image"] = "data:image/webp;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
-        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", chr(92) + "u003c")
-        fragment = template.replace("__NOVUM_DATA__", payload)
-        if len(fragment.encode("utf-8")) < 1_000_000: break
-    else:
-        raise RuntimeError("Inline preview exceeds 1MB")
+            with Image.open(ROOT / state["image"]) as image:
+                image.thumbnail((max_width, max_width * state["height"] // state["width"]))
+                buffer = io.BytesIO()
+                image.convert("RGB").save(buffer, format="WEBP", quality=quality, method=6)
+            state["image"] = "data:image/webp;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", chr(92) + "u003c")
+    fragment = template.replace("__NOVUM_DATA__", payload)
     args.inline.parent.mkdir(parents=True, exist_ok=True)
-    args.inline.write_text(fragment, encoding="utf-8")
+    args.inline.write_bytes(fragment.encode("utf-8"))
     print(json.dumps({"groups": len(data["groups"]), "states": len(sources), "bytes": len(fragment.encode("utf-8")),
                       "inline_width": max_width, "quality": quality, "output": str(args.inline)}, ensure_ascii=False))
 

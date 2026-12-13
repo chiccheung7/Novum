@@ -270,7 +270,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private enum class ReportEvent { Started, Progress, Stopped }
 
     private fun isCurrent(owner: SessionSnapshot): Boolean =
-        sessionHolder.capture() === owner && owner.serviceKind == ServiceKind.Emby && owner.server.isNotBlank() &&
+        sessionHolder.capture() === owner && owner.serviceKind in setOf(ServiceKind.Emby, ServiceKind.Jellyfin) && owner.server.isNotBlank() &&
             owner.userId.isNotBlank() && owner.token.isNotBlank()
 
     /** 排队的收尾请求不能在换账号后借用新身份。失败只记日志，不打断播放。 */
@@ -314,6 +314,7 @@ class DefaultPlaybackRepository @Inject constructor(
         ItemId = itemId,
         PositionTicks = positionMs.coerceIn(0L, Long.MAX_VALUE / TICKS_PER_MS) * TICKS_PER_MS,
         IsPaused = isPaused,
+        CanSeek = true,
         PlayMethod = when (method) {
             PlayMethod.DirectPlay -> "DirectPlay"
             PlayMethod.DirectStream -> "DirectStream"

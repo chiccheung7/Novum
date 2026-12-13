@@ -13,12 +13,15 @@ import com.novum.tv.data.remote.uhd.UhdSpeedMeasurement
 import com.novum.tv.data.remote.uhd.UhdSpeedSample
 import com.novum.tv.data.remote.uhd.UhdSpeedTestClient
 import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.pinnedCleartextLineFor
 import com.novum.tv.data.settings.pinnedLineUrlFor
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.SerializationException
@@ -70,7 +73,7 @@ class UhdSpeedTestRepository @Inject constructor(
         if (sizeMiB !in UhdSpeedTestClient.SUPPORTED_SIZES_MIB)
             return NovumResult.Failure(NovumError.Server(400, "仅支持 32 / 64 / 100 MiB 测速"))
         val owner = sessions.capture()
-        if (!available || owner.token.isBlank()) return NovumResult.Failure(NovumError.Unauthorized())
+        if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank()) return NovumResult.Failure(NovumError.Unauthorized())
         if (!mutex.tryLock()) return NovumResult.Failure(NovumError.Server(409, "测速正在进行中"))
         try {
             val remaining = cooldown?.takeIf { it.owner === owner }?.let { it.until - System.nanoTime() } ?: 0L
@@ -78,8 +81,13 @@ class UhdSpeedTestRepository @Inject constructor(
             val accountKey = owner.playbackPrefsNamespace()
             val preferences = settings.settings.first()
             checkOwner(owner)
-            val pinned = preferences.pinnedLineUrlFor(accountKey)?.takeUnless {
-                it.startsWith("http://") && preferences.pinnedCleartextLineFor(accountKey) == null
+            val pinned = preferences.speedLine(accountKey)
+            // The line picker remains available while the API resolves and creates the session.
+            suspend fun lineChanged(): Boolean {
+                val current = settings.settings.first()
+                currentCoroutineContext().ensureActive()
+                checkOwner(owner)
+                return current.speedLine(accountKey) != pinned
             }
             // Refresh latency measurements when the user explicitly requests a speed test.
             lines.invalidate()
@@ -96,6 +104,7 @@ class UhdSpeedTestRepository @Inject constructor(
             catch (error: UhdHttpException) { if (error.status in setOf(401, 429)) throw error else null }
             catch (_: Exception) { null }
             onProgress(UhdSpeedTestProgress(label, phase = UhdSpeedTestPhase.Session, sizeMiB = sizeMiB))
+            if (lineChanged()) return lineChangedFailure()
             val session = client.post("speed-test/session", buildJsonObject {
                 put("parent_domain_id", domainId)
                 put("size_mib", sizeMiB)
@@ -105,12 +114,19 @@ class UhdSpeedTestRepository @Inject constructor(
             val reportToken = session.text("report_token")?.takeIf { it.isNotBlank() }
                 ?: throw SerializationException("Speed test report credential missing")
             onProgress(UhdSpeedTestProgress(label, phase = UhdSpeedTestPhase.Download, sizeMiB = sizeMiB))
+            if (lineChanged()) return lineChangedFailure()
             val measured = transfer.download(identity, sessionId, sizeMiB) { sample ->
                 onProgress(UhdSpeedTestProgress(label, sample, UhdSpeedTestPhase.Download, sizeMiB))
             }
             checkOwner(owner)
+            val location = listOfNotNull(network?.text("display_location"), network?.text("isp"))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            val local = UhdSpeedTestResult(label, location, measured, reportSubmitted = false, sizeMiB = sizeMiB)
+            // A completed, billable download remains usable if the report is cancelled or rejected.
+            cached = Cached(owner, System.nanoTime(), local)
             onProgress(UhdSpeedTestProgress(label, UhdSpeedSample(measured.downloadedBytes, measured.elapsedMs,
                 measured.averageMbps, peakMbps = measured.peakMbps), UhdSpeedTestPhase.Report, sizeMiB))
+            currentCoroutineContext().ensureActive()
             // A failed report must never cause an automatic second download or report POST.
             val submitted = try {
                 client.post("speed-test/report", buildJsonObject {
@@ -125,15 +141,12 @@ class UhdSpeedTestRepository @Inject constructor(
                 true
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: UhdHttpException) {
-                if (error.status == 401) throw error
                 rememberCooldown(owner, error)
                 false
             }
             catch (_: Exception) { false }
             checkOwner(owner)
-            val location = listOfNotNull(network?.text("display_location"), network?.text("isp"))
-                .filter { it.isNotBlank() }.joinToString(" · ")
-            val result = UhdSpeedTestResult(label, location, measured, submitted, sizeMiB)
+            val result = if (submitted) local.copy(reportSubmitted = true) else local
             cached = Cached(owner, System.nanoTime(), result)
             return NovumResult.Success(result)
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -165,13 +178,16 @@ class UhdSpeedTestRepository @Inject constructor(
         repeat(2) { attempt ->
             onPhase(UhdSpeedTestPhase.Route, "")
             val directory = lines.discoverUhdDomains(owner)
-            val ranked = lines.rankUhdDomains(owner, directory, excludeBaseUrl = excluded)
-            checkOwner(owner)
-            val pinnedEntry = directory.entries.firstOrNull {
-                uhdAccessBaseUrl(pinned) == it.line.baseUrl && it.line.baseUrl != excluded && sessions.isCleartextAllowed(it.line.baseUrl)
+            val chosen = if (pinned != null) {
+                // Do not consume quota on a different route when a user-selected line disappears.
+                val target = uhdAccessBaseUrl(pinned)
+                directory.entries.firstOrNull { it.line.baseUrl == target && sessions.isCleartextAllowed(it.line.baseUrl) }
+                    ?.line ?: throw UhdHttpException(404)
+            } else {
+                lines.rankUhdDomains(owner, directory, excludeBaseUrl = excluded)
+                    .firstOrNull { sessions.isCleartextAllowed(it.baseUrl) } ?: throw UhdHttpException(503)
             }
-            val chosen = pinnedEntry?.line ?: ranked.firstOrNull { sessions.isCleartextAllowed(it.baseUrl) }
-                ?: throw UhdHttpException(503)
+            checkOwner(owner)
             val id = directory.entries.first { it.line.baseUrl == chosen.baseUrl }.id
             val access = client.identity(chosen.baseUrl, owner.token).copy(owner = owner)
             try {
@@ -180,7 +196,7 @@ class UhdSpeedTestRepository @Inject constructor(
                 checkOwner(owner)
                 return Target(id, delivery, chosen.name?.takeIf { it.isNotBlank() }.orEmpty())
             } catch (error: UhdHttpException) {
-                if (error.status != 404 || attempt != 0) throw error
+                if (error.status != 404 || attempt != 0 || pinned != null) throw error
                 // A disappeared route is rediscovered once, before any billable transfer.
                 excluded = chosen.baseUrl
                 lines.invalidate()
@@ -198,6 +214,10 @@ class UhdSpeedTestRepository @Inject constructor(
 
     private companion object {
         const val CACHE_NANOS = 10 * 60 * 1_000_000_000L
+        fun AppSettings.speedLine(accountKey: String?) = pinnedLineUrlFor(accountKey)?.takeUnless {
+            it.startsWith("http://") && pinnedCleartextLineFor(accountKey) == null
+        }
+        fun lineChangedFailure() = NovumResult.Failure(NovumError.Server(409, "播放线路已更改，请重新测速"))
         fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     }
 }

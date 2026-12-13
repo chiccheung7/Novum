@@ -47,7 +47,7 @@ fun NovumInitialFocus(requester: FocusRequester, key: Any? = requester) {
         onDispose { navigation?.unregisterContentTarget(focusOwner) }
     }
     LaunchedEffect(key, retainHeaderFocus, navigation?.scrollOwner) {
-        // A drawer hand-off has already focused and marked this target. Releasing
+        // A tab hand-off has already focused and marked this target. Releasing
         // retained navigation focus must not issue a second request to the same node.
         if (navigation?.hasEntered(focusOwner) == true) {
             focusAcquired = true

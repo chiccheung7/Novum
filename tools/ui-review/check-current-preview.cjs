@@ -19,7 +19,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1100, height: 1100 }, colorScheme: 'dark' });
     page.on('pageerror', error => report.pageErrors.push(error.message));
     await page.goto(pathToFileURL(path.join(root, 'docs/ui-preview-current/index.html')).href);
-    const frame = page.frameLocator('#codex-visualization');
+    const frame = page;
     const preview = frame.locator('#novum-current-preview');
     await preview.waitFor({ state: 'visible' });
     assert.equal(await preview.getAttribute('data-initialized'), 'true');
@@ -79,6 +79,9 @@ async function main() {
       await spots.getByRole('button', { name, exact: true }).click();
       assert.equal(await currentState(), expected);
     }
+    await select('login');
+    await clickSpot('Jellyfin', 'login-server');
+    await clickSpot('保存并继续', 'login-password');
     await select('login');
     await clickSpot('Emby', 'login-server');
     await clickSpot('保存并继续', 'login-password');
@@ -173,10 +176,8 @@ async function main() {
         root: element.getBoundingClientRect().width,
         outer: document.body.scrollWidth,
       }));
-      const outer = await page.evaluate(() => ({ viewport: document.documentElement.clientWidth, scroll: document.documentElement.scrollWidth }));
-      assert.ok(overflow.scroll <= overflow.viewport + 1, 'Iframe has no horizontal overflow at ' + width + ': ' + JSON.stringify(overflow));
-      assert.ok(outer.scroll <= outer.viewport + 1, 'Outer page has no horizontal overflow at ' + width);
-      report.viewports.push({ width, iframe: overflow, outer });
+      assert.ok(overflow.scroll <= overflow.viewport + 1, 'No horizontal overflow at ' + width + ': ' + JSON.stringify(overflow));
+      report.viewports.push({ width, ...overflow });
     }
     await page.setViewportSize({ width: 1100, height: 1100 });
     await select('home');

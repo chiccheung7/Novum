@@ -61,8 +61,8 @@ import com.novum.tv.ui.preview.saveCurrentPagePreview
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.NovumBrowseHeader
+import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.theme.NovumTheme
@@ -101,6 +101,7 @@ class SettingsCurrentPreviewTest {
         show(SettingsSection.Network) {
             SettingRow(stringResource(R.string.settings_playback_line),
                 stringResource(R.string.settings_playback_line_auto), {})
+            SettingsSwitchRow(stringResource(R.string.cast_receiver_option), checked = false, onCheckedChange = {})
             UhdSpeedTestContent(
                 UhdSpeedTestState(selectedSizeMiB = 64, result = UhdSpeedTestResult(
                     lineName = "演示线路", location = "离线预览",
@@ -109,11 +110,21 @@ class SettingsCurrentPreviewTest {
                 )), onToggle = {},
             )
         }
-        compose.onNodeWithText("平均速度 · Mbps").assertIsDisplayed()
+        compose.onNodeWithText("平均速度 · Mbps").assertExists()
+        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsDisplayed()
         snapshot("current-settings-network.png")
         val action = compose.onNodeWithTag("uhd-speed-action")
-        action.performSemanticsAction(SemanticsActions.RequestFocus)
+        // Exercise the same focus path as a remote entering the settings tab.
+        compose.onNodeWithContentDescription("设置").performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(hasText("网络与测速") and hasClickAction()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNode(hasText("播放线路") and hasClickAction()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithTag("uhd-speed-size").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText(compose.activity.getString(R.string.uhd_speed_hint, 64)).assertIsDisplayed()
         action.assertIsFocused()
         snapshot("current-settings-network-readings.png")
@@ -246,41 +257,37 @@ class SettingsCurrentPreviewTest {
 
     @Composable
     private fun CurrentSettingsShell(section: SettingsSection, content: @Composable (ScrollState) -> Unit) {
-        val navigation = remember { NovumTabNavigationState().apply { active = true; modalDrawer = true } }
+        val navigation = remember { NovumTabNavigationState().apply { active = true } }
         val focusers = remember { SettingsSection.entries.associateWith { FocusRequester() } }
         val detailFocus = remember { FocusRequester() }
         val scroll = rememberScrollState()
         CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
             Box(Modifier.requiredSize(1280.dp, 720.dp)) {
-                NovumNavigationDrawer(
-                    current = NovumNavTab.Settings, enabled = true, navigation = navigation,
-                    onNavigate = {}, showCalendar = true, showWatchParty = true,
-                ) {
-                    NovumContentScaffold(Modifier.padding(start = NovumNavigationRailWidth)) {
-                        androidx.compose.foundation.layout.Row(
-                            Modifier.align(Alignment.TopCenter).widthIn(max = 1200.dp)
-                                .fillMaxWidth().fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        ) {
-                            SettingsCategoryHub(
-                                nativeFeaturesAvailable = true, selectedSection = section,
-                                sectionFocusers = focusers, onSectionFocused = {},
-                                contentFocus = detailFocus, modifier = Modifier.fillMaxWidth(0.32f),
-                            )
-                            Box(Modifier.weight(1f).fillMaxHeight().focusRequester(detailFocus).focusGroup()) {
-                                CompositionLocalProvider(LocalNovumTabNavigation provides null) {
-                                    NovumNoScrollDeadZone {
-                                        SettingsDetailLayout(section) { contentModifier ->
-                                            Column(contentModifier.verticalScroll(scroll)
-                                                .padding(top = 4.dp, bottom = 24.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)) { content(scroll) }
-                                        }
+                NovumContentScaffold(Modifier.novumTabContentFocus()) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.align(Alignment.TopCenter).widthIn(max = 1200.dp)
+                            .fillMaxWidth().fillMaxHeight(),
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                    ) {
+                        SettingsCategoryHub(
+                            nativeFeaturesAvailable = true, selectedSection = section,
+                            sectionFocusers = focusers, onSectionFocused = {},
+                            contentFocus = detailFocus, modifier = Modifier.fillMaxWidth(0.32f),
+                        )
+                        Box(Modifier.weight(1f).fillMaxHeight().focusRequester(detailFocus).focusGroup()) {
+                            CompositionLocalProvider(LocalNovumTabNavigation provides null) {
+                                NovumNoScrollDeadZone {
+                                    SettingsDetailLayout(section) { contentModifier ->
+                                        Column(contentModifier.verticalScroll(scroll)
+                                            .padding(top = 4.dp, bottom = 24.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)) { content(scroll) }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                NovumBrowseHeader(NovumNavTab.Settings, {}, nativeFeaturesAvailable = true)
             }
         }
     }

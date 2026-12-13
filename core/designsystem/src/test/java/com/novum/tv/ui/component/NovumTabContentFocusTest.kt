@@ -60,7 +60,7 @@ class NovumTabContentFocusTest {
         val navigated = mutableListOf<NovumNavTab>()
         var selected by mutableStateOf(NovumNavTab.Home)
         mountContent({ selected }, { selected = it; navigated += it })
-        val labels = listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置")
+        val labels = listOf("首页", "媒体库", "搜索", "收藏", "日历", "同播", "设置")
         NovumNavTab.entries.forEachIndexed { index, tab ->
             composeRule.runOnIdle { selected = tab }
             composeRule.onNodeWithText("周一")

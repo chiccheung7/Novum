@@ -1,7 +1,7 @@
 package com.novum.tv.data.session
 
-/** The wire protocol is explicit; a Stream token is never an Emby or Team credential. */
-enum class ServiceKind { Emby, UhdNow }
+/** The wire protocol is explicit; Stream tokens are separate from Emby/Jellyfin and team credentials. */
+enum class ServiceKind { Emby, Jellyfin, UhdNow }
 
 /**
  * 登录会话。

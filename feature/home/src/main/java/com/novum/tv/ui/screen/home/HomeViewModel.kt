@@ -13,6 +13,8 @@ import com.novum.tv.model.HomeFeed
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +29,7 @@ import kotlinx.coroutines.launch
  * 加载策略：一次请求聚合五个区块（见 [MediaRepository.feed]）
  * 成功但整页无内容时展示空态，失败时展示错误与重试入口。
  *
- * 收藏入口位于详情页，首页只负责浏览。
+ * 首页收藏以服务器确认结果为准。
  *
  * @param repository 媒体库仓储。
  */
@@ -36,8 +38,6 @@ class HomeViewModel @Inject constructor(
     private val repository: MediaRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
-    val nativeFeaturesAvailable: Boolean get() = repository.supportsNativeFeatures()
-
     private val _feed = MutableStateFlow<UiState<HomeFeed>>(UiState.Loading)
     val feed: StateFlow<UiState<HomeFeed>> = _feed.asStateFlow()
 
@@ -56,6 +56,10 @@ class HomeViewModel @Inject constructor(
 
     private var feedJob: Job? = null
     private var feedRequest = 0
+    private val pendingFavorites = mutableSetOf<String>()
+    private val favoritesDuringRefresh = mutableMapOf<String, Boolean>()
+    private val favoriteResults = Channel<NovumResult<Boolean>>(Channel.BUFFERED)
+    val favoriteFeedback = favoriteResults.receiveAsFlow()
     private var heroPlaybackJob: Job? = null
     private var heroPlaybackEntryId: String? = null
 
@@ -84,6 +88,41 @@ class HomeViewModel @Inject constructor(
     fun refresh() {
         if (_feed.value !is UiState.Success) return
         requestFeed(silent = true)
+    }
+
+    /** A repeated D-pad confirmation must not submit a second change while the first is pending. */
+    fun toggleFavorite(entry: HomeEntry, onConfirmed: (Boolean) -> Unit = {}) {
+        val feed = (_feed.value as? UiState.Success)?.data ?: return
+        // A quiet refresh may have replaced the pool while the focused button still owns this title.
+        val current = feed.hero.find { it.id == entry.id } ?: entry
+        if (entry.isFavorite != current.isFavorite || !pendingFavorites.add(entry.id)) return
+        viewModelScope.launch {
+            try {
+                val result = repository.setFavorite(entry.id, !current.isFavorite)
+                if (result is NovumResult.Success) {
+                    if (feedJob?.isActive == true) favoritesDuringRefresh[entry.id] = result.value
+                    _feed.update { state ->
+                        if (state is UiState.Success) UiState.Success(state.data.withFavorites(mapOf(entry.id to result.value)))
+                        else state
+                    }
+                    onConfirmed(result.value)
+                }
+                favoriteResults.send(result)
+            } finally {
+                pendingFavorites.remove(entry.id)
+            }
+        }
+    }
+
+    private fun HomeFeed.withFavorites(changes: Map<String, Boolean>): HomeFeed {
+        if (changes.isEmpty()) return this
+        fun HomeEntry.updated() = changes[id]?.let { copy(isFavorite = it) } ?: this
+        return copy(
+            hero = hero.map { it.updated() },
+            resume = resume?.let { row -> row.copy(items = row.items.map { it.updated() }) },
+            nextUp = nextUp?.let { row -> row.copy(items = row.items.map { it.updated() }) },
+            latest = latest.map { row -> row.copy(items = row.items.map { it.updated() }) },
+        )
     }
 
     /** 播放 CTA 始终起播；整剧先按详情页同样的 NextUp / 默认季规则定位具体分集。 */
@@ -161,6 +200,7 @@ class HomeViewModel @Inject constructor(
     /** 页面反复恢复或重试时，仅最新请求可以提交状态。 */
     private fun requestFeed(silent: Boolean) {
         val request = ++feedRequest
+        favoritesDuringRefresh.clear()
         feedJob?.cancel()
         if (!silent) _feed.update { UiState.Loading }
         feedJob = viewModelScope.launch {
@@ -170,7 +210,7 @@ class HomeViewModel @Inject constructor(
                 is NovumResult.Success -> {
                     _feed.update {
                         // 空池也通过原组合交接焦点；静默刷新不能销毁正聚焦的 Hero CTA。
-                        if (!silent && result.value.isEmpty) UiState.Empty() else UiState.Success(result.value)
+                        if (!silent && result.value.isEmpty) UiState.Empty() else UiState.Success(result.value.withFavorites(favoritesDuringRefresh))
                     }
                     if (!silent) _focusEpoch.value += 1
                 }

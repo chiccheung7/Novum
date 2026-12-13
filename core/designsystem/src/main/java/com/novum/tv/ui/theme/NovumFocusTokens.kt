@@ -6,17 +6,17 @@ import androidx.compose.ui.unit.dp
 /**
  * 焦点令牌：缩放与出血的唯一来源，禁止调用点手写。
  *
- * 普通卡与按钮统一使用 1.10 缩放；出血公式为
+ * 卡片和按钮分别控制缩放，出血公式为
  * `bleed = 卡最大边 × (scale − 1) / 2 + 2dp`，
  * 保证聚焦放大后向四周的溢出永远落在容器内，不被 Lazy 容器裁剪。
  */
 object NovumFocusTokens {
 
     /** 内容卡片聚焦缩放。 */
-    const val CardScale = 1.10f
+    const val CardScale = 1.06f
 
     /** 按钮聚焦缩放。 */
-    const val ButtonScale = 1.10f
+    const val ButtonScale = 1.06f
 
     /**
      * 聚焦项的绘制层级。

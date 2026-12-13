@@ -4,26 +4,22 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
-/**
- * Route a root page's left boundary into the modal drawer. Standalone legacy
- * tab hosts instead keep upward exits on their selected tab.
- * Child scrollers own their restoration state so changing pages cannot restore
- * a focus target from the outgoing destination.
- */
+/** Only an upward exit from a root page moves focus into the selected tab. */
 @Composable
 fun Modifier.novumTabContentFocus(): Modifier {
     val navigation = LocalNovumTabNavigation.current ?: return this
-    return focusRequester(navigation.contentFocus).focusProperties {
-        onExit = exit@ {
-            if (navigation.modalDrawer && navigation.active) {
-                if (requestedFocusDirection == FocusDirection.Left) {
-                    if (!navigation.openDrawer()) cancelFocusChange()
-                } else if (requestedFocusDirection == FocusDirection.Up) cancelFocusChange()
-                return@exit
-            }
+    val owner = LocalLifecycleOwner.current
+    return onFocusChanged { state ->
+        if (state.hasFocus && navigation.isCurrentPage(owner)) {
+            navigation.retainHeaderFocus = false
+            navigation.contentHadFocus = true
+        }
+    }.focusProperties {
+        onExit = {
             if (navigation.active && requestedFocusDirection == FocusDirection.Up) {
                 if (!navigation.headerAvailable) {
                     // The returning root reserves its normal layout before its

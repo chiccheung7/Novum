@@ -236,7 +236,7 @@ class UhdMediaRepository @Inject constructor(
                     optionalHomeBlock {
                         val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
                             mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
-                        val entries = result.rows("items").map { it.homeEntry(identity.server) }
+                        val entries = result.rows("items").map { it.homeEntry(identity.server) }.distinctBy { it.id }
                         entries.takeIf { it.isNotEmpty() }?.let {
                             val id = UhdMediaId.encode("collection", library.requiredText("id"))
                             HomeLatestRow(id, if (id == heroSourceId) strings.hotRecommendationsTitle() else library.requiredText("name"), it)
@@ -247,11 +247,11 @@ class UhdMediaRepository @Inject constructor(
             (rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId }) to playback.await()
         }
         val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
-            states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.id }
+            states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.seriesId ?: it.id }
         val source = latest.firstOrNull { it.libraryId == heroSourceId }
         val hero = source?.items?.filter {
             it.backdropUrl != null && (preferences.homeHeroIncludeWatched || !it.isPlayed)
-        }?.distinctBy { it.id }?.take(12).orEmpty()
+        }?.take(12).orEmpty()
         HomeFeed(hero = heroOverviews.enrich(hero, identity),
             resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,
             nextUp = null, latest = latest)
@@ -266,6 +266,7 @@ class UhdMediaRepository @Inject constructor(
 
     private suspend fun collections(identity: UhdIdentity, mode: String) =
         client.get("library/collections", mapOf("mode" to mode), identity).asObject().rows("items")
+            .distinctBy { it.requiredText("id") }
     private suspend fun seasonRows(seriesRawId: String, identity: UhdIdentity) =
         client.get(nativePath("tv", seriesRawId, "seasons"), identity = identity).asObject().rows("items")
 

@@ -1,30 +1,42 @@
-name: Bug report
-description: Report an issue with browsing, focus or playback
+name: 问题反馈
+description: 反馈登录、浏览、遥控器、播放、测速或手机投屏问题
 body:
   - type: markdown
     attributes:
-      value: 请删除服务器地址、账号、令牌、私人媒体信息和未脱敏日志。
+      value: 请移除服务器地址、账号、令牌、媒体链接和私人片名。请勿上传原始日志。
   - type: input
     id: version
     attributes:
-      label: App version or commit
+      label: 应用版本或提交号
     validations:
       required: true
   - type: input
     id: device
     attributes:
-      label: TV model and Android version
+      label: 电视或盒子型号与 Android 版本
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: 使用的服务或投屏方式
+      options:
+        - Emby
+        - Jellyfin
+        - UHDNow
+        - DLNA 手机投屏
+        - 无关或不确定
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
-      description: 包含进入的页面、遥控器按键顺序、实际结果和预期结果。
+      label: 操作步骤、实际结果与预期结果
+      description: 请从进入的页面写起，按顺序描述遥控器或手机操作。
     validations:
       required: true
   - type: textarea
     id: diagnostics
     attributes:
-      label: Redacted diagnostics
-      description: 如为播放问题，补充脱敏错误码、容器与音视频编码；不要填写媒体链接或凭证。
+      label: 补充信息（可选）
+      description: 播放问题可附服务端版本、容器、编码和脱敏错误码。测速请注明测试大小、耗时与平均 Mbps。投屏请注明手机应用和出错步骤。

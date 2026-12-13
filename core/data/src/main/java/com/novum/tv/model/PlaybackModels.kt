@@ -166,4 +166,6 @@ data class PlaybackPlan(
     val dolbyVisionWarning: Boolean = false,
     /** Exact resolved Stream delivery origin allowed to receive this account's raw header. */
     val authorizationOrigin: String? = null,
+    /** Optional sender hint for streams whose URL does not name a media file. */
+    val sourceMimeType: String? = null,
 )

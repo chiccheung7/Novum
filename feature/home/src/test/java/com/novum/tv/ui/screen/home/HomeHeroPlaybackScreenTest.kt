@@ -110,7 +110,7 @@ class HomeHeroPlaybackScreenTest {
                 LocalNovumToast provides toast,
             ) {
                 NovumTheme {
-                    HomeScreen(onDetail, onPlay, {}, { _, _ -> }, viewModel = viewModel)
+                    HomeScreen(onDetail, onPlay, { _, _ -> }, viewModel = viewModel)
                     NovumToastHost(toast)
                 }
             }

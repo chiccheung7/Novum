@@ -54,11 +54,15 @@ class DataStoreServerProfileStoreTest {
     fun providersKeepIndependentAddressesMethodsAndStableIds() = runTest {
         val profiles = DataStoreServerProfileStore(createDataStore())
         val emby = profiles.save(ServiceKind.Emby, "http://emby.example:8096/emby/")
+        val jellyfin = profiles.save(ServiceKind.Jellyfin, "https://jellyfin.example/base")
         val uhd = profiles.save(ServiceKind.UhdNow, "https://api.example/base", "https://web.example")
         profiles.markLoginSuccess(ServiceKind.Emby, LoginMethod.Password, emby.apiBaseUrl)
+        profiles.markLoginSuccess(ServiceKind.Jellyfin, LoginMethod.Password, jellyfin.apiBaseUrl)
         profiles.markLoginSuccess(ServiceKind.UhdNow, LoginMethod.Code, uhd.apiBaseUrl)
 
         assertNotEquals(emby.id, uhd.id)
+        assertNotEquals(emby.id, jellyfin.id)
+        assertEquals(jellyfin.copy(lastLoginMethod = LoginMethod.Password), profiles.read(ServiceKind.Jellyfin))
         assertEquals(emby.copy(lastLoginMethod = LoginMethod.Password), profiles.read(ServiceKind.Emby))
         assertEquals(uhd.copy(lastLoginMethod = LoginMethod.Code), profiles.read(ServiceKind.UhdNow))
         assertEquals(ServiceKind.UhdNow, profiles.lastProvider())

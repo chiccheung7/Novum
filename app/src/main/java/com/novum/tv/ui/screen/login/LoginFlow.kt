@@ -16,6 +16,7 @@ internal data class LoginProviderDescriptor(
 
 internal val loginProviders = listOf(
     LoginProviderDescriptor(ServiceKind.Emby, "Emby", listOf(LoginMethod.Password)),
+    LoginProviderDescriptor(ServiceKind.Jellyfin, "Jellyfin", listOf(LoginMethod.Password)),
     LoginProviderDescriptor(ServiceKind.UhdNow, "UHDNow", listOf(LoginMethod.Code, LoginMethod.Password)),
 )
 
@@ -24,7 +25,7 @@ internal fun normalizeLoginServer(raw: String, kind: ServiceKind): String? {
     val input = raw.trim()
     if (input.isEmpty() || input.any { it.isWhitespace() }) return null
     val normalized = when (kind) {
-        ServiceKind.Emby -> {
+        ServiceKind.Emby, ServiceKind.Jellyfin -> {
             val explicit = input.startsWith("http://", true) || input.startsWith("https://", true)
             ServerAddress.candidates(if (explicit) input else "https://$input").firstOrNull()
         }

@@ -115,7 +115,7 @@ class NovumTabFocusTest {
             }
         }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsSelected()
-        val labels = listOf("首页", "媒体库", "收藏", "日历", "同播", "搜索", "设置")
+        val labels = listOf("首页", "媒体库", "搜索", "收藏", "日历", "同播", "设置")
         labels.zipWithNext().forEach { (from, to) ->
             composeRule.onNodeWithContentDescription(from).performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
             composeRule.onNodeWithContentDescription(to).assertIsFocused().assertIsSelected()

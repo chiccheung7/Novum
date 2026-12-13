@@ -36,6 +36,21 @@ internal fun HomeStateView(
     reauthenticationError: NovumError? = null,
     onReturn: () -> Unit,
 ) {
+    if (state is UiState.Empty) {
+        val retry = remember { FocusRequester() }
+        NovumInitialFocus(retry)
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(NovumDimens.TextBlockGap),
+        ) {
+            Text(stringResource(R.string.state_empty_message), style = NovumType.Body, color = NovumPalette.PaperMuted)
+            NovumButton(onClick = onRetry, modifier = Modifier.focusRequester(retry)) {
+                Text(stringResource(R.string.state_retry), style = NovumType.ButtonLg)
+            }
+        }
+        return
+    }
     if (state !is UiState.Error || state.error !is NovumError.Unauthorized) {
         NovumStateView(state = state, onRetry = onRetry, modifier = modifier, onReturn = onReturn)
         return

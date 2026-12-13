@@ -54,6 +54,7 @@ fun NovumBrowseScaffold(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     topInset: Dp = 0.dp,
+    rowGap: Dp = NovumDimens.RowGap,
     focusTopMargin: Dp = NovumDimens.FocusBleed,
     includeTabInsetInFocusMargin: Boolean = false,
     focusBottomMargin: Dp? = null,
@@ -103,7 +104,7 @@ fun NovumBrowseScaffold(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    // Save this level of the nested lazy focus path for drawer returns.
+                    // Save this level of the nested lazy focus path for content restoration.
                     .focusRestorer()
                     // Handle native repeats once, with enough time between focus steps for lazy layout.
                     .onPreviewKeyEvent { event ->
@@ -132,7 +133,7 @@ fun NovumBrowseScaffold(
                         scaleX = scale
                         scaleY = scale
                     },
-                verticalArrangement = Arrangement.spacedBy(NovumDimens.RowGap),
+                verticalArrangement = Arrangement.spacedBy(rowGap),
                 // 机制③：顶部留白由宿主按页面形态注入（首页 = 安全区；详情页 = 0）
                 contentPadding = PaddingValues(
                     top = topInset,

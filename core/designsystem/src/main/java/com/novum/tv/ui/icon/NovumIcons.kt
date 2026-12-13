@@ -150,6 +150,15 @@ object NovumIcons {
         }
     }
 
+    val Add: ImageVector by lazy {
+        stroked("novum_add") {
+            moveTo(4f, 12f)
+            lineTo(20f, 12f)
+            moveTo(12f, 4f)
+            lineTo(12f, 20f)
+        }
+    }
+
     /** 关闭（叉）。 */
     val Close: ImageVector by lazy {
         stroked("novum_close") {

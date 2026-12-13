@@ -121,8 +121,9 @@ data class MediaStreamDto(
 data class PlaybackProgressDto(
     val ItemId: String,
     val PositionTicks: Long,
-    val IsPaused: Boolean = false,
-    val CanSeek: Boolean = true,
-    val PlayMethod: String = "DirectPlay",
+    // Required constructor arguments keep false/true and DirectPlay on the wire even with encodeDefaults=false.
+    val IsPaused: Boolean,
+    val CanSeek: Boolean,
+    val PlayMethod: String,
     val PlaySessionId: String? = null,
 )

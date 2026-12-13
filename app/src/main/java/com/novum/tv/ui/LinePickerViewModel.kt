@@ -72,11 +72,13 @@ class LinePickerViewModel @Inject constructor(
         if (lineOwner.value.snapshot === sessionHolder.capture() &&
             (refreshJob?.isActive == true || _lines.value != null || _failed.value)
         ) return
-        refresh()
+        loadLines(refreshLatency = false)
     }
 
-    /** 打开弹窗时拉取线路列表（带测速；重复打开重新拉，量小不缓存 UI 态）。 */
-    fun refresh() {
+    /** Explicit picker opens and retries need fresh latency, even within the playback cache TTL. */
+    fun refresh() = loadLines(refreshLatency = true)
+
+    private fun loadLines(refreshLatency: Boolean) {
         val owner = LineOwner(sessionHolder.capture())
         refreshJob?.cancel()
         lineOwner.value = owner
@@ -100,6 +102,7 @@ class LinePickerViewModel @Inject constructor(
             // 只吞真正的探测失败（404/超时是常态）；取消必须原样抛出，否则被取消的
             // 旧任务会继续往下走，把 _failed 置 true 盖掉新一次刷新正在加载的状态
             val probed = try {
+                if (refreshLatency) lineProbe.invalidate()
                 lineProbe.lines(
                     pinnedLine = pinnedLine,
                     pinnedLineCleartextConfirmed = pinnedSettings?.pinnedLineCleartextConfirmed == true,

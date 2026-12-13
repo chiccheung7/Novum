@@ -1,6 +1,9 @@
 package com.novum.tv.ui.screen.home
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -22,6 +25,23 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class HomeHeroRefreshTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun rightFromHeldFavoriteReachesTheFirstReplacementAndDropsTheTemporaryPage() {
+        val feed = mutableStateOf(heroFeed("h1", "原推荐"))
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+            }
+        }
+        composeRule.onNodeWithContentDescription("加入收藏").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { feed.value = heroFeed("h2", "新推荐") }
+        composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("加入收藏").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("新推荐").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("加入收藏").assertIsFocused()
+    }
 
     @Test
     fun refreshedPoolCannotChangeTheFocusedPlayTargetUntilFocusLeaves() {
@@ -104,7 +124,7 @@ class HomeHeroRefreshTest {
     }
 
     @Test
-    fun automaticMetadataRefreshKeepsOnlyPlayAndDetailWithoutRefreshFeedback() {
+    fun automaticMetadataRefreshKeepsActionFocusWithoutRefreshFeedback() {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
         composeRule.setContent {
             NovumTheme {

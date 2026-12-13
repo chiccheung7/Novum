@@ -2,12 +2,18 @@ package com.novum.tv.ui.screen.home
 
 import android.content.Context
 import android.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +47,7 @@ import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -77,7 +84,8 @@ class HomeHeroContentLayoutTest {
                         return ErrorResult(null, chain.request, IllegalStateException("fixture logo failed"))
                     }
                     return SuccessResult(
-                        image = ColorImage(Color.WHITE, width = 320, height = 100),
+                        image = ColorImage(if (chain.request.data == "fixture://pending-logo") Color.BLUE else Color.WHITE,
+                            width = 320, height = 100),
                         request = chain.request,
                         dataSource = DataSource.MEMORY,
                     )
@@ -91,6 +99,36 @@ class HomeHeroContentLayoutTest {
     fun restoreLoader() {
         SingletonImageLoader.setUnsafe(previousLoader)
         fixtureLoader.shutdown()
+    }
+
+    @Test
+    fun oldBackdropStaysOpaqueUntilTheNewFrameIsReadyThenFailureClearsIt() {
+        val url = mutableStateOf("fixture://logo")
+        val settled = mutableStateOf<String?>(null)
+        composeRule.setContent {
+            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                HeroArtwork(url.value) { settled.value = it }
+            }
+        }
+        fun centerPixel(): Int {
+            val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            return bitmap.getPixel(bitmap.width / 2, bitmap.height / 2)
+        }
+        composeRule.waitUntil(5_000) { settled.value == url.value }
+        assertEquals(Color.WHITE, centerPixel())
+        composeRule.runOnIdle { url.value = "fixture://pending-logo" }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals("Slow requests must not fade the existing art to black", Color.WHITE, centerPixel())
+        pendingLogoGate.complete(Unit)
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { settled.value == url.value }
+        assertEquals(Color.BLUE, centerPixel())
+        composeRule.runOnIdle { url.value = "fixture://failed-logo" }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { settled.value == url.value }
+        assertEquals("Failed art must not show an unrelated title forever", Color.BLACK, centerPixel())
     }
 
     @Test

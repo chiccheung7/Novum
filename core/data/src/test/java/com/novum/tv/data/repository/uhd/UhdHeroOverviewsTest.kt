@@ -70,6 +70,26 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
+    fun repeatedCollectionsAndCardsKeepUniqueKeysAndResumeTakesPriorityOverNextUp() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"same","name":"Library"},{"id":"same","name":"Copy"}]}"""
+            request.url.encodedPath.endsWith("/same/items") ->
+                """{"items":[{"id":"a","type":"movie","title":"Movie"},{"id":"a","type":"movie","title":"Copy"},
+                    {"id":"a","type":"tv","title":"Series"}]}"""
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"e1","item_type":"episode","media_id":"show","title":"Unfinished"}],
+                    "next_up":[{"item_id":"e2","item_type":"episode","media_id":"show","title":"Next"}]}"""
+            else -> homeResponse(request)
+        } }
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/same/items") })
+        assertEquals("Library", feed.libraries.single().name)
+        assertEquals(listOf("Movie", "Series"), feed.latest.single().items.map { it.title })
+        assertEquals("Unfinished", feed.resume!!.items.single().title)
+    }
+
+    @Test
     fun unavailableLibraryDoesNotHideOtherRowsOrContinueWatching() = runBlocking {
         val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/broken/items")) 503 else 200 }) { request ->
             when {

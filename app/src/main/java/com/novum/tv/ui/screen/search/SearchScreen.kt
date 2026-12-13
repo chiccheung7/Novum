@@ -402,12 +402,17 @@ private fun SearchToolbar(
                     if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
                         (if (voiceAvailable && !voiceInProgress) voiceFocus else categoryFocus).requestFocus()
                     } else if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
-                        navigation?.active == true && !navigation.modalDrawer
+                        navigation?.active == true
                     ) {
                         // BasicTextField owns arrow keys for cursor movement, so
                         // the page's focus-group exit does not receive this Up.
-                        navigation.retainHeaderFocus = true
-                        navigation.selectedTabFocus.requestFocus()
+                        if (navigation.headerAvailable) {
+                            navigation.retainHeaderFocus = true
+                            if (!runCatching { navigation.selectedTabFocus.requestFocus() }.getOrDefault(false)) {
+                                navigation.retainHeaderFocus = false
+                            }
+                        }
+                        true
                     } else false
                 },
             )

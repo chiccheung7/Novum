@@ -60,6 +60,9 @@ class UhdNowClient(
     @Inject
     constructor(json: Json, sessions: SessionHolder) : this(json, sessions, defaultClient(sessions))
 
+    /** Reuse the authenticated session endpoint's warm connection and origin guard for its download. */
+    internal fun speedTestTransport(): OkHttpClient.Builder = httpClient.newBuilder()
+
     fun identity(server: String, token: String): UhdIdentity {
         checkedBase(server)
         require(token.none { it == '\r' || it == '\n' }) { "Invalid UHD credential" }

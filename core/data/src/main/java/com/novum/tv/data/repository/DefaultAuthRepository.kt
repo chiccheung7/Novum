@@ -189,7 +189,13 @@ class DefaultAuthRepository @Inject constructor(
         username: String,
         password: String,
         remember: Boolean,
+    ): NovumResult<Session> = loginProviderForIntent(intent, rawServer, username, password, ServiceKind.Emby, remember)
+
+    override suspend fun loginProviderForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String,
+        serviceKind: ServiceKind, remember: Boolean,
     ): NovumResult<Session> {
+        require(serviceKind == ServiceKind.Emby || serviceKind == ServiceKind.Jellyfin)
         val revision = claimLogin(intent, remember) ?: return failureOf(NovumError.Unknown())
         return withContext(dispatchers.io) {
             if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
@@ -210,7 +216,7 @@ class DefaultAuthRepository @Inject constructor(
                     // Authentication creates the server's device session. Bind the stable ID
                     // before that call, without borrowing any previously logged-in token.
                     val deviceId = sessionStore.deviceId()
-                    val api = clients.api(baseUrl, SessionSnapshot(deviceId = deviceId, server = baseUrl))
+                    val api = clients.api(baseUrl, SessionSnapshot(deviceId = deviceId, server = baseUrl, serviceKind = serviceKind))
                     val info = api.publicInfo()
                     currentCoroutineContext().ensureActive()
                     if (sessionIntent.get().revision != revision) return@withContext failureOf(NovumError.Unknown())
@@ -233,6 +239,7 @@ class DefaultAuthRepository @Inject constructor(
                         userName = userName,
                         serverName = serverName,
                         deviceId = deviceId,
+                        serviceKind = serviceKind,
                     )
                     val committed = sessionCommit.withLock {
                         currentCoroutineContext().ensureActive()
@@ -242,17 +249,10 @@ class DefaultAuthRepository @Inject constructor(
                         // matching holder update so a cancelled caller cannot leave disk/memory split.
                         withContext(NonCancellable) {
                             if (currentIntent.remember) {
-                                sessionStore.save(
-                                    server = baseUrl,
-                                    token = token,
-                                    userId = userId,
-                                    userName = userName,
-                                    serverName = serverName,
-                                    rememberedPassword = password,
-                                )
+                                sessionStore.saveSession(session, password)
                             } else {
                                 // 不记住登录：只存服务器+用户名供预填，绝不落盘 token/身份
-                                sessionStore.saveIdentity(server = baseUrl, username = userName)
+                                sessionStore.saveIdentity(server = baseUrl, username = userName, serviceKind = serviceKind)
                             }
                             val published = synchronized(publicationLock) {
                                 if (sessionIntent.get().revision != revision) false

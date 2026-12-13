@@ -12,9 +12,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.activity.compose.BackHandler
-import com.novum.tv.ui.component.NovumNavigationDrawer
-import com.novum.tv.ui.component.NovumNavigationRailWidth
-import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Box
+import com.novum.tv.ui.component.NovumBrowseHeader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
@@ -23,7 +22,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.layout.padding
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.novum.tv.ui.component.LocalNovumTabNavigation
@@ -58,6 +56,7 @@ import com.novum.tv.ui.screen.search.SearchCategory
 import com.novum.tv.ui.screen.settings.SettingsScreen
 import com.novum.tv.ui.screen.calendar.CalendarScreen
 import com.novum.tv.ui.screen.watchparty.WatchPartyScreen
+import com.novum.tv.cast.CastViewModel
 
 /**
  * 应用的唯一导航图。
@@ -79,6 +78,7 @@ fun NovumNavHost(
     startDestination: Any = HomeRoute,
     navController: NavHostController = rememberNavController(),
     navigationViewModel: NovumNavigationViewModel = hiltViewModel(),
+    castViewModel: CastViewModel = hiltViewModel(),
 ) {
     // Keep only the user's search inputs when the destination is popped. The
     // SearchScreen/ViewModel are recreated on return, so results load afresh.
@@ -86,9 +86,24 @@ fun NovumNavHost(
     var retainedSearchCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
 
     val currentEntry by navController.currentBackStackEntryAsState()
+    val castSession by castViewModel.session.collectAsState()
+    val activeCast = castSession?.takeIf { it.started }
+    LaunchedEffect(activeCast?.id, currentEntry?.id) {
+        val entry = navController.currentBackStackEntry ?: return@LaunchedEffect
+        val currentPlayer = if (entry.destination.hasRoute<PlayerRoute>()) entry.toRoute<PlayerRoute>() else null
+        val incoming = activeCast
+        if (incoming == null) {
+            if (currentPlayer?.externalSessionId != null) navController.popBackStack()
+        } else if (currentPlayer?.externalSessionId != incoming.id) {
+            navController.navigate(PlayerRoute(itemId = "external-cast", externalSessionId = incoming.id)) {
+                // A local player must keep its own ViewModel and network client on the back stack.
+                if (currentPlayer?.externalSessionId != null) popUpTo<PlayerRoute> { inclusive = true }
+            }
+        }
+    }
     // collectAsState retains its previous value when only its Flow changes.
     // Key the collection to the destination so a popped detail's RESUMED state
-    // cannot briefly reveal the returning root's rail during its transition.
+    // cannot briefly reveal the returning root's header during its transition.
     val currentLifecycleState = currentEntry?.let { entry ->
         key(entry.id) {
             val state by entry.lifecycle.currentStateFlow.collectAsState()
@@ -96,10 +111,8 @@ fun NovumNavHost(
         }
     } ?: Lifecycle.State.INITIALIZED
     val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
-    var lastTab by rememberSaveable { mutableStateOf(NovumNavTab.Home) }
-    val tabNavigation = remember { NovumTabNavigationState().apply { modalDrawer = true } }
-    val hasBrowseNavigation = currentEntry?.destination?.showsBrowseNavigation() == true &&
-        !tabNavigation.hasSubpage(currentEntry)
+    val tabNavigation = remember { NovumTabNavigationState() }
+    val hasBrowseNavigation = currentTab != null
     val showBrowseNavigation = hasBrowseNavigation && shouldShowBrowseHeader(
         retainingHeader = tabNavigation.retainHeaderFocus,
         destinationState = currentLifecycleState,
@@ -110,234 +123,233 @@ fun NovumNavHost(
         tabNavigation.scrollOwner = currentEntry
         if (!hasBrowseNavigation) {
             tabNavigation.retainHeaderFocus = false
-            tabNavigation.drawerOpen = false
+            tabNavigation.pendingTab = null
             tabNavigation.headerFocused = false
         }
     }
-    LaunchedEffect(currentTab) { if (currentTab != null) lastTab = currentTab }
     val navigateTab: (NovumNavTab) -> Unit = navController::navigateBrowseTab
 
-    // Keep one host for incoming and outgoing destinations. Removing this local
-    // during Home's exit used to recreate its standalone row and focus graph.
+    // The header stays mounted across root tab transitions and floats over the artwork.
     CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation) {
-    NovumNavigationDrawer(
-        current = currentTab ?: lastTab,
-        enabled = showBrowseNavigation,
-        navigation = tabNavigation,
-        onNavigate = navigateTab,
-        showCalendar = navigationViewModel.nativeFeaturesAvailable,
-        showWatchParty = navigationViewModel.nativeFeaturesAvailable,
-        modifier = modifier,
-    ) {
-    NavHost(
-        navController = navController,
-        startDestination = startDestination,
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        composable<LoginRoute> {
-            val loginDestinationId = navController.currentBackStackEntry?.destination?.id
-            LoginScreen(
-                reauthenticate = it.toRoute<LoginRoute>().reauthenticate,
-                onLoggedIn = {
-                    navController.navigate(HomeRoute) {
-                        // 登录成功后把登录页从回退栈移除，避免返回键回到登录
-                        if (loginDestinationId != null) {
-                            popUpTo(loginDestinationId) { inclusive = true }
-                        }
-                        launchSingleTop = true
-                    }
-                },
-            )
-        }
-        composable<HomeRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            HomeScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
-                // 继续观看行剧集卡：直达详情页的集级语境。
-                onOpenSeriesResume = { seriesId ->
-                    navController.navigate(DetailRoute(seriesId, focusCurrentEpisode = true))
-                },
-                // Hero「播放」CTA：电影/已解析的分集直接起播，null 起点沿用续播规则。
-                onPlay = { itemId ->
-                    navController.navigate(PlayerRoute(itemId)) { launchSingleTop = true }
-                },
-                onNavigateTab = navigateTab,
-                onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
-                onReauthenticate = {
-                    retainedSearchQuery = ""
-                    retainedSearchCategory = SearchCategory.All
-                    navController.resetForAuthentication(reauthenticate = true)
-                },
-            )
-        }
-        composable<LibrariesRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            LibrariesScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable<CalendarRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            CalendarScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onOpenDetail = { navController.navigate(DetailRoute(it)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable<WatchPartyRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            WatchPartyScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onBack = { navController.popBackStack() },
-                onOpenMedia = { itemId, assetId, positionMs ->
-                    navController.navigate(PlayerRoute(itemId, positionMs, assetId)) {
-                        popUpTo<WatchPartyRoute> { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
-            )
-        }
-        // 详情页进入时缩放淡入，返回时对称缩小淡出；其余方向使用默认淡入淡出。
-        composable<DetailRoute>(
-            enterTransition = {
-                fadeIn(tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing)) +
-                    scaleIn(
-                        initialScale = DETAIL_ENTER_SCALE,
-                        animationSpec = tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing),
+        Box(modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                composable<LoginRoute> {
+                    val loginDestinationId = navController.currentBackStackEntry?.destination?.id
+                    LoginScreen(
+                        reauthenticate = it.toRoute<LoginRoute>().reauthenticate,
+                        onLoggedIn = {
+                            navController.navigate(HomeRoute) {
+                                // 登录成功后把登录页从回退栈移除，避免返回键回到登录
+                                if (loginDestinationId != null) {
+                                    popUpTo(loginDestinationId) { inclusive = true }
+                                }
+                                launchSingleTop = true
+                            }
+                        },
                     )
-            },
-            popExitTransition = {
-                fadeOut(tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing)) +
-                    scaleOut(
-                        targetScale = DETAIL_ENTER_SCALE,
-                        animationSpec = tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing),
+                }
+                composable<HomeRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    HomeScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                        // 继续观看行剧集卡：直达详情页的集级语境。
+                        onOpenSeriesResume = { seriesId ->
+                            navController.navigate(DetailRoute(seriesId, focusCurrentEpisode = true))
+                        },
+                        // Hero「播放」CTA：电影/已解析的分集直接起播，null 起点沿用续播规则。
+                        onPlay = { itemId ->
+                            navController.navigate(PlayerRoute(itemId)) { launchSingleTop = true }
+                        },
+                        onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
+                        onReauthenticate = {
+                            retainedSearchQuery = ""
+                            retainedSearchCategory = SearchCategory.All
+                            navController.resetForAuthentication(reauthenticate = true)
+                        },
                     )
-            },
-        ) {
-            DetailScreen(
-                onBack = { navController.popBackStack() },
-                onPlay = { itemId, startPositionMs, mediaSourceId ->
-                    navController.navigate(PlayerRoute(itemId, startPositionMs, mediaSourceId))
-                },
-                // 演职员头像：人物作品页
-                onOpenPerson = { personId, personName ->
-                    navController.navigate(PersonRoute(personId, personName))
-                },
-            )
+                }
+                composable<LibrariesRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    LibrariesScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<CalendarRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    CalendarScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onOpenDetail = { navController.navigate(DetailRoute(it)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<WatchPartyRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    WatchPartyScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onBack = { navController.popBackStack() },
+                        onOpenMedia = { itemId, assetId, positionMs ->
+                            navController.navigate(PlayerRoute(itemId, positionMs, assetId)) {
+                                popUpTo<WatchPartyRoute> { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        },
+                    )
+                }
+                // 详情页进入时缩放淡入，返回时对称缩小淡出；其余方向使用默认淡入淡出。
+                composable<DetailRoute>(
+                    enterTransition = {
+                        fadeIn(tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing)) +
+                            scaleIn(
+                                initialScale = DETAIL_ENTER_SCALE,
+                                animationSpec = tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing),
+                            )
+                    },
+                    popExitTransition = {
+                        fadeOut(tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing)) +
+                            scaleOut(
+                                targetScale = DETAIL_ENTER_SCALE,
+                                animationSpec = tween(DETAIL_TRANSITION_MS, easing = FastOutSlowInEasing),
+                            )
+                    },
+                ) {
+                    DetailScreen(
+                        onBack = { navController.popBackStack() },
+                        onPlay = { itemId, startPositionMs, mediaSourceId ->
+                            navController.navigate(PlayerRoute(itemId, startPositionMs, mediaSourceId))
+                        },
+                        // 演职员头像：人物作品页
+                        onOpenPerson = { personId, personName ->
+                            navController.navigate(PersonRoute(personId, personName))
+                        },
+                    )
+                }
+                composable<PersonRoute> { backStackEntry ->
+                    val route: PersonRoute = backStackEntry.toRoute()
+                    PersonScreen(
+                        personName = route.personName,
+                        onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<PlayerRoute> { backStackEntry ->
+                    val route: PlayerRoute = backStackEntry.toRoute()
+                    val externalSession = activeCast?.takeIf { it.id == route.externalSessionId }
+                    if (route.externalSessionId != null && externalSession == null) return@composable
+                    PlayerScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenEpisode = { itemId, mediaSourceId, _ ->
+                            // 上一集/下一集/抽屉选集：替换当前播放页而不是叠加——否则退出
+                            // 播放要按 N 次返回才能回详情页（每次 Back 都回到上一集的播放页）。
+                            // mediaSourceId 非空 = 抽屉「每次询问」里选定的本次播放版本；
+                            // finished 只给播放页收尾上报用（是否已看完），导航侧无关
+                            val currentPlayerId = navController.currentBackStackEntry?.destination?.id
+                            navController.navigate(PlayerRoute(itemId, mediaSourceId = mediaSourceId)) {
+                                if (currentPlayerId != null) {
+                                    popUpTo(currentPlayerId) { inclusive = true }
+                                }
+                                launchSingleTop = true
+                            }
+                        },
+                        externalCastSession = externalSession,
+                        onCastProgress = castViewModel::updatePlayer,
+                        onCastError = castViewModel::playbackFailed,
+                        onRetryCast = castViewModel::retry,
+                        onStopCast = castViewModel::stop,
+                    )
+                }
+                composable<FavoritesRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    FavoritesScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<SearchRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    SearchScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                        onBack = { navController.popBackStack() },
+                        initialQuery = retainedSearchQuery,
+                        initialCategory = retainedSearchCategory,
+                        onSearchStateChanged = { query, category ->
+                            retainedSearchQuery = query
+                            retainedSearchCategory = category
+                        },
+                    )
+                }
+                composable<GridRoute> { backStackEntry ->
+                    val route: GridRoute = backStackEntry.toRoute()
+                    GridScreen(
+                        libraryId = route.parentId,
+                        title = route.title,
+                        onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
+                        onBack = { navController.popBackStack() },
+                    )
+                }
+                composable<SettingsRoute>(
+                    enterTransition = { tabEnterTransition(this) },
+                    exitTransition = { tabExitTransition(this) },
+                    popEnterTransition = { tabEnterTransition(this) },
+                    popExitTransition = { tabExitTransition(this) },
+                ) {
+                    SettingsScreen(
+                        modifier = Modifier.fillMaxSize().novumTabContentFocus(),
+                        onBack = { navController.popBackStack() },
+                        onLoggedOut = {
+                            retainedSearchQuery = ""
+                            retainedSearchCategory = SearchCategory.All
+                            navController.resetForAuthentication()
+                        },
+                    )
+                }
+            }
+            if (showBrowseNavigation) {
+                NovumBrowseHeader(
+                    current = currentTab,
+                    onNavigateTab = navigateTab,
+                    nativeFeaturesAvailable = navigationViewModel.nativeFeaturesAvailable,
+                )
+                BackHandler(enabled = tabNavigation.headerFocused && currentTab != NovumNavTab.Home) {
+                    tabNavigation.retainHeaderFocus = true
+                    navigateTab(NovumNavTab.Home)
+                }
+            }
         }
-        composable<PersonRoute> { backStackEntry ->
-            val route: PersonRoute = backStackEntry.toRoute()
-            PersonScreen(
-                personName = route.personName,
-                onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable<PlayerRoute> {
-            PlayerScreen(
-                onBack = { navController.popBackStack() },
-                onOpenEpisode = { itemId, mediaSourceId, _ ->
-                    // 上一集/下一集/抽屉选集：替换当前播放页而不是叠加——否则退出
-                    // 播放要按 N 次返回才能回详情页（每次 Back 都回到上一集的播放页）。
-                    // mediaSourceId 非空 = 抽屉「每次询问」里选定的本次播放版本；
-                    // finished 只给播放页收尾上报用（是否已看完），导航侧无关
-                    val currentPlayerId = navController.currentBackStackEntry?.destination?.id
-                    navController.navigate(PlayerRoute(itemId, mediaSourceId = mediaSourceId)) {
-                        if (currentPlayerId != null) {
-                            popUpTo(currentPlayerId) { inclusive = true }
-                        }
-                        launchSingleTop = true
-                    }
-                },
-            )
-        }
-        composable<FavoritesRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            FavoritesScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable<SearchRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            SearchScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
-                onBack = { navController.popBackStack() },
-                initialQuery = retainedSearchQuery,
-                initialCategory = retainedSearchCategory,
-                onSearchStateChanged = { query, category ->
-                    retainedSearchQuery = query
-                    retainedSearchCategory = category
-                },
-            )
-        }
-        composable<GridRoute> { backStackEntry ->
-            val route: GridRoute = backStackEntry.toRoute()
-            GridScreen(
-                libraryId = route.parentId,
-                title = route.title,
-                onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
-                onBack = { navController.popBackStack() },
-            )
-        }
-        composable<SettingsRoute>(
-            enterTransition = { tabEnterTransition(this) },
-            exitTransition = { tabExitTransition(this) },
-            popEnterTransition = { tabEnterTransition(this) },
-            popExitTransition = { tabExitTransition(this) },
-        ) {
-            SettingsScreen(
-                modifier = Modifier.browsePageModifier(it, tabNavigation),
-                onBack = { navController.popBackStack() },
-                onLoggedOut = {
-                    retainedSearchQuery = ""
-                    retainedSearchCategory = SearchCategory.All
-                    navController.resetForAuthentication()
-                },
-            )
-        }
-    }
-    // Registered after page BackHandlers: the modal navigation owns Back while open.
-    BackHandler(enabled = showBrowseNavigation && tabNavigation.drawerOpen) { tabNavigation.closeDrawer() }
-    }
     }
 }
-
-/** Each root keeps its own rail space while incoming/outgoing pages animate independently. */
-@Composable
-private fun Modifier.browsePageModifier(entry: NavBackStackEntry, navigation: NovumTabNavigationState): Modifier =
-    fillMaxSize()
-        .padding(start = if (navigation.hasSubpage(entry)) 0.dp else NovumNavigationRailWidth)
-        .novumTabContentFocus()
 
 /** 详情页缩放淡入转场时长（毫秒）。 */
 private const val DETAIL_TRANSITION_MS = 300
@@ -346,10 +358,10 @@ private const val DETAIL_TRANSITION_MS = 300
 private const val DETAIL_ENTER_SCALE = 0.94f
 
 /** 页签切换轻滑移转场时长（毫秒）。 */
-private const val TAB_TRANSITION_MS = 300
+private const val TAB_TRANSITION_MS = 220
 
-/** 页签滑移幅度（视口宽的 100%，按页签顺序滑动）。 */
-private const val TAB_SLIDE_RATIO = 1f
+/** 页签滑移幅度（按顺序移动视口宽度的 6%）。 */
+private const val TAB_SLIDE_RATIO = 0.06f
 
 /** A returning page restores its header with its content, after the exit animation has finished. */
 internal fun shouldShowBrowseHeader(retainingHeader: Boolean, destinationState: Lifecycle.State): Boolean =
@@ -407,7 +419,7 @@ private fun tabSlideDirection(
     }
 }
 
-/** 页签进场的方向感知横向滑动（全幅滑入）。 */
+/** 页签进场的方向感知横向滑动（轻移淡入）。 */
 internal fun tabEnterTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): EnterTransition? {
@@ -417,7 +429,7 @@ internal fun tabEnterTransition(
     return fadeIn(fade) + slideInHorizontally(slide) { full -> (full * TAB_SLIDE_RATIO * dir).toInt() }
 }
 
-/** 页签离场的方向感知横向滑动（反向全幅滑出）。 */
+/** 页签离场的方向感知横向滑动（反向轻移淡出）。 */
 internal fun tabExitTransition(
     scope: AnimatedContentTransitionScope<NavBackStackEntry>,
 ): ExitTransition? {

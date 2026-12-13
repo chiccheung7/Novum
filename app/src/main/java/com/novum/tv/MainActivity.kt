@@ -1,43 +1,107 @@
 package com.novum.tv
 
-import android.os.Bundle
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.novum.tv.cast.CastReceiverOption
+import com.novum.tv.cast.DlnaCastController
+import com.novum.tv.cast.DlnaReceiver
+import com.novum.tv.cast.LocalCastReceiver
+import com.novum.tv.core.designsystem.R as DesignR
 import com.novum.tv.perf.attachJankStats
 import com.novum.tv.ui.NovumApp
-import dagger.hilt.android.AndroidEntryPoint
 import com.novum.tv.ui.screen.login.UhdBrowserAuthorization
+import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/**
- * Novum 的唯一 Activity：单 Activity + 纯 Compose 架构的宿主。
- *
- * 职责边界：
- * - 只负责窗口级配置（edge-to-edge）与 Compose 内容挂载；
- * - 不承载任何业务逻辑，页面切换与状态管理分别由 Navigation 与 ViewModel 承担。
- *
- * TV 应用不存在多 Activity 跳转，页面通过 [com.novum.tv.navigation.NovumNavHost] 注册路由。
- */
+/** Hosts Compose and scopes the optional DLNA receiver to the visible TV window. */
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @Inject lateinit var browserAuthorization: UhdBrowserAuthorization
+    @Inject lateinit var castController: DlnaCastController
+    private var receiver: DlnaReceiver? = null
+    private var enabled by mutableStateOf(false)
+    private var visible = false
+    private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startIfVisible() else {
+            enabled = false
+            Toast.makeText(this, DesignR.string.cast_local_network_denied, Toast.LENGTH_LONG).show()
+        }
+    }
 
-    /**
-     * 创建 Activity 并挂载 Compose 内容树。
-     *
-     * @param savedInstanceState 系统重建时恢复的状态。
-     */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         receiveAuthorization(intent)
         enableEdgeToEdge()
-        // JankStats 采样：debug 变体挂真监听，release 源集 no-op（变体优先级解析）
         attachJankStats(window)
+        enabled = savedInstanceState?.getBoolean("dlna") == true
         setContent {
-            NovumApp()
+            CompositionLocalProvider(LocalCastReceiver provides CastReceiverOption(enabled, ::setReceiving)) {
+                NovumApp()
+            }
         }
+        // LAN Emby and Jellyfin servers also require this permission, independent of DLNA.
+        if (savedInstanceState == null && needsPermission()) localNetworkPermission.launch(LOCAL_NETWORK_PERMISSION)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("dlna", enabled)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun needsPermission() = Build.VERSION.SDK_INT >= 37 &&
+        checkSelfPermission(LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED
+
+    private fun setReceiving(value: Boolean) {
+        enabled = value
+        if (!value) {
+            closeReceiver()
+            castController.stop()
+        } else if (needsPermission()) localNetworkPermission.launch(LOCAL_NETWORK_PERMISSION)
+        else startIfVisible()
+    }
+
+    private fun startIfVisible() {
+        if (!visible || !enabled || receiver != null || needsPermission()) return
+        val next = DlnaReceiver(applicationContext, castController)
+        receiver = next
+        next.start { ready ->
+            runOnUiThread {
+                if (receiver !== next) return@runOnUiThread
+                if (!ready) setReceiving(false)
+                Toast.makeText(this, if (ready) DesignR.string.cast_receiver_active else DesignR.string.cast_receiver_failed,
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun closeReceiver() {
+        val previous = receiver
+        receiver = null
+        previous?.close()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        startIfVisible()
+    }
+
+    override fun onStop() {
+        visible = false
+        closeReceiver()
+        if (!isChangingConfigurations) castController.stop()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -55,5 +119,9 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == Intent.ACTION_VIEW) browserAuthorization.receive(intent.dataString)
         // Do not retain a consumed code in the Activity's saved/restored Intent.
         if (intent?.data?.scheme == "uhdnow") intent.data = null
+    }
+
+    private companion object {
+        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

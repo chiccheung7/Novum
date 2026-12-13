@@ -114,7 +114,7 @@ fun SettingsScreen(
     var contentHasFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(selectedSection) {
-        if (selectedSection == SettingsSection.Network) linePickerViewModel.ensureLoaded()
+        if (selectedSection == SettingsSection.Network && viewModel.supportsLinePicker) linePickerViewModel.ensureLoaded()
     }
     val currentLine = pickerState.currentLine(pinnedLine)
     val currentLineName = currentLine?.value?.displayName?.takeIf { it.isNotBlank() }
@@ -441,13 +441,20 @@ private fun SectionContent(
 
                     SettingsSection.Network -> {
                         // 播放线路置顶；锁定时展示线路名，未锁定时自动选取延迟最低的线路。
-                        SettingRow(
+                        if (viewModel.supportsLinePicker) SettingRow(
                             label = stringResource(R.string.settings_playback_line),
                             value = pinnedLineLabel.ifBlank {
                                 stringResource(R.string.settings_playback_line_auto)
                             },
                             onAction = onOpenLinePicker,
                         )
+                        com.novum.tv.cast.LocalCastReceiver.current?.let { receiver ->
+                            SettingsSwitchRow(
+                                text = stringResource(R.string.cast_receiver_option),
+                                checked = receiver.enabled,
+                                onCheckedChange = receiver.onChange,
+                            )
+                        }
                         if (viewModel.nativeFeaturesAvailable) UhdSpeedTestSettings()
                     }
 

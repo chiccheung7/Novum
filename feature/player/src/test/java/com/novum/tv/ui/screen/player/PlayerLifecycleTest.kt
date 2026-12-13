@@ -17,6 +17,18 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlayerLifecycleTest {
     @Test
+    fun castPlayerWaitsForCurrentSenderIntentOnReturnToForeground() {
+        val owner = TestOwner(Lifecycle.State.STARTED)
+        val player = FakePlayer(playWhenReady = true)
+        val remove = observePlayerLifecycle(player.instance, owner.lifecycle, resumeAutomatically = false)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        assertFalse(player.playWhenReady)
+        assertEquals(0, player.playCalls)
+        remove()
+    }
+
+    @Test
     fun playingOrBufferingPlayerPausesOnStopAndResumesOnStart() {
         val owner = TestOwner(Lifecycle.State.STARTED)
         val player = FakePlayer(playWhenReady = true)

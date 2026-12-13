@@ -75,6 +75,7 @@ class DefaultMediaRepository @Inject constructor(
                 .views(uid = userId)
                 .Items
                 .mapNotNull { dto -> dto.toLibrary(server) }
+                .distinctBy { it.id }
         }
     }
 
@@ -172,7 +173,7 @@ class DefaultMediaRepository @Inject constructor(
     /** 人物搜索只映射服务器 `/Persons` 响应，不查询本地索引或派生本地候选。 */
     override suspend fun searchPersons(query: String, limit: Int): List<PersonRef> {
         val owner = sessionHolder.capture()
-        if (owner.serviceKind != ServiceKind.Emby) return emptyList()
+        if (owner.serviceKind !in setOf(ServiceKind.Emby, ServiceKind.Jellyfin)) return emptyList()
         val people = withContext(dispatchers.io) {
             val server = owner.server
             val userId = owner.userId
@@ -398,6 +399,7 @@ class DefaultMediaRepository @Inject constructor(
             // explicit source. A renamed recent-updates library is just another choice.
             val preferences = settings.settings.first()
             val allLibraries = api.views(uid = userId).Items.mapNotNull { dto -> dto.toLibrary(server) }
+                .distinctBy { it.id }
             val sourceId = preferences.homeHeroSourceIdFor(owner.playbackPrefsNamespace())
                 ?: allLibraries.firstOrNull {
                     it.kind == "movies" || it.kind == "tvshows" ||
@@ -554,7 +556,7 @@ class DefaultMediaRepository @Inject constructor(
         block: suspend (SessionSnapshot) -> NovumResult<T>,
     ): NovumResult<T> {
         val owner = sessionHolder.capture()
-        if (owner.serviceKind != ServiceKind.Emby) return failureOf(NovumError.Unauthorized())
+        if (owner.serviceKind !in setOf(ServiceKind.Emby, ServiceKind.Jellyfin)) return failureOf(NovumError.Unauthorized())
         // Navigation can resume Home/Detail before the previous player's final HTTP
         // report finishes. Read after all reports already registered for this account.
         playbackSync.awaitReports(owner)

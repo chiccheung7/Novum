@@ -48,6 +48,54 @@ class HomeViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
+    fun favoriteConfirmationSurvivesAnOlderRefreshAndIgnoresRepeatKeys() = runTest {
+        val refresh = CompletableDeferred<NovumResult<HomeFeed>>()
+        val change = CompletableDeferred<NovumResult<Boolean>>()
+        var reads = 0
+        var writes = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()) {
+            override suspend fun feed() = if (reads++ == 0) NovumResult.Success(testFeed()) else refresh.await()
+            override suspend fun setFavorite(itemId: String, favorite: Boolean): NovumResult<Boolean> {
+                assertEquals("h1", itemId)
+                assertTrue(favorite)
+                writes++
+                return change.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        val hero = successFeed(vm).hero.single()
+        vm.refresh()
+        repeat(3) { vm.toggleFavorite(hero) }
+        runCurrent()
+        assertEquals(1, writes)
+        assertEquals(false, successFeed(vm).hero.single().isFavorite)
+        change.complete(NovumResult.Success(true))
+        runCurrent()
+        assertTrue(successFeed(vm).hero.single().isFavorite)
+        refresh.complete(NovumResult.Success(testFeed()))
+        advanceUntilIdle()
+        assertTrue(successFeed(vm).hero.single().isFavorite)
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun favoriteFailureKeepsTheOriginalStateAndAllowsRetry() = runTest {
+        var attempts = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()) {
+            override suspend fun setFavorite(itemId: String, favorite: Boolean) =
+                if (attempts++ == 0) NovumResult.Failure(NovumError.Unauthorized()) else NovumResult.Success(favorite)
+        }, NoopAuthRepository)
+        runCurrent()
+        val hero = successFeed(vm).hero.single()
+        vm.toggleFavorite(hero)
+        runCurrent()
+        assertEquals(false, successFeed(vm).hero.single().isFavorite)
+        vm.toggleFavorite(hero)
+        advanceUntilIdle()
+        assertTrue(successFeed(vm).hero.single().isFavorite)
+    }
+
+    @Test
     fun aPendingSilentRefreshKeepsTheExistingFeedAndFocusUntilItsResponseArrives() = runTest {
         val response = CompletableDeferred<NovumResult<HomeFeed>>()
         var calls = 0
@@ -316,10 +364,6 @@ private fun testFeed(): HomeFeed = HomeFeed(
     ),
 )
 
-/**
- * 最小 FakeMediaRepository：只有 feed 有行为（收藏接口首页已不触达，
- * 保留平凡实现满足接口完整性）。
- */
 private open class FakeMediaRepository(private val feed: HomeFeed) : MediaRepository {
 
     override suspend fun libraries(): NovumResult<List<MediaLibrary>> = NovumResult.Success(emptyList())

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumDimens
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -20,6 +21,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.novum.tv.navigation.HomeRoute
 import com.novum.tv.navigation.LoginRoute
 import com.novum.tv.navigation.NovumNavHost
+import com.novum.tv.cast.CastViewModel
+import com.novum.tv.core.designsystem.R as DesignR
 import com.novum.tv.core.state.UiState
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.NovumStateView
@@ -51,6 +54,8 @@ fun NovumApp(
     appearanceViewModel: AppearanceViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
+    val castViewModel: CastViewModel = hiltViewModel()
+    val castSession by castViewModel.session.collectAsStateWithLifecycle()
     val entry by entryViewModel.entry.collectAsStateWithLifecycle()
     val uiScale by appearanceViewModel.uiScale.collectAsStateWithLifecycle()
 
@@ -68,10 +73,10 @@ fun NovumApp(
                             )
 
                             AppEntryViewModel.Entry.LoggedIn ->
-                                NovumNavHost(startDestination = HomeRoute)
+                                NovumNavHost(startDestination = HomeRoute, castViewModel = castViewModel)
 
                             AppEntryViewModel.Entry.LoggedOut ->
-                                NovumNavHost(startDestination = LoginRoute())
+                                NovumNavHost(startDestination = LoginRoute(), castViewModel = castViewModel)
 
                             is AppEntryViewModel.Entry.RestoreFailed ->
                                 NovumStateView(
@@ -83,6 +88,11 @@ fun NovumApp(
                                         .fillMaxSize(),
                                 )
                         }
+                    }
+
+                    val connected = stringResource(DesignR.string.cast_phone_connected, castSession?.title.orEmpty().take(48))
+                    androidx.compose.runtime.LaunchedEffect(castSession?.id, castSession?.started) {
+                        if (castSession?.started == true) toastViewModel.controller.show(connected)
                     }
 
                     NovumToastHost(

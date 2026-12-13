@@ -1,6 +1,7 @@
 package com.novum.tv.ui.screen.login
 
 import android.app.Application
+import com.novum.tv.data.session.ServiceKind
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -78,7 +79,7 @@ class LoginScreenLayoutTest {
         composeRule.onNode(hasText("选择媒体服务")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         action("Emby").assertIsFocused()
-        composeRule.onNode(hasText("Jellyfin")).assertDoesNotExist()
+        action("Jellyfin").assertIsDisplayed()
         listOf("连接已有的 Emby 或 UHDNow 服务", "连接自己的媒体库", "使用 UHDNow 账号登录", "首次登录需设置服务器",
             "方向键选择　　OK 确认　　遥控器返回上一步").forEach { text ->
             composeRule.onNode(hasText(text)).assertDoesNotExist()
@@ -87,6 +88,8 @@ class LoginScreenLayoutTest {
         assertFocusedChoiceHasVisibleEdges("Emby")
 
         action("Emby").performKeyInput { pressKey(Key.DirectionRight) }
+        action("Jellyfin").assertIsFocused()
+        action("Jellyfin").performKeyInput { pressKey(Key.DirectionRight) }
         action("UHDNow").assertIsFocused()
         composeRule.mainClock.advanceTimeBy(300)
         assertFocusedChoiceHasVisibleEdges("UHDNow")
@@ -550,8 +553,8 @@ private class RecordingLoginRepository : AuthRepository by NoopAuthRepository {
     val servers = mutableListOf<String>()
     val codes = mutableListOf<String?>()
 
-    override suspend fun loginForIntent(
-        intent: LoginIntent, rawServer: String, username: String, password: String, remember: Boolean,
+    override suspend fun loginProviderForIntent(
+        intent: LoginIntent, rawServer: String, username: String, password: String, serviceKind: ServiceKind, remember: Boolean,
     ): NovumResult<Session> = login(rawServer, username, password, remember)
 
     override suspend fun loginUhdForIntent(

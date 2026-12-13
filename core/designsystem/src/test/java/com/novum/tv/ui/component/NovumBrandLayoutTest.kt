@@ -1,16 +1,17 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -60,28 +61,23 @@ class NovumBrandLayoutTest {
     }
 
     @Test
-    fun navigationUsesACenteredMarkWhenClosedAndOneHorizontalIdentityWhenExpanded() {
-        val navigation = NovumTabNavigationState().apply { modalDrawer = true; active = true }
+    fun browseHeaderKeepsTheBrandTabsAndClockInsideTheSameSafeArea() {
+        val navigation = NovumTabNavigationState().apply { active = true }
         mount {
             CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
-                NovumNavigationDrawer(
-                    current = NovumNavTab.Home, enabled = true, navigation = navigation,
-                    onNavigate = {}, showCalendar = true, showWatchParty = true,
-                ) { Box(Modifier.fillMaxSize()) }
+                NovumBrowseHeader(NovumNavTab.Home, {}, nativeFeaturesAvailable = true)
             }
         }
-        val mark = compose.onNodeWithTag("novum-brand-mark").assertIsDisplayed()
-            .fetchSemanticsNode().boundsInRoot
-        assertEquals(40f, mark.center.x, .5f)
-        assertEquals(32f, mark.height, .5f)
-        compose.onNodeWithTag("novum-brand-lockup").assertDoesNotExist()
-
-        compose.runOnIdle { assertTrue(navigation.openDrawer()) }
         val horizontal = compose.onNodeWithTag("novum-brand-lockup").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val clock = compose.onNodeWithTag("novum-header-clock").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
         assertEquals(28f, horizontal.height, .5f)
         assertEquals(28f * 489f / 130f, horizontal.width, .5f)
-        assertTrue(horizontal.left >= 12f && horizontal.right <= 244f)
+        assertEquals(NovumDimens.SafeHorizontal.value, horizontal.left, .5f)
+        assertEquals(1280f - NovumDimens.SafeHorizontal.value, clock.right, .5f)
+        assertTrue(horizontal.right < compose.onNodeWithContentDescription("首页").fetchSemanticsNode().boundsInRoot.left)
+        assertTrue(clock.left > compose.onNodeWithContentDescription("设置").fetchSemanticsNode().boundsInRoot.right)
         compose.onNodeWithTag("novum-brand-mark").assertDoesNotExist()
     }
 

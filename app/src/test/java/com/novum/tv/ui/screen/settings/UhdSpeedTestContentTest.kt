@@ -29,8 +29,10 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.novum.tv.core.error.NovumError
 import com.novum.tv.data.remote.uhd.UhdSpeedMeasurement
 import com.novum.tv.data.remote.uhd.UhdSpeedSample
+import com.novum.tv.data.remote.uhd.UhdSpeedTransferException
 import com.novum.tv.data.repository.uhd.UhdSpeedTestPhase
 import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
@@ -106,6 +108,13 @@ class UhdSpeedTestContentTest {
             SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.25f, 0f..1f),
         ))
         composeRule.runOnIdle {
+            state.value = state.value.copy(progress = UhdSpeedTestProgress("测试线路",
+                UhdSpeedSample(64 * MIB, 2000, 8.1, 12.3, 20.0), UhdSpeedTestPhase.Report, 64))
+        }
+        composeRule.onNodeWithText("平均速度 · Mbps").assertExists()
+        composeRule.onNodeWithTag("uhd-speed-readout").assertTextEquals("8.1")
+        composeRule.onNodeWithText("1.0 MB/s · 下载耗时 2000 ms").assertExists()
+        composeRule.runOnIdle {
             state.value = UhdSpeedTestState(selectedSizeMiB = 64,
                 result = UhdSpeedTestResult("测试线路", "", UhdSpeedMeasurement(64 * MIB, 2000, 8.1, 20.0, 8), true, 64))
         }
@@ -116,6 +125,18 @@ class UhdSpeedTestContentTest {
         composeRule.onNodeWithTag("uhd-speed-progress").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(1f, 0f..1f),
         ))
+    }
+
+    @Test
+    fun cooldownAndTransferFailuresGiveSpecificAdvice() {
+        val state = mutableStateOf(UhdSpeedTestState(error = NovumError.Server(429, "请在 10 秒后重试测速")))
+        composeRule.setContent { NovumTheme { UhdSpeedTestContent(state.value, {}) } }
+        composeRule.onNodeWithTag("uhd-speed-status").assertTextEquals("请在 10 秒后重试测速")
+        composeRule.runOnIdle {
+            state.value = UhdSpeedTestState(error = NovumError.Network(
+                UhdSpeedTransferException(UhdSpeedTransferException.Reason.UnexpectedSize)))
+        }
+        composeRule.onNodeWithTag("uhd-speed-status").assertTextEquals("收到的数据量与所选测试大小不符，请检查线路")
     }
 
     @Test

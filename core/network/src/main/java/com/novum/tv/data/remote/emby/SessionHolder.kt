@@ -35,8 +35,8 @@ data class SessionSnapshot(
 
     /** Stable account/server identity for local item preferences; never persists a credential. */
     fun playbackPrefsNamespace(): String? {
-        if (token.isBlank() || (userId.isBlank() && serviceKind == ServiceKind.Emby)) return null
-        val server = (if (serviceKind == ServiceKind.Emby) server else accountServer).toHttpUrlOrNull() ?: return null
+        if (token.isBlank() || (userId.isBlank() && serviceKind != ServiceKind.UhdNow)) return null
+        val server = (if (serviceKind == ServiceKind.UhdNow) accountServer else server).toHttpUrlOrNull() ?: return null
         val canonicalServer = server.newBuilder()
             .username("")
             .password("")
@@ -58,9 +58,11 @@ data class SessionSnapshot(
             .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
-    /** Client metadata uses the same captured device identity as the request token. */
-    fun authorizationHeader(): String = buildString {
-        append("MediaBrowser Client=\"Novum\"")
+    /** Client metadata for Emby and Jellyfin uses the same captured device identity as its token. */
+    fun authorizationHeader(token: String? = null): String = buildString {
+        append("MediaBrowser ")
+        token?.takeIf { it.isNotBlank() }?.let { append("Token=\"$it\", ") }
+        append("Client=\"Novum\"")
         append(", Device=\"Android TV\"")
         append(", DeviceId=\"")
         append(deviceId.ifBlank { "unknown" })

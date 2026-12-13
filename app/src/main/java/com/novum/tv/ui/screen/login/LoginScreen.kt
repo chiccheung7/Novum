@@ -181,8 +181,22 @@ fun LoginScreen(
                                 loginProviders.forEach { provider ->
                                     LoginChoiceCard(provider.name,
                                         onClick = { viewModel.selectProvider(provider.kind) },
-                                        logo = if (provider.kind == ServiceKind.Emby) com.novum.tv.R.drawable.emby_service_logo else com.novum.tv.R.drawable.uhdnow_service_logo,
+                                        logo = when (provider.kind) {
+                                            ServiceKind.Emby -> com.novum.tv.R.drawable.emby_service_logo
+                                            ServiceKind.Jellyfin -> null
+                                            ServiceKind.UhdNow -> com.novum.tv.R.drawable.uhdnow_service_logo
+                                        },
+                                        icon = if (provider.kind == ServiceKind.Jellyfin) NovumIcons.Server else null,
                                         modifier = Modifier.weight(1f).then(if (state.serviceKind == provider.kind) Modifier.focusRequester(first) else Modifier))
+                                }
+                            }
+                            com.novum.tv.cast.LocalCastReceiver.current?.let { receiver ->
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = { receiver.onChange(!receiver.enabled) },
+                                    colors = loginSecondaryButtonColors(),
+                                ) {
+                                    Text(stringResource(if (receiver.enabled) R.string.cast_disable else R.string.cast_enable))
                                 }
                             }
                         }

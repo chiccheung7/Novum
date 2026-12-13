@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.toRoute
 import com.novum.tv.core.capability.CapabilityProvider
+import com.novum.tv.core.cast.CastSession
 import com.novum.tv.core.data.di.ApplicationScope
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
@@ -151,12 +152,15 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
 
     /** 当前播放条目 id（剧集为具体分集）。 */
-    internal val itemId: String = savedStateHandle.toRoute<PlayerRoute>().itemId
+    private val route = savedStateHandle.toRoute<PlayerRoute>()
+    internal val itemId: String = route.itemId
+    internal val isExternalCast: Boolean get() = route.externalSessionId != null
+    private var castSource: CastSession? = null
 
     /** 路由起播位置覆盖：详情页「从头播放」传 0；null 走默认续播/片头跳过规则。 */
-    private val routeStartMs: Long? = savedStateHandle.toRoute<PlayerRoute>().startPositionMs
+    private val routeStartMs: Long? = route.startPositionMs
     /** 指定版本（详情页版本选择带入）。 */
-    private val routeMediaSourceId: String? = savedStateHandle.toRoute<PlayerRoute>().mediaSourceId
+    private val routeMediaSourceId: String? = route.mediaSourceId
 
     private val markerOwner = playbackPrefs.markerOwner()
     private var markerScope: ItemPlaybackPrefsStore.MarkerScope? = null
@@ -368,6 +372,7 @@ class PlayerViewModel @Inject constructor(
                 },
             )
         }
+        if (isExternalCast) return
         viewModelScope.launch {
             runCatchingSuspend {
                 playbackPrefs.update(
@@ -657,7 +662,15 @@ class PlayerViewModel @Inject constructor(
                 }
             }.onFailure { logger.w(TAG, "Marker skip settings could not be observed", it) }
         }
-        load()
+        if (!isExternalCast) load()
+    }
+
+    /** Bind only the in-memory source for this route. A restored, expired route has no URL. */
+    internal fun bindExternalCast(session: CastSession) {
+        if (!session.started || route.externalSessionId != session.id) return
+        if (castSource?.retryRevision == session.retryRevision) return
+        castSource = session
+        load(session.positionMs)
     }
 
     /**
@@ -668,6 +681,23 @@ class PlayerViewModel @Inject constructor(
      * 优先级：重载显式指定 > 路由「从头播放」 > 默认规则。
      */
     fun load(startOverrideMs: Long? = null) {
+        if (isExternalCast) {
+            val source = castSource ?: return
+            val plan = PlaybackPlan(
+                url = source.url, method = PlayMethod.DirectPlay, audioTracks = emptyList(),
+                subtitleTracks = emptyList(), subtitles = emptyList(), durationMs = null,
+                startPositionMs = (startOverrideMs ?: source.positionMs).coerceAtLeast(0L),
+                accountNamespace = null, authorizationOrigin = null,
+                sourceMimeType = source.mimeType,
+            )
+            _state.update { it.copy(
+                plan = UiState.Success(plan), title = source.title, logoUrl = null, artworkUrl = null,
+                offloadCapable = audioPassthroughAvailable, playbackAttempt = it.playbackAttempt + 1,
+            ) }
+            method = PlayMethod.DirectPlay
+            playSessionId = null
+            return
+        }
         replan {
             _state.update { it.copy(plan = UiState.Loading) }
             // 先取详情：标题与续播位置都来自它；失败不阻塞播放
@@ -883,6 +913,7 @@ class PlayerViewModel @Inject constructor(
      * 位置并重新取计划；轨道记忆由新版本中的实际轨道元数据重新匹配。
      */
     fun selectMediaVersion(sourceId: String, positionMs: Long, activePlan: PlaybackPlan? = null) {
+        if (isExternalCast) return
         val previous = activePlan ?: _state.value.data ?: return
         if (sourceId.isBlank() || sourceId == previous.mediaSourceId || _state.value.versionSwitching) return
         val position = positionMs.coerceAtLeast(0L)
@@ -923,6 +954,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun retryNextLine(positionMs: Long, activePlan: PlaybackPlan? = null) {
+        if (isExternalCast) return load(positionMs)
         val previous = activePlan ?: _state.value.data
         val currentLine = previous?.lineBaseUrl
         val sourceId = previous?.mediaSourceId ?: requestedMediaSourceId
@@ -955,6 +987,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Refresh the same local playback source after an explicit retry or transient network failure. */
     fun retryPlayback(positionMs: Long, activePlan: PlaybackPlan? = null, showLoading: Boolean = false) {
+        if (isExternalCast) return load(positionMs)
         val previous = activePlan ?: _state.value.data ?: return
         val sourceId = previous.mediaSourceId ?: requestedMediaSourceId
         val position = positionMs.coerceAtLeast(0L)
@@ -1010,7 +1043,7 @@ class PlayerViewModel @Inject constructor(
      *   写死 0 会把服务端「继续观看」进度先打回开头。
      */
     fun onStarted(positionMs: Long) {
-        if (stopped) return
+        if (stopped || isExternalCast) return
         val eventMethod = method
         val eventSessionId = playSessionId
         // Register the write before returning to Compose/navigation. The data-layer
@@ -1026,7 +1059,7 @@ class PlayerViewModel @Inject constructor(
     fun onProgress(positionMs: Long, isPaused: Boolean = false, activePlan: PlaybackPlan? = null) {
         // The outgoing Compose screen may stay alive for a navigation animation.
         // A late timer/seek/pause callback must never overwrite its final stop.
-        if (stopped) return
+        if (stopped || isExternalCast) return
         val eventMethod = activePlan?.method ?: method
         val eventSessionId = if (activePlan != null) activePlan.playSessionId else playSessionId
         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1045,7 +1078,7 @@ class PlayerViewModel @Inject constructor(
      * @param positionMs 退出位置（片尾附近由界面传完整时长，见 PlayerScreen）。
      */
     fun onStopped(positionMs: Long) {
-        if (stopped) return
+        if (stopped || isExternalCast) return
         stopped = true
         // appScope 在 IO 线程执行前可能已经重取计划；事件属于调用瞬间的会话。
         val eventMethod = method
@@ -1055,7 +1088,7 @@ class PlayerViewModel @Inject constructor(
 
     /** A player end callback is distinct from a user leaving or changing episodes. */
     fun onFinished(positionMs: Long) {
-        if (stopped) return
+        if (stopped || isExternalCast) return
         stopped = true
         val eventMethod = method
         val eventSessionId = playSessionId

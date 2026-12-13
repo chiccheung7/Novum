@@ -1,0 +1,22 @@
+package com.novum.tv.cast
+
+import androidx.lifecycle.ViewModel
+import com.novum.tv.core.cast.CastSession
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.flow.StateFlow
+
+@HiltViewModel
+class CastViewModel @Inject constructor(
+    private val controller: DlnaCastController,
+) : ViewModel() {
+    val session: StateFlow<CastSession?> = controller.session
+    fun updatePlayer(source: CastSession, positionMs: Long, durationMs: Long?, playWhenReady: Boolean) =
+        controller.updatePlayer(source, positionMs, durationMs, playWhenReady)
+
+    fun stop(sessionId: String) = controller.stopPlayer(sessionId)
+
+    fun playbackFailed(sessionId: String, positionMs: Long) = controller.playbackFailed(sessionId, positionMs)
+
+    fun retry(sessionId: String) { controller.requestPlay(sessionId) }
+}

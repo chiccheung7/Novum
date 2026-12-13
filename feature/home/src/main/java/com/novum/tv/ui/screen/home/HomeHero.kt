@@ -12,7 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.tv.material3.Border
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
@@ -33,7 +35,6 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.ui.component.NovumImage
-import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
@@ -41,16 +42,11 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
-/** Official 960 × 540 immersive carousel geometry, shared by content and skeleton. */
-internal val HOME_HERO_HEIGHT = 380.dp
-internal val HOME_HERO_CONTENT_WIDTH = 484.dp
-internal val HOME_HERO_BOTTOM = 24.dp
+/** The space below the feature holds a complete landscape row and both caption lines. */
+internal val HOME_HERO_CONTENT_WIDTH = 432.dp
+internal val HOME_HERO_BOTTOM = 6.dp
+internal val HOME_ROW_GAP = 12.dp
 
-/**
- * Information is bottom aligned inside the 380dp featured area. It may grow for
- * accessibility text instead of compressing the actions or overlapping the next row.
- * Horizontal keys at the action edges change the slide and keep the action focused.
- */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 internal fun HeroSection(
@@ -60,14 +56,13 @@ internal fun HeroSection(
     firstFocus: FocusRequester?,
     onPlayFocused: ((Boolean) -> Unit)? = null,
     onActionFocusChanged: ((Boolean) -> Unit)? = null,
-    topBarFocus: FocusRequester? = null,
+    onFavorite: (HomeEntry) -> Unit = {},
     pageIndex: Int = 0,
     pageCount: Int = 1,
     onPageChange: (Int) -> Unit = {},
 ) {
-    val navigation = LocalNovumTabNavigation.current
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val contentTopInset = maxOf(100.dp, novumTabContentInset() + 24.dp)
+    val contentTopInset = novumTabContentInset() + 4.dp
     Box(
         modifier = Modifier.fillMaxWidth().heightIn(min = adaptiveHeroInfoZoneHeight(windowHeight)),
         contentAlignment = Alignment.BottomStart,
@@ -82,50 +77,58 @@ internal fun HeroSection(
                     addAll(entry.genres.take(2))
                     entry.officialRating?.takeIf { it.isNotBlank() }?.let(::add)
                     entry.runtimeMinutes?.let { add(formatRuntime(it)) }
-                    entry.resolution?.let(::add)
-                    addAll(entry.videoFormats.take(2))
                 }
                 var logoFailed by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
                 val showLogo = !entry.logoUrl.isNullOrBlank() && !logoFailed
-                Box(Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
                     if (!showLogo) {
-                        Text(entry.title, style = NovumType.Title, color = NovumPalette.Paper,
+                        Text(entry.title, style = NovumType.Display, color = NovumPalette.Paper,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (showLogo) {
                         NovumImage(
-                            entry.logoUrl, entry.title, Modifier.width(320.dp).height(52.dp),
+                            entry.logoUrl, entry.title, Modifier.width(320.dp).height(56.dp),
                             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                             alignment = Alignment.CenterStart,
                             onLoadState = { if (!it) logoFailed = true },
                         )
                     }
                 }
-                if (metadata.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val formats = (listOfNotNull(entry.resolution) + entry.videoFormats).filter(String::isNotBlank).distinct().take(2)
+                if (metadata.isNotEmpty() || formats.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (metadata.isNotEmpty()) {
+                            Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
+                                modifier = Modifier.weight(1f, fill = false), color = NovumPalette.PaperMuted,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        formats.forEach { label ->
+                            Text(label, style = NovumType.Label, color = NovumPalette.Paper,
+                                modifier = Modifier.widthIn(max = 104.dp)
+                                    .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Badge)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(12.dp))
                 entry.overview?.takeIf { it.isNotBlank() }?.let { overview ->
                     Text(overview, style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
-                        minLines = 2, maxLines = adaptiveHeroOverviewLines(HOME_HERO_HEIGHT), overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(28.dp))
+                        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(18.dp))
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     HeroAction(onClick = { onPlay(entry) }, primary = true,
-                        modifier = Modifier.then(topBarFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier).then(firstFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        modifier = Modifier.then(firstFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
                             .onFocusChanged { state ->
                                 onPlayFocused?.invoke(state.isFocused)
                                 onActionFocusChanged?.invoke(state.hasFocus)
                             }
                             .onPreviewKeyEvent {
-                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft &&
-                                    navigation?.modalDrawer == true && navigation.active) {
-                                    navigation.openDrawer()
+                                if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
+                                    onPageChange((pageIndex - 1 + pageCount) % pageCount)
                                     true
-                                } else if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
-                                    onPageChange((pageIndex - 1 + pageCount) % pageCount); true
                                 } else false
                             },
                     ) {
@@ -134,12 +137,29 @@ internal fun HeroSection(
                         Text(stringResource(R.string.home_hero_play), style = NovumType.ButtonLg, maxLines = 1)
                     }
                     HeroAction(onClick = { onDetail(entry.seriesId ?: entry.id) },
-                        modifier = Modifier.then(topBarFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier).onPreviewKeyEvent {
-                            if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
-                                onPageChange((pageIndex + 1) % pageCount); true
-                            } else false
-                        }.onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) },
-                    ) { Text(stringResource(R.string.home_hero_detail), style = NovumType.ButtonLg, maxLines = 1) }
+                        modifier = Modifier.onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) },
+                    ) {
+                        Icon(NovumIcons.Info, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.home_hero_detail), style = NovumType.ButtonLg, maxLines = 1)
+                    }
+                    HeroAction(
+                        onClick = { onFavorite(entry) },
+                        iconOnly = true,
+                        modifier = Modifier.onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) }
+                            .onPreviewKeyEvent {
+                                if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionRight) {
+                                    onPageChange((pageIndex + 1) % pageCount)
+                                    true
+                                } else false
+                            },
+                    ) {
+                        Icon(
+                            if (entry.isFavorite) NovumIcons.Check else NovumIcons.Add,
+                            stringResource(if (entry.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite),
+                            Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
             if (pageCount > 1) {
@@ -164,14 +184,18 @@ private fun HeroAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
+    iconOnly: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
+        modifier = if (iconOnly) modifier.size(40.dp) else modifier.heightIn(min = 40.dp),
+        border = ButtonDefaults.border(
+            focusedBorder = Border(BorderStroke(2.dp, NovumPalette.Paper), inset = 4.dp, shape = NovumShapes.Pill),
+        ),
         shape = ButtonDefaults.shape(NovumShapes.Pill),
         scale = ButtonDefaults.scale(focusedScale = 1.05f, pressedScale = 1f),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        contentPadding = if (iconOnly) PaddingValues(0.dp) else PaddingValues(horizontal = 18.dp, vertical = 8.dp),
         colors = ButtonDefaults.colors(
             containerColor = if (primary) NovumPalette.Paper else NovumPalette.SurfaceHigh,
             contentColor = if (primary) NovumPalette.Ink else NovumPalette.Paper,
@@ -184,8 +208,7 @@ private fun HeroAction(
     )
 }
 
-internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp = HOME_HERO_HEIGHT
-internal fun adaptiveHeroOverviewLines(zoneHeight: Dp): Int = 2
+internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp = (windowHeight * 0.55f).coerceIn(284.dp, 600.dp)
 
 @Composable
 private fun formatRuntime(minutes: Int): String = when {

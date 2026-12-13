@@ -43,8 +43,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.ExitConfirmGate
@@ -59,7 +57,6 @@ import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumBrowseScaffold
-import com.novum.tv.ui.component.NovumNavTab
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
@@ -70,16 +67,16 @@ import kotlinx.coroutines.launch
  * 首页：应用第一屏。
  *
  * 首页由 Hero、继续观看行和各媒体库内容行组成，内容置于全屏背景之上。
- * 导航宿主提供侧栏；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
+ * 导航宿主提供顶栏；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
  *
  * 交互约定：
  * - 进入页面首焦落在 Hero 播放 CTA；无 Hero 时回落到继续观看卡或首个分库卡。
- * - 根内容左边界由导航宿主接入模态侧栏。
+ * - 从推荐操作区按上进入当前顶栏页签。
  * - 从详情或播放页返回时，静默刷新继续观看和收藏状态。
  * - 内容区按 Back 滚回顶部并聚焦 Hero 播放 CTA；焦点已在 CTA（或无 Hero）时触发二次退出。
  * - 卡片点击进入详情；Hero 播放 CTA 直接播放电影/分集，剧集先解析默认播放集。
  *
- * 同包分区件：[FullScreenBackdrop]（全屏背景，HomeBackdrop.kt）、[HeroSection]（信息块与双 CTA，HomeHero.kt）、
+ * 同包分区件：[FullScreenBackdrop]（全屏背景，HomeBackdrop.kt）、[HeroSection]（信息块与播放、详情、收藏，HomeHero.kt）、
  * [HomeSectionRow]/[HomeLatestSection]/[EntryCard]（内容行族，HomeSections.kt）。
  *
  * @param onOpenDetail 打开条目详情页。
@@ -87,7 +84,6 @@ import kotlinx.coroutines.launch
  * @param onOpenSeriesResume 继续观看行的剧集卡直达集级语境：
  *  参数为剧集 id，导航层带 focusCurrentEpisode=true 进详情页；电影条目仍走
  *  [onOpenDetail]。null 时继续观看行整体回落 [onOpenDetail]（预览/测试用）。
- * @param onNavigateTab 顶栏页签导航回调。
  * @param onOpenLibrary 打开某个媒体库的网格页（「查看全部」），参数为库 id 与名称。
  * @param viewModel 页面 ViewModel。
  */
@@ -95,7 +91,6 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     onOpenDetail: (String) -> Unit,
     onPlay: (String) -> Unit,
-    onNavigateTab: (NovumNavTab) -> Unit,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenSeriesResume: ((String) -> Unit)? = null,
@@ -144,6 +139,19 @@ fun HomeScreen(
         if (heroPlaybackErrorMessage != null) {
             toastSink.show(heroPlaybackErrorMessage)
             viewModel.consumeHeroPlaybackError()
+        }
+    }
+    val added = stringResource(R.string.toast_favorite_added)
+    val removed = stringResource(R.string.toast_favorite_removed)
+    val failed = stringResource(R.string.detail_favorite_failed)
+    LaunchedEffect(viewModel, toastSink, added, removed, failed) {
+        viewModel.favoriteFeedback.collect { result ->
+            val message = when (result.valueOrNull()) {
+                true -> added
+                false -> removed
+                null -> failed
+            }
+            toastSink.show(message)
         }
     }
     val exitGate = remember { ExitConfirmGate() }
@@ -201,13 +209,13 @@ fun HomeScreen(
                 onOpenSeriesResume = onOpenSeriesResume,
                 onPlay = { entry -> viewModel.playHero(entry, onPlay) },
                 onOpenLibrary = onOpenLibrary,
-                onNavigateTab = onNavigateTab,
                 firstFocus = firstFocus,
                 isPageVisible = isHomeResumed,
                 onHeroPlayFocusChanged = { heroPlayHasFocus = it },
                 onHeroAvailabilityChanged = { heroPresentationAvailable = it },
                 listState = listState,
-                showCalendar = viewModel.nativeFeaturesAvailable,
+                onFavorite = viewModel::toggleFavorite,
+                onRetry = viewModel::load,
             )
 
             // 首屏用骨架屏而不是「正在加载…」：结构先到位，图片到达时不跳版
@@ -234,7 +242,7 @@ fun HomeScreen(
  *
  * 使用 [NovumBrowseScaffold] 处理首焦、行下标和顶部留白。
  *
- * 侧栏由导航宿主提供；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
+ * 顶栏由导航宿主提供；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
  *
  * @param feed 聚合数据。
  * @param focusEpoch 首焦重锚版本号：load 成功后递增，驱动骨架重试首焦。
@@ -242,7 +250,6 @@ fun HomeScreen(
  * @param onOpenSeriesResume 继续观看行剧集卡直达集级语境（[HomeScreen] 同名参数）。
  * @param onPlay 播放当前 Hero 作品（保留其类型，供页面解析剧集播放目标）。
  * @param onOpenLibrary 打开媒体库网格（「查看全部」）。
- * @param onNavigateTab 顶栏页签导航回调。
  * @param firstFocus 首焦/回锚焦点索取器（由 [HomeScreen] 持有传入）：骨架首焦
  *  Hero 播放 CTA（有 Hero 时）、继续观看/首个分库行首卡（无 Hero 兜底）共用。
  * @param onHeroPlayFocusChanged Hero 播放 CTA 焦点变化回调（Back 分层状态）。
@@ -258,46 +265,16 @@ fun HomeContent(
     onOpenSeriesResume: ((String) -> Unit)? = null,
     onPlay: (HomeEntry) -> Unit,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
-    onNavigateTab: (NovumNavTab) -> Unit = {},
     firstFocus: FocusRequester = remember { FocusRequester() },
     onHeroPlayFocusChanged: ((Boolean) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     heroRotateIdleMs: Long = HERO_ROTATE_IDLE_MS,
     isPageVisible: Boolean = true,
     onHeroAvailabilityChanged: ((Boolean) -> Unit)? = null,
-    showCalendar: Boolean = false,
+    onFavorite: (HomeEntry, (Boolean) -> Unit) -> Unit = { _, _ -> },
+    onRetry: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val hostedNavigation = LocalNovumTabNavigation.current
-    val topBarFocus = hostedNavigation?.takeIf { !it.modalDrawer }?.selectedTabFocus
-
-    // 预取后续 Hero 候选背景图；预取与显示共用解码尺寸以命中内存缓存。
-    val density = LocalDensity.current
-    // 预取尺寸取窗口实际像素：Configuration.screenWidthDp 在分屏/折叠态会失真（lint 亦禁）
-    val windowSize = LocalWindowInfo.current.containerSize
-    val heroPixelSize = heroBackdropPixelSize(windowSize, density)
-    val heroPrefetchUrls = feed.hero.drop(1).take(HERO_PRELOAD_COUNT)
-        .mapNotNull { it.backdropUrl ?: it.imageUrl }
-        .filter { it.isNotBlank() }
-        .distinct()
-    LaunchedEffect(context, heroPrefetchUrls, heroPixelSize, isPageVisible) {
-        if (!isPageVisible) return@LaunchedEffect
-        val loader = SingletonImageLoader.get(context)
-        heroPrefetchUrls.forEach { url ->
-            // execute belongs to this effect: leaving Home or changing its sources/size
-            // cancels unfinished work instead of leaving detached enqueue requests alive.
-            launch {
-                runCatchingSuspend {
-                    loader.execute(
-                        ImageRequest.Builder(context)
-                            .data(url)
-                            .size(heroPixelSize.width, heroPixelSize.height)
-                            .build(),
-                    )
-                }
-            }
-        }
-    }
 
     // 当前展示作品同时驱动背景和 Hero 信息块。
     // 状态不随 feed 实例重建：ON_RESUME 静默刷新返回新 HomeFeed 时，
@@ -306,7 +283,13 @@ fun HomeContent(
     var heroRotateIndex by remember { mutableIntStateOf(0) }
     var settledBackdropUrl by remember { mutableStateOf<String?>(null) }
     var heroActionsHaveFocus by remember { mutableStateOf(false) }
-    val currentBackdropUrl = displayEntry?.let { it.backdropUrl ?: it.imageUrl }
+    val currentBackdropUrl = displayEntry?.heroImageUrl
+    // A focused item removed by a refresh owns a temporary first slot until the next move.
+    val pages = remember(feed.hero, displayEntry) {
+        val held = displayEntry
+        if (held != null && feed.hero.none { it.id == held.id }) listOf(held) + feed.hero else feed.hero
+    }
+    val activePage = pages.indexOfFirst { it.id == displayEntry?.id }.coerceAtLeast(0)
     SideEffect {
         onHeroAvailabilityChanged?.invoke(displayEntry != null)
     }
@@ -341,32 +324,6 @@ fun HomeContent(
 
     // 用户操作信号：任何按键 +1（轮播计时重置；DPAD 导航本身就是按键事件）
     var interactionTick by remember { mutableIntStateOf(0) }
-
-    // 聚焦操作时留出更长的确认时间，仍在到期后继续轮播。
-    // 按键或进出操作区会重新计时；静默数据更新只在此期间保留确认目标。
-    LaunchedEffect(
-        feed.hero,
-        isPageVisible,
-        heroActionsHaveFocus,
-        displayEntry?.id,
-        currentBackdropUrl,
-        heroRotateIdleMs,
-    ) {
-        if (!isPageVisible || feed.hero.isEmpty() ||
-            feed.hero.size == 1 && feed.hero.single().id == displayEntry?.id
-        ) return@LaunchedEffect
-        // 在协程内观察按键计数：长按方向键只取消计时，不让整个首页随 repeat 重组。
-        snapshotFlow { interactionTick }.collectLatest {
-            awaitHeroRotationInterval(
-                settledBackdropUrl = snapshotFlow { settledBackdropUrl },
-                currentBackdropUrl = currentBackdropUrl,
-                intervalMs = heroRotationInterval(heroRotateIdleMs, heroActionsHaveFocus),
-            )
-            val currentIndex = feed.hero.indexOfFirst { it.id == displayEntry?.id }
-            heroRotateIndex = if (currentIndex >= 0) (currentIndex + 1) % feed.hero.size else 0
-            displayEntry = feed.hero[heroRotateIndex]
-        }
-    }
 
     // 背景视差、变暗和溶解由 Hero 行位移驱动。
     val backdropDensity = LocalDensity.current
@@ -419,6 +376,25 @@ fun HomeContent(
         }
     }
 
+    // Stop both the timer and speculative requests while only the library rows are visible.
+    val heroVisible = isPageVisible && !backdropGone && displayEntry != null
+    if (heroVisible) {
+        PrefetchHeroBackdrops(pages, activePage)
+        LaunchedEffect(pages, activePage, heroActionsHaveFocus, heroRotateIdleMs) {
+            if (pages.size < 2) return@LaunchedEffect
+            snapshotFlow { interactionTick }.collectLatest {
+                awaitHeroRotationInterval(
+                    settledBackdropUrl = snapshotFlow { settledBackdropUrl },
+                    currentBackdropUrl = currentBackdropUrl,
+                    intervalMs = heroRotationInterval(heroRotateIdleMs, heroActionsHaveFocus),
+                )
+                val next = pages[(activePage + 1) % pages.size]
+                heroRotateIndex = feed.hero.indexOfFirst { it.id == next.id }.coerceAtLeast(0)
+                displayEntry = next
+            }
+        }
+    }
+
     // 首焦落点：Hero 播放按钮 → 继续观看第一卡 → 第一个分类行首卡；
     // 静默刷新不递增 focusEpoch，避免网络返回时抢走用户焦点。
     val fallbackToResume = displayEntry == null
@@ -441,16 +417,21 @@ fun HomeContent(
                 entry = displayEntry,
                 progress = backdropProgressState,
                 driftPx = backdropDriftPx,
-                onBackdropSettled = { url ->
-                    // Crossfade retains the old image briefly; ignore its late load result.
-                    if (url == currentBackdropUrl) settledBackdropUrl = url
-                },
+                onBackdropSettled = { url -> settledBackdropUrl = url },
             )
         }
 
+        if (displayEntry == null && feed.isEmpty) {
+            HomeStateView(
+                state = UiState.Empty(), onRetry = onRetry, onReauthenticate = {}, onReturn = {},
+                modifier = Modifier.align(Alignment.Center),
+            )
+            return@Box
+        }
         NovumBrowseScaffold(
             listState = listState,
             topInset = if (displayEntry != null) 0.dp else novumTabContentInset(),
+            rowGap = HOME_ROW_GAP,
             focusTopMargin = NovumDimens.FocusBleed,
             includeTabInsetInFocusMargin = hostedNavigation != null,
             // Hero actions have no poster caption below them. Reusing the
@@ -472,12 +453,18 @@ fun HomeContent(
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
                             onActionFocusChanged = { heroActionsHaveFocus = it },
-                            topBarFocus = topBarFocus,
-                            pageIndex = heroRotateIndex,
-                            pageCount = feed.hero.size,
+                            onFavorite = { selected ->
+                                onFavorite(selected) { confirmed ->
+                                    // The current title may no longer be a member of the refreshed feed.
+                                    val visible = displayEntry
+                                    if (visible?.id == selected.id) displayEntry = visible.copy(isFavorite = confirmed)
+                                }
+                            },
+                            pageIndex = activePage,
+                            pageCount = pages.size,
                             onPageChange = { index ->
-                                feed.hero.getOrNull(index)?.let { entry ->
-                                    heroRotateIndex = index
+                                pages.getOrNull(index)?.let { entry ->
+                                    heroRotateIndex = feed.hero.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
                                     displayEntry = entry
                                     interactionTick++
                                 }
@@ -522,12 +509,6 @@ fun HomeContent(
 
     }
 }
-
-/**
- * Hero 候选预加载张数（跳过首张，它本来就可见）。
- * 沉浸列下背景图随焦点逐张消费：预取聚焦卡的相邻几张，左右扫卡零等待。
- */
-private const val HERO_PRELOAD_COUNT = 4
 
 /**
  * Back 回锚的索焦重试帧数：滚回顶部后 Hero 行需要一两帧才重新组合，
@@ -577,13 +558,11 @@ private fun HomeScreenPreview() {
         ),
     )
     NovumTheme {
-        // 预览按首页真实结构：内容（含顶栏行）全部在列表流里
         HomeContent(
             feed = feed,
             onOpenDetail = {},
             onPlay = {},
             onOpenLibrary = { _, _ -> },
-            onNavigateTab = {},
         )
     }
 }

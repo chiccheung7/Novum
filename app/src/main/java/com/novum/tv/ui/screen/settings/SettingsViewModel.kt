@@ -65,6 +65,7 @@ class SettingsViewModel @Inject constructor(
     private val mediaRepository: MediaRepository? = null,
 ) : ViewModel() {
 
+    val supportsLinePicker: Boolean get() = sessionHolder.capture().serviceKind != ServiceKind.Jellyfin
     val nativeFeaturesAvailable: Boolean get() = sessionHolder.capture().serviceKind == ServiceKind.UhdNow
 
     val updateState = appUpdater.state

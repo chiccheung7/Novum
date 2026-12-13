@@ -86,23 +86,25 @@ class PosterGridReturnFocusTest {
     }
 
     @Test
-    fun returnedPosterRemainsAvailableWhenOpeningAndClosingTheDrawer() {
-        mount(focusOnEnter = true, withDrawer = true)
+    fun returnedGridCanReachTheHeaderAndReenterAtTheTop() {
+        mount(focusOnEnter = true, withHeader = true)
         val before = openPoster30()
         compose.runOnIdle { navigation.popBackStack() }
         assertPoster30Returned(before)
         compose.runOnIdle { assertTrue(tabNavigation.hasCurrentContentTarget()) }
-        compose.onNodeWithContentDescription("条目 30")
-            .performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.onNodeWithContentDescription("条目 0")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
         compose.onNodeWithContentDescription("首页").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionRight) }
-        assertPoster30Returned(before)
-        compose.runOnIdle { assertFalse(tabNavigation.drawerOpen); assertEquals(0, loadMoreCalls) }
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithContentDescription("条目 0").assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { assertFalse(tabNavigation.headerFocused); assertEquals(0, loadMoreCalls) }
     }
 
     @Test
     fun emptyReturnWaitsForContentInsteadOfRegisteringAStaleCard() {
-        mount(focusOnEnter = true, withDrawer = true)
+        mount(focusOnEnter = true, withHeader = true)
         openPoster30()
         compose.runOnIdle { items = emptyList(); navigation.popBackStack() }
         compose.waitForIdle()
@@ -116,22 +118,22 @@ class PosterGridReturnFocusTest {
 
     @Test
     fun returnedGridCanReenterContentAfterMovingAndDeletingAnotherPoster() {
-        mount(focusOnEnter = true, withDrawer = true)
+        mount(focusOnEnter = true, withHeader = true)
         openPoster30()
         compose.runOnIdle { navigation.popBackStack() }
         compose.mainClock.advanceTimeBy(700)
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(60)
-        compose.onNodeWithContentDescription("条目 60")
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.onNodeWithContentDescription("条目 0")
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionLeft) }
+            .performKeyInput { pressKey(Key.DirectionUp) }
         compose.onNodeWithContentDescription("首页").assertIsFocused()
-        compose.runOnIdle { items = items.filterNot { it.id == "60" } }
-        compose.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNodeWithContentDescription("条目 61").assertIsFocused().assertIsDisplayed()
-        compose.runOnIdle { assertFalse(tabNavigation.drawerOpen) }
+        compose.runOnIdle { items = items.filterNot { it.id == "0" } }
+        compose.onNodeWithContentDescription("首页").performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.onNodeWithContentDescription("条目 1").assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { assertFalse(tabNavigation.headerFocused) }
     }
 
-    private fun mount(focusOnEnter: Boolean, withDrawer: Boolean = false) {
+    private fun mount(focusOnEnter: Boolean, withHeader: Boolean = false) {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 NovumTheme {
@@ -139,7 +141,7 @@ class PosterGridReturnFocusTest {
                         navigation = rememberNavController()
                         val entry by navigation.currentBackStackEntryAsState()
                         val atGrid = entry?.destination?.route == "grid"
-                        tabNavigation = remember { NovumTabNavigationState().apply { modalDrawer = true } }
+                        tabNavigation = remember { NovumTabNavigationState() }
                         SideEffect {
                             tabNavigation.active = atGrid
                             tabNavigation.headerAvailable = atGrid
@@ -149,7 +151,7 @@ class PosterGridReturnFocusTest {
                         NavHost(navigation, startDestination = "grid") {
                             composable("grid") {
                                 Column(Modifier.fillMaxSize()
-                                    .padding(start = if (withDrawer) NovumNavigationRailWidth else 0.dp)
+                                    .padding(top = if (withHeader) novumTabContentInset() else 0.dp)
                                     .novumTabContentFocus()) {
                                     if (!focusOnEnter) {
                                         val field = remember { FocusRequester() }
@@ -168,13 +170,9 @@ class PosterGridReturnFocusTest {
                             }
                         }
                         }
-                        CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation.takeIf { withDrawer }) {
-                            if (withDrawer) {
-                                NovumNavigationDrawer(
-                                    current = NovumNavTab.Home, enabled = atGrid, navigation = tabNavigation,
-                                    onNavigate = {}, showCalendar = true, showWatchParty = true, content = host,
-                                )
-                            } else host()
+                        CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation.takeIf { withHeader }) {
+                            host()
+                            if (withHeader && atGrid) NovumBrowseHeader(NovumNavTab.Home, {}, nativeFeaturesAvailable = true)
                         }
                     }
                 }

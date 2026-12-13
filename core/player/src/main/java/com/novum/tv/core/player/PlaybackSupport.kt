@@ -3,6 +3,7 @@ package com.novum.tv.core.player
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import com.novum.tv.model.PlaybackPlan
 
@@ -22,10 +23,21 @@ import com.novum.tv.model.PlaybackPlan
  * @param subtitlesEnabled 是否默认选中第一条字幕（跟随设置里的「默认开启字幕」）。
  */
 fun buildMediaItem(plan: PlaybackPlan, subtitlesEnabled: Boolean): MediaItem {
+    val uri = plan.url.toUri()
     val builder = MediaItem.Builder()
-        .setUri(plan.url)
+        .setUri(uri)
         .setMediaId(plan.url)
         .setTag(plan)
+    // Media3 gives an explicit MIME type priority over the path. Retain its normal inference
+    // for named files and only translate known playlist hints on extensionless endpoints.
+    val sourceMimeType = plan.sourceMimeType
+    if (sourceMimeType != null && '.' !in uri.lastPathSegment.orEmpty()) {
+        when (sourceMimeType.substringBefore(';').trim().lowercase()) {
+            "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/x-mpegurl", "audio/mpegurl" ->
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            "application/dash+xml" -> builder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+    }
     if (plan.subtitles.isNotEmpty()) {
         builder.setSubtitleConfigurations(
             plan.subtitles.mapIndexed { index, subtitle ->

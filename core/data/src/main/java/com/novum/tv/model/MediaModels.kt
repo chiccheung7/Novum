@@ -78,7 +78,7 @@ data class MediaPage(
  * @param seriesId 所属剧集 id；分集点击时跳详情用，非分集为 null。
  * @param progress 观看进度（0f–1f）；null 表示无进度信息。
  * @param logoUrl 透明底标题图（ClearLogo），服务端没有该图时为 null，界面退回文本标题。
- * @param isFavorite 服务端收藏状态；首页 Hero 的收藏按钮乐观切换用。
+ * @param isFavorite 服务端确认的收藏状态。
  * @param isPlayed 已看状态（UserData.Played）；快捷菜单「标为已看/未看」当前态与乐观切换用。
  */
 data class HomeEntry(

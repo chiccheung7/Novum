@@ -26,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -40,9 +42,10 @@ import com.novum.tv.core.player.Http2RecoveryDataSource
 import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.memoryAwareLoadControl
 import com.novum.tv.core.player.OffloadRenderersFactory
-import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.core.player.LibassSession
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.core.cast.CastSession
+import com.novum.tv.core.cast.CastTransportState
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.remote.emby.EmbyClientFactory
 import com.novum.tv.data.remote.emby.addCleartextOriginGuard
@@ -77,8 +80,17 @@ fun PlayerScreen(
     modifier: Modifier = Modifier,
     viewModel: PlayerViewModel = hiltViewModel(),
     watchPartyViewModel: WatchPartyViewModel = hiltViewModel(),
+    externalCastSession: CastSession? = null,
+    onCastProgress: (CastSession, Long, Long?, Boolean) -> Unit = { _, _, _, _ -> },
+    onCastError: (String, Long) -> Unit = { _, _ -> },
+    onRetryCast: (String) -> Unit = {},
+    onStopCast: (String) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val currentCast by rememberUpdatedState(externalCastSession)
+    LaunchedEffect(viewModel, externalCastSession?.id, externalCastSession?.retryRevision) {
+        externalCastSession?.let(viewModel::bindExternalCast)
+    }
     val party by watchPartyViewModel.state.collectAsStateWithLifecycle()
     // 音画同步微调：音频/字幕延迟毫秒（正=推迟），会话级
     var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -92,8 +104,8 @@ fun PlayerScreen(
     val continuity = remember(viewModel) { PlaybackContinuity() }
     val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
     val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
-    var preferSoftwareVideo by remember(viewModel) { mutableStateOf(false) }
-    var softwareVideoTried by remember(viewModel) { mutableStateOf(false) }
+    val softwareVideo = remember(viewModel) { SoftwareVideoRecovery() }
+    val preferSoftwareVideo = softwareVideo.prefersSoftware(state.data)
     // Only a deliberate retry after a final failure gets a fresh player. Automatic
     // network recovery retains its per-player retry budget.
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
@@ -127,8 +139,9 @@ fun PlayerScreen(
             // active Emby origin and strip credentials on cross-origin redirects.
             .addEmbySessionAuthentication(viewModel.sessionHolder,
                 uhdDeliveryOrigin = { activeBufferPlan.get()?.authorizationOrigin },
-                uhdAccountNamespace = { activeBufferPlan.get()?.accountNamespace })
-            .addCleartextOriginGuard(viewModel.sessionHolder)
+                uhdAccountNamespace = { activeBufferPlan.get()?.accountNamespace },
+                skipAuthentication = { viewModel.isExternalCast })
+            .addCleartextOriginGuard(viewModel.sessionHolder, allowExternalMedia = { viewModel.isExternalCast })
             .addPlanMediaUrlReuse(mediaRoute)
             .build()
         val httpFactory = ParallelRangeDataSource.Factory(
@@ -180,7 +193,8 @@ fun PlayerScreen(
     val player = engine.player
 
     DisposableEffect(player, lifecycleOwner, playbackView) {
-        val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle) { intent ->
+        val removeObserver = observePlayerLifecycle(player, lifecycleOwner.lifecycle,
+            resumeAutomatically = !viewModel.isExternalCast) { intent ->
             continuity.onPlaybackIntent(player, intent)
         }
         val releaseScreenOn = observePlayerKeepScreenOn(player, lifecycleOwner.lifecycle, playbackView)
@@ -280,13 +294,14 @@ fun PlayerScreen(
                     )
                 }
             }
+
         }
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
 
     val plan = state.data
-    WatchPartyPlayback(
+    if (!viewModel.isExternalCast) WatchPartyPlayback(
         repository = watchPartyViewModel.repository, player = player,
         itemId = viewModel.itemId, plan = plan,
         versionSwitching = state.versionSwitching, versionSwitchError = state.versionSwitchError,
@@ -316,18 +331,46 @@ fun PlayerScreen(
     }
 
     val activity = context.findActivity()
+    var appliedSeek by remember(player) { mutableLongStateOf(-1L) }
 
     LaunchedEffect(player, plan, subtitlesEnabled, state.playbackAttempt) {
         if (plan != null) {
+            softwareVideo.onPlanApplied(plan)
             applySubtitleEnabledState(player, viewModel.state.value.rememberedPrefs, subtitlesEnabled)
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
             }
             val targetPlan = continuity.playbackPlan(plan)
-            val startPosition = continuity.startPosition(targetPlan)
+            val savedPosition = continuity.startPosition(targetPlan)
+            val cast = externalCastSession
+            val startPosition = if (cast != null && appliedSeek != cast.seekRevision) {
+                appliedSeek = cast.seekRevision
+                cast.positionMs
+            } else savedPosition
+            if (cast != null) player.playWhenReady = false
             activeBufferPlan.set(targetPlan)
             player.preparePlayback(targetPlan, subtitlesEnabled, startPosition)
             viewModel.onStarted(startPosition)
+        }
+    }
+    // Apply commands to a prepared player. Never echo an old position over a pending seek.
+    LaunchedEffect(player, lifecycleOwner, plan, state.playbackAttempt, subtitlesEnabled,
+        externalCastSession?.id, externalCastSession?.commandRevision) {
+        if (!viewModel.isExternalCast || plan == null || externalCastSession == null) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val source = currentCast ?: return@repeatOnLifecycle
+            if (source.transportState == CastTransportState.ERROR) return@repeatOnLifecycle
+            if (appliedSeek != source.seekRevision) {
+                player.seekTo(source.positionMs)
+                appliedSeek = source.seekRevision
+            }
+            player.playWhenReady = source.transportState == CastTransportState.PLAYING
+            while (isActive) {
+                delay(1_000L)
+                if (player.currentMediaItem != null && player.playerError == null && player.playbackState != Player.STATE_ENDED) {
+                    onCastProgress(source, player.currentPosition, player.duration.takeIf { it > 0L }, player.playWhenReady)
+                }
+            }
         }
     }
     // 播放中定时回写进度：5 秒一次，异常退出时最多丢 5 秒
@@ -368,9 +411,12 @@ fun PlayerScreen(
         checkpoints.capture(player)
         checkpoints.reportFinished(viewModel::onFinished)
     }
-    BackHandler(enabled = plan == null) {
+    val exitPlayback: () -> Unit = {
         reportStopped()
-        onBack()
+        if (viewModel.isExternalCast) externalCastSession?.id?.let(onStopCast) else onBack()
+    }
+    BackHandler(enabled = plan == null) {
+        exitPlayback()
     }
 
     Box(
@@ -397,17 +443,16 @@ fun PlayerScreen(
                     failureRetryGeneration++
                 },
                 onReturn = {
-                    reportStopped()
-                    onBack()
+                    exitPlayback()
                 },
             )
 
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
-                    watchPartyAvailable = viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
-                    watchPartyActive = party.room != null,
-                    timelineLocked = party.room != null && (!party.isHost || !party.connected),
+                    watchPartyAvailable = !viewModel.isExternalCast && viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
+                    watchPartyActive = !viewModel.isExternalCast && party.room != null,
+                    timelineLocked = !viewModel.isExternalCast && party.room != null && (!party.isHost || !party.connected),
                     markerSkipState = markerSkipState,
                     engine = engine,
                     playbackSettings = state.playbackSettings,
@@ -415,14 +460,7 @@ fun PlayerScreen(
                         viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
                     onTrySoftwareVideo = {
-                        val failure = player.playerError
-                        val format = (failure as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat
-                            ?: (player as? ExoPlayer)?.videoFormat
-                        if (!softwareVideoTried &&
-                            isHardwareVideoDecoderFailure(failure) && FfmpegVideoSupport.supports(format)
-                        ) {
-                            softwareVideoTried = true
-                            preferSoftwareVideo = true
+                        if (softwareVideo.tryFallback(plan, player.playerError, (player as? ExoPlayer)?.videoFormat)) {
                             android.widget.Toast.makeText(context, ffmpegVideoNotice, android.widget.Toast.LENGTH_SHORT).show()
                             true
                         } else false
@@ -470,6 +508,7 @@ fun PlayerScreen(
                     subtitlesEnabled = subtitlesEnabled,
                     nextEpisodeId = state.nextEpisodeId,
                     onOpenEpisode = { nextId, sourceId, finished ->
+                        if (viewModel.isExternalCast) return@PlayerStage
                         if (party.room != null) {
                             if (party.isHost) watchPartyViewModel.switchItem(nextId, sourceId)
                             return@PlayerStage
@@ -487,6 +526,7 @@ fun PlayerScreen(
                     },
                     selectedVersionId = plan.mediaSourceId,
                     onSelectVersion = { sourceId ->
+                        if (viewModel.isExternalCast) return@PlayerStage
                         if (party.room != null) {
                             if (party.isHost) watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
                         } else viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
@@ -494,21 +534,22 @@ fun PlayerScreen(
                     versionSwitching = state.versionSwitching,
                     versionStrategy = state.versionStrategy,
                     onExit = {
-                        reportStopped()
-                        onBack()
+                        exitPlayback()
                     },
                     onPlaybackCompleted = {
                         reportFinished()
-                        onBack()
+                        if (viewModel.isExternalCast) externalCastSession?.id?.let(onStopCast) else onBack()
                     },
                     onPlaybackFinished = reportFinished,
                     onRetryPlayback = { position, active -> viewModel.retryPlayback(position, active) },
                     onRetryFailedPlayback = { position, active ->
-                        viewModel.retryPlayback(position, active, showLoading = true)
+                        if (externalCastSession != null) onRetryCast(externalCastSession.id)
+                        else viewModel.retryPlayback(position, active, showLoading = true)
                         failureRetryGeneration++
                     },
                     playbackAttempt = state.playbackAttempt,
                     onPlaybackFailed = { checkpoint ->
+                        externalCastSession?.let { onCastError(it.id, checkpoint.positionMs) }
                         checkpoints.save(checkpoint)
                         continuity.prepareReplacement(trackContinuity::capture)
                     },
@@ -527,7 +568,7 @@ fun PlayerScreen(
                     displayModeText = { activity?.let(::currentDisplayModeText) },
                     autoPlayNext = state.autoPlayNext,
                     danmu = state.danmu,
-                    danmuActions = rememberDanmuActions(viewModel),
+                    danmuActions = if (viewModel.isExternalCast) null else rememberDanmuActions(viewModel),
                     danmuSearchPrefill = state.title,
                 )
             }

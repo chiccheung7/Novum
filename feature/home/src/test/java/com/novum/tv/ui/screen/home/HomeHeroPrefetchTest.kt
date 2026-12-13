@@ -27,6 +27,17 @@ import org.robolectric.annotation.Config
 class HomeHeroPrefetchTest {
     @get:Rule val composeRule = createComposeRule()
 
+    @Test
+    fun preloadFollowsBothDirectionsAndNeverRequestsTheVisibleImage() {
+        val pages = (0..6).map { HomeEntry("$it", "影片 $it", backdropUrl = "image-$it") }
+        assertEquals(listOf("image-1", "image-6"), adjacentHeroImages(pages, 0))
+        assertEquals(listOf("image-0", "image-5"), adjacentHeroImages(pages, 6))
+        assertEquals(listOf("image-5", "image-3"), adjacentHeroImages(pages, 4))
+        assertEquals(listOf("image-1"), adjacentHeroImages(pages.take(2), 0))
+        assertEquals(emptyList<String>(), adjacentHeroImages(listOf(pages[0], pages[0]), 0))
+        assertEquals(emptyList<String>(), adjacentHeroImages(emptyList(), 0))
+    }
+
     @OptIn(DelicateCoilApi::class)
     @Test
     fun prefetchTracksUrlsAndCancelsWhenHomeIsHiddenOrRemoved() {

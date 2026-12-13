@@ -11,6 +11,16 @@ import java.lang.ref.WeakReference
 import java.text.Normalizer
 import java.util.Locale
 
+/** A signed URL can change during a retry. Without two stable IDs require an exact URL match. */
+internal class PlaybackSource(plan: PlaybackPlan) {
+    private val id = plan.mediaSourceId?.takeIf { it.isNotBlank() }
+    private val url = plan.url
+    private val account = plan.accountNamespace
+
+    fun matches(other: PlaybackSource): Boolean = account == other.account &&
+        if (id != null && other.id != null) id == other.id else url == other.url
+}
+
 /**
  * One-shot track handoff for an engine replacement. This is deliberately separate from
  * persisted item preferences: native engines can rename tracks and assign different IDs.
@@ -28,7 +38,7 @@ internal class EngineTrackContinuity {
             clear()
             return
         }
-        val source = Source.of(plan)
+        val source = PlaybackSource(plan)
         val tracks = player.currentTracks
         val parameters = player.trackSelectionParameters
         val audio = tracks.targets(C.TRACK_TYPE_AUDIO)
@@ -83,7 +93,7 @@ internal class EngineTrackContinuity {
         val saved = snapshot ?: return false
         if (capturedPlayer?.get() === player) return false
         val plan = player.activePlaybackPlan() ?: return false
-        if (!saved.source.matches(Source.of(plan))) {
+        if (!saved.source.matches(PlaybackSource(plan))) {
             clear()
             return false
         }
@@ -134,16 +144,7 @@ internal class EngineTrackContinuity {
         appliedTypes.clear()
     }
 
-    private data class Source(val id: String?, val url: String, val account: String?) {
-        fun matches(other: Source): Boolean = account == other.account &&
-            if (id != null && other.id != null) id == other.id else url == other.url
-
-        companion object {
-            fun of(plan: PlaybackPlan) = Source(plan.mediaSourceId?.takeIf { it.isNotBlank() }, plan.url, plan.accountNamespace)
-        }
-    }
-
-    private data class Snapshot(val source: Source, val audio: Reference?, val text: Reference?, val textDisabled: Boolean)
+    private data class Snapshot(val source: PlaybackSource, val audio: Reference?, val text: Reference?, val textDisabled: Boolean)
     private data class Reference(val label: String, val language: String, val channels: Int?, val ordinal: Int)
     private data class Target(val group: Tracks.Group, val index: Int, val ordinal: Int) {
         private val format: Format get() = group.getTrackFormat(index)

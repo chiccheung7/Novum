@@ -4,14 +4,12 @@ import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -37,11 +35,8 @@ import org.robolectric.annotation.Config
 /**
  * 首页 Compose UI 测试（Robolectric，无需真机/模拟器）。
  *
- * 直接渲染 [HomeContent] 注入假数据，绕开 ViewModel 与 Hilt。覆盖：侧栏
- * 图标导航接线、侧栏 RIGHT 移入内容行为、Hero 信息块（双 CTA：播放 CTA
- * 电影/剧集播放回调、详情 CTA）、继续观看行、「查看全部」接线。
- *
- * 导航用例使用实际模态抽屉；共享导航宿主的滚动行为另见 HomeHostedNavigationTest。
+ * 直接渲染 [HomeContent]，覆盖顶部导航、推荐操作、继续观看和分库内容行。
+ * 共享导航宿主的滚动行为另见 HomeHostedNavigationTest。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1920dp-h1080dp-xhdpi")
@@ -94,7 +89,7 @@ class HomeScreenTest {
         composeRule.runOnIdle { assertEquals("无导航副作用的按键 repeat 不应使整页重组", before, compositions) }
     }
 
-    /** 实际模态导航宿主与独立首页内容。 */
+    /** 实际顶栏宿主与独立首页内容。 */
     private fun mountWithNavigation(
         feed: HomeFeed,
         onNavigateTab: (NovumNavTab) -> Unit = {},
@@ -103,7 +98,7 @@ class HomeScreenTest {
         composeRule.setContent {
             NovumTheme {
                 HomeNavigationFixture(
-                    initialDrawerFocus = feed.hero.isEmpty(),
+                    initialTabFocus = feed.hero.isEmpty(),
                     nativeFeatures = nativeFeatures,
                     onNavigate = onNavigateTab,
                 ) {
@@ -141,10 +136,9 @@ class HomeScreenTest {
     }
 
     @Test
-    fun sharedDrawerShowsTheRootNavigationIcons() {
+    fun headerShowsRootDestinations() {
         mountWithNavigation(emptyFeed)
 
-        // 导航由宿主的官方模态抽屉提供，首页不再挂载顶栏。
         composeRule.onNodeWithText("Novum").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("首页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
@@ -160,9 +154,6 @@ class HomeScreenTest {
         composeRule.runOnIdle { received.clear() }
         composeRule.onNodeWithContentDescription("同播").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-        composeRule.runOnIdle { assertTrue(received.isEmpty()) }
-        composeRule.onNodeWithContentDescription("同播")
-            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.WatchParty), received) }
     }
 
@@ -175,54 +166,27 @@ class HomeScreenTest {
     }
 
     @Test
-    fun focusingDestinationsWaitsForConfirmationBeforeSelectingAPage() {
+    fun focusedTabsSelectTheirOwnPages() {
         val received = mutableListOf<NovumNavTab>()
-        mountWithNavigation(emptyFeed, onNavigateTab = { received.add(it) })
-
+        mountWithNavigation(emptyFeed, onNavigateTab = received::add)
         composeRule.runOnIdle { received.clear() }
         composeRule.onNodeWithContentDescription("搜索")
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         composeRule.onNodeWithContentDescription("收藏")
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { assertTrue("仅移动焦点不能切换页面", received.isEmpty()) }
-        composeRule.onNodeWithContentDescription("收藏")
-            .performSemanticsAction(SemanticsActions.OnClick)
-
-        assertEquals(
-            "确认目的地后才切换页面",
-            listOf(NovumNavTab.Favorites),
-            received,
-        )
+        composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.Search, NovumNavTab.Favorites), received) }
     }
 
     @Test
-    fun drawerRightKeyMovesFocusIntoContent() {
-        mountWithNavigation(
-            emptyFeed.copy(
-                hero = listOf(HomeEntry(id = "m1", title = "顺流逆流", type = "Movie")),
-            ),
+    fun downFromHomeTabEntersPlayback() {
+        mountWithNavigation(emptyFeed.copy(hero = listOf(HomeEntry("m1", "顺流逆流", type = "Movie"))))
+        composeRule.onNodeWithText("立即播放").assertIsFocused().performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP, 0)),
         )
-
-        // 抽屉允许浏览其他目的地，但不改变当前首页。
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
-
-        // RIGHT 收起模态抽屉并将焦点交回当前页面。
-        composeRule.onNodeWithContentDescription("收藏").performKeyPress(
-            ComposeKeyEvent(
-                NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0),
-            ),
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused().performKeyPress(
+            ComposeKeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN, 0)),
         )
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithContentDescription("收藏").assertIsNotFocused()
-        val contentTexts = setOf("立即播放", "详情", "顺流逆流")
-        val focusedTexts = composeRule.onAllNodes(isFocused())
-            .fetchSemanticsNodes()
-            .flatMap { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
-            .map { it.text }
-        assertTrue("抽屉 RIGHT 后焦点应回到内容区（Hero 卡或 CTA）", focusedTexts.any { it in contentTexts })
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
     }
 
     @Test
@@ -344,7 +308,7 @@ class HomeScreenTest {
             heroRotateIdleMs = 1_000L,
             withContentFocusTarget = true,
         )
-        // 用真实内容卡移出 CTA，避免依赖已移除的首页顶栏。
+        // 用真实内容卡移出 CTA。
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
 

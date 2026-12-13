@@ -200,6 +200,9 @@ class LineProbe @Inject constructor(
             return rankUhdDomains(owner, discoverUhdDomains(owner))
         }
         val server = owner.server
+        if (owner.serviceKind == ServiceKind.Jellyfin) {
+            return listOf(ServerLine(server.trimEnd('/'), Long.MAX_VALUE))
+        }
         val discovered = runCatchingSuspend {
             linesFromJson(clients.api(server, owner).serverDomains(), server)
         }.getOrElse {

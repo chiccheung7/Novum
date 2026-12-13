@@ -79,6 +79,53 @@ class ProviderAuthenticationTest {
         assertFalse(base.toString().contains(base.token))
     }
 
+    @Test fun jellyfinUsesMediaBrowserAuthorizationAndNeverSendsEmbyTokenHeader() {
+        val seen = CopyOnWriteArrayList<Triple<String?, String?, String?>>()
+        val media = server { exchange ->
+            seen += Triple(exchange.requestHeaders.getFirst("Authorization"),
+                exchange.requestHeaders.getFirst("X-Emby-Token"),
+                exchange.requestHeaders.getFirst("X-Emby-Authorization"))
+            exchange.sendResponseHeaders(200, -1); exchange.close()
+        }
+        try {
+            val holder = SessionHolder().apply {
+                update(Session(origin(media), "jellyfin-token", "viewer", "name", "Jellyfin", "device-id", ServiceKind.Jellyfin))
+            }
+            val client = OkHttpClient.Builder().addEmbySessionAuthentication(holder, includeClientDescription = true).build()
+            client.newCall(Request.Builder().url(origin(media) + "/Users/viewer/Views").build()).execute().close()
+            val authorization = seen.single().first.orEmpty()
+            assertTrue(authorization.startsWith("MediaBrowser Client=\"Novum\""))
+            assertTrue(authorization.contains("DeviceId=\"device-id\""))
+            assertTrue(authorization.endsWith(", Token=\"jellyfin-token\""))
+            assertNull(seen.single().second)
+            assertNull(seen.single().third)
+        } finally { media.stop(0) }
+    }
+
+    @Test fun jellyfinTokenIsRemovedOnCrossOriginRedirect() {
+        val seen = CopyOnWriteArrayList<String?>()
+        val destination = server { exchange ->
+            seen += exchange.requestHeaders.getFirst("Authorization")
+            exchange.requestHeaders.getFirst("X-Emby-Token")?.let { seen += "legacy:$it" }
+            exchange.sendResponseHeaders(200, -1); exchange.close()
+        }
+        val source = server { exchange ->
+            seen += exchange.requestHeaders.getFirst("Authorization")
+            exchange.responseHeaders.add("Location", origin(destination) + "/media")
+            exchange.sendResponseHeaders(302, -1); exchange.close()
+        }
+        try {
+            val holder = SessionHolder().apply {
+                update(Session(origin(source), "private-token", "viewer", "name", "Jellyfin", "device-id", ServiceKind.Jellyfin))
+            }
+            val client = OkHttpClient.Builder().addEmbySessionAuthentication(holder, includeClientDescription = true).build()
+            client.newCall(Request.Builder().url(origin(source) + "/media").build()).execute().close()
+
+            assertTrue(seen.first().orEmpty().contains("Token=\"private-token\""))
+            assertNull(seen.last())
+        } finally { source.stop(0); destination.stop(0) }
+    }
+
     private fun session(server: String) = Session(server, "fixture-stream", "", "", "UHDNow", "fixture", ServiceKind.UhdNow)
     private fun origin(server: HttpServer) = "http://127.0.0.1:${server.address.port}"
     private fun server(handler: com.sun.net.httpserver.HttpHandler): HttpServer =

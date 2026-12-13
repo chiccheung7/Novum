@@ -76,7 +76,7 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  * - **图区（官方 `Card` 承载）**：形状/描边/光晕全部经官方参数承载；
  *   常态描边透明、焦点态 2dp 白描边、光晕三态 None；
  * - **整卡浮起**：`tvFocusScale` 挂在包住图+文字的 Column 上，
- *   聚焦时海报与片名一起放大 [NovumFocusTokens.CardScale]（1.10）——官方 Card 的
+ *   聚焦时海报与片名一起放大 [NovumFocusTokens.CardScale]（1.06）——官方 Card 的
  *   focusedScale 设为 1f，避免两套动画叠加；
  * - **文字区（卡外）**：标题 [NovumType.BodyStrong] + 元数据 [NovumType.Caption]
  *   居中单行省略，间距 [NovumDimens.CardImageToTextGap]（8dp）；
@@ -130,6 +130,7 @@ fun NovumCard(
     showSubtitle: Boolean = true,
     titleMaxLines: Int = 1,
     subtitleMaxLines: Int = 1,
+    alignTextStart: Boolean = false,
     subtitleStyle: TextStyle = NovumType.Label,
     subtitleColor: Color = NovumPalette.PaperMuted,
     imageAlpha: Float = 1f,
@@ -153,7 +154,7 @@ fun NovumCard(
         focusedScale = 1f,
         pressedScale = 1f,
     )
-    // 焦点 = 白描边 + 整卡缩放：只靠 1.10 缩放在暗色海报上不够明确，
+    // 焦点 = 白描边 + 整卡缩放：仅靠缩放在暗色海报上不够明确，
     // 官方也要求焦点态"一眼可见"。
     val cardBorder = CardDefaults.border(
         border = Border(BorderStroke(0.dp, Color.Transparent)),
@@ -183,7 +184,7 @@ fun NovumCard(
             modifier = modifier
                 .then(sizeModifier)
                 .tvFocusScale(NovumFocusTokens.CardScale),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalAlignment = if (alignTextStart) Alignment.Start else Alignment.CenterHorizontally,
         ) {
             // 官方 Card 只包图区；图文缩放由外层容器统一提供，语义锚点挂在 Card 上。
             Card(
@@ -222,7 +223,7 @@ fun NovumCard(
                 maxLines = titleMaxLines,
                 minLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                textAlign = if (alignTextStart) TextAlign.Start else TextAlign.Center,
             )
             if (showSubtitle) {
                 Text(
@@ -232,7 +233,7 @@ fun NovumCard(
                     maxLines = subtitleMaxLines,
                     minLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
+                    textAlign = if (alignTextStart) TextAlign.Start else TextAlign.Center,
                 )
             }
         }
