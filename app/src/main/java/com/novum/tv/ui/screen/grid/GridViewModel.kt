@@ -95,6 +95,7 @@ class GridViewModel @Inject constructor(
     private var loadJob: Job? = null
     /** 请求序号：旧请求即使没有被及时取消，也不允许写回状态。 */
     private var requestSeq = 0
+    private var hasFavoritesResumed = false
 
     /**
      * 绑定数据源并加载第一页；数据源未变化时直接返回。
@@ -163,6 +164,12 @@ class GridViewModel @Inject constructor(
         // 不能让两个协程同时改 total/startIndex 和列表状态。
         val hasContent = _state.value is UiState.Success || _state.value is UiState.Empty
         load(reset = true, silent = hasContent)
+    }
+
+    /** First resume shares start's load; later resumes pick up changes made in detail. */
+    fun onFavoritesResume() {
+        if (hasFavoritesResumed) refreshFavorites()
+        hasFavoritesResumed = true
     }
 
     /** 错误态重试。 */

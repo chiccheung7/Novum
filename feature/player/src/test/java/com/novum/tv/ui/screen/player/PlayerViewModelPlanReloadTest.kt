@@ -74,6 +74,55 @@ class PlayerViewModelPlanReloadTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
+    fun pendingInitialPlanCannotOverwriteLiveDanmuControlsAndSearch() = runTest {
+        for (enabled in listOf(true, false)) {
+            val gate = CompletableDeferred<Unit>()
+            val playback = RecordingPlaybackRepository().apply { planGate = gate }
+            val settings = FakeSettingsRepository(AppSettings(danmuEnabled = !enabled))
+            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+            prefs.update(ITEM_ID, danmuOffsetMs = 3_000L)
+            val danmu = object : DanmuRepository by NoopDanmuRepository {
+                override suspend fun searchAnime(keyword: String) = NovumResult.Success(emptyList<com.novum.tv.model.DanmuAnime>())
+            }
+            val vm = viewModel(playback, settings, playbackPrefs = prefs, danmuRepository = danmu)
+            runCurrent()
+            assertEquals(1, playback.calls.size)
+            vm.setDanmuEnabled(enabled)
+            vm.updateDanmuConfig { it.copy(opacity = 0.35f) }
+            vm.adjustDanmuOffset(1_000L)
+            vm.searchDanmuAnime("current search")
+            runCurrent()
+            val search = vm.state.value.danmu.search
+            assertTrue(search is DanmuSearch.Results)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(enabled, vm.state.value.danmu.config.enabled)
+            assertEquals(0.35f, vm.state.value.danmu.config.opacity)
+            assertEquals(1_000L, vm.state.value.danmu.offsetMs)
+            assertEquals(search, vm.state.value.danmu.search)
+        }
+    }
+
+    @Test
+    fun pendingReloadCannotRestoreTheOffsetResetBeforeItsResponse() = runTest {
+        val playback = RecordingPlaybackRepository()
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, danmuOffsetMs = 3_000L)
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs)
+        advanceUntilIdle()
+        assertEquals(3_000L, vm.state.value.danmu.offsetMs)
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        vm.load()
+        runCurrent()
+        vm.resetDanmuOffset()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(0L, vm.state.value.danmu.offsetMs)
+        assertEquals(0L, prefs.get(ITEM_ID)?.danmuOffsetMs)
+    }
+
+    @Test
     fun episodeListSurvivesVersionRendererAndNetworkPlanReplacement() = runTest {
         val replacements: List<(PlayerViewModel) -> Unit> = listOf(
             { it.selectMediaVersion("version-b", 10_000L) },

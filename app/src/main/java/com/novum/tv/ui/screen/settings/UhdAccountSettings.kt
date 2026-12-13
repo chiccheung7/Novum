@@ -21,7 +21,6 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.UhdFeaturesRepository
 import com.novum.tv.ui.common.userMessage
-import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -66,7 +65,7 @@ internal fun UhdAccountSettings(viewModel: UhdAccountViewModel = hiltViewModel()
 
 @Composable
 internal fun UhdAccountContent(state: NativeAccountState, onRefresh: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         val subscription = state.subscription
         val traffic = state.traffic
         val plan = subscription?.get("plan") as? JsonObject
@@ -88,9 +87,12 @@ internal fun UhdAccountContent(state: NativeAccountState, onRefresh: () -> Unit)
             AccountInfo(stringResource(R.string.uhd_account_download), yesNo(subscription?.bool("allow_download")))
             AccountInfo(stringResource(R.string.uhd_account_auto_renew), yesNo(subscription?.bool("auto_renew")))
         }
-        state.error?.let { Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger) }
         AccountSection(stringResource(R.string.uhd_account_status_section)) {
             AccountInfo(stringResource(R.string.uhd_account_checked), formatAccountDateTime(state.checkedAt))
+            state.error?.let {
+                Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger,
+                    modifier = Modifier.padding(horizontal = 20.dp))
+            }
         }
         SettingRow(label = stringResource(R.string.uhd_account_refresh_label), value = if (state.loading) stringResource(R.string.uhd_updating) else stringResource(R.string.uhd_refresh), onAction = onRefresh)
     }
@@ -106,22 +108,19 @@ private fun AccountSection(title: String, content: @Composable ColumnScope.() ->
             .onFocusChanged { focused = it.isFocused }
             .semantics { contentDescription = title }
             .focusable()
-            .novumGlassPanel()
-            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Large)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card)
+            .padding(top = 12.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title, style = NovumType.Caption, color = NovumPalette.Accent)
+        Text(title, style = NovumType.BodyStrong, color = NovumPalette.PaperMuted,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         content()
     }
 }
 
 @Composable
 private fun AccountInfo(label: String, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(label, style = NovumType.Body, color = NovumPalette.PaperMuted, modifier = Modifier.weight(0.42f))
-        Text(value, style = NovumType.Body, color = NovumPalette.Paper, modifier = Modifier.weight(0.58f))
-    }
+    InfoRow(label, value)
 }
 
 private fun JsonObject.value(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull

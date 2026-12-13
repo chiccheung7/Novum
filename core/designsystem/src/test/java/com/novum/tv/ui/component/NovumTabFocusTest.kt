@@ -1,5 +1,6 @@
 package com.novum.tv.ui.component
 
+import android.view.View
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -155,6 +157,54 @@ class NovumTabFocusTest {
         }
         composeRule.onNodeWithContentDescription("设置").assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { assertEquals(NovumNavTab.entries.drop(1), navigated) }
+    }
+
+    @Test
+    fun nativeHeldKeysKeepImmediateFocusAndOpenOnlyTheSettledPage() {
+        val navigated = mutableListOf<NovumNavTab>()
+        lateinit var view: View
+        val navigation = NovumTabNavigationState().apply { active = true }
+        composeRule.setContent {
+            view = LocalView.current
+            var selected by remember { mutableStateOf(NovumNavTab.Home) }
+            LaunchedEffect(selected) {
+                withFrameNanos { }
+                if (navigation.pendingTab == null || navigation.pendingTab == selected) {
+                    navigation.selectedTabFocus.requestFocus()
+                }
+            }
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTheme {
+                    NovumTopBar(
+                        current = selected,
+                        selectedTabFocus = navigation.selectedTabFocus,
+                        onNavigateTab = { tab ->
+                            if (selected != tab) { selected = tab; navigated += tab }
+                        },
+                        showCalendar = true,
+                        showWatchParty = true,
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused()
+        composeRule.mainClock.autoAdvance = false
+        // One real native repeat stream: intermediate focus nodes are visited
+        // synchronously, before any pending page load can run.
+        composeRule.runOnUiThread {
+            repeat(12) { index ->
+                view.dispatchKeyEvent(NativeKeyEvent(0L, index * 32L, NativeKeyEvent.ACTION_DOWN,
+                    NativeKeyEvent.KEYCODE_DPAD_RIGHT, index))
+            }
+            view.dispatchKeyEvent(NativeKeyEvent(0L, 400L, NativeKeyEvent.ACTION_UP,
+                NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0))
+        }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("设置").assertIsFocused().assertIsSelected()
+        composeRule.runOnIdle {
+            assertEquals(listOf(NovumNavTab.Libraries, NovumNavTab.Settings), navigated)
+        }
     }
 
     @Test

@@ -1,7 +1,14 @@
 package com.novum.tv.ui.screen.search
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -9,12 +16,18 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
@@ -22,6 +35,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.compose.ui.input.key.Key
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.MediaRepository
@@ -30,7 +44,13 @@ import com.novum.tv.data.search.SearchHistoryStore
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaPage
 import com.novum.tv.testing.NoopMediaRepository
+import com.novum.tv.ui.component.LocalNovumTabNavigation
+import com.novum.tv.ui.component.NovumNavTab
+import com.novum.tv.ui.component.NovumTabNavigationState
+import com.novum.tv.ui.component.NovumTopBar
+import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.screen.grid.GridViewModel
+import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
@@ -40,6 +60,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
@@ -66,16 +87,18 @@ class SearchScreenTest {
         composeRule.waitForIdle()
         composeRule.runOnIdle { assertEquals("IME 可强制重复相同关键词", 2, repository.itemCalls) }
 
+        openCategoryDialog()
+        composeRule.onNode(hasText("全部") and hasAnyAncestor(isDialog())).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("电影").assertIsFocused()
         composeRule.mainClock.autoAdvance = false
-        composeRule.onNodeWithText("电影")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("电影").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle {
             assertEquals("明确选择分类无需等输入防抖", 3, repository.itemCalls)
         }
         composeRule.mainClock.autoAdvance = true
         awaitDebouncedSearch()
-        composeRule.onNodeWithText("电影").assertIsFocused()
+        composeRule.onNodeWithTag("search-category-button").assertIsFocused()
         composeRule.runOnIdle { assertEquals(3, repository.itemCalls) }
     }
 
@@ -250,6 +273,7 @@ class SearchScreenTest {
 
         composeRule.onNode(hasSetTextAction()).performTextInput("测试")
         awaitDebouncedSearch()
+        openCategoryDialog()
         composeRule.onNodeWithText("电影").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.waitForIdle()
         composeRule.runOnIdle {
@@ -267,12 +291,133 @@ class SearchScreenTest {
         awaitDebouncedSearch()
 
         composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
-        composeRule.onNodeWithText("电影").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("搜索范围：电影").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
         composeRule.runOnIdle {
             assertEquals("返回搜索页会用保留的条件重新发起请求", 3, repository.itemCalls)
             assertEquals("测试" to "Movie", repository.searches.last())
         }
+    }
+
+    @Test
+    fun backFromCategoryDialogKeepsTheSearchAndRestoresItsOriginatingControl() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        var backCount = 0
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = { backCount++ }, viewModel = grid, historyViewModel = history)
+            }
+        }
+        enterQueryAndWait()
+        openCategoryDialog()
+        composeRule.onNode(hasText("全部") and hasAnyAncestor(isDialog())).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("电影").assertIsFocused()
+        // Android's dialog window owns Back; it must dismiss only the scope picker.
+        composeRule.runOnIdle { requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        composeRule.onNodeWithTag("search-category-button").assertIsFocused()
+        composeRule.onNode(hasSetTextAction()).assertTextEquals("测试")
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(0, backCount)
+            assertEquals(1, repository.itemCalls)
+        }
+    }
+
+    @Test
+    fun clearingHistoryReturnsFocusToTheInputBeforeTheListDisappears() {
+        val grid = GridViewModel(SearchScreenRepository())
+        val history = historyViewModel()
+        history.record("测试")
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
+            }
+        }
+        composeRule.onNodeWithText("测试").assertIsDisplayed()
+        composeRule.onNodeWithText("清除").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("最近搜索").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
+        composeRule.runOnIdle { assertTrue(history.recentSearches.value.isEmpty()) }
+    }
+
+    @Test
+    fun downFromAnEmptySearchReachesTheScopeControlWithoutOpeningTheKeyboard() {
+        val grid = GridViewModel(SearchScreenRepository())
+        val history = historyViewModel()
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag("search-category-button").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNode(hasText("全部") and hasAnyAncestor(isDialog())).assertIsFocused()
+    }
+
+    @Test
+    fun submittedSearchCanReturnFromTheSelectedTabWithDownAndCenter() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        val navigation = NovumTabNavigationState().apply { active = true; retainHeaderFocus = true }
+        val navigated = mutableListOf<NovumNavTab>()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTheme {
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { }
+                        navigation.selectedTabFocus.requestFocus()
+                    }
+                    Box(Modifier.fillMaxSize()) {
+                        SearchScreen(
+                            modifier = Modifier.novumTabContentFocus(),
+                            onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history,
+                        )
+                        NovumTopBar(
+                            current = NovumNavTab.Search,
+                            onNavigateTab = { navigated += it },
+                            selectedTabFocus = navigation.selectedTabFocus,
+                            showCalendar = true,
+                            showWatchParty = true,
+                            modifier = Modifier.padding(
+                                horizontal = NovumDimens.SafeHorizontal,
+                                vertical = NovumDimens.SafeVertical,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("搜索").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        enterQueryAndWait()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        listOf(Key.DirectionDown, Key.DirectionCenter).forEach { enterKey ->
+            composeRule.onNode(hasSetTextAction()).assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionUp) }
+            composeRule.onNodeWithContentDescription("搜索").assertIsFocused()
+                .performKeyInput { pressKey(enterKey) }
+            composeRule.onNode(hasSetTextAction()).assertIsFocused().assertTextEquals("测试")
+        }
+        composeRule.runOnIdle {
+            assertTrue(navigated.all { it == NovumNavTab.Search })
+            assertEquals("进入内容不能重复查询", 1, repository.itemCalls)
+        }
+    }
+
+    private fun openCategoryDialog() {
+        composeRule.onNodeWithTag("search-category-button")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNode(isDialog()).assertExists()
     }
 
     private fun enterQueryAndWait() {

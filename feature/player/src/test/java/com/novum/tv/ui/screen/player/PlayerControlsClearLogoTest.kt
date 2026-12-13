@@ -129,7 +129,6 @@ class PlayerControlsClearLogoTest {
                         title = TITLE,
                         logoUrl = logo.value,
                         episodeTitle = EPISODE,
-                        networkSpeed = remember { mutableStateOf(0L) },
                         isPlaying = true,
                         interactive = false,
                         focusedItem = ControlItem.PlayPause,

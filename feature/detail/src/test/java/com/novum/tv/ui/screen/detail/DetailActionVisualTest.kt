@@ -123,7 +123,9 @@ class DetailActionVisualTest {
         val played = composeRule.onNodeWithContentDescription("标为已看")
             .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("Movie and episode playback actions must be narrower than 280dp", play.width < 280f)
-        assertEquals("Replay is icon-only while retaining a TV-sized target", 64f, replay.width, 1f)
+        assertEquals("All secondary actions share the same target size", 48f, replay.width, 1f)
+        assertEquals(replay.height, favorite.height, 1f)
+        assertEquals(replay.height, played.height, 1f)
         assertTrue("Focused play must remain separate from replay", play.right < replay.left)
         assertTrue("Replay must remain separate from the favorite action", replay.right < favorite.left)
         println("ACTION_BOUNDS $filename play=${play.width}x${play.height}; replay=${replay.width}x${replay.height}")

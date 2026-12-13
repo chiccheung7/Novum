@@ -29,7 +29,7 @@ class HomeHeroRefreshTest {
         var played: String? = null
         composeRule.setContent {
             NovumTheme {
-                HomeContent(feed.value, onOpenDetail = {}, onPlay = { played = it.id }, onOpenLibrary = { _, _ -> })
+                HomeContent(feed.value.withContentFocusTarget(), onOpenDetail = {}, onPlay = { played = it.id }, onOpenLibrary = { _, _ -> })
             }
         }
         composeRule.onNodeWithText("立即播放").assertIsFocused()
@@ -38,9 +38,10 @@ class HomeHeroRefreshTest {
         composeRule.onNodeWithText("立即播放").assertIsFocused()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals("h1", played) }
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
+            .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.onNodeWithText("新推荐").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET).assertIsFocused()
     }
 
     @Test
@@ -48,16 +49,17 @@ class HomeHeroRefreshTest {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
         composeRule.setContent {
             NovumTheme {
-                HomeContent(feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+                HomeContent(feed.value.withContentFocusTarget(), onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
             }
         }
         composeRule.onNodeWithText("详情").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.runOnIdle { feed.value = heroFeed("h1", "原推荐").copy(hero = emptyList()) }
         composeRule.onNodeWithText("原推荐").assertIsDisplayed()
         composeRule.onNodeWithText("详情").assertIsFocused()
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
+            .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.onNodeWithText("详情").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET).assertIsFocused()
     }
 
     @Test

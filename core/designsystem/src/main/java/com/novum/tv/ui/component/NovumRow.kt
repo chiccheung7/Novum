@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.theme.NovumDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -110,45 +112,30 @@ fun <T> NovumRow(
     )
 
     // 方向性预取：监听最后可见下标，向滚动方向预取 [PREFETCH_AHEAD] 张。
-    // URL 随数据集记账以避免重复入队；请求尺寸与显示尺寸一致，确保命中内存缓存。
+    // 仅保留当前窗口，快速扫过长行时不累积已经离开视口的慢请求。
     val currentPrefetchUrl by rememberUpdatedState(prefetchUrl)
+    val currentElements by rememberUpdatedState(elements)
     if (prefetchUrl != null) {
         val context = LocalContext.current
         val enqueueSize = prefetchSize
-        LaunchedEffect(elements, enqueueSize) {
+        LaunchedEffect(context, enqueueSize) {
             val loader = SingletonImageLoader.get(context)
-            // Lambdas supplied by a screen are often rebuilt on focus/label changes. Keep
-            // those recompositions from cancelling requests already warming the cache.
-            // A real data/size change starts a fresh request ledger along with the effect.
-            val prefetched = mutableSetOf<String>()
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
-                .distinctUntilChanged()
-                .collect { last ->
-                    if (last < 0) return@collect
-                    ((last + 1)..(last + PREFETCH_AHEAD)).forEach { index ->
-                        elements.getOrNull(index)?.let { element ->
-                            currentPrefetchUrl?.invoke(element)?.takeIf { it.isNotBlank() && prefetched.add(it) }
-                                ?.let { url ->
-                                    // Child requests cancel with the row and release completed results.
-                                    // Keeping completed Disposables would retain every decoded image.
-                                    launch {
-                                        runCatchingSuspend {
-                                            loader.execute(
-                                                ImageRequest.Builder(context)
-                                                    .data(url)
-                                                    .apply {
-                                                        if (enqueueSize != null) {
-                                                            size(enqueueSize.width, enqueueSize.height)
-                                                        }
-                                                    }
-                                                    .build(),
-                                            )
-                                        }
-                                    }
-                                }
-                        }
-                    }
+            snapshotFlow {
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
+                    .mapNotNull { index ->
+                        currentElements.getOrNull(index)?.let { currentPrefetchUrl?.invoke(it) }
+                            ?.takeIf(String::isNotBlank)
+                    }.distinct()
+            }.distinctUntilChanged().collectPrefetchWindow { url ->
+                runCatchingSuspend {
+                    loader.execute(
+                        ImageRequest.Builder(context).data(url).apply {
+                            if (enqueueSize != null) size(enqueueSize.width, enqueueSize.height)
+                        }.build(),
+                    )
                 }
+            }
         }
     }
 
@@ -197,6 +184,8 @@ fun <T> NovumRow(
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
                 modifier = Modifier
                     .fillMaxWidth()
+                    // Complete the saved path from the page scroller to the card.
+                    .focusRestorer()
                     // 横向键拦截只做两件事：速率置闸与 repeat 消费+同步移焦
                     // （防系统再走一次 bring-into-view 一帧双滚）。
                     // 单按不拦截，位移与对齐交给内建 bring-into-view。

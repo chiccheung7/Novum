@@ -73,6 +73,7 @@ class HeldBrowseNavigationTest {
     @Test
     fun verticalRepeatsKeepFocusAcrossNestedLazyRows() {
         val first = FocusRequester()
+        var focusedRow = -1
         composeRule.setContent {
             view = LocalView.current
             NovumTheme {
@@ -84,6 +85,7 @@ class HeldBrowseNavigationTest {
                                     "$row:$column",
                                     Modifier.size(220.dp, 180.dp)
                                         .then(if (row == 0 && column == 0) Modifier.focusRequester(first) else Modifier)
+                                        .onFocusChanged { if (it.isFocused) focusedRow = row }
                                         .focusable(),
                                 )
                             }
@@ -94,7 +96,11 @@ class HeldBrowseNavigationTest {
         }
         composeRule.onNodeWithText("0:0").assertIsFocused()
         hold(KeyEvent.KEYCODE_DPAD_DOWN, 20)
-        composeRule.onNodeWithText("20:0").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertTrue("A held key must advance across several rows", focusedRow >= 6)
+            assertTrue("Native repeats must leave time for scrolling between focus steps", focusedRow < 20)
+        }
+        composeRule.onNodeWithText("$focusedRow:0").assertIsFocused().assertIsDisplayed()
         hold(KeyEvent.KEYCODE_DPAD_UP, 20)
         composeRule.onNodeWithText("0:0").assertIsFocused().assertIsDisplayed()
     }

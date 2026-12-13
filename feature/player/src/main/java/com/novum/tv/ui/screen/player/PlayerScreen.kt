@@ -169,6 +169,7 @@ fun PlayerScreen(
                     )
                     renderers.configureAudioOffload(this)
                     videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
+                    disableFrameRateRequests(this)
                 }
             },
         )
@@ -285,7 +286,6 @@ fun PlayerScreen(
     }
 
     val plan = state.data
-    val actualPlaybackSpeed = rememberPlaybackSpeed(player)
     WatchPartyPlayback(
         repository = watchPartyViewModel.repository, player = player,
         itemId = viewModel.itemId, plan = plan,
@@ -315,27 +315,7 @@ fun PlayerScreen(
         }
     }
 
-    // 显示模式切换：起播黑场期按片源规格把窗口指到能 1:1
-    // 容纳片源并匹配帧率的公开显示模式，播放会话离场还原。
-    // 本副作用必须排在 prepare 之前——同一黑场期完成切换，首帧即目标模式
     val activity = context.findActivity()
-    // 本次会话的显示模式句柄：离场还原只对「最新一代会话」生效——换集替换导航时
-    // 旧页晚于新页起播离场，不能把新页刚切好的模式还原掉（详见 DisplayModeSwitcher）
-    var displaySession by remember { mutableStateOf<DisplayModeSwitcher.Session?>(null) }
-    DisposableEffect(activity) {
-        onDispose {
-            activity?.let { DisplayModeSwitcher.endSession(it, displaySession) }
-        }
-    }
-    LaunchedEffect(plan, activity, state.playbackSettings.frameRateMatching, actualPlaybackSpeed) {
-        if (plan == null || activity == null) return@LaunchedEffect
-        val spec = plan.videoSpec
-        displaySession = DisplayModeSwitcher.beginSession(
-            activity, spec?.width, spec?.height,
-            matchingFrameRate(true, spec?.frameRate, actualPlaybackSpeed).takeIf { it > 0f },
-            frameRateMatching = state.playbackSettings.frameRateMatching,
-        )
-    }
 
     LaunchedEffect(player, plan, subtitlesEnabled, state.playbackAttempt) {
         if (plan != null) {
@@ -470,6 +450,7 @@ fun PlayerScreen(
                     videoAspectRatio = videoAspectRatio,
                     title = state.title,
                     logoUrl = state.logoUrl,
+                    artworkUrl = state.artworkUrl,
                     episodeTitle = state.episodeTitle,
                     overview = state.overview,
                     subtitle = state.subtitle,
@@ -543,8 +524,7 @@ fun PlayerScreen(
                     onSpeedChanged = { speed -> viewModel.setPlaybackSpeed(speed) },
                     bandwidthEstimate = networkSpeed::sampleBitsPerSecond,
                     networkSample = networkSpeed::sample,
-                    displayModeText = { activity?.let(DisplayModeSwitcher::currentModeText) },
-                    displayMatchStatus = { activity?.let(DisplayModeSwitcher::currentMatchStatus) },
+                    displayModeText = { activity?.let(::currentDisplayModeText) },
                     autoPlayNext = state.autoPlayNext,
                     danmu = state.danmu,
                     danmuActions = rememberDanmuActions(viewModel),

@@ -10,6 +10,7 @@ import com.novum.tv.data.remote.uhd.UhdIdentity
 import com.novum.tv.data.remote.uhd.UhdMediaId
 import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.repository.PlaybackProgressSync
 import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.settings.SettingsRepository
@@ -50,6 +51,7 @@ class UhdMediaRepository @Inject constructor(
     private val dispatchers: DispatcherProvider,
     private val strings: MediaStrings,
     private val settings: SettingsRepository,
+    private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessions),
 ) : MediaRepository {
     private data class CursorSource(val path: String, val queries: Map<String, String?>)
     private data class Checkpoint(val source: Int, val cursor: String?)
@@ -62,6 +64,15 @@ class UhdMediaRepository @Inject constructor(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CursorState>?): Boolean = size > 16
     }
     private var cursorOwner: SessionSnapshot? = null
+    private data class SearchKey(val query: String, val type: String?, val mode: String)
+    private class SearchState {
+        val mutex = Mutex()
+        var response: JsonObject? = null
+    }
+    private val searches = object : LinkedHashMap<SearchKey, SearchState>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchKey, SearchState>?): Boolean = size > 4
+    }
+    private var searchOwner: SessionSnapshot? = null
     private val heroOverviews = UhdHeroOverviews(client, sessions)
     override fun supportsFavoriteSorting(): Boolean = false
     override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation { identity ->
@@ -74,7 +85,19 @@ class UhdMediaRepository @Inject constructor(
         val type = when (includeItemTypes) { "Movie" -> "movie"; "Series" -> "tv"; else -> null }
         if (!searchTerm.isNullOrBlank()) {
             val mode = libraryModes.mode(identity)
-            val response = client.get("library/search", mapOf("q" to searchTerm, "type" to type, "limit" to "100", "mode" to mode), identity).asObject()
+            val key = SearchKey(searchTerm, type, mode)
+            val snapshot = synchronized(searches) {
+                if (sessions.capture() !== identity.owner) throw UhdHttpException(401)
+                if (searchOwner !== identity.owner) { searches.clear(); searchOwner = identity.owner }
+                // A new submission owns a fresh result snapshot; later local pages
+                // must slice that same response instead of re-running the search.
+                if (startIndex == 0) searches.remove(key)
+                searches.getOrPut(key) { SearchState() }
+            }
+            val response = snapshot.mutex.withLock {
+                snapshot.response ?: client.get("library/search", mapOf("q" to searchTerm, "type" to type,
+                    "limit" to "100", "mode" to mode), identity).asObject().also { snapshot.response = it }
+            }
             val rows = response.rows("items")
             // Keyword results have an explicit truncation flag, never an estimated total.
             val page = rows.drop(startIndex).take(limit)
@@ -122,7 +145,7 @@ class UhdMediaRepository @Inject constructor(
             resolution = first?.version()?.resolution,
             audioFormat = first?.rows("audio_tracks")?.firstOrNull()?.text("codec_name"),
             isFavorite = state.flag("favorite"), played = state.flag("played"),
-            resumePositionMs = state.long("position_ms") ?: 0, childCount = null,
+            resumePositionMs = state.resumePositionMs(), childCount = null,
             premiereDate = media.text("release_date") ?: media.text("air_date"), status = media.text("status"),
             cast = credits.map { credit -> CastMember(credit.requiredText("name"), credit.text("character") ?:
                 if (credit.text("role") == "director") strings.roleDirector() else strings.roleActor(),
@@ -320,6 +343,9 @@ class UhdMediaRepository @Inject constructor(
         if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) {
             return NovumResult.Failure(NovumError.Unauthorized())
         }
+        // Navigation can resume before the old player's final native report finishes.
+        // Share the same account barrier as Emby so reads observe its committed position.
+        playbackSync.awaitReports(owner)
         return withContext(dispatchers.io) {
             try {
                 if (sessions.capture() !== owner) throw UhdHttpException(401)

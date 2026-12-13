@@ -23,6 +23,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -41,6 +44,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.VideoSpec
+import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -148,6 +152,71 @@ class PlayerSettingsDrawerFocusTest {
     }
 
     @Test
+    fun reopeningBeforeTheExitAnimationEndsReselectsTheInitialTabAndReclaimsFocus() {
+        val drawerVisible = mutableStateOf(true)
+        val controlsFocus = FocusRequester()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            NovumTheme {
+                LaunchedEffect(drawerVisible.value) {
+                    if (!drawerVisible.value) {
+                        withFrameNanos { }
+                        controlsFocus.requestFocus()
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    NovumButton(
+                        onClick = { drawerVisible.value = true },
+                        modifier = Modifier.align(Alignment.CenterStart).focusRequester(controlsFocus),
+                    ) { Text("outside settings") }
+                    PlayerSettingsDrawer(
+                        visible = drawerVisible.value, initialTab = DrawerTab.Episodes,
+                        onClose = { drawerVisible.value = false }, onTabsFocusChanged = {},
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        audioTracks = listOf(TrackOption("en", "English", true)),
+                        textTracks = emptyList(), passthrough = false,
+                        plan = PlaybackPlan(
+                            "https://example.test/video", PlayMethod.DirectPlay,
+                            emptyList(), emptyList(), emptyList(), null, 0L,
+                        ),
+                        subtitle = "", audioLabel = "", subtitleLabel = "",
+                        onSelectAudio = {}, onSelectText = {}, onTogglePassthrough = {},
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(400)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选集").assertIsFocused()
+        val audio = composeRule.onNode(hasText("音轨") and hasClickAction())
+        audio.performSemanticsAction(SemanticsActions.RequestFocus)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.waitForIdle()
+        audio.assertIsFocused().assertIsSelected()
+        composeRule.onNodeWithText("English").assertExists()
+
+        audio.performKeyPress(ComposeKeyEvent(
+            NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0),
+        ))
+        // This is deliberately shorter than the 220ms exit animation. The
+        // original composition and selected audio page must still be alive.
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("player-settings-drawer").assertExists()
+        composeRule.onNodeWithText("English").assertExists()
+        composeRule.onNodeWithText("outside settings").assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选集").assertIsFocused().assertIsSelected()
+        audio.assertIsNotSelected()
+        composeRule.onNodeWithText("English").assertDoesNotExist()
+        composeRule.onNodeWithText("outside settings").assertIsNotFocused()
+    }
+
+    @Test
     fun subtitleAdjustmentsUseOnlyTheirRightControlsAndKeepTrackRowsSelectable() {
         val delay = mutableStateOf(0L)
         composeRule.setContent {
@@ -197,7 +266,7 @@ class PlayerSettingsDrawerFocusTest {
         var tabsFocused = false
         val stats = PlayerLiveStats().apply {
             videoWidth = 3840; videoHeight = 2160; displayMode = "3840×2160 @ 60Hz"
-            audioOutput = "PCM"; bufferedAheadSeconds = 60
+            audioOutput = "PCM"
         }
         composeRule.setContent {
             val density = LocalDensity.current
@@ -368,8 +437,8 @@ class PlayerSettingsDrawerFocusTest {
         val shownTrackBounds = composeRule.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
         composeRule.runOnIdle { focused.value = false }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("1:02:03").assertDoesNotExist()
-        composeRule.onNodeWithText("-1:01:01").assertDoesNotExist()
+        assertFullText("1:02:03")
+        assertFullText("-1:01:01")
         assertEquals(shownTrackBounds, composeRule.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot)
         composeRule.runOnIdle { focused.value = true }
         composeRule.waitForIdle()

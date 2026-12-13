@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -53,7 +54,7 @@ import com.novum.tv.ui.theme.NovumType
  * 剧级态与集级态共用同一操作行：
  *   播放目标/已看目标 = 当前集（选中集或默认目标集）。
  *
- * 文本按钮与首页共用字号和高度；宽度跟随图标与文案，仅极长集号缩小文字以保持操作行紧凑。
+ * 操作统一高度、图标和间距；播放保留文字，其余为等大的圆形次要动作。
  *
  * @param data 详情数据。
  * @param episode 当前集（剧集 = 选中集或默认目标集；电影为 null）。
@@ -114,6 +115,8 @@ internal fun ActionRow(
     }
     // 只为实际图标和文字预留空间，电影不再沿用分集按钮的 280dp 固定宽度。
     val density = LocalDensity.current
+    val actionHeight = maxOf(48.dp, with(density) { NovumType.ButtonLg.lineHeight.toDp() } + 16.dp)
+    val actionIconSize = actionHeight * 0.4f
     val textMeasurer = rememberTextMeasurer()
     val textWidth = textMeasurer.measure(
         text = playLabel,
@@ -130,11 +133,10 @@ internal fun ActionRow(
     // 不加 key 的话聚焦节点被当作新实例重建、焦点凭空丢失。
     // 收藏/已看请求期间**保持可聚焦**（enabled 不随 busy 翻转）——busy 时点击
     // 由 ViewModel 守卫吞掉；enabled=false 会让聚焦节点瞬间失焦、焦点甩出。
-    // 间距 20dp：原 Gutter 12dp 在播放钮聚焦放大（1.10）
-    // 时贴到旁边图标——对齐首页 Hero 双 CTA 的 20dp 口径。
+    // 所有操作共用 48dp 基线和 16dp 间距，避免回放按钮单独放大一档。
     BoxWithConstraints {
         // 用户放大界面后，父级可能比档位上限还窄；缩字预算必须使用实际可用宽度。
-        val fixedWidth = ACTION_ICON_SIZE + ACTION_ICON_GAP + ACTION_HORIZONTAL_PADDING
+        val fixedWidth = actionIconSize + ACTION_ICON_GAP + ACTION_HORIZONTAL_PADDING
         val availableTextWidth = measuredTextWidth.coerceAtMost(maxTextWidth)
             .coerceAtMost((maxWidth - fixedWidth).coerceAtLeast(1.dp))
         val playButtonWidth = availableTextWidth + fixedWidth
@@ -160,11 +162,9 @@ internal fun ActionRow(
                 scaledStyle(fits)
             }
         }
-        val compact = maxWidth < COMPACT_ACTION_ROW_BREAKPOINT
-        val actionGap = if (compact) COMPACT_ACTION_ROW_GAP else ACTION_ROW_GAP
         FlowRow(
             itemVerticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(actionGap),
+            horizontalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
             verticalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
         ) {
         key("play") {
@@ -173,11 +173,12 @@ internal fun ActionRow(
                 onLongClick = onPlayLongClick,
                 enabled = playable,
                 modifier = Modifier
+                    .height(actionHeight)
                     .width(playButtonWidth)
                     .focusRequester(playFocus),
                 centerContent = true,
             ) {
-                Icon(NovumIcons.Play, contentDescription = null, modifier = Modifier.size(ACTION_ICON_SIZE))
+                Icon(NovumIcons.Play, contentDescription = null, modifier = Modifier.size(actionIconSize))
                 Spacer(Modifier.width(ACTION_ICON_GAP))
                 Text(
                     text = playLabel,
@@ -197,7 +198,7 @@ internal fun ActionRow(
                     enabled = playable,
                     icon = NovumIcons.Replay,
                     contentDescription = stringResource(R.string.detail_play_from_head),
-                    size = 64.dp,
+                    size = actionHeight,
                 )
             }
         }
@@ -210,6 +211,7 @@ internal fun ActionRow(
                     if (data.isFavorite) R.string.detail_favorited else R.string.detail_favorite,
                 ),
                 onClick = onToggleFavorite,
+                size = actionHeight,
                 selected = data.isFavorite,
             )
         }
@@ -223,6 +225,7 @@ internal fun ActionRow(
                     if (playedState) R.string.detail_mark_unplayed else R.string.detail_mark_played,
                 ),
                 onClick = onTogglePlayed,
+                size = actionHeight,
                 onLongClick = if (data.isSeries) ({ onMarkSeasonMenuOpen(true) }) else null,
                 enabled = playable,
                 tintOverride = if (playedState) NovumPalette.Success else null,
@@ -246,6 +249,7 @@ internal fun ActionRow(
                     icon = NovumIcons.Info,
                     contentDescription = stringResource(R.string.detail_overview_read_full),
                     onClick = onOpenOverview,
+                    size = actionHeight,
                 )
             }
         }
@@ -255,6 +259,7 @@ internal fun ActionRow(
                     icon = NovumIcons.FilmReel,
                     contentDescription = stringResource(R.string.detail_select_version),
                     onClick = onChooseVersion,
+                    size = actionHeight,
                 )
             }
         }
@@ -324,17 +329,14 @@ internal fun detailMetaParts(
 }
 
 
-/** 操作行按钮/图标间距：对齐首页 Hero 双 CTA 的 20dp。 */
-private val ACTION_ROW_GAP = 20.dp
+/** 详情操作行统一间距。 */
+private val ACTION_ROW_GAP = 16.dp
 
 /** 图标与实际文案决定宽度；异常长集号仍限制在原有按钮预算内。 */
 private val DETAIL_PLAY_MAX_TEXT_WIDTH = 200.dp
-private val ACTION_ICON_SIZE = 24.dp
 private val ACTION_ICON_GAP = 8.dp
 private val ACTION_HORIZONTAL_PADDING = 48.dp
 
-private val COMPACT_ACTION_ROW_BREAKPOINT = 680.dp
-private val COMPACT_ACTION_ROW_GAP = 12.dp
 
 /** Briefly fades selected-episode labels and watch state when D-pad focus changes. */
 private const val SELECTION_FEEDBACK_FADE_MS = 150

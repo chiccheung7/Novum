@@ -2,6 +2,10 @@
 
 项目根目录的 Apache-2.0 许可证只用于 Novum 自有代码，第三方内容继续适用原许可。
 
+## JetStreamCompose 示例
+
+详情演职员卡、设置分类与播放控制布局参考并适配 Google 的 [JetStreamCompose](https://github.com/android/tv-samples/tree/main/JetStreamCompose)，版本 `c2987fd91dc64e4e9249bf421bef1860840f3898`，Copyright 2023–2024 Google LLC，Apache License 2.0。Novum 修改了数据连接、品牌主题、功能入口、大字体预算与遥控焦点处理。许可全文见根目录 [LICENSE](../LICENSE)，对应出处与布局映射见 [Android TV 组件说明](android-tv-components.md)。未导入示例影视图或 Figma 社区素材。
+
 ## Inter 字体
 
 文件：`core/designsystem/src/main/res/font/inter_regular.otf`、`inter_medium.otf`、`inter_semibold.otf`。

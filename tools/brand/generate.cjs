@@ -101,6 +101,21 @@ async function main() {
   const sharedDrawable = path.join(root, 'core/designsystem/src/main/res/drawable');
   await fs.mkdir(sharedDrawable, { recursive: true });
   await fs.writeFile(path.join(sharedDrawable, 'novum_brand_lockup.xml'), lockup);
+  // Narrow in-app slots use only the original projector paths. Crop their
+  // x=27..81, y=28..79 bounds by translation, without rescaling or redrawing.
+  const standaloneMarkPaths = markPaths.map(p =>
+    `        <path android:fillColor="${p.fill}" ` +
+    (p['fill-rule'] === 'evenodd' ? 'android:fillType="evenOdd" ' : '') +
+    `android:pathData="${p.d}" />`,
+  );
+  await fs.writeFile(path.join(sharedDrawable, 'novum_brand_mark.xml'),
+    `<?xml version="1.0" encoding="utf-8"?>\n` +
+    `<!-- Exact novum-mark paths from tools/brand/novum_brand_banner.svg, cropped without redrawing. -->\n` +
+    `<vector xmlns:android="http://schemas.android.com/apk/res/android"\n` +
+    `    android:width="34dp" android:height="32dp"\n` +
+    `    android:viewportWidth="54" android:viewportHeight="51">\n` +
+    `    <group android:translateX="-27" android:translateY="-28">\n` +
+    standaloneMarkPaths.join('\n') + '\n    </group>\n</vector>\n');
   await fs.writeFile(path.join(drawable, 'ic_launcher_background.xml'),
     vectorDocument([`    <path android:fillColor="${background}" android:pathData="M0,0 H108 V108 H0 Z" />`],
       'Solid adaptive-icon background.'));

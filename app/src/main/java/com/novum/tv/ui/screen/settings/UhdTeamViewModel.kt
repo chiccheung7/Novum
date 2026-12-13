@@ -44,10 +44,13 @@ class UhdTeamViewModel @Inject constructor(
     private val mutable = MutableStateFlow(TeamSettingsState())
     val state = mutable.asStateFlow()
     init { viewModelScope.launch { repository.authorization.catch { error ->
-        mutable.value = TeamSettingsState(error = teamErrorMessage(context, error))
+        mutable.value = TeamSettingsState(loading = mutable.value.loading, error = teamErrorMessage(context, error))
     }.collectLatest { authorization ->
         val old = mutable.value
-        mutable.value = if (!authorization.connected) TeamSettingsState(authorization = authorization, error = old.error)
+        // The shared preference store can emit an unchanged disconnected status while
+        // connect is still verifying credentials. Only the action may release its lock.
+        mutable.value = if (!authorization.connected) TeamSettingsState(authorization = authorization,
+            loading = old.loading, error = old.error)
             else old.copy(authorization = authorization)
         if (authorization.connected && mutable.value.team == null && !mutable.value.loading) refresh()
     } } }

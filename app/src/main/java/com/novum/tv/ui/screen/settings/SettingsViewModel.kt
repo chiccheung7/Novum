@@ -163,9 +163,6 @@ class SettingsViewModel @Inject constructor(
         reloadTrigger.tryEmit(Unit)
     }
 
-    fun setFrameRateMatching(enabled: Boolean) {
-        update { it.copy(frameRateMatching = enabled) }
-    }
     fun setParallelBuffering(enabled: Boolean) {
         update { it.copy(parallelBuffering = enabled) }
     }

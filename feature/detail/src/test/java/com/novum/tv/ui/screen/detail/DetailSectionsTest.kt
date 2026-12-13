@@ -1,17 +1,25 @@
 package com.novum.tv.ui.screen.detail
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -21,6 +29,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -29,7 +38,9 @@ import androidx.compose.ui.unit.dp
 import com.novum.tv.model.Episode
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Season
+import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
+import com.novum.tv.ui.theme.NovumPalette
 import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -55,19 +66,22 @@ class DetailSectionsTest {
                     cast = listOf(
                         CastMember("同一人物", "演员", null, id = "person-1"),
                         CastMember("同一人物", "导演", null, id = "person-1"),
+                        CastMember("同一人物", "导演", null, id = "person-1"),
                     ),
                     onOpenPerson = { id, name -> opened += id to name },
                 )
             }
         }
 
-        composeRule.onAllNodesWithText("同一人物").assertCountEquals(2)
+        composeRule.onAllNodesWithText("同一人物").assertCountEquals(3)
         composeRule.onNodeWithText("演员").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("导演").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-cast:1").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("detail-cast:2").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle {
-            assertEquals(listOf("person-1" to "同一人物", "person-1" to "同一人物"), opened)
+            assertEquals(List(3) { "person-1" to "同一人物" }, opened)
         }
     }
 
@@ -84,6 +98,77 @@ class DetailSectionsTest {
 
         composeRule.onAllNodesWithText("未提供人物编号").assertCountEquals(2)
         composeRule.onAllNodesWithText("群众演员").assertCountEquals(2)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun castUsesJetStreamPortraitCardsAndLeftAlignedCredits() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(960.dp, 540.dp).background(NovumPalette.Ink)) {
+                        CastRow(
+                            cast = listOf(
+                                CastMember("张三", "主角", null, "person-1"),
+                                CastMember("李四", "导演", null, "person-2"),
+                                CastMember("王五", "配角", null, "person-3"),
+                            ),
+                            onOpenPerson = { _, _ -> },
+                        )
+                    }
+                }
+            }
+        }
+        // JetStream's 144dp list slot includes 20dp after the 124dp ClassicCard.
+        val card = composeRule.onNodeWithTag("detail-cast:0")
+            .assertWidthIsEqualTo(124.dp).assertHeightIsEqualTo(223.2.dp)
+        card.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        val image = composeRule.onNodeWithTag("detail-cast-image:person-1", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val name = composeRule.onNodeWithText("张三", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val role = composeRule.onNodeWithText("主角", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertEquals("Portrait artwork fills the card width", 124f, (image.right - image.left).value, 1f)
+        assertEquals("The image retains JetStream's 72.5% height", 223.2f * .725f,
+            (image.bottom - image.top).value, 1f)
+        assertEquals("Name and role share the 12dp text inset", image.left.value + 12f, name.left.value, 1f)
+        assertEquals(name.left.value, role.left.value, 1f)
+        assertTrue("Name and role remain below the portrait", name.top > image.bottom && role.top >= name.bottom)
+        val preview = RepoPaths.root.resolve("feature/detail/build/reports/ui-preview/detail-cast-template.png")
+        preview.parentFile!!.mkdirs()
+        preview.outputStream().use {
+            composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun largeTextCastFitsTheShortViewportWithoutClippingItsCredit() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(600.dp, 337.dp).testTag("cast-short-host")) {
+                        CastRow(
+                            cast = listOf(CastMember("张三", "主角", null, "person-1")),
+                            onOpenPerson = { _, _ -> },
+                            availableHeight = 337.dp,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithTag("detail-cast:0")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused().assertIsDisplayed()
+        val host = composeRule.onNodeWithTag("cast-short-host").getUnclippedBoundsInRoot()
+        listOf("张三", "主角").forEach { label ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            val text = composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+            text.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertFalse("Large credit text $label must have its full line height: size=${layout.size}, " +
+                "lineHeight=${layout.layoutInput.style.lineHeight}, bottom=${layout.getLineBottom(0)}, " +
+                "widthOverflow=${layout.didOverflowWidth}, heightOverflow=${layout.didOverflowHeight}", layout.hasVisualOverflow)
+            assertTrue("The full credit stays inside the content viewport", text.getUnclippedBoundsInRoot().bottom <= host.bottom)
+        }
     }
 
     @Test

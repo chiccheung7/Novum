@@ -1,13 +1,14 @@
 package com.novum.tv.ui.screen.settings
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -15,100 +16,111 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ListItem
 import androidx.tv.material3.Icon
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumTabScrollBinding
-import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
-/** Small, fully composed grid keeps D-pad targets and return focus stable. */
+/** Persistent JetStream-style profile navigation beside the selected settings page. */
 @Composable
 internal fun SettingsCategoryHub(
     nativeFeaturesAvailable: Boolean,
-    lastSection: String,
-    onOpenSection: (SettingsSection) -> Unit,
+    selectedSection: SettingsSection,
+    sectionFocusers: Map<SettingsSection, FocusRequester>,
+    onSectionFocused: (SettingsSection) -> Unit,
+    contentFocus: FocusRequester,
+    modifier: Modifier = Modifier,
 ) {
     val sections = SettingsSection.entries.filter { it != SettingsSection.Team || nativeFeaturesAvailable }
-    val returnSection = sections.firstOrNull { it.name == lastSection } ?: sections.first()
-    val returnFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
     NovumTabScrollBinding(scrollState)
-    NovumInitialFocus(returnFocus)
-    NovumNoScrollDeadZone {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(scrollState).padding(bottom = novumTabScrollBottomInset()),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+    val entrySection = remember { selectedSection }
+    NovumInitialFocus(sectionFocusers.getValue(entrySection))
+
+    Column(
+        modifier.fillMaxHeight(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(64.dp).padding(start = 16.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Text(stringResource(R.string.top_nav_settings), style = NovumType.Title, color = NovumPalette.Paper)
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val fontScale = LocalDensity.current.fontScale
-                val count = when {
-                    maxWidth >= 1000.dp && fontScale <= 1.3f -> 4
-                    maxWidth >= 760.dp && fontScale <= 1.3f -> 3
-                    maxWidth >= 560.dp && fontScale <= 1.5f -> 2
-                    else -> 1
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    sections.chunked(count).forEach { group ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                            group.forEach { section ->
-                                SettingsCategoryCard(section, { onOpenSection(section) },
-                                    Modifier.weight(1f), returnFocus.takeIf { section == returnSection })
-                            }
-                            repeat(count - group.size) { Spacer(Modifier.weight(1f)) }
+            Text(
+                stringResource(R.string.top_nav_settings),
+                style = NovumType.Section,
+                color = NovumPalette.Paper,
+            )
+        }
+        Column(
+            // Each category has an explicit requester. A focusRestorer here
+            // would replace a requested category with the last focused one
+            // whenever focus returns from the right pane.
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState).focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            sections.forEach { section ->
+                ListItem(
+                    selected = selectedSection == section,
+                    onClick = {
+                        if (!runCatching { contentFocus.requestFocus() }.getOrDefault(false)) {
+                            focusManager.moveFocus(FocusDirection.Right)
                         }
-                    }
-                }
+                    },
+                    headlineContent = {
+                        Text(
+                            stringResource(section.labelRes),
+                            style = NovumType.BodyStrong,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    trailingContent = {
+                        Icon(section.icon(), contentDescription = null, modifier = Modifier.size(20.dp))
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .focusRequester(sectionFocusers.getValue(section))
+                        .focusProperties { right = contentFocus }
+                        .onFocusChanged { if (it.isFocused) onSectionFocused(section) },
+                    shape = ListItemDefaults.shape(shape = NovumShapes.Card),
+                    scale = ListItemDefaults.scale(focusedScale = 1f),
+                    colors = ListItemDefaults.colors(
+                        containerColor = NovumPalette.InkElevated,
+                        contentColor = NovumPalette.Paper,
+                        selectedContainerColor = NovumPalette.SurfaceHigh,
+                        selectedContentColor = NovumPalette.Paper,
+                        focusedContainerColor = NovumPalette.Paper,
+                        focusedContentColor = NovumPalette.Ink,
+                        pressedContainerColor = NovumPalette.PaperPressed,
+                        pressedContentColor = NovumPalette.Ink,
+                    ),
+                )
             }
         }
     }
 }
 
-@Composable
-private fun SettingsCategoryCard(section: SettingsSection, onClick: () -> Unit, modifier: Modifier, focus: FocusRequester?) {
-    Card(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 180.dp)
-            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier),
-        shape = CardDefaults.shape(shape = NovumShapes.Large),
-        colors = CardDefaults.colors(
-            containerColor = NovumPalette.Glass,
-            contentColor = NovumPalette.Paper,
-            focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            pressedContainerColor = NovumPalette.Paper,
-            pressedContentColor = NovumPalette.Ink,
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f),
-        border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, NovumPalette.Border), shape = NovumShapes.Large),
-            focusedBorder = Border(BorderStroke(1.dp, NovumPalette.Paper), shape = NovumShapes.Large),
-        ),
-    ) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(section.icon(), contentDescription = null, modifier = Modifier.size(28.dp))
-            Text(stringResource(section.labelRes), style = NovumType.Section)
-            Text(stringResource(section.descriptionRes()), style = NovumType.Caption)
-        }
-    }
-}
-
-private fun SettingsSection.icon(): ImageVector = when (this) {
+internal fun SettingsSection.icon(): ImageVector = when (this) {
     SettingsSection.Account -> NovumIcons.Person
     SettingsSection.Appearance -> NovumIcons.Home
     SettingsSection.Playback -> NovumIcons.Play
@@ -118,7 +130,7 @@ private fun SettingsSection.icon(): ImageVector = when (this) {
     SettingsSection.About -> NovumIcons.Info
 }
 
-private fun SettingsSection.descriptionRes(): Int = when (this) {
+internal fun SettingsSection.descriptionRes(): Int = when (this) {
     SettingsSection.Account -> R.string.settings_category_account_description
     SettingsSection.Appearance -> R.string.settings_category_appearance_description
     SettingsSection.Playback -> R.string.settings_category_playback_description

@@ -11,31 +11,24 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.activity.compose.BackHandler
+import com.novum.tv.ui.component.NovumNavigationDrawer
+import com.novum.tv.ui.component.NovumNavigationRailWidth
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumTabNavigationState
-import com.novum.tv.ui.component.novumTabContentInset
-import com.novum.tv.ui.component.NovumContentScaffold
-import com.novum.tv.ui.component.novumTabScrollOffset
-import com.novum.tv.ui.component.NovumTopBar
-import com.novum.tv.ui.theme.NovumDimens
-import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.component.novumTabContentFocus
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -93,47 +86,49 @@ fun NovumNavHost(
     var retainedSearchCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
 
     val currentEntry by navController.currentBackStackEntryAsState()
+    // collectAsState retains its previous value when only its Flow changes.
+    // Key the collection to the destination so a popped detail's RESUMED state
+    // cannot briefly reveal the returning root's rail during its transition.
+    val currentLifecycleState = currentEntry?.let { entry ->
+        key(entry.id) {
+            val state by entry.lifecycle.currentStateFlow.collectAsState()
+            state
+        }
+    } ?: Lifecycle.State.INITIALIZED
     val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
     var lastTab by rememberSaveable { mutableStateOf(NovumNavTab.Home) }
-    var initialBrowseFocusRequested by remember { mutableStateOf(false) }
-    val showTopBar = currentEntry?.destination?.showsBrowseNavigation() == true
-    val tabNavigation = remember { NovumTabNavigationState() }
+    val tabNavigation = remember { NovumTabNavigationState().apply { modalDrawer = true } }
+    val hasBrowseNavigation = currentEntry?.destination?.showsBrowseNavigation() == true &&
+        !tabNavigation.hasSubpage(currentEntry)
+    val showBrowseNavigation = hasBrowseNavigation && shouldShowBrowseHeader(
+        retainingHeader = tabNavigation.retainHeaderFocus,
+        destinationState = currentLifecycleState,
+    )
     SideEffect {
-        tabNavigation.active = showTopBar
+        tabNavigation.active = hasBrowseNavigation
+        tabNavigation.headerAvailable = showBrowseNavigation
         tabNavigation.scrollOwner = currentEntry
-        // JetStream enters browsing through the selected tab. Content's automatic
-        // first focus must not scroll a restored/enlarged Home before the user acts.
-        if (currentTab != null && !initialBrowseFocusRequested) {
-            tabNavigation.retainHeaderFocus = true
-        }
-        if (!showTopBar) tabNavigation.headerFocused = false
-    }
-    LaunchedEffect(currentEntry?.id) {
-        if (currentTab == null) {
+        if (!hasBrowseNavigation) {
             tabNavigation.retainHeaderFocus = false
-            tabNavigation.contentHadFocus = false
-            if (currentEntry?.destination?.hasRoute<LoginRoute>() == true) {
-                initialBrowseFocusRequested = false
-            }
-        } else {
-            lastTab = currentTab
-            initialBrowseFocusRequested = true
-            if (tabNavigation.retainHeaderFocus) {
-                // An explicit tab selection replaces only page content. Keep
-                // focus on its pill until the user enters that content.
-                withFrameNanos { }
-                tabNavigation.revealHeader()
-                runCatching { tabNavigation.selectedTabFocus.requestFocus() }
-            }
+            tabNavigation.drawerOpen = false
+            tabNavigation.headerFocused = false
         }
     }
-
+    LaunchedEffect(currentTab) { if (currentTab != null) lastTab = currentTab }
     val navigateTab: (NovumNavTab) -> Unit = navController::navigateBrowseTab
 
     // Keep one host for incoming and outgoing destinations. Removing this local
     // during Home's exit used to recreate its standalone row and focus graph.
     CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation) {
-    Box(modifier = modifier.fillMaxSize()) {
+    NovumNavigationDrawer(
+        current = currentTab ?: lastTab,
+        enabled = showBrowseNavigation,
+        navigation = tabNavigation,
+        onNavigate = navigateTab,
+        showCalendar = navigationViewModel.nativeFeaturesAvailable,
+        showWatchParty = navigationViewModel.nativeFeaturesAvailable,
+        modifier = modifier,
+    ) {
     NavHost(
         navController = navController,
         startDestination = startDestination,
@@ -161,6 +156,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             HomeScreen(
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
                 // 继续观看行剧集卡：直达详情页的集级语境。
                 onOpenSeriesResume = { seriesId ->
@@ -186,7 +182,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             LibrariesScreen(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onOpenLibrary = { id, name -> navController.navigate(GridRoute(id, name)) },
                 onBack = { navController.popBackStack() },
             )
@@ -198,6 +194,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             CalendarScreen(
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onOpenDetail = { navController.navigate(DetailRoute(it)) },
                 onBack = { navController.popBackStack() },
             )
@@ -209,6 +206,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             WatchPartyScreen(
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onBack = { navController.popBackStack() },
                 onOpenMedia = { itemId, assetId, positionMs ->
                     navController.navigate(PlayerRoute(itemId, positionMs, assetId)) {
@@ -235,7 +233,6 @@ fun NovumNavHost(
                     )
             },
         ) {
-            NovumContentScaffold(contentHorizontalPadding = 0.dp, bottomPadding = 0.dp) {
             DetailScreen(
                 onBack = { navController.popBackStack() },
                 onPlay = { itemId, startPositionMs, mediaSourceId ->
@@ -246,7 +243,6 @@ fun NovumNavHost(
                     navController.navigate(PersonRoute(personId, personName))
                 },
             )
-            }
         }
         composable<PersonRoute> { backStackEntry ->
             val route: PersonRoute = backStackEntry.toRoute()
@@ -281,7 +277,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             FavoritesScreen(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
                 onBack = { navController.popBackStack() },
             )
@@ -293,7 +289,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             SearchScreen(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
                 onBack = { navController.popBackStack() },
                 initialQuery = retainedSearchQuery,
@@ -320,7 +316,7 @@ fun NovumNavHost(
             popExitTransition = { tabExitTransition(this) },
         ) {
             SettingsScreen(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.browsePageModifier(it, tabNavigation),
                 onBack = { navController.popBackStack() },
                 onLoggedOut = {
                     retainedSearchQuery = ""
@@ -330,28 +326,18 @@ fun NovumNavHost(
             )
         }
     }
-    // This row is outside NavHost's animated destination: only page content slides.
-    if (showTopBar) {
-        Box(
-            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-                .height(novumTabContentInset())
-                .novumTabScrollOffset()
-                .background(Brush.verticalGradient(listOf(NovumPalette.Ink, Color.Transparent))),
-        ) {
-            NovumTopBar(
-                current = currentTab ?: lastTab,
-                onNavigateTab = navigateTab,
-                modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, end = NovumDimens.SafeHorizontal, top = NovumDimens.SafeVertical),
-                showCalendar = navigationViewModel.nativeFeaturesAvailable,
-                showWatchParty = navigationViewModel.nativeFeaturesAvailable,
-                selectedTabFocus = tabNavigation.selectedTabFocus,
-                currentTabIsPage = currentTab != null,
-            )
-        }
-    }
+    // Registered after page BackHandlers: the modal navigation owns Back while open.
+    BackHandler(enabled = showBrowseNavigation && tabNavigation.drawerOpen) { tabNavigation.closeDrawer() }
     }
     }
 }
+
+/** Each root keeps its own rail space while incoming/outgoing pages animate independently. */
+@Composable
+private fun Modifier.browsePageModifier(entry: NavBackStackEntry, navigation: NovumTabNavigationState): Modifier =
+    fillMaxSize()
+        .padding(start = if (navigation.hasSubpage(entry)) 0.dp else NovumNavigationRailWidth)
+        .novumTabContentFocus()
 
 /** 详情页缩放淡入转场时长（毫秒）。 */
 private const val DETAIL_TRANSITION_MS = 300
@@ -364,6 +350,10 @@ private const val TAB_TRANSITION_MS = 300
 
 /** 页签滑移幅度（视口宽的 100%，按页签顺序滑动）。 */
 private const val TAB_SLIDE_RATIO = 1f
+
+/** A returning page restores its header with its content, after the exit animation has finished. */
+internal fun shouldShowBrowseHeader(retainingHeader: Boolean, destinationState: Lifecycle.State): Boolean =
+    retainingHeader || destinationState.isAtLeast(Lifecycle.State.RESUMED)
 
 /** The shared tab bar belongs to the seven root pages; child pages use the full canvas. */
 internal fun NavDestination.showsBrowseNavigation(): Boolean = tabIndex() != null

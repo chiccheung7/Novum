@@ -5,6 +5,9 @@ import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -239,6 +243,35 @@ class UhdWatchPartyRepositoryTest {
         }
     }
 
+    @Test fun assetLookupFromThePreviousMembershipCannotSwitchOrSetAnErrorInTheNewRoom() = runBlocking {
+        for (failLookup in listOf(false, true)) {
+            val fixture = Fixture()
+            try {
+                fixture.repo.join("04281736"); fixture.frame("snapshot")
+                fixture.assetLookupStarted = CountDownLatch(1)
+                fixture.releaseAssetLookup = CountDownLatch(1)
+                fixture.failAssetLookup = failLookup
+                val pending = async(Dispatchers.Default) {
+                    fixture.repo.switchItem(com.novum.tv.data.remote.uhd.UhdMediaId.encode("movie", "old-movie"), null)
+                }
+                assertTrue(fixture.assetLookupStarted!!.await(5, TimeUnit.SECONDS))
+                fixture.repo.leave()
+                // A new membership may even return the same room ID; generation must differ.
+                fixture.repo.join("04281736"); fixture.frame("snapshot")
+                val newSocket = fixture.socket
+                fixture.releaseAssetLookup!!.countDown()
+                pending.await()
+
+                assertTrue(fixture.repo.state.value.connected)
+                assertNull(fixture.repo.state.value.error)
+                assertFalse(newSocket.sent.any { it.contains("\"type\":\"switch\"") })
+            } finally {
+                fixture.releaseAssetLookup?.countDown()
+                fixture.close()
+            }
+        }
+    }
+
     private class ControlledDispatcher : CoroutineDispatcher() {
         private val pending = ArrayDeque<Runnable>()
         override fun dispatch(context: CoroutineContext, block: Runnable) { pending.addLast(block) }
@@ -251,14 +284,26 @@ class UhdWatchPartyRepositoryTest {
         nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }) {
         val holder = SessionHolder().apply { update(Session(server = "https://access.example", token = "fixture-token",
             userId = "host-id", userName = "", serverName = "Fixture", deviceId = "fixture-device", serviceKind = ServiceKind.UhdNow)) }
-        val requests = mutableListOf<Request>()
+        val requests = CopyOnWriteArrayList<Request>()
         val scope = externalScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var connections = 0
         var nextMutationCancelled = false
+        var assetLookupStarted: CountDownLatch? = null
+        var releaseAssetLookup: CountDownLatch? = null
+        var failAssetLookup = false
         lateinit var socket: FakeSocket
         lateinit var listener: WebSocketListener
         val client = UhdNowClient(Json, holder, OkHttpClient.Builder().addInterceptor { chain ->
             requests += chain.request()
+            if (chain.request().url.encodedPath.endsWith("/assets")) {
+                assetLookupStarted?.countDown()
+                check(releaseAssetLookup?.await(5, TimeUnit.SECONDS) == true)
+                val code = if (failAssetLookup) 503 else 200
+                return@addInterceptor Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(code).message("Fixture").body(
+                        """{"ok":${code == 200},"data":{"videos":[{"asset_id":"old-asset"}]}}"""
+                            .toResponseBody("application/json".toMediaType())).build()
+            }
             val body = if (nextMutationCancelled) {
                 nextMutationCancelled = false
                 object : ResponseBody() {

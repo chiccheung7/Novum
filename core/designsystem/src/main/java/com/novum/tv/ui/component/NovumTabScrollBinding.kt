@@ -43,6 +43,6 @@ private fun BindTabScroll(key: Any, offset: () -> Float, scrollToTop: suspend ()
     // A restored grid may arrive after the navigation transition (async data).
     // Entering it from the tabs must start at the top just like an immediate page.
     LaunchedEffect(navigation, owner, key) {
-        if (navigation?.headerFocused == true && navigation.isCurrentPage(owner)) scrollToTop()
+        if (navigation?.headerFocused == true && !navigation.modalDrawer && navigation.isCurrentPage(owner)) scrollToTop()
     }
 }

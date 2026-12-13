@@ -28,6 +28,9 @@ internal fun JsonObject.int(key: String): Int? = (get(key) as? JsonPrimitive)?.i
 internal fun JsonObject.long(key: String): Long? = (get(key) as? JsonPrimitive)?.longOrNull
 internal fun JsonObject.number(key: String): Double? = (get(key) as? JsonPrimitive)?.doubleOrNull
 internal fun JsonObject.flag(key: String): Boolean = (get(key) as? JsonPrimitive)?.booleanOrNull == true
+/** A completed item starts a rewatch at zero even if the server retains its last position. */
+internal fun JsonObject.resumePositionMs(): Long =
+    if (flag("played")) 0L else (long("position_ms") ?: 0L).coerceAtLeast(0L)
 internal fun JsonObject.obj(key: String): JsonObject = get(key) as? JsonObject ?: JsonObject(emptyMap())
 internal fun JsonObject.rows(key: String): List<JsonObject> = (get(key) as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 internal fun JsonElement.asObject(): JsonObject = this as? JsonObject ?: throw SerializationException("UHD object missing")
@@ -101,7 +104,7 @@ internal fun JsonObject.episode(server: String, seasonNumber: Int, seasonRawId: 
         id = UhdMediaId.encode("episode", requiredText("id")),
         title = text("title") ?: "E${int("episode_number") ?: 0}",
         seasonIndex = seasonNumber, index = int("episode_number") ?: 0,
-        played = state.flag("played"), progressMs = state.long("position_ms") ?: 0L,
+        played = state.flag("played"), progressMs = state.resumePositionMs(),
         runtimeMinutes = minutes(), imageUrl = resource(server, "thumb_url"), overview = text("description"),
         premiereDate = text("air_date"),
         seasonId = (text("season_id") ?: seasonRawId)?.let { UhdMediaId.encode("season", it) },

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,9 +50,7 @@ import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestRepository
 import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
 import com.novum.tv.ui.common.userMessage
-import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
-import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -155,58 +155,26 @@ internal fun UhdSpeedTestContent(
     onToggle: () -> Unit,
     onSelectSize: (Int) -> Unit = {},
 ) {
-    val sample = state.progress?.sample
-    val result = state.result
-    val measuredSize = if (state.running) state.progress?.sizeMiB ?: state.selectedSizeMiB
-        else result?.sizeMiB ?: state.selectedSizeMiB
-    val speed = if (state.running) sample?.instantMbps else result?.measurement?.averageMbps
-    val peak = if (state.running) sample?.peakMbps else result?.measurement?.peakMbps
-    val downloaded = if (state.running) sample?.downloadedBytes ?: 0L else result?.measurement?.downloadedBytes ?: 0L
-    val totalBytes = UhdSpeedTestClient.totalBytes(measuredSize)
-    val fraction = (downloaded.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f)
-    val status = speedStatus(state)
     var sizeDialog by remember { mutableStateOf(false) }
+    val footer = remember { BringIntoViewRequester() }
     LaunchedEffect(state.running) { if (state.running) sizeDialog = false }
 
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(status, style = NovumType.BodyStrong,
-            color = if (state.error != null) NovumPalette.Danger else NovumPalette.Paper,
-            modifier = Modifier.testTag("uhd-speed-status"))
-        val line = state.progress?.lineName?.takeIf { it.isNotBlank() } ?: result?.lineName?.takeIf { it.isNotBlank() }
-        val detail = listOfNotNull(line, result?.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
-        if (detail.isNotBlank()) Text(detail, style = NovumType.Caption, color = NovumPalette.PaperMuted)
-
-        SpeedGauge(speed, peak, averaged = !state.running && result != null,
-            modifier = Modifier.align(Alignment.CenterHorizontally))
-        NovumOptionRow(
-            text = stringResource(R.string.uhd_speed_size), selected = false,
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsRow(
+            label = stringResource(R.string.uhd_speed_size),
             value = stringResource(R.string.uhd_speed_size_value, state.selectedSizeMiB),
-            onClick = { if (!state.running) sizeDialog = true }, enabled = !state.running,
-            textMaxLines = 2, modifier = Modifier.testTag("uhd-speed-size"),
+            onAction = { if (!state.running) sizeDialog = true }, enabled = !state.running,
+            modifier = Modifier.testTag("uhd-speed-size"),
         )
         // The same focusable node survives every label change, including cancellation.
-        NovumButton(onClick = onToggle, centerContent = true,
-            modifier = Modifier.fillMaxWidth().testTag("uhd-speed-action")) {
-            Text(stringResource(when {
+        SettingsRow(onAction = onToggle, value = "",
+            modifier = Modifier.testTag("uhd-speed-action").revealFooterOnDown(footer),
+            label = stringResource(when {
                 state.running -> R.string.uhd_speed_cancel
-                result != null || state.error != null || state.cancelled -> R.string.uhd_speed_retest
+                state.result != null || state.error != null || state.cancelled -> R.string.uhd_speed_retest
                 else -> R.string.uhd_speed_start
-            }), style = NovumType.ButtonLg, textAlign = TextAlign.Center)
-        }
-
-        SpeedStatistics(peak, downloaded, measuredSize)
-        Canvas(Modifier.fillMaxWidth().height(5.dp).testTag("uhd-speed-progress")
-            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }) {
-            drawLine(NovumPalette.SurfaceHigh, Offset(0f, size.height / 2),
-                Offset(size.width, size.height / 2), size.height, StrokeCap.Round)
-            if (fraction > 0f) drawLine(NovumPalette.Paper, Offset(0f, size.height / 2),
-                Offset(size.width * fraction, size.height / 2), size.height, StrokeCap.Round)
-        }
-        Text(stringResource(R.string.uhd_speed_hint, state.selectedSizeMiB),
-            style = NovumType.Caption, color = NovumPalette.PaperMuted)
+            }))
+        SpeedTestReadings(state, footer)
     }
     if (sizeDialog && !state.running) {
         NovumOptionListDialog(
@@ -219,6 +187,45 @@ internal fun UhdSpeedTestContent(
             },
             onDismiss = { sizeDialog = false },
         )
+    }
+}
+
+@Composable
+private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewRequester) {
+    val sample = state.progress?.sample
+    val result = state.result
+    val measuredSize = if (state.running) state.progress?.sizeMiB ?: state.selectedSizeMiB
+        else result?.sizeMiB ?: state.selectedSizeMiB
+    val speed = if (state.running) sample?.instantMbps else result?.measurement?.averageMbps
+    val peak = if (state.running) sample?.peakMbps else result?.measurement?.peakMbps
+    val downloaded = if (state.running) sample?.downloadedBytes ?: 0L else result?.measurement?.downloadedBytes ?: 0L
+    val totalBytes = UhdSpeedTestClient.totalBytes(measuredSize)
+    val fraction = (downloaded.toDouble() / totalBytes).toFloat().coerceIn(0f, 1f)
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(speedStatus(state), style = NovumType.BodyStrong,
+            color = if (state.error != null) NovumPalette.Danger else NovumPalette.Paper,
+            modifier = Modifier.testTag("uhd-speed-status"))
+        val line = state.progress?.lineName?.takeIf { it.isNotBlank() } ?: result?.lineName?.takeIf { it.isNotBlank() }
+        val detail = listOfNotNull(line, result?.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        if (detail.isNotBlank()) Text(detail, style = NovumType.Caption, color = NovumPalette.PaperMuted)
+
+        SpeedGauge(speed, peak, averaged = !state.running && result != null,
+            modifier = Modifier.align(Alignment.CenterHorizontally))
+
+        SpeedStatistics(peak, downloaded, measuredSize)
+        Canvas(Modifier.fillMaxWidth().height(5.dp).testTag("uhd-speed-progress")
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }) {
+            drawLine(NovumPalette.SurfaceHigh, Offset(0f, size.height / 2),
+                Offset(size.width, size.height / 2), size.height, StrokeCap.Round)
+            if (fraction > 0f) drawLine(NovumPalette.Paper, Offset(0f, size.height / 2),
+                Offset(size.width * fraction, size.height / 2), size.height, StrokeCap.Round)
+        }
+        Text(stringResource(R.string.uhd_speed_hint, state.selectedSizeMiB),
+            modifier = Modifier.bringIntoViewRequester(footer),
+            style = NovumType.Caption, color = NovumPalette.PaperMuted)
     }
 }
 
@@ -241,7 +248,7 @@ private fun speedStatus(state: UhdSpeedTestState): String = when {
 private fun SpeedGauge(speed: Double?, peak: Double?, averaged: Boolean, modifier: Modifier = Modifier) {
     val number = speed?.let(::rate) ?: "—"
     val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(modifier.widthIn(max = 380.dp).fillMaxWidth()) {
+    BoxWithConstraints(modifier.widthIn(max = 260.dp).fillMaxWidth()) {
         val numberStyle = when {
             fontScale > 1.4f && number.length >= 7 -> NovumType.Section
             fontScale > 1.4f || maxWidth < 400.dp -> NovumType.Title

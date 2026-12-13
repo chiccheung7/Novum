@@ -1,6 +1,8 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
@@ -18,7 +20,6 @@ import com.novum.tv.data.repository.UhdLibrarySettings
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumConfirmDialog
-import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -30,6 +31,7 @@ import kotlinx.coroutines.launch
 data class UhdLibraryUiState(
     val source: UhdLibrarySettings? = null, val selected: List<String> = emptyList(),
     val loading: Boolean = false, val error: NovumError? = null, val saved: Boolean = false,
+    val collectionsChangeVersion: Long = 0L,
 ) {
     val changed: Boolean get() = source?.let { selected != it.displayedIds } == true
 }
@@ -37,13 +39,26 @@ data class UhdLibraryUiState(
 @HiltViewModel
 class UhdLibraryViewModel @Inject constructor(private val repository: UhdFeaturesRepository) : ViewModel() {
     private val mutable = MutableStateFlow(UhdLibraryUiState())
+    private var consumedCollectionsChangeVersion = 0L
     val state = mutable.asStateFlow()
+
+    // The saved notice outlives a section composition. Claim notifications in the
+    // ViewModel so a remounted section cannot replay an already handled save.
+    internal fun consumeCollectionsChange(): Boolean {
+        if (consumedCollectionsChangeVersion >= mutable.value.collectionsChangeVersion) return false
+        consumedCollectionsChangeVersion++
+        return true
+    }
+
     fun load() {
         if (mutable.value.loading) return
         mutable.value = mutable.value.copy(loading = true, error = null, saved = false)
         viewModelScope.launch {
             mutable.value = when (val result = repository.librarySettings()) {
-                is NovumResult.Success -> UhdLibraryUiState(result.value, result.value.displayedIds)
+                is NovumResult.Success -> mutable.value.copy(
+                    source = result.value, selected = result.value.displayedIds, loading = false,
+                    error = null, saved = false,
+                )
                 is NovumResult.Failure -> mutable.value.copy(loading = false, error = result.error)
             }
         }
@@ -70,7 +85,11 @@ class UhdLibraryViewModel @Inject constructor(private val repository: UhdFeature
         mutable.value = state.copy(loading = true, error = null, saved = false)
         viewModelScope.launch {
             mutable.value = when (val result = repository.saveLibrarySettings(source, state.selected)) {
-                is NovumResult.Success -> UhdLibraryUiState(result.value, result.value.displayedIds, saved = true)
+                is NovumResult.Success -> mutable.value.copy(
+                    source = result.value, selected = result.value.displayedIds, loading = false,
+                    error = null, saved = true,
+                    collectionsChangeVersion = mutable.value.collectionsChangeVersion + 1L,
+                )
                 is NovumResult.Failure -> mutable.value.copy(loading = false, error = result.error)
             }
         }
@@ -86,30 +105,26 @@ internal fun UhdCollectionSettings(
     var confirm by remember { mutableStateOf(false) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val collectionsChanged by rememberUpdatedState(onCollectionsChanged)
-    LaunchedEffect(state.saved) {
-        if (state.saved) collectionsChanged()
+    LaunchedEffect(viewModel, state.collectionsChangeVersion) {
+        while (viewModel.consumeCollectionsChange()) collectionsChanged()
     }
     SettingRow(stringResource(R.string.uhd_library_title), if (open) stringResource(R.string.uhd_library_collapse) else stringResource(R.string.uhd_library_sync_action), {
         open = !open
         if (open && state.source == null) viewModel.load()
     })
     if (!open) return
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.uhd_library_sync_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
-        if (state.loading) Text(stringResource(R.string.uhd_processing), style = NovumType.Body, color = NovumPalette.Paper)
-        state.error?.let { Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger) }
-        if (state.saved) Text(stringResource(R.string.uhd_library_saved), style = NovumType.Caption, color = NovumPalette.Paper)
+    val footer = remember { BringIntoViewRequester() }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val source = state.source
         if (source != null) {
             val ordered = state.selected.mapNotNull { id -> source.collections.firstOrNull { it.id == id } } +
                 source.collections.filterNot { it.id in state.selected }
-            if (ordered.isEmpty()) Text(stringResource(R.string.uhd_library_empty), style = NovumType.Body, color = NovumPalette.PaperMuted)
             ordered.forEach { collection ->
                 key(collection.id) {
                     val index = state.selected.indexOf(collection.id)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) {
-                            NovumSwitchRow(text = collection.name, checked = index >= 0,
+                            SettingsSwitchRow(text = collection.name, checked = index >= 0,
                                 onCheckedChange = { viewModel.toggle(collection.id, it) })
                         }
                         if (index > 0) NovumButton(onClick = { viewModel.move(collection.id, -1) }) { Text(stringResource(R.string.uhd_library_move_up)) }
@@ -119,7 +134,21 @@ internal fun UhdCollectionSettings(
             }
             if (state.changed && !state.loading) NovumButton(onClick = { confirm = true }) { Text(stringResource(R.string.uhd_library_save)) }
         }
-        if (!state.loading) NovumButton(onClick = viewModel::load) { Text(if (state.changed) stringResource(R.string.uhd_library_discard_refresh) else stringResource(R.string.uhd_library_refresh)) }
+        if (!state.loading) NovumButton(onClick = viewModel::load, modifier = Modifier.revealFooterOnDown(footer)) {
+            Text(stringResource(if (state.changed) R.string.uhd_library_discard_refresh else R.string.uhd_library_refresh))
+        }
+        Column(
+            Modifier.fillMaxWidth().bringIntoViewRequester(footer).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (state.loading) Text(stringResource(R.string.uhd_processing), style = NovumType.Body, color = NovumPalette.Paper)
+            state.error?.let { Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger) }
+            if (state.saved) Text(stringResource(R.string.uhd_library_saved), style = NovumType.Caption, color = NovumPalette.Paper)
+            if (source?.collections?.isEmpty() == true) {
+                Text(stringResource(R.string.uhd_library_empty), style = NovumType.Body, color = NovumPalette.PaperMuted)
+            }
+            Text(stringResource(R.string.uhd_library_sync_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+        }
     }
     if (confirm) NovumConfirmDialog(title = stringResource(R.string.uhd_library_sync_title), message =
         if (state.selected.isEmpty()) stringResource(R.string.uhd_library_sync_empty_confirmation)

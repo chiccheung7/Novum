@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="calendar_title">追更日历</string>
     <string name="calendar_native_required">追更日历需要使用 UHDNow 原生登录。</string>
     <string name="calendar_back">返回</string>
     <string name="calendar_empty">当日暂无排期</string>

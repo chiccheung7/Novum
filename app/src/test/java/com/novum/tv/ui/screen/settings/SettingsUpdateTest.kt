@@ -17,7 +17,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -53,7 +52,7 @@ class SettingsUpdateTest {
         val tail = "升级前请先备份设置。"
         val notes = "## 改进\n" + "- 修复长说明的显示与滚动。\n".repeat(30) + "\n## 注意事项\n$tail"
         showUpdate(notes, onDownload = { downloads++ })
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
         composeRule.mainClock.advanceTimeBy(500L)
 
         composeRule.onNodeWithText(tail, substring = true).assertExists()
@@ -70,7 +69,7 @@ class SettingsUpdateTest {
     @Test
     fun notesWithOnlyMarkupUseTheLocalizedEmptyMessage() {
         showUpdate("<!-- unpublished -->\n---")
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
 
         composeRule.onNodeWithText("此版本未提供更新说明。", substring = true).assertExists()
     }
@@ -80,7 +79,7 @@ class SettingsUpdateTest {
     fun largestUiScaleKeepsLongNotesScrollableAndBothActionsClearOfThePanel() {
         val notes = "## 修改说明\n" + "- 修复更新弹层与长说明显示。\n".repeat(80) + "\n请先备份设置。"
         showUpdate(notes)
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
         saveDialogPreview("update-long-notes-800x450.png")
         val cancel = composeRule.onNode(hasText("稍后") and hasClickAction()).assertIsFocused().assertIsDisplayed()
         val confirm = composeRule.onNode(hasText("下载") and hasClickAction()).assertIsDisplayed()
@@ -117,7 +116,7 @@ class SettingsUpdateTest {
             }
         }
         composeRule.onNodeWithText("正在下载 · 50%", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
         listOf("继续下载", "取消下载").forEach { text ->
             val layouts = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
@@ -142,7 +141,7 @@ class SettingsUpdateTest {
             }
         }
         composeRule.onNodeWithText("无法连接 GitHub，请检查网络后重试。").assertIsDisplayed()
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
         composeRule.onNodeWithText("完整更新说明", substring = true).assertExists()
         composeRule.onNodeWithText("下载").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -158,7 +157,7 @@ class SettingsUpdateTest {
                 NovumTheme { SettingsUpdate(state.value, {}, {}, {}) }
             }
         }
-        composeRule.onNodeWithText("检查更新").performClick()
+        openUpdateDialog()
         composeRule.onNodeWithText("取消下载？").assertIsDisplayed()
         composeRule.runOnIdle { state.value = state.value.copy(phase = UpdatePhase.Ready) }
         composeRule.onNodeWithText("取消下载？").assertDoesNotExist()
@@ -168,6 +167,13 @@ class SettingsUpdateTest {
 
     private fun release(notes: String = "更新说明") =
         AppRelease("9.8.7", notes, "https://example.com/novum.apk", 12L * 1024 * 1024, null)
+
+    private fun openUpdateDialog() {
+        // Exercise the official TV ListItem's key-up activation path used by a remote.
+        composeRule.onNode(hasText("检查更新") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+    }
 
     private fun saveDialogPreview(filename: String) {
         composeRule.mainClock.advanceTimeBy(500L)

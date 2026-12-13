@@ -33,6 +33,7 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.ui.component.NovumImage
+import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
@@ -64,6 +65,7 @@ internal fun HeroSection(
     pageCount: Int = 1,
     onPageChange: (Int) -> Unit = {},
 ) {
+    val navigation = LocalNovumTabNavigation.current
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val contentTopInset = maxOf(100.dp, novumTabContentInset() + 24.dp)
     Box(
@@ -118,7 +120,11 @@ internal fun HeroSection(
                                 onActionFocusChanged?.invoke(state.hasFocus)
                             }
                             .onPreviewKeyEvent {
-                                if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
+                                if (it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft &&
+                                    navigation?.modalDrawer == true && navigation.active) {
+                                    navigation.openDrawer()
+                                    true
+                                } else if (pageCount > 1 && it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft) {
                                     onPageChange((pageIndex - 1 + pageCount) % pageCount); true
                                 } else false
                             },

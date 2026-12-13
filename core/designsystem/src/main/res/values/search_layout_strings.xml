@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_scope_title">搜索范围</string>
+    <string name="search_scope_value">搜索范围：%1$s</string>
+    <string name="search_voice">语音</string>
+    <string name="search_voice_description">语音搜索</string>
+    <string name="search_voice_prompt">请说出片名或剧名</string>
+    <string name="search_voice_empty">未识别到内容，请重试或使用键盘输入</string>
+    <string name="search_voice_unavailable">语音暂不可用，请使用键盘输入</string>
+</resources>

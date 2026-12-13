@@ -4,10 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
@@ -18,12 +24,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -41,6 +51,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -58,9 +70,8 @@ import com.novum.tv.core.state.UiState
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaDetail
-import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumImage
-import com.novum.tv.ui.component.NovumMediaInfoBlock
+import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumScrollableInfoDialog
 import com.novum.tv.ui.component.NovumSkeletonDetail
 import com.novum.tv.ui.component.NovumStateView
@@ -85,6 +96,13 @@ fun DetailScreen(
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // Keep these above the loading branch: restored navigation state must survive
+    // the asynchronous detail load after activity/process recreation.
+    val listState = rememberLazyListState()
+    val castListState = rememberLazyListState()
+    val castReturn = rememberSaveable(viewModel.itemId, saver = DetailCastReturnState.Saver) {
+        DetailCastReturnState()
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -129,6 +147,9 @@ fun DetailScreen(
                         onSelectSeason = viewModel::selectSeason,
                         onRetryEpisodes = viewModel::retryEpisodes,
                         onRememberVersion = viewModel::rememberVersion,
+                        listState = listState,
+                        castListState = castListState,
+                        castReturn = castReturn,
                     )
                 }
             }
@@ -137,17 +158,9 @@ fun DetailScreen(
 }
 
 /**
- * 详情主内容区。电影信息区与演职员随 [NovumBrowseScaffold] 滚动；剧集的信息与
- * 操作区固定在顶部，选集和演职员单独滚动，确保浏览分集时预览始终可见。
- *
- * 选集焦点时信息块与背景预览当前分集，离开选集行后回到剧集信息。
- * 有 ClearLogo 时用 logo 替代文字标题；焦点浏览不会触发播放，按 OK 才起播。
- *
- * 焦点路径：播放 → 从头播放（有进度时）→ 收藏 → 标为已看 → 简介（有截断时）→ 版本（有多版本时）→ 分集行。
- * 简介正文不可聚焦，演职员头像可进入人物作品页。
- *
- * 电影页操作行以下没有可聚焦内容，上下键用于翻页滚动。
- * 剧集页仍交给焦点系统去选集。翻页滚动是页面知识，留在本层。
+ * 官方内容详情布局：左侧标题、元信息、短简介与操作，右侧主视觉。
+ * Hero、选集和演职员共享一个纵向列表；向下进入内容行，向上回到主操作。
+ * 播放、收藏、已看、版本与进度仍作用于当前选中集或电影条目。
  */
 @Composable
 private fun DetailBody(
@@ -165,6 +178,9 @@ private fun DetailBody(
     onSelectSeason: (String) -> Unit,
     onRetryEpisodes: () -> Unit,
     onRememberVersion: (String) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    castListState: androidx.compose.foundation.lazy.LazyListState,
+    castReturn: DetailCastReturnState,
 ) {
     // 首焦落播放按钮；抓焦交给骨架内的 [NovumInitialFocus]，等待焦点目标挂载。
     val playFocus = remember { FocusRequester() }
@@ -174,17 +190,41 @@ private fun DetailBody(
     val currentEpisode = state.currentEpisode
     // 当前选中卡的焦点索取器。
     val contextEpisodeFocus = remember { FocusRequester() }
+    val seasonFocus = remember { FocusRequester() }
+    val castFocus = remember { FocusRequester() }
+    val returnedCastFocus = remember { FocusRequester() }
+    val inputModeManager = LocalInputModeManager.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // Observe the destination itself, including its outgoing transition. Collecting
+    // this flow through the same lifecycle can leave a stale RESUMED value while
+    // ON_PAUSE is arming the return request.
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
+    // A newly composed return destination restores immediately when RESUMED.
+    // An outgoing destination waits until it has actually paused and returned.
+    var restoreCastOnResume by remember { mutableStateOf(castReturn.pendingReturn) }
+    var restoringCast by remember { mutableStateOf(false) }
+    val enteredWithCastTarget = remember { castReturn.pendingReturn }
+    DisposableEffect(lifecycleOwner, castReturn) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && castReturn.pendingReturn) restoreCastOnResume = true
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    var castHasFocus by remember { mutableStateOf(false) }
+    var restoreEpisodeFocus by remember { mutableStateOf(false) }
     var episodePreviewActive by remember(data.id) {
         mutableStateOf(state.episodeContextFromEntry)
     }
     val previewEpisode = currentEpisode.takeIf { episodePreviewActive }
     var informationHasFocus by remember { mutableStateOf(false) }
+    var episodeSectionHasFocus by remember { mutableStateOf(false) }
     var failedBackdrops by remember(data.id) { mutableStateOf(emptySet<String>()) }
 
     // 从继续观看入口直达当前集时，将首焦交给播放按钮；等待一帧让按钮进入焦点树。
     // 用户在页面内选集时 fromEntry=false，焦点保持在选集卡上。
     LaunchedEffect(state.episodeContextId, state.episodeContextFromEntry) {
-        if (state.episodeContextId != null && state.episodeContextFromEntry) {
+        if (castReturn.creditKey == null && state.episodeContextId != null && state.episodeContextFromEntry) {
             withFrameNanos { }
             runCatching { playFocus.requestFocus() }
         }
@@ -201,6 +241,63 @@ private fun DetailBody(
     // 选季浮层状态。
     var seasonMenuOpen by remember { mutableStateOf(false) }
     val selectedSeason = state.seasons.firstOrNull { it.id == state.selectedSeasonId }
+    val hasSeasonSelector = selectedSeason != null && state.seasons.size > 1
+    val cast = state.seasonCast?.takeIf { it.isNotEmpty() } ?: data.cast
+    val creditKeys = remember(cast) { castCreditKeys(cast) }
+    val restoredIndex = restoredCastIndex(cast, creditKeys, castReturn)
+    val restoredCreditKey = restoredIndex?.let(creditKeys::get)
+    LaunchedEffect(restoreCastOnResume, lifecycleState, castReturn.request, creditKeys,
+        state.episodesLoading, state.seasonCastLoading) {
+        if (!restoreCastOnResume || castReturn.creditKey == null ||
+            lifecycleState != Lifecycle.State.RESUMED ||
+            lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED ||
+            state.episodesLoading || state.seasonCastLoading) return@LaunchedEffect
+        restoringCast = true
+        try {
+            if (restoredIndex != null) {
+                val castSection = if (data.isSeries) 2 else 1
+                listState.scrollToItem(castReturn.columnIndex.coerceIn(0, castSection), castReturn.columnOffset)
+                castListState.scrollToItem(castReturn.rowIndex.coerceIn(cast.indices), castReturn.rowOffset)
+                // With a refreshed cast the original viewport may no longer contain
+                // the replacement card. Only move that viewport when necessary.
+                withFrameNanos { }
+                if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+                if (listState.layoutInfo.visibleItemsInfo.none { it.key == "cast" }) listState.scrollToItem(castSection)
+                if (castListState.layoutInfo.visibleItemsInfo.none { it.index == restoredIndex }) {
+                    castListState.scrollToItem(restoredIndex)
+                }
+                repeat(20) {
+                    inputModeManager.requestInputMode(InputMode.Keyboard)
+                    withFrameNanos { }
+                    if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+                    if (runCatching { returnedCastFocus.requestFocus() }.getOrDefault(false)) {
+                        // Consume the round trip without detaching the focused card's
+                        // requester. Later background/resume must not replay this target.
+                        castReturn.pendingReturn = false
+                        restoreCastOnResume = false
+                        return@LaunchedEffect
+                    }
+                    delay(100)
+                }
+            }
+            // No linked people remain (or a focus target disappeared while loading).
+            listState.scrollToItem(0)
+            repeat(20) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+                withFrameNanos { }
+                if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+                if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) {
+                    castReturn.creditKey = null
+                    castReturn.pendingReturn = false
+                    restoreCastOnResume = false
+                    return@LaunchedEffect
+                }
+                delay(100)
+            }
+        } finally {
+            restoringCast = false
+        }
+    }
     // 整季标记菜单由已看/未看图标的菜单键或长按 OK 呼出。长按进入时吞掉松手事件，
     // 避免直接触发首行「标记整季为已看」。
     var seasonMarkMenuOpen by remember { mutableStateOf(false) }
@@ -251,7 +348,6 @@ private fun DetailBody(
         null
     }
 
-    val listState = rememberLazyListState()
     // 电影页翻页前的焦点探测
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
@@ -268,7 +364,7 @@ private fun DetailBody(
     // 已被 LazyColumn 释放，此时 moveFocus 与系统兜底是同一套几何搜索、双双失败
     // = 按键无反应。改为落入翻页滚动，把目标行重新组合出来，下一按探测即可命中。
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
@@ -279,9 +375,28 @@ private fun DetailBody(
                     // 焦点优先：先 moveFocus 探测；成功则消费（防双动作）。
                     // 失败时统一翻页滚动兜底。
                     Key.DirectionDown -> {
-                        if (data.isSeries && informationHasFocus && currentEpisode != null) {
-                            val restored = runCatching { contextEpisodeFocus.requestFocus() }.getOrDefault(false)
-                            if (restored) return@onPreviewKeyEvent true
+                        if (data.isSeries && informationHasFocus && (hasSeasonSelector || currentEpisode != null)) {
+                            val target = if (hasSeasonSelector) seasonFocus else contextEpisodeFocus
+                            scope.launch {
+                                listState.scrollToItem(1)
+                                repeat(4) {
+                                    withFrameNanos { }
+                                    if (runCatching { target.requestFocus() }.getOrDefault(false)) return@launch
+                                }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if ((data.isSeries && episodeSectionHasFocus && episodePreviewActive ||
+                                !data.isSeries && informationHasFocus) &&
+                            cast.any { it.id != null }) {
+                            scope.launch {
+                                listState.scrollToItem(if (data.isSeries) 2 else 1)
+                                repeat(3) {
+                                    withFrameNanos { }
+                                    if (runCatching { castFocus.requestFocus() }.getOrDefault(false)) return@launch
+                                }
+                            }
+                            return@onPreviewKeyEvent true
                         }
                         // moveFocus 返回 Boolean、不抛——去掉无效 runCatching
                         val moved = focusManager.moveFocus(FocusDirection.Down)
@@ -292,6 +407,24 @@ private fun DetailBody(
                     }
 
                     Key.DirectionUp -> {
+                        if (data.isSeries && castHasFocus && currentEpisode != null) {
+                            restoreEpisodeFocus = true
+                            scope.launch {
+                                listState.scrollToItem(1)
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if ((!data.isSeries && castHasFocus) ||
+                            (data.isSeries && episodeSectionHasFocus && (!episodePreviewActive || !hasSeasonSelector))) {
+                            scope.launch {
+                                listState.scrollToItem(0)
+                                repeat(4) {
+                                    withFrameNanos { }
+                                    if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) return@launch
+                                }
+                            }
+                            return@onPreviewKeyEvent true
+                        }
                         val moved = focusManager.moveFocus(FocusDirection.Up)
                         if (moved) return@onPreviewKeyEvent true
                         if (!listState.canScrollBackward) return@onPreviewKeyEvent false
@@ -303,6 +436,12 @@ private fun DetailBody(
                 }
             },
     ) {
+        val fontScale = LocalDensity.current.fontScale
+        val heroWidthFraction = if (maxWidth < 720.dp || fontScale > 1.3f) 1f else .62f
+        val heroTopInset = if (maxHeight < 400.dp || fontScale > 1.3f) 32.dp else maxHeight * .18f
+        val heroHeight = maxHeight * .82f
+        val detailViewportHeight = maxHeight
+        val episodeHeightBudget = maxHeight - 32.dp
         // 背景：全出血一层渲染 + 双向遮罩——左侧压暗保证信息区可读。
         // 选集获得焦点时优先显示该集截图/主视觉，并用短交叉淡化避免 D-pad
         // 左右移动时整张背景突然闪切；缺图时稳定回退到季/剧级主视觉。
@@ -333,9 +472,9 @@ private fun DetailBody(
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
-                        0f to NovumPalette.Ink.copy(alpha = 0.55f),
-                        0.42f to NovumPalette.Ink.copy(alpha = 0.35f),
-                        0.72f to NovumPalette.Ink.copy(alpha = 0.2f),
+                        0f to NovumPalette.Ink.copy(alpha = 0.96f),
+                        0.42f to NovumPalette.Ink.copy(alpha = 0.78f),
+                        0.72f to NovumPalette.Ink.copy(alpha = 0.18f),
                         1f to NovumPalette.Ink.copy(alpha = 0.08f),
                     ),
                 ),
@@ -346,8 +485,8 @@ private fun DetailBody(
                 .background(
                     Brush.verticalGradient(
                         0f to NovumPalette.Ink.copy(alpha = 0.32f),
-                        0.45f to NovumPalette.Ink.copy(alpha = 0.45f),
-                        1f to NovumPalette.Ink.copy(alpha = 0.92f),
+                        0.58f to NovumPalette.Ink.copy(alpha = 0.1f),
+                        1f to NovumPalette.Ink,
                     ),
                 ),
         )
@@ -355,56 +494,35 @@ private fun DetailBody(
         val information: @Composable (Modifier) -> Unit = { infoModifier ->
             Column(
                 modifier = infoModifier
-                    .fillMaxWidth()
+                    .fillMaxWidth(heroWidthFraction)
                     .onFocusChanged {
                         informationHasFocus = it.hasFocus
-                        if (it.hasFocus) episodePreviewActive = false
+                        if (it.hasFocus) {
+                            episodePreviewActive = false
+                            if (!castReturn.pendingReturn && !restoringCast && !restoreCastOnResume) castReturn.creditKey = null
+                        }
                     }
                     .focusGroup()
                     .padding(
                         start = NovumDimens.SafeHorizontal,
                         end = NovumDimens.SafeHorizontal,
-                        // 剧集采用紧凑的安全区起点，为540画布下的整行分集留空间。
-                        top = if (data.isSeries) NovumDimens.SafeVertical else DETAIL_INFO_TOP_INSET,
-                        bottom = if (data.isSeries) 12.dp else NovumDimens.SafeVertical,
+                        top = heroTopInset,
+                        bottom = 32.dp,
                     ),
             ) {
                 val infoOverview = previewEpisode?.overview?.takeIf(String::isNotBlank) ?: data.overview
-                if (data.isSeries) {
-                    SeriesPreviewInfo(
-                        data = data,
-                        state = state,
-                        episode = previewEpisode,
-                        overview = infoOverview,
-                        onOverviewOverflowChanged = {
-                            overviewOverflows = it
-                            if (previewEpisode != null) previewOverviewOverflows = it
-                        },
-                    )
-                } else {
-                    NovumMediaInfoBlock(
-                        title = data.title,
-                        logoUrl = data.logoUrl,
-                        titleMaxLines = 2,
-                        metaParts = detailMetaParts(data, seasonCount = 0),
-                        genreTags = data.genres.take(GENRE_TAGS_COUNT),
-                        formatBadges = buildList {
-                            addAll(data.videoFormats)
-                            data.audioProfile?.let { add(it) }
-                            data.audioFormat?.let(::audioBadgeLabel)?.let { add(it) }
-                        },
-                        overview = infoOverview,
-                        onOverviewOverflowChanged = { overviewOverflows = it },
-                    )
-                }
-                Spacer(modifier = Modifier.height(if (data.isSeries) 16.dp else 26.dp))
-                Box(Modifier.onPreviewKeyEvent { event ->
-                    if (data.isSeries && event.type == KeyEventType.KeyDown &&
-                        event.key == Key.DirectionDown && currentEpisode != null
-                    ) {
-                        runCatching { contextEpisodeFocus.requestFocus() }.getOrDefault(false)
-                    } else false
-                }) {
+                ContentDetailsInfo(
+                    data = data,
+                    state = state,
+                    episode = previewEpisode,
+                    overview = infoOverview,
+                    onOverviewOverflowChanged = {
+                        overviewOverflows = it
+                        if (previewEpisode != null) previewOverviewOverflows = it
+                    },
+                )
+                Spacer(modifier = Modifier.height(24.dp))
+                Box {
                     // 单一操作行：播放/已看目标 = 当前集
                     // （选中集或默认目标集），电影 = 条目自身
                     ActionRow(
@@ -457,48 +575,48 @@ private fun DetailBody(
                 Spacer(modifier = Modifier.height(6.dp))
             }
         }
-        Column(Modifier.fillMaxSize()) {
-            // 剧集预览固定在顶部；分集焦点触发的 bring-into-view 只滚动下方内容，
-            // 左右选集时不会把正在更新的标题与简介一起卷出屏幕。
-            if (data.isSeries) information(Modifier)
-            NovumBrowseScaffold(
-                modifier = Modifier.weight(1f),
-                listState = listState,
-                firstFocus = playFocus,
-                focusEpoch = data.id,
-                backgroundColor = Color.Transparent,
+        if (!enteredWithCastTarget) NovumInitialFocus(playFocus, key = data.id)
+        SeriesBrowseContent {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().testTag("detail-series-content"),
+                verticalArrangement = Arrangement.spacedBy(NovumDimens.RowGap),
+                contentPadding = PaddingValues(bottom = NovumDimens.SafeVertical),
             ) {
-                if (!data.isSeries) {
-                    row(key = "info") { information(Modifier) }
+                item(key = "hero") {
+                    Box(Modifier.fillMaxWidth().heightIn(min = heroHeight)
+                        .testTag("detail-content-hero")) {
+                        information(Modifier)
+                    }
                 }
-                // 选集（剧集专用）。简介显示在固定预览区，卡片保留集号、图像和观看状态。
-                if (data.isSeries) {
-                    row(key = "episodes") {
+                if (data.isSeries) item(key = "episodes") {
+                    Box(Modifier.background(NovumPalette.Ink)
+                        .onFocusChanged {
+                            episodeSectionHasFocus = it.hasFocus
+                            if (it.hasFocus && !castReturn.pendingReturn && !restoringCast && !restoreCastOnResume) castReturn.creditKey = null
+                        }) {
                         EpisodeStrip(
                             episodes = state.episodes,
                             episodesEmpty = state.episodes.isEmpty() && !state.episodesFailed && !state.episodesLoading,
                             episodesFailed = state.episodesFailed,
                             episodesLoading = state.episodesLoading,
                             firstUnplayedId = firstUnplayedId,
-                            // 锚点：NextUp 当前集优先（服务端确定的「正在看」）；
-                            // 无 NextUp 提示时才回落到首个有进度的集。
-                            // 反过来的话，早期留下的一点进度会把行首抢到旧集。
                             anchorEpisodeId = state.currentEpisodeId
                                 ?: state.episodes.firstOrNull { it.progressRatio != null }?.id,
-                            // 已选集或默认播放集显当前描边，焦点浏览时同步预览信息。
                             selectedEpisodeId = currentEpisode?.id,
-                            // 剧集 clearlogo 挂每张卡图左上角（同剧共用一张）
                             logoUrl = data.logoUrl,
                             episodeFocus = episodeFocus,
                             contextFocus = contextEpisodeFocus,
                             requestFirstUnplayedFocus = focusEpisodeAfterSeasonSwitch,
                             onFirstUnplayedFocused = { focusEpisodeAfterSeasonSwitch = false },
-                            // 焦点落到卡上即刷新该集信息；OK 一次直接起播卡片对应集。
+                            requestContextFocus = restoreEpisodeFocus,
+                            onContextFocused = { restoreEpisodeFocus = false },
                             onFocusSelect = { episodeId ->
                                 episodePreviewActive = true
                                 onSelectEpisode(episodeId)
                             },
                             selectedSeason = selectedSeason.takeIf { state.seasons.size > 1 },
+                            seasonFocus = seasonFocus,
                             onOpenSeasonMenu = { seasonMenuOpen = true },
                             onCardClick = { episodeId ->
                                 state.episodes.firstOrNull { it.id == episodeId }?.let { episode ->
@@ -508,16 +626,27 @@ private fun DetailBody(
                             onRetry = onRetryEpisodes,
                             upFocus = playFocus,
                             onPreviewActiveChanged = { episodePreviewActive = it },
-                            showOverviewOnCards = false,
+                            showOverviewOnCards = true,
+                            availableHeight = episodeHeightBudget,
                         )
                     }
                 }
-
-                // 演职员：当前季优先（分季换角/客串），季级无数据回落剧集级；电影恒条目级。
-                val cast = state.seasonCast?.takeIf { it.isNotEmpty() } ?: data.cast
-                if (cast.isNotEmpty()) {
-                    row(key = "cast") {
-                        CastRow(cast = cast, onOpenPerson = onOpenPerson)
+                if (cast.isNotEmpty()) item(key = "cast") {
+                    Box(Modifier.fillMaxWidth().background(NovumPalette.Ink)) {
+                        CastRow(
+                            cast = cast,
+                            onOpenPerson = onOpenPerson,
+                            firstFocus = castFocus,
+                            onFocusChanged = { castHasFocus = it },
+                            availableHeight = detailViewportHeight,
+                            listState = castListState,
+                            restoredCreditKey = restoredCreditKey,
+                            restoredFocus = returnedCastFocus,
+                            onOpenCredit = { index, key, member ->
+                                castReturn.capture(index, key, member, listState, castListState)
+                                onOpenPerson(checkNotNull(member.id), member.name)
+                            },
+                        )
                     }
                 }
             }
@@ -582,6 +711,28 @@ private fun DetailBody(
     }
 }
 
+/**
+ * EpisodeStrip reveals its heading, artwork and card text as one measured rectangle.
+ * The generic browse scaffold adds an external card-text budget to image-only focus
+ * rectangles; applying that budget a second time would scroll this heading away.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SeriesBrowseContent(
+    content: @Composable () -> Unit,
+) {
+    val wholeSectionScroll = remember {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                offset < 0f || size >= containerSize -> offset
+                offset + size > containerSize -> offset + size - containerSize
+                else -> 0f
+            }
+        }
+    }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides wholeSectionScroll, content = content)
+}
+
 /** 题材标签数：与首页 Hero 同款取前 2。 */
 private const val GENRE_TAGS_COUNT = 2
 
@@ -598,12 +749,9 @@ private const val BACKDROP_CROSSFADE_MS = 220
 private val DETAIL_SCROLL_STEP = 340.dp
 
 
-/** 详情信息区顶部留白（主流详情页标题区起始 ≈10% 视口高的保守档）。 */
-private val DETAIL_INFO_TOP_INSET = 54.dp
-
-/** 固定的剧集预览信息；主剧名持续可见，分集语境只替换下方信息。 */
+/** Content-details template: title, metadata, short synopsis, then the quick actions. */
 @Composable
-private fun SeriesPreviewInfo(
+private fun ContentDetailsInfo(
     data: MediaDetail,
     state: DetailUiState,
     episode: Episode?,
@@ -612,65 +760,71 @@ private fun SeriesPreviewInfo(
 ) {
     var logoFailed by remember(data.logoUrl) { mutableStateOf(false) }
     val showLogo = !data.logoUrl.isNullOrBlank() && !logoFailed
-    Column(Modifier.widthIn(max = 484.dp).testTag("detail-preview")) {
+    Column(Modifier.fillMaxWidth().testTag("detail-preview")) {
         if (showLogo) {
             NovumImage(
                 url = data.logoUrl,
                 contentDescription = data.title,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.CenterStart,
-                modifier = Modifier.width(320.dp).height(52.dp).testTag("detail-preview-logo"),
+                modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()
+                    .height(64.dp).testTag("detail-preview-logo"),
                 onLoadState = { if (!it) logoFailed = true },
             )
         } else {
             Text(
                 text = data.title,
-                style = NovumType.Section,
+                style = NovumType.Title,
                 color = NovumPalette.Paper,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("detail-content-title"),
             )
         }
-        Spacer(Modifier.height(if (showLogo) 8.dp else 4.dp))
+        Spacer(Modifier.height(12.dp))
+        val metadata = detailMetaParts(
+            data,
+            seasonCount = state.seasons.size,
+            watchedEpisodeCount = state.watchedEpisodeCount,
+            totalEpisodeCount = state.totalEpisodeCount,
+        )
         Text(
-            text = episode?.let(::episodeDisplayTitle)
-                ?: detailMetaParts(
-                    data,
-                    seasonCount = state.seasons.size,
-                    watchedEpisodeCount = state.watchedEpisodeCount,
-                    totalEpisodeCount = state.totalEpisodeCount,
-                ).joinToString(" · "),
+            text = episode?.let(::episodeDisplayTitle) ?: metadata.joinToString(" · "),
             style = NovumType.BodyStrong,
             color = NovumPalette.Paper,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("detail-preview-title"),
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = episode?.let { episodeMetaParts(it).joinToString(" · ") }
-                ?: buildList {
-                    addAll(data.genres.take(GENRE_TAGS_COUNT))
-                    addAll(data.videoFormats)
-                    data.audioProfile?.let(::add)
-                    data.audioFormat?.let(::audioBadgeLabel)?.let(::add)
-                }.joinToString(" · "),
-            style = NovumType.Caption,
-            color = NovumPalette.PaperMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("detail-preview-meta"),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = overview.orEmpty(),
-            style = NovumType.Synopsis,
-            color = NovumPalette.PaperMuted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { onOverviewOverflowChanged(it.hasVisualOverflow) },
-            modifier = Modifier.heightIn(min = 40.dp).testTag("detail-preview-overview"),
-        )
+        val secondaryMeta = episode?.let { episodeMetaParts(it) } ?: buildList {
+            addAll(data.genres.take(GENRE_TAGS_COUNT))
+            addAll(data.videoFormats)
+            data.audioProfile?.let(::add)
+            data.audioFormat?.let(::audioBadgeLabel)?.let(::add)
+        }
+        if (secondaryMeta.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = secondaryMeta.joinToString(" · "),
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("detail-preview-meta"),
+            )
+        }
+        if (!overview.isNullOrBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = overview,
+                style = NovumType.Synopsis,
+                color = NovumPalette.PaperMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { onOverviewOverflowChanged(it.hasVisualOverflow) },
+                modifier = Modifier.fillMaxWidth().testTag("detail-preview-overview"),
+            )
+        }
     }
 }
 

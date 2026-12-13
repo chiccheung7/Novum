@@ -11,6 +11,7 @@ import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import com.novum.tv.testing.MainDispatcherRule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -150,6 +151,29 @@ class GridViewModelTest {
         assertEquals("收藏仍走 IsFavorite", "IsFavorite", repository.calls.last().filters)
         assertEquals(5, viewModel.totalCount.value)
         assertEquals("刷新后列表为服务端新值", 5, successItems(viewModel).size)
+    }
+
+    @Test
+    fun firstFavoritesResumeSharesTheInitialLoadRegardlessOfCompositionOrder() = runTest {
+        listOf(true, false).forEach { resumeBeforeStart ->
+            val initialResponse = CompletableDeferred<NovumResult<MediaPage>>()
+            val repository = FakeGridRepository(total = 8).apply { response = { initialResponse.await() } }
+            val viewModel = GridViewModel(repository)
+            if (resumeBeforeStart) viewModel.onFavoritesResume()
+            viewModel.start(GridSource.Favorites())
+            runCurrent()
+            if (!resumeBeforeStart) viewModel.onFavoritesResume()
+            runCurrent()
+            assertEquals("The first resume must retain its initial request", 1, repository.calls.size)
+            initialResponse.complete(NovumResult.Failure(NovumError.NotFound()))
+            advanceUntilIdle()
+            assertTrue("The original request's failure remains actionable", viewModel.state.value is UiState.Error)
+            repository.response = null
+            viewModel.onFavoritesResume()
+            advanceUntilIdle()
+            assertEquals("A later return must retry the failed favorites load", 2, repository.calls.size)
+            assertEquals(8, successItems(viewModel).size)
+        }
     }
 
     @Test

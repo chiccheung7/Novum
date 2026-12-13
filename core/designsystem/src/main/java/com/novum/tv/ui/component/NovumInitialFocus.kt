@@ -42,12 +42,18 @@ fun NovumInitialFocus(requester: FocusRequester, key: Any? = requester) {
     // An outgoing tab remains composed during NavHost's animation. Removing its
     // navigation local must not turn false into a new initial-focus request.
     val retainHeaderFocus = navigation?.let { it.active && it.retainHeaderFocus } == true
-    DisposableEffect(navigation, requester, pageOwner) {
+    DisposableEffect(navigation, requester, pageOwner, key) {
         navigation?.registerContentTarget(focusOwner, requester, pageOwner)
         onDispose { navigation?.unregisterContentTarget(focusOwner) }
     }
     LaunchedEffect(key, retainHeaderFocus, navigation?.scrollOwner) {
-        // Switching tabs must leave focus in the fixed row until Down/OK is pressed.
+        // A drawer hand-off has already focused and marked this target. Releasing
+        // retained navigation focus must not issue a second request to the same node.
+        if (navigation?.hasEntered(focusOwner) == true) {
+            focusAcquired = true
+            return@LaunchedEffect
+        }
+        // Switching tabs must leave focus in navigation until the host hands it off.
         // A successful hand-off stays complete until the caller changes its key;
         // returning to the header or changing its host cannot steal focus back.
         if (focusAcquired || retainHeaderFocus || navigation?.isCurrentPage(pageOwner) == false) return@LaunchedEffect

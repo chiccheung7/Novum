@@ -365,6 +365,40 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun recreatedDetailKeepsTheManuallyChosenSeasonAndItsCast() = runTest {
+        val actor = CastMember("第二季演员", "主演", null, "actor-s2")
+        var currentSeasons = listOf(season("s1", 1, 8), season("s2", 2, 8))
+        val repository = object : FakeDetailRepository(
+            detail = seriesDetail(),
+            episodesFor = mapOf("s1" to listOf(episode("s1e1")), "s2" to listOf(episode("s2e1", seasonIndex = 2))),
+            castFor = mapOf("s2" to listOf(actor)),
+        ) {
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(currentSeasons)
+        }
+        val saved = SavedStateHandle(mapOf("itemId" to "se1"))
+        fun create(handle: SavedStateHandle) = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = newPrefsStore(), logger = NoopNovumLogger,
+            appContext = ApplicationProvider.getApplicationContext<Context>(), savedStateHandle = handle,
+        )
+        val initial = create(saved)
+        advanceUntilIdle()
+        initial.selectSeason("s2")
+        advanceUntilIdle()
+        val restored = create(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        advanceUntilIdle()
+        assertEquals("s2", restored.state.value.selectedSeasonId)
+        assertEquals(listOf("s2e1"), restored.state.value.episodes.map { it.id })
+        assertEquals(listOf(actor), restored.state.value.seasonCast)
+        assertFalse(restored.state.value.seasonCastLoading)
+
+        currentSeasons = listOf(season("s1", 1, 8))
+        val removedSeason = create(SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) }))
+        advanceUntilIdle()
+        assertEquals("A removed saved season falls back to an available season", "s1", removedSeason.state.value.selectedSeasonId)
+    }
+
+    @Test
     fun defaultSeasonPicksSeasonWithUnplayedEpisodes() = runTest {
         // 服务器给了季的未看数：S1 已看完、S2 还有 3 集未看 → 默认进 S2
         val seasons = listOf(
@@ -696,6 +730,41 @@ class DetailViewModelTest {
         assertFalse(vm.state.value.episodesLoading)
     }
 
+    @Test
+    fun lateInitialEpisodesCannotUndoANewerWatchRefreshOrItsNextUpAnchor() = runTest {
+        val oldResponses: List<NovumResult<List<Episode>>> = listOf(
+            NovumResult.Success(listOf(episode("e1"))),
+            NovumResult.Failure(NovumError.Network()),
+        )
+        for (oldResponse in oldResponses) {
+            val initial = CompletableDeferred<NovumResult<List<Episode>>>()
+            val fresh = listOf(episode("e1").copy(progressMs = 120_000L), episode("e2", played = true))
+            var calls = 0
+            val repository = object : FakeDetailRepository(
+                detail = seriesDetail(),
+                seasons = listOf(season("s1", 1, 1)),
+                nextUpHint = episode("e1"),
+            ) {
+                override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> =
+                    if (++calls == 1) initial.await() else NovumResult.Success(fresh)
+            }
+            val (vm, _) = viewModel(repository, itemId = "se1", focusCurrentEpisode = true)
+            advanceUntilIdle()
+            assertTrue(vm.state.value.episodesLoading)
+            vm.refreshWatchState()
+            advanceUntilIdle()
+            assertEquals(fresh, vm.state.value.episodes)
+
+            initial.complete(oldResponse)
+            advanceUntilIdle()
+            assertEquals("An older response cannot roll back refreshed watch progress", fresh, vm.state.value.episodes)
+            assertEquals("e1", vm.state.value.currentEpisodeId)
+            assertEquals("e1", vm.state.value.episodeContextId)
+            assertFalse(vm.state.value.episodesFailed)
+            assertFalse(vm.state.value.episodesLoading)
+        }
+    }
+
     // 集级语境入口。
 
     @Test
@@ -872,6 +941,65 @@ class DetailViewModelTest {
         assertFalse("series 本身不得被打标记", repository.playedCalls.any { it.first == "se1" })
         assertTrue("本季分集应全部置已看", viewModel.state.value.episodes.all { it.played })
         assertEquals("成功提示应为整季已看", 1, toast.texts.size)
+    }
+
+    @Test
+    fun singleEpisodeMarkUsesTheSelectedSeasonWhenGatewayOmitsItsNumber() = runTest {
+        val response = CompletableDeferred<NovumResult<Boolean>>()
+        val repository = FakeDetailRepository(
+            detail = seriesDetail(),
+            seasons = listOf(season("s1", 1, 3), season("s2", 2, 2)),
+            // Missing ParentIndexNumber maps to 1, including episodes requested from s2.
+            episodesFor = mapOf("s1" to listOf(episode("e1")), "s2" to listOf(episode("e2"))),
+            playedResult = { _, _ -> response.await() },
+        )
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        vm.selectSeason("s2")
+        advanceUntilIdle()
+        vm.togglePlayed("e2")
+        advanceUntilIdle()
+        // The operation remains bound to s2 even if the user browses another season.
+        vm.selectSeason("s1")
+        advanceUntilIdle()
+        response.complete(NovumResult.Success(true))
+        advanceUntilIdle()
+
+        assertEquals(listOf("e2" to true), repository.playedCalls)
+        assertEquals(3, vm.state.value.seasons.first { it.id == "s1" }.unplayedCount)
+        assertEquals(1, vm.state.value.seasons.first { it.id == "s2" }.unplayedCount)
+        assertFalse(vm.state.value.episodes.single().played)
+        assertFalse(vm.state.value.playedBusy)
+    }
+
+    @Test
+    fun wholeSeasonMarkUsesTheSelectedSeasonWhenGatewayOmitsEpisodeNumbers() = runTest {
+        val response = CompletableDeferred<NovumResult<Boolean>>()
+        val repository = FakeDetailRepository(
+            detail = seriesDetail(),
+            seasons = listOf(season("s1", 1, 3), season("s2", 2, 2)),
+            episodesFor = mapOf(
+                "s1" to listOf(episode("e1")),
+                "s2" to listOf(episode("e2"), episode("e3")),
+            ),
+            playedResult = { _, _ -> response.await() },
+        )
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        vm.selectSeason("s2")
+        advanceUntilIdle()
+        vm.markSeasonPlayed(true)
+        advanceUntilIdle()
+        vm.selectSeason("s1")
+        advanceUntilIdle()
+        response.complete(NovumResult.Success(true))
+        advanceUntilIdle()
+
+        assertEquals(listOf("e2" to true, "e3" to true), repository.playedCalls.sortedBy { it.first })
+        assertEquals(3, vm.state.value.seasons.first { it.id == "s1" }.unplayedCount)
+        assertEquals(0, vm.state.value.seasons.first { it.id == "s2" }.unplayedCount)
+        assertFalse(vm.state.value.episodes.single().played)
+        assertFalse(vm.state.value.playedBusy)
     }
 
     @Test

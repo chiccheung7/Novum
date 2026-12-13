@@ -9,11 +9,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -90,13 +94,16 @@ class UhdTeamNavigationTest {
                     model.state.value.team != null && !model.state.value.loading
                 }
             }
-            composeRule.onNodeWithText("成员列表").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.onNodeWithText("成员列表").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(5_000) {
                 composeRule.runOnIdle {
                     assertNull(model.state.value.error)
                     model.state.value.members.isNotEmpty() && !model.state.value.loading
                 }
             }
+            composeRule.onNodeWithText("返回").assertIsFocused()
             composeRule.onNodeWithText("fixture-member").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(5_000) {
                 composeRule.runOnIdle {
@@ -104,14 +111,25 @@ class UhdTeamNavigationTest {
                     model.state.value.member != null && !model.state.value.loading
                 }
             }
+            composeRule.onNodeWithText("返回").assertIsFocused()
+            composeRule.onNodeWithText("返回").performKeyInput { pressKey(Key.DirectionDown) }
+            composeRule.onNodeWithText("编辑成员").assertIsFocused()
+            composeRule.onNodeWithContentDescription("成员概览").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.onNodeWithText("返回").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
             composeRule.onNodeWithText("设置密码").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.onNodeWithContentDescription("新密码").performScrollTo().performTextInput("fixture-password")
             composeRule.onNodeWithText("设置新密码").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.onNodeWithText("设置并撤销会话").performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(5_000) { composeRule.runOnIdle { passwordStarted.count == 0L } }
 
-            composeRule.onNodeWithText("返回").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-            composeRule.onNodeWithText("返回").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.onNodeWithText("返回").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+            composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeRule.onNodeWithText("返回").assertIsFocused().assertIsDisplayed()
+            composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+            composeRule.onNodeWithText("返回").assertIsFocused().assertIsDisplayed()
             composeRule.onNodeWithText("团队成员").performScrollTo().assertIsDisplayed()
             finishPassword.countDown()
             composeRule.waitUntil(5_000) {
@@ -124,6 +142,7 @@ class UhdTeamNavigationTest {
 
             composeRule.onNodeWithText("团队成员").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("成员详情").assertDoesNotExist()
+            composeRule.onNodeWithText("返回").assertIsFocused()
         } finally {
             finishPassword.countDown()
             http.dispatcher.cancelAll()

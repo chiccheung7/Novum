@@ -1,6 +1,6 @@
 # Media3 播放增强与边界
 
-更新于 2026-12-06。默认播放器保留 AndroidX Media3 1.11.1 的平台硬件解码和 SurfaceView 输出；扩展补齐已验证的兼容能力。本文不把芯片或输出链路未提供的能力算作已实现。
+更新于 2026-12-13。默认播放器保留 AndroidX Media3 1.11.1 的平台硬件解码和 SurfaceView 输出；扩展补齐已验证的兼容能力。本文不把芯片或输出链路未提供的能力算作已实现。
 
 ## 已有能力与本轮修订
 
@@ -12,7 +12,7 @@
 | 音频 offload | 压缩音频交给设备 DSP，与 HDMI bitstream 直通是不同输出模式 | 通过真实 `AudioOffloadPreferences` 设置允许而非强制；不再仅设置会被 renderer 配置覆盖的 sink 初始值，保留普通解码回退与倍速支持约束 |
 | ASS/SSA | 独立 libass 会话、Matroska extractor/parser、定制 text renderer 和透明 GL overlay；字幕沿用鉴权 DataSource | 保留已有实现；不把字幕合成改成全视频 GPU effect，避免默认增加 4K 视频处理负担 |
 | 内存缓冲 | `memoryAwareLoadControl` 同时限制时间和字节，按 Java heap / 当前空闲内存 / low-RAM 控制上限 | 保留有界预算，不按高码率建议一律增大内存；并行 Range 读取与真实服务端能力校验仍沿用传输层 |
-| 帧率/HDR | Surface 帧率提示、显示模式选择/实际状态读取，平台硬解优先 | 不把 1080p UI 模式当作源视频尺寸；不把帧率提示当作系统必定切换，也不新增未经验证的 HDR 色调映射 |
+| 帧率/HDR | 刷新率由电视系统处理；仅只读当前显示模式，平台硬解优先 | 已移除应用 Window 模式切换及 Surface 帧率提示，Media3 帧率切换策略固定关闭；不新增未经验证的 HDR 色调映射 |
 
 ## 音频路由与协商
 
@@ -28,7 +28,7 @@
 
 - FFmpeg 音频扩展已经接入。格式覆盖由实际 decoder 构建、MIME/profile 与协商决定，没有“95%”之类覆盖率证据。视频扩展也不等于桌面 FFmpeg 全格式全特性支持。[Media3 扩展说明](https://github.com/androidx/media/tree/1.11.1/libraries/decoder_ffmpeg)
 - 音频直通依赖设备、系统音频策略与 HDMI/回音壁能力；不把 AC3、E-AC3、DTS、DTS-HD、TrueHD 列表整体强制声明为支持。拔掉输出设备后下一次协商不会继续沿用旧声明。
-- `Surface.setFrameRate()` 是偏好提示，系统仍会考虑可用模式、用户设置和其他 Surface；60Hz-only 输出不能凭应用调用变成 23.976Hz。刷新率匹配并不需要把容器帧率伪装成真实渲染帧率。[Android 帧率 API](https://developer.android.com/media/optimize/performance/frame-rate)
+- 2026-12-13 起，按实机反馈移除播放器自适应刷新率功能及设置入口。应用不再主动设置 Window 显示模式或调用 `Surface.setFrameRate()`，Media3 内建帧率请求策略也设为 `OFF`；输出刷新率交由电视系统处理。旧版偏好字段仅保留数据兼容，不影响播放。弹幕按系统实际提供的显示帧回调推进，详见 [弹幕修复记录](danmu-performance-2026-12-13.md)。
 - HDR10、HDR10+、HLG、Dolby Vision 的正确解码与显示仍取决于平台与设备。Transform/Effect 的 tone mapping 有版本、路径和设备限制；把 HDR 当 SDR 会出现发灰，不能作为转换方案。当前不默认启用全帧 GPU effect 或超分，保持平台硬件解码路径；本播放器不请求服务器转码。[Media3 HDR 播放支持](https://developer.android.com/media/media3/exoplayer/supported-formats#hdr_video_playback)、[官方 tone mapping 范围](https://developer.android.com/media/media3/transformer/tone-mapping)
 - 当前客户端以 Emby HTTP(S) 播放地址为入口。新增 SMB/NFS/FTP 是新的媒体入口与凭据模型；现阶段不为扩展协议引入额外库或第二套网络栈。
 

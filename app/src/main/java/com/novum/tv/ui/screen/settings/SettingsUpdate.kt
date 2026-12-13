@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.settings
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.LocalNovumToast
@@ -51,6 +53,20 @@ internal fun SettingsUpdate(
         UpdatePhase.Ready -> stringResource(R.string.update_ready)
         UpdatePhase.Failed -> stringResource(R.string.update_retry)
     }
+    state.error?.let { error ->
+        Text(
+            text = stringResource(when (error) {
+                UpdateError.Network -> R.string.update_error_network
+                UpdateError.RateLimited -> R.string.update_error_rate
+                UpdateError.NoCompatibleApk -> R.string.update_error_asset
+                UpdateError.InvalidApk -> R.string.update_error_apk
+                UpdateError.Storage -> R.string.update_error_storage
+            }),
+            modifier = Modifier.padding(horizontal = 20.dp),
+            style = NovumType.Caption,
+            color = NovumPalette.PaperMuted,
+        )
+    }
     SettingRow(
         label = stringResource(R.string.update_check),
         value = value,
@@ -74,19 +90,6 @@ internal fun SettingsUpdate(
             }
         },
     )
-    state.error?.let { error ->
-        Text(
-            text = stringResource(when (error) {
-                UpdateError.Network -> R.string.update_error_network
-                UpdateError.RateLimited -> R.string.update_error_rate
-                UpdateError.NoCompatibleApk -> R.string.update_error_asset
-                UpdateError.InvalidApk -> R.string.update_error_apk
-                UpdateError.Storage -> R.string.update_error_storage
-            }),
-            style = NovumType.Caption,
-            color = NovumPalette.PaperMuted,
-        )
-    }
     if (confirmDownload && state.release != null) {
         val notes = remember(state.release.notes) { formatUpdateReleaseNotes(state.release.notes) }
         NovumConfirmDialog(

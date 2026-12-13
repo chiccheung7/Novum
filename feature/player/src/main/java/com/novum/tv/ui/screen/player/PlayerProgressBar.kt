@@ -1,15 +1,12 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
@@ -22,10 +19,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -43,8 +38,8 @@ import com.novum.tv.ui.theme.NovumType
  * 这里自绘轨道，把按键完全交给外层状态机，进度条只负责画和报告焦点。
  *
  * 交互约定（按键处理在 [PlayerStage] 的 `onPreviewKeyEvent` 里）：
- * - 聚焦后左右键 = ±5 秒精细 seek，按住超过 3 次升到 ±10 秒；
- * - 聚焦时轨道加粗、滑块放大并浮出「当前时间 / 剩余时间」；
+ * - 与播放按钮、当前时间、剩余时间组成 JetStream 风格水平 seeker 行；
+ * - 聚焦后左右键 = ±5 秒精细 seek，按住超过 3 次升到 ±10 秒；聚焦时轨道加粗、滑块放大；
  * - 命中区高 48dp，保证遥控器焦点落上来时视觉上明确「选中了」。
  *
  * @param position 实时播放位置。
@@ -67,6 +62,7 @@ internal fun PlayerProgressBar(
     requester: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    leadingAction: @Composable () -> Unit = {},
 ) {
     val total = duration.value
     val current = (scrubTarget ?: position.value).coerceAtLeast(0L)
@@ -77,35 +73,22 @@ internal fun PlayerProgressBar(
         0f
     }
     val description = stringResource(R.string.player_progress)
-    val timeAlpha = animateFloatAsState(if (focused) 1f else 0f, tween(TIME_FADE_MS), label = "progressTimeAlpha")
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        // 文字始终参与自然测量：字体真实高度可能大于声明行高，尤其在大字号下。
-        // 聚焦只改变透明度与可读语义，预留空间不随焦点跳动。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = TIME_ROW_HEIGHT)
-                .graphicsLayer { alpha = timeAlpha.value }
-                .then(if (focused) Modifier else Modifier.clearAndSetSemantics {}),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Text(
-                text = formatTime(current),
-                style = NovumType.Body,
-                color = NovumPalette.Paper,
-            )
-            Text(
-                text = formatRemaining(current, total),
-                style = NovumType.Caption,
-                color = NovumPalette.PaperMuted,
-            )
-        }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leadingAction()
+        Text(
+            text = formatTime(current),
+            style = NovumType.Caption,
+            color = NovumPalette.Paper,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
 
         Canvas(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .height(HIT_HEIGHT)
                 .focusRequester(requester)
                 .focusProperties { canFocus = interactive }
@@ -162,14 +145,17 @@ internal fun PlayerProgressBar(
                 center = Offset(playedX, centerY),
             )
         }
+        Text(
+            text = formatRemaining(current, total),
+            style = NovumType.Caption,
+            color = NovumPalette.PaperMuted,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
     }
 }
 
 /** 进度条命中区高度。 */
 private val HIT_HEIGHT = 48.dp
-
-/** 时间行高度。 */
-private val TIME_ROW_HEIGHT = 26.dp
 
 /** 未聚焦轨道高度。 */
 private val TRACK_HEIGHT = 4.dp
@@ -197,6 +183,3 @@ private const val BUFFER_ALPHA = 0.34f
 
 /** 滑块外圈透明度。 */
 private const val KNOB_RING_ALPHA = 0.55f
-
-/** 时间行淡入淡出时长。 */
-private const val TIME_FADE_MS = 150

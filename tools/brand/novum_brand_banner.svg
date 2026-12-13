@@ -8,6 +8,6 @@
     <path fill="#F5F5F7" fill-rule="evenodd" d="M38,51 L60,51 C67,51 71,55 71,62 L71,68 C71,75 67,79 60,79 L38,79 C31,79 27,75 27,68 L27,62 C27,55 31,51 38,51 Z M45.7,58.9 L56.4,64.7 Q57.8,65.5 56.4,66.3 L45.7,72.1 Q44.2,72.9 44.2,71.2 L44.2,59.8 Q44.2,58.1 45.7,58.9 Z"/>
   </g>
   <g id="novum-wordmark" transform="translate(280 152)">
-    <path fill="none" stroke="#F5F5F7" stroke-width="6.5" stroke-linecap="square" stroke-linejoin="round" d="M0,56 V0 L36,56 V0 M73,0 C47,0 47,56 73,56 C99,56 99,0 73,0 Z M111,0 L131,56 L151,0 M170,0 V36 C170,63 210,63 210,36 V0 M232,56 V0 L252,32 L272,0 V56"/>
+    <path fill="none" stroke="#F5F5F7" stroke-width="9" stroke-linecap="square" stroke-linejoin="round" d="M0,56 V0 L36,56 V0 M73,0 C47,0 47,56 73,56 C99,56 99,0 73,0 Z M111,0 L131,56 L151,0 M170,0 V36 C170,63 210,63 210,36 V0 M232,56 V0 L252,32 L272,0 V56"/>
   </g>
 </svg>

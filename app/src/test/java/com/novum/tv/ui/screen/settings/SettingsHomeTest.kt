@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,7 +17,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -48,6 +49,23 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class SettingsHomeTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+    private var homeVisible by mutableStateOf(true)
+    private var libraryRequests = 0
+
+    @Test
+    fun openingThePickerAndReenteringTheSectionReuseTheLoadedLibraryList() {
+        showHomeSettings()
+        composeRule.runOnIdle { assertEquals(1, libraryRequests) }
+        openSourcePicker()
+        composeRule.runOnIdle { assertEquals(1, libraryRequests) }
+        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { homeVisible = false }
+        composeRule.runOnIdle { homeVisible = true }
+        composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, libraryRequests) }
+    }
 
     @Test
     fun automaticChoiceNamesTheFirstLibraryAndKeepsBothLibrariesExplicitlySelectable() {
@@ -112,7 +130,10 @@ class SettingsHomeTest {
     }
 
     private fun openSourcePicker() {
-        composeRule.onNode(hasText("推荐来源") and hasClickAction()).performClick()
+        // TV Material ListItem activates from D-pad Enter, rather than a touch tap.
+        composeRule.onNode(hasText("推荐来源") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
     }
 
     private fun showHomeSettings(sourceId: String = "", serviceKind: ServiceKind = ServiceKind.Emby): FakeSettingsRepository {
@@ -126,10 +147,13 @@ class SettingsHomeTest {
         val settings = FakeSettingsRepository(initial)
         fun libraryId(id: String): String = if (serviceKind == ServiceKind.UhdNow) UhdMediaId.encode("collection", id) else id
         val media = object : MediaRepository by NoopMediaRepository {
-            override suspend fun libraries(): NovumResult<List<MediaLibrary>> = NovumResult.Success(listOf(
+            override suspend fun libraries(): NovumResult<List<MediaLibrary>> {
+                libraryRequests++
+                return NovumResult.Success(listOf(
                 MediaLibrary(libraryId("movies"), "电影", "movies", null, null),
                 MediaLibrary(libraryId("recent"), "全库追新", null, null, null),
-            ))
+                ))
+            }
         }
         val viewModel = SettingsViewModel(
             settingsRepository = settings,
@@ -142,7 +166,7 @@ class SettingsHomeTest {
         )
         composeRule.setContent {
             val snapshot by settings.settings.collectAsStateWithLifecycle(initialValue = initial)
-            NovumTheme { Column { HomeRecommendationSettings(snapshot, viewModel) } }
+            NovumTheme { Column { if (homeVisible) HomeRecommendationSettings(snapshot, viewModel) } }
         }
         composeRule.waitForIdle()
         return settings

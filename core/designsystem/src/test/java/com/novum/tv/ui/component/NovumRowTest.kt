@@ -6,8 +6,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -160,6 +162,48 @@ class NovumRowTest {
                 assertEquals("A label/focus recomposition must keep in-flight prefetch requests alive", 0, cancelled.get())
                 assertEquals(initial, started.get())
             }
+        } finally {
+            SingletonImageLoader.setUnsafe(originalLoader)
+            imageLoader.shutdown()
+        }
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun movingThePrefetchWindowCancelsImagesLeftBehind() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val originalLoader = SingletonImageLoader.get(context)
+        val active = AtomicInteger()
+        val started = AtomicInteger()
+        val maximum = AtomicInteger()
+        val imageLoader = ImageLoader.Builder(context).components {
+            add(object : Interceptor {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    started.incrementAndGet()
+                    val count = active.incrementAndGet()
+                    maximum.updateAndGet { maxOf(it, count) }
+                    try { awaitCancellation() } finally { active.decrementAndGet() }
+                }
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(imageLoader)
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    NovumRow(elements = (0 until 120).toList(), key = { it },
+                        prefetchUrl = { "test://poster/$it" }) { _, item ->
+                        Text("item:$item", Modifier.size(220.dp, 160.dp))
+                    }
+                }
+            }
+            composeRule.waitUntil(5_000) { started.get() >= 6 }
+            listOf(20, 40, 60, 80).forEach { index ->
+                val previous = started.get()
+                composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
+                composeRule.waitUntil(5_000) { started.get() >= previous + 6 }
+                assertTrue("Only the six look-ahead images may stay in flight: ${active.get()}", active.get() <= 6)
+            }
+            assertEquals("Scanning a long row must not accumulate background requests", 6, maximum.get())
         } finally {
             SingletonImageLoader.setUnsafe(originalLoader)
             imageLoader.shutdown()

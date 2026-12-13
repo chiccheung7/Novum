@@ -1,10 +1,12 @@
 package com.novum.tv.ui.screen.detail
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,24 +14,39 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -37,6 +54,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Border
+import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.ClassicCard
+import androidx.tv.material3.Glow
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
@@ -45,14 +66,14 @@ import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumFocusScrollScope
-import com.novum.tv.ui.component.NovumAvatar
+import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumSkeletonCard
 import com.novum.tv.ui.component.rememberMediaCardWidth
-import com.novum.tv.ui.component.tvFocusScale
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /**
@@ -98,6 +119,7 @@ internal fun EpisodeStrip(
     anchorEpisodeId: String?,
     selectedEpisodeId: String?,
     selectedSeason: Season? = null,
+    seasonFocus: FocusRequester? = null,
     onOpenSeasonMenu: () -> Unit = {},
     logoUrl: String?,
     episodeFocus: FocusRequester,
@@ -109,70 +131,94 @@ internal fun EpisodeStrip(
     episodesLoading: Boolean = false,
     requestFirstUnplayedFocus: Boolean = false,
     onFirstUnplayedFocused: () -> Unit = {},
+    requestContextFocus: Boolean = false,
+    onContextFocused: () -> Unit = {},
     onPreviewActiveChanged: (Boolean) -> Unit = {},
     showOverviewOnCards: Boolean = true,
+    availableHeight: Dp? = null,
 ) {
-    val cardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
-    Column {
+    val density = LocalDensity.current
+    var headingHeight by remember { mutableStateOf(56.dp) }
+    val preferredCardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
+    val titleHeight = with(density) { NovumType.CardTitle.lineHeight.toDp() } * 2
+    val subtitleHeight = if (showOverviewOnCards) with(density) { NovumType.Caption.lineHeight.toDp() } * 2 else 0.dp
+    // Budget the complete focused card, including its two text lines and scale bleed.
+    // The 16:9 artwork gives up width on enlarged UI before either text line is clipped.
+    val cardWidth = availableHeight?.let {
+        minOf(preferredCardWidth, ((it - headingHeight - titleHeight - subtitleHeight -
+            NovumDimens.CardImageToTextGap - 12.dp) / (1f / LANDSCAPE_ASPECT + 0.1f)).coerceAtLeast(80.dp))
+    } ?: preferredCardWidth
+    val sectionVisibility = remember { BringIntoViewRequester() }
+    var focusedEpisodeId by remember { mutableStateOf<String?>(null) }
+    var seasonHasFocus by remember { mutableStateOf(false) }
+    var seasonSelectorHeight by remember { mutableStateOf(NovumDimens.ButtonHeight) }
+    val seasonFocusBleed = NovumFocusTokens.bleed(seasonSelectorHeight, NovumFocusTokens.ButtonScale)
+        .coerceAtLeast(NovumDimens.FocusBleed)
+    val episodeUpFocus = if (selectedSeason != null && seasonFocus != null) seasonFocus else upFocus
+    LaunchedEffect(focusedEpisodeId, seasonHasFocus, cardWidth, headingHeight) {
+        if (focusedEpisodeId != null || seasonHasFocus) {
+            // Wait for both the new preview and the height-constrained card to measure.
+            withFrameNanos { }
+            sectionVisibility.bringIntoView()
+        }
+    }
+    Column(Modifier.bringIntoViewRequester(sectionVisibility).testTag("episode-strip")) {
         BoxWithConstraints(
-            modifier = Modifier.fillMaxWidth().padding(
+            modifier = Modifier.fillMaxWidth().onSizeChanged {
+                headingHeight = with(density) { it.height.toDp() }
+            }.padding(
                 start = NovumDimens.SafeHorizontal, end = NovumDimens.SafeHorizontal,
-                bottom = NovumDimens.TitleToRow,
+                // The first item starts at a clipped LazyColumn edge. Leave space
+                // for the selector's focus scale above and below its normal bounds.
+                top = if (selectedSeason != null) seasonFocusBleed else 0.dp,
+                bottom = if (selectedSeason != null) maxOf(NovumDimens.TitleToRow, seasonFocusBleed)
+                    else NovumDimens.TitleToRow,
             ),
         ) {
+            val headingWidth = maxWidth
             val seasonLabel = selectedSeason?.let { seasonDisplayName(it) }
             val unplayedLabel = selectedSeason?.unplayedCount?.takeIf { it > 0 }
                 ?.let { stringResource(R.string.detail_season_unplayed, it) }
-            val density = LocalDensity.current
-            val measurer = rememberTextMeasurer()
-            val seasonTextWidth = seasonLabel?.let {
-                measurer.measure(it, style = NovumType.ButtonLg, softWrap = false).size.width
-            } ?: 0
-            val countTextWidth = unplayedLabel?.let {
-                measurer.measure(it, style = NovumType.Caption, softWrap = false).size.width
-            } ?: 0
-            val stackSeason = seasonTextWidth + countTextWidth + with(density) { 80.dp.roundToPx() } >
-                with(density) { maxWidth.roundToPx() }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 itemVerticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
             ) {
                 Text(
                     text = stringResource(R.string.detail_episodes),
                     style = NovumType.Section,
                     color = NovumPalette.Paper,
-                    modifier = Modifier.padding(end = NovumDimens.Gutter),
+                    modifier = Modifier.padding(end = NovumDimens.Gutter).testTag("episode-strip-heading"),
                 )
                 if (selectedSeason != null) {
-                    NovumButton(onClick = onOpenSeasonMenu) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (stackSeason) {
-                                Text(text = seasonLabel.orEmpty(), style = NovumType.ButtonLg)
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                if (!stackSeason) {
-                                    Text(text = seasonLabel.orEmpty(), style = NovumType.ButtonLg)
-                                }
-                                unplayedLabel?.let { label ->
-                                    Text(
-                                        text = label,
-                                        style = NovumType.Caption,
-                                        modifier = if (stackSeason) Modifier.weight(1f, fill = false) else Modifier,
-                                    )
-                                }
-                                Icon(
-                                    imageVector = NovumIcons.ChevronDown,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
+                    NovumButton(
+                        onClick = onOpenSeasonMenu,
+                        modifier = Modifier
+                            .widthIn(max = headingWidth)
+                            .onSizeChanged { seasonSelectorHeight = with(density) { it.height.toDp() } }
+                            .testTag("detail-season-selector")
+                            .then(if (seasonFocus != null) Modifier.focusRequester(seasonFocus) else Modifier)
+                            .onFocusChanged { seasonHasFocus = it.isFocused }
+                            .focusProperties {
+                                if (upFocus != null) up = upFocus
+                                if (episodes.isNotEmpty()) down = contextFocus
+                            },
+                    ) {
+                        Text(text = seasonLabel.orEmpty(), style = NovumType.ButtonLg,
+                            modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = NovumIcons.ChevronDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
                     }
+                }
+                // A viewing count is metadata, not part of the changing season action.
+                // A separate FlowRow item wraps without squeezing the label or chevron.
+                unplayedLabel?.let { label ->
+                    Text(text = label, style = NovumType.Caption, color = NovumPalette.PaperMuted)
                 }
             }
         }
@@ -245,6 +291,19 @@ internal fun EpisodeStrip(
                 }
             }
         }
+        LaunchedEffect(requestContextFocus, selectedEpisodeId) {
+            val index = episodes.indexOfFirst { it.id == selectedEpisodeId }
+            if (requestContextFocus && index >= 0) {
+                stripListState.scrollToItem(index)
+                repeat(3) {
+                    withFrameNanos { }
+                    if (runCatching { contextFocus.requestFocus() }.getOrDefault(false)) {
+                        onContextFocused()
+                        return@LaunchedEffect
+                    }
+                }
+            }
+        }
         NovumFocusScrollScope(
             focusMargin = NovumDimens.FocusBleed,
             contentPadding = stripPadding,
@@ -256,12 +315,15 @@ internal fun EpisodeStrip(
                 contentPadding = stripPadding,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onFocusChanged { onPreviewActiveChanged(it.hasFocus) }
+                    .onFocusChanged {
+                        onPreviewActiveChanged(it.hasFocus)
+                        if (!it.hasFocus) focusedEpisodeId = null
+                    }
                     .focusGroup()
-                    // 分集行向上显式指向操作行（跨信息区几何搜索可能失败）
+                    // 多季先回选季入口；单季直接回操作行。
                     .then(
-                        if (upFocus != null) {
-                            Modifier.focusProperties { up = upFocus }
+                        if (episodeUpFocus != null) {
+                            Modifier.focusProperties { up = episodeUpFocus }
                         } else {
                             Modifier
                         },
@@ -280,15 +342,20 @@ internal fun EpisodeStrip(
                         modifier = Modifier
                             // The row is a focus group; attach the Up route to each
                             // card so the focused child has a deterministic return
-                            // path to the primary action.
+                            // path to the season selector or primary action.
                             .then(
-                                if (upFocus != null) {
-                                    Modifier.focusProperties { up = upFocus }
+                                if (episodeUpFocus != null) {
+                                    Modifier.focusProperties { up = episodeUpFocus }
                                 } else {
                                     Modifier
                                 },
                             )
-                            .onFocusChanged { if (it.isFocused) onFocusSelect(episode.id) }
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focusedEpisodeId = episode.id
+                                    onFocusSelect(episode.id)
+                                }
+                            }
                             .then(
                                 if (episode.id == firstUnplayedId) {
                                     Modifier.focusRequester(episodeFocus)
@@ -348,6 +415,7 @@ private fun EpisodeCard(
         // 分集简介（卡文行 2，两行省略）
         subtitle = episode.overview,
         showSubtitle = showOverview,
+        titleMaxLines = 2,
         width = width,
         // 未看眼睛、已看绿勾：形状和颜色均区分状态。
         badge = null,
@@ -380,28 +448,80 @@ private fun EpisodeCard(
 internal fun CastRow(
     cast: List<CastMember>,
     onOpenPerson: (personId: String, personName: String) -> Unit,
+    firstFocus: FocusRequester? = null,
+    onFocusChanged: (Boolean) -> Unit = {},
+    availableHeight: Dp? = null,
+    listState: LazyListState = rememberLazyListState(),
+    restoredCreditKey: String? = null,
+    restoredFocus: FocusRequester? = null,
+    onOpenCredit: ((index: Int, key: String, member: CastMember) -> Unit)? = null,
 ) {
-    val listState = rememberLazyListState()
-    // 切季换人后回到行首：沿用上一季的滚动位置会从半截开始展示新演员
-    LaunchedEffect(cast) {
-        runCatching { listState.scrollToItem(0) }
+    val creditKeys = remember(cast) { castCreditKeys(cast) }
+    val density = LocalDensity.current
+    val fontScale = density.fontScale.coerceAtLeast(1f)
+    // Keep JetStream's 144dp card at the normal TV text scale. A small width
+    // increase at large scales gives long role labels room without changing the
+    // card's portrait proportions or shrinking it to an unreadable thumbnail.
+    val cardWidth = CAST_CARD_WIDTH + 12.dp * (fontScale - 1f).coerceAtMost(2f)
+    val textMeasurer = rememberTextMeasurer()
+    // Chinese fallback glyphs can exceed Inter's requested line box at large
+    // font scales. Reserve the measured lines, not just the token lineHeight.
+    val creditHeightPx = remember(cast, textMeasurer, density.density, fontScale) {
+        val nameHeight = cast.maxOfOrNull {
+            textMeasurer.measure(it.name, style = NovumType.CardTitle, maxLines = 1).size.height
+        } ?: 0
+        val roleHeight = cast.maxOfOrNull {
+            textMeasurer.measure(it.role.orEmpty(), style = NovumType.Caption, maxLines = 1).size.height
+        } ?: 0
+        nameHeight + roleHeight
     }
-    Column {
+    val textHeight = with(density) { creditHeightPx.toDp() } + 14.dp
+    val normalHeight = cardWidth / CAST_CARD_ASPECT
+    val headingHeight = with(density) { NovumType.Section.lineHeight.toDp() }
+    val cardHeight = availableHeight?.let {
+        minOf(normalHeight, (it - headingHeight - CAST_TITLE_TO_ROW - CAST_CARD_BOTTOM_GAP -
+            NovumDimens.FocusBleed * 2).coerceAtLeast(textHeight + 72.dp))
+    } ?: normalHeight
+    // Larger system text needs a deeper title area; preserve the 72.5% portrait
+    // image slot at standard scale and give the two text rows more room as needed.
+    val imageFraction = minOf(CAST_IMAGE_FRACTION, (cardHeight - textHeight).value / cardHeight.value)
+        .coerceIn(.1f, CAST_IMAGE_FRACTION)
+    val firstFocusableIndex = cast.indexOfFirst { it.id != null }
+    var previousCreditKeys by remember { mutableStateOf(creditKeys) }
+    // Reveal the first linked person on a fresh row, without resetting a saved
+    // position when Navigation recreates this composition after a person page.
+    LaunchedEffect(cast) {
+        if (restoredCreditKey == null && (previousCreditKeys != creditKeys ||
+            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0)) {
+            listState.scrollToItem(firstFocusableIndex.coerceAtLeast(0))
+        }
+        previousCreditKeys = creditKeys
+    }
+    Column(Modifier.testTag("detail-cast-section")) {
         Text(
             text = stringResource(R.string.detail_cast),
             // 与「选集」区块标题同级同权（Section + Paper）
             style = NovumType.Section,
             color = NovumPalette.Paper,
             // 详情页是整屏背景铺底的页面，没有外层 SafeArea，横向安全区由各区块自己负责
-            modifier = Modifier.padding(start = NovumDimens.SafeHorizontal),
+            modifier = Modifier.padding(start = NovumDimens.SafeHorizontal + CAST_CONTENT_INSET)
+                .testTag("detail-cast-heading"),
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(CAST_TITLE_TO_ROW - NovumDimens.FocusBleed))
         NovumFocusScrollScope {
             LazyRow(
                 state = listState,
-                // 视口内缩安全边距减焦点留白，再由内容内边距补齐，使首卡与标题左界对齐。
-                modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal - NovumDimens.FocusBleed),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                // Match JetStream's extra 8dp child inset while preserving the
+                // focus-scroll margin at both ends of the clipped viewport.
+                modifier = Modifier.padding(
+                    horizontal = NovumDimens.SafeHorizontal + CAST_CONTENT_INSET - NovumDimens.FocusBleed,
+                )
+                    .testTag("detail-cast-row")
+                    .onFocusChanged { onFocusChanged(it.hasFocus) }
+                    .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                    .focusRestorer()
+                    .focusGroup(),
+                horizontalArrangement = Arrangement.spacedBy(0.dp),
                 contentPadding = PaddingValues(
                     start = NovumDimens.FocusBleed,
                     end = NovumDimens.FocusBleed,
@@ -412,64 +532,113 @@ internal fun CastRow(
                 // A person may have several credits (actor/director), and some
                 // servers repeat credits without an id. Keep every credit while
                 // giving LazyRow a unique, saveable key within this cast list.
-                itemsIndexed(items = cast, key = { index, member -> "$index:${member.id ?: member.name}" }) { _, member ->
-                    CastAvatar(member = member, onOpenPerson = onOpenPerson)
+                itemsIndexed(items = cast, key = { index, _ -> creditKeys[index] }) { index, member ->
+                    Box(Modifier.width(cardWidth + CAST_CARD_GAP).padding(bottom = CAST_CARD_BOTTOM_GAP)) {
+                        CastAvatar(
+                            member = member,
+                            onOpenPerson = { id, name ->
+                                if (onOpenCredit != null) onOpenCredit(index, creditKeys[index], member)
+                                else onOpenPerson(id, name)
+                            },
+                            imageFraction = imageFraction,
+                            modifier = Modifier
+                                .width(cardWidth)
+                                .height(cardHeight)
+                                .then(if (restoredFocus != null && creditKeys[index] == restoredCreditKey) {
+                                    Modifier.focusRequester(restoredFocus)
+                                } else Modifier)
+                                .testTag("detail-cast:$index"),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** 单个演职员：圆形头像 + 姓名 + 角色；有人物 id 时可点击跳作品页。 */
+/** JetStream ClassicCard: portrait artwork above the left-aligned name and role. */
 @Composable
 private fun CastAvatar(
     member: CastMember,
     onOpenPerson: (personId: String, personName: String) -> Unit,
+    imageFraction: Float,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .width(CAST_ITEM_WIDTH)
-            // 有人物 id 时可点击；tvFocusScale 提供聚焦反馈。
-            .tvFocusScale()
-            .clickable(enabled = member.id != null) {
-                member.id?.let { id -> onOpenPerson(id, member.name) }
+    androidx.compose.runtime.key(member.id, member.name, member.role, member.imageUrl) {
+        var imageLoaded by remember { mutableStateOf(false) }
+        ClassicCard(
+            onClick = { member.id?.let { id -> onOpenPerson(id, member.name) } },
+            modifier = modifier.focusProperties { canFocus = member.id != null },
+            shape = CardDefaults.shape(shape = NovumShapes.PosterCard),
+            scale = CardDefaults.scale(focusedScale = 1f),
+            border = CardDefaults.border(
+                focusedBorder = Border(
+                    border = BorderStroke(3.dp, NovumPalette.Paper),
+                    shape = NovumShapes.PosterCard,
+                ),
+            ),
+            glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
+            colors = CardDefaults.colors(
+                containerColor = NovumPalette.InkElevated,
+                contentColor = NovumPalette.Paper,
+                focusedContainerColor = NovumPalette.InkElevated,
+                focusedContentColor = NovumPalette.Paper,
+            ),
+            image = {
+                Box(
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(imageFraction)
+                        .background(NovumPalette.SurfaceHigh)
+                        .testTag("detail-cast-image:${member.id ?: member.name}"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!imageLoaded) {
+                        Icon(NovumIcons.Person, contentDescription = null,
+                            modifier = Modifier.size(40.dp), tint = NovumPalette.PaperMuted)
+                    }
+                    NovumImage(
+                        url = member.imageUrl,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                        onLoadState = { imageLoaded = it },
+                    )
+                }
             },
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // 无图/加载中由 NovumAvatar 画"首字 + 低饱和底色"占位：
-        // 一排演员里缺图的那几个不再是一块空白，加载完成再淡入真图
-        NovumAvatar(
-            url = member.imageUrl,
-            name = member.name,
-            size = CAST_AVATAR_SIZE,
+            title = {
+                Text(
+                    text = member.name,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 12.dp, end = 12.dp),
+                    style = NovumType.CardTitle,
+                    color = NovumPalette.Paper,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            subtitle = {
+                member.role?.takeIf(String::isNotBlank)?.let { role ->
+                    Text(
+                        text = role,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        style = NovumType.Caption,
+                        color = NovumPalette.PaperMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = member.name,
-            style = NovumType.Label,
-            color = NovumPalette.Paper,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val role = member.role
-        if (!role.isNullOrBlank()) {
-            Text(
-                text = role,
-                style = NovumType.Label,
-                color = NovumPalette.PaperMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
 /** 分集简介在卡文里的行数（一行太少，给两行）。 */
 private const val EPISODE_OVERVIEW_LINES = 2
 
-/** 演职员头像尺寸。 */
-private val CAST_AVATAR_SIZE = 80.dp
-
-/** 演职员单项宽度。 */
-private val CAST_ITEM_WIDTH = 104.dp
+/** JetStream CastAndCrewList uses the 144dp classic portrait-card width. */
+private val CAST_CARD_WIDTH = 124.dp
+private val CAST_CARD_GAP = 20.dp
+private val CAST_CARD_BOTTOM_GAP = 16.dp
+private val CAST_CARD_ASPECT = 1f / 1.8f
+private const val CAST_IMAGE_FRACTION = .725f
+private val CAST_CONTENT_INSET = 8.dp
+private val CAST_TITLE_TO_ROW = 16.dp

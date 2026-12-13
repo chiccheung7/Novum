@@ -14,6 +14,8 @@ import com.novum.tv.model.DanmuMatch
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -97,7 +99,10 @@ class DefaultDanmuRepository @Inject constructor(
                 url = requireUrl("comment", episodeId).setQueryParameter("format", "json").build().toString(),
             )
             // Retrofit resumes the caller's context; up to 200k rows must not be sorted on Main.
-            withContext(dispatchers.default) { parseComments(response) }
+            withContext(dispatchers.default) {
+                val context = currentCoroutineContext()
+                parseComments(response) { context.ensureActive() }
+            }
         }
 
     /** Capture the prefix once; endpoint paths must precede the server's routing query. */
@@ -191,32 +196,47 @@ internal fun parseEpisodes(response: JsonObject): List<DanmuEpisode> {
  * 解析口径与 UHDNOW 官方网页播放器一致：非法时间/模式丢弃、控制字符清洗、
  * 文本截 160 字、总量上限 20 万条（超过视为服务端异常，整批拒绝）。
  */
-internal fun parseComments(response: JsonObject): List<DanmuComment> {
+internal fun parseComments(response: JsonObject, checkActive: () -> Unit = {}): List<DanmuComment> {
+    checkActive()
     val rows = (response["comments"] as? JsonArray) ?: throw IllegalStateException("comments missing")
     require(rows.size <= MAX_COMMENTS) { "Too many danmu comments" }
-    val parsed = rows.mapNotNull { element ->
-        val row = element as? JsonObject ?: return@mapNotNull null
-        val fields = row.textValue("p")?.split(',') ?: return@mapNotNull null
+    val parsed = ArrayList<DanmuComment>(rows.size)
+    for (index in rows.indices) {
+        if (index % COMMENT_CHECK_INTERVAL == 0) checkActive()
+        val row = rows[index] as? JsonObject ?: continue
+        val fields = row.textValue("p")?.split(',') ?: continue
         val seconds = fields.getOrNull(0)?.toDoubleOrNull()
-            ?.takeIf { it.isFinite() && it in 0.0..MAX_SECONDS } ?: return@mapNotNull null
+            ?.takeIf { it.isFinite() && it in 0.0..MAX_SECONDS } ?: continue
         val mode = fields.getOrNull(1)?.toIntOrNull()
-            ?.takeIf { it in DANMU_MODES } ?: return@mapNotNull null
+            ?.takeIf { it in DANMU_MODES } ?: continue
         val color = fields.getOrNull(2)?.toLongOrNull()
             ?.takeIf { it in 0L..0xFFFFFFL } ?: 0xFFFFFFL
         val text = row.textValue("m")
             ?.replace(CONTROL_CHARS, "")
             ?.trim()
             ?.take(MAX_TEXT_LENGTH)
-            ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        DanmuComment(
+            ?.takeIf { it.isNotBlank() } ?: continue
+        parsed += DanmuComment(
             text = text,
             timeMs = (seconds * 1000).toLong(),
             mode = mode,
             color = 0xFF000000L or color,
         )
     }
-    return parsed.sortedBy { it.timeMs }
+    checkActive()
+    var comparisons = 0
+    // Sorting can dominate an unsorted episode. Check inside its comparator as
+    // well, and keep the stable in-place sort instead of copying the whole list.
+    parsed.sortWith { left, right ->
+        if (comparisons++ % COMMENT_CHECK_INTERVAL == 0) checkActive()
+        left.timeMs.compareTo(right.timeMs)
+    }
+    checkActive()
+    return parsed
 }
+
+/** Bound cancellation latency without a context lookup for every row/comparison. */
+private const val COMMENT_CHECK_INTERVAL = 256
 
 /** 服务端接受的弹幕模式：1=滚动 4=底部 5=顶部。 */
 internal val DANMU_MODES = setOf(1, 4, 5)

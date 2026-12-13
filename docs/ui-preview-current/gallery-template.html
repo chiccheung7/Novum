@@ -1,0 +1,432 @@
+<section id="novum-current-preview" aria-label="Novum 当前界面预览">
+  <style>
+    #novum-current-preview {
+      color: var(--foreground, CanvasText);
+      font: 400 var(--font-size-base, 14px)/1.5 system-ui, sans-serif;
+      width: 100%;
+      min-width: 0;
+      color-scheme: light dark;
+    }
+    #novum-current-preview [hidden] { display: none !important; }
+    #novum-current-preview .novum-pickers {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+      gap: 12px;
+      padding-inline-end: 96px;
+      margin-bottom: 12px;
+    }
+    #novum-current-preview .novum-field { min-width: 0; display: grid; gap: 5px; }
+    #novum-current-preview .novum-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-block: 12px;
+    }
+    #novum-current-preview .novum-current {
+      margin-inline-start: auto;
+      overflow-wrap: anywhere;
+      color: var(--muted-foreground, GrayText);
+      font-size: .86em;
+    }
+    #novum-current-preview .novum-stage {
+      position: relative;
+      width: 100%;
+      margin: 0;
+      background: var(--secondary, Canvas);
+    }
+    #novum-current-preview .novum-image {
+      display: block;
+      width: 100%;
+      height: auto;
+      object-fit: contain;
+    }
+    #novum-current-preview .novum-hotspots { position: absolute; inset: 0; pointer-events: none; }
+    #novum-current-preview .novum-hotspot {
+      position: absolute;
+      pointer-events: auto;
+      box-sizing: border-box;
+      border: 2px solid transparent;
+      padding: 0;
+      background: transparent;
+      color: var(--foreground, CanvasText);
+    }
+    #novum-current-preview .novum-stage[data-hotspots="true"] .novum-hotspot {
+      border-color: var(--blue, Highlight);
+      background: color-mix(in srgb, var(--blue, Highlight) 14%, transparent);
+    }
+    #novum-current-preview .novum-hotspot:hover,
+    #novum-current-preview .novum-hotspot:focus-visible {
+      border-color: var(--orange, Highlight);
+      background: color-mix(in srgb, var(--orange, Highlight) 20%, transparent);
+    }
+    #novum-current-preview .novum-feedback { display: grid; gap: 8px; margin-top: 16px; }
+    #novum-current-preview .novum-message { min-height: 1.5em; overflow-wrap: anywhere; }
+    #novum-current-preview .novum-zoom {
+      box-sizing: border-box;
+      width: min(1200px, calc(100% - 24px));
+      max-width: calc(100% - 24px);
+      padding: 16px;
+      background: var(--popover, Canvas);
+      color: var(--popover-foreground, CanvasText);
+      border: 1px solid var(--border, ButtonBorder);
+    }
+    #novum-current-preview .novum-zoom::backdrop {
+      background: color-mix(in srgb, var(--foreground, CanvasText) 50%, transparent);
+    }
+    #novum-current-preview .novum-zoom-title { margin: 0; font-weight: 500; }
+    #novum-current-preview .novum-zoom-viewport { overflow: auto; max-height: 70vh; }
+    #novum-current-preview .novum-zoom-image { display: block; height: auto; max-width: none; }
+    #novum-current-preview .novum-zoom-range { display: grid; gap: 4px; flex: 1 1 180px; }
+    #novum-current-preview .novum-copy-text { width: 100%; box-sizing: border-box; }
+    #novum-current-preview .novum-visually-hidden {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+    @media (max-width: 560px) {
+      #novum-current-preview .novum-pickers { grid-template-columns: minmax(0, 1fr); padding-inline-end: 0; }
+      #novum-current-preview .novum-current { margin-inline-start: 0; flex-basis: 100%; }
+    }
+  </style>
+  <div class="novum-pickers">
+    <label class="novum-field form-label">页面
+      <select class="form-select" data-role="group" aria-label="页面分类"></select>
+    </label>
+    <label class="novum-field form-label">子页与状态
+      <select class="form-select" data-role="state" aria-label="子页与状态"></select>
+    </label>
+  </div>
+  <div class="novum-tools">
+    <button class="btn" type="button" data-role="back" disabled>返回</button>
+    <button class="btn" type="button" data-role="alternate" hidden></button>
+    <label class="form-check">
+      <input class="form-check-input" type="checkbox" data-role="show-hotspots">
+      <span class="form-check-label">显示可点区域</span>
+    </label>
+    <button class="btn" type="button" data-role="zoom">放大查看</button>
+    <span class="novum-current" data-role="current" aria-live="polite"></span>
+  </div>
+  <figure class="novum-stage" data-role="stage" data-hotspots="false">
+    <img class="novum-image" data-role="image" alt="" decoding="async">
+    <div class="novum-hotspots" data-role="hotspots" role="group" aria-label="页面内可点区域"></div>
+  </figure>
+  <p class="novum-message text-destructive" data-role="error" role="alert" hidden></p>
+  <div class="novum-feedback">
+    <label class="form-label" for="novum-current-note">此页意见</label>
+    <textarea class="form-control" id="novum-current-note" data-role="note" rows="2" maxlength="300" placeholder="记录需要调整的地方"></textarea>
+    <div class="novum-tools">
+      <button class="btn btn-primary" type="button" data-role="copy">复制意见汇总</button>
+      <span class="novum-message" data-role="status" aria-live="polite"></span>
+    </div>
+    <label class="novum-field form-label" data-role="copy-fallback" hidden>意见汇总（可手动复制）
+      <textarea class="form-control novum-copy-text" data-role="copy-text" rows="5" readonly></textarea>
+    </label>
+  </div>
+  <dialog class="novum-zoom" data-role="zoom-dialog" aria-labelledby="novum-current-zoom-label">
+    <div class="novum-tools">
+      <p class="novum-zoom-title" id="novum-current-zoom-label"></p>
+      <button class="btn" type="button" data-role="zoom-close">关闭</button>
+    </div>
+    <label class="novum-zoom-range form-label">缩放 <output data-role="zoom-value">100%</output>
+      <input class="form-range" type="range" data-role="zoom-range" min="100" max="250" step="25" value="100">
+    </label>
+    <div class="novum-zoom-viewport" data-role="zoom-viewport">
+      <img class="novum-zoom-image" data-role="zoom-image" alt="">
+    </div>
+  </dialog>
+  <script type="application/json" id="novum-current-data">__NOVUM_DATA__</script>
+  <script>
+    (() => {
+      const root = document.getElementById("novum-current-preview");
+      if (!root || root.dataset.initialized === "true") return;
+      root.dataset.initialized = "true";
+      const find = role => root.querySelector('[data-role="' + role + '"]');
+      const ui = Object.fromEntries([
+        "group", "state", "back", "alternate", "show-hotspots", "zoom", "current", "stage", "image",
+        "hotspots", "error", "note", "copy", "status", "copy-fallback", "copy-text",
+        "zoom-dialog", "zoom-close", "zoom-range", "zoom-value", "zoom-viewport", "zoom-image",
+      ].map(role => [role, find(role)]));
+      const storageKey = "novum-current-preview-v1";
+      const storageLimit = 14000;
+      const states = new Map();
+      const groups = [];
+      let selected = "";
+      let history = [];
+      let notes = Object.create(null);
+      let showHotspots = false;
+      let hostTimer;
+      let renderedGroup = "";
+
+      const announce = text => { ui.status.textContent = text; };
+      const error = text => {
+        ui.error.textContent = text;
+        ui.error.hidden = !text;
+      };
+      try {
+        const data = JSON.parse(document.getElementById("novum-current-data").textContent);
+        for (const group of Array.isArray(data.groups) ? data.groups : []) {
+          if (!group || typeof group.id !== "string" || !Array.isArray(group.states)) continue;
+          const entry = { id: group.id, label: String(group.label || group.id), states: [] };
+          for (const state of group.states) {
+            if (!state || typeof state.id !== "string" || states.has(state.id) || typeof state.image !== "string") continue;
+            const page = { ...state, label: String(state.label || state.id), group: entry };
+            entry.states.push(page);
+            states.set(page.id, page);
+          }
+          if (entry.states.length) groups.push(entry);
+        }
+      } catch (_) {
+        error("预览数据未加载。");
+      }
+      if (!groups.length) {
+        ui.group.disabled = ui.state.disabled = ui.zoom.disabled = ui.note.disabled = ui.copy.disabled = true;
+        error("暂无可预览页面。");
+        return;
+      }
+      for (const group of groups) ui.group.add(new Option(group.label, group.id));
+      selected = groups[0].states[0].id;
+
+      function snapshot() {
+        const review = [];
+        for (const [id, text] of Object.entries(notes)) {
+          const state = states.get(id);
+          if (state && text.trim()) review.push({ id, page: state.group.label + " / " + state.label, opinion: text });
+        }
+        return {
+          modelContent: { novumCurrentReview: review },
+          privateContent: { novumCurrent: { version: 1, current: selected, hotspots: showHotspots, history: history.slice(-24) } },
+        };
+      }
+      const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
+      function persist(immediate = false) {
+        const value = snapshot();
+        if (bytes(value) > storageLimit) return false;
+        try { localStorage.setItem(storageKey, JSON.stringify(value)); } catch (_) {}
+        clearTimeout(hostTimer);
+        const writeHost = () => {
+          try {
+            if (window.openai && typeof window.openai.setWidgetState === "function") {
+              Promise.resolve(window.openai.setWidgetState(value)).catch(() => {});
+            }
+          } catch (_) {}
+        };
+        if (immediate) writeHost();
+        else hostTimer = setTimeout(writeHost, 350);
+        return true;
+      }
+      function restore(value) {
+        const saved = value?.privateContent?.novumCurrent;
+        if (!saved || saved.version !== 1) return false;
+        if (states.has(saved.current)) selected = saved.current;
+        showHotspots = saved.hotspots === true;
+        history = (Array.isArray(saved.history) ? saved.history : []).filter(id => states.has(id)).slice(-24);
+        const restoredNotes = Object.create(null);
+        for (const item of Array.isArray(value?.modelContent?.novumCurrentReview) ? value.modelContent.novumCurrentReview : []) {
+          if (item && states.has(item.id) && typeof item.opinion === "string") restoredNotes[item.id] = item.opinion.slice(0, 300);
+        }
+        notes = restoredNotes;
+        return true;
+      }
+      let restored = false;
+      try { restored = restore(window.openai?.widgetState); } catch (_) {}
+      if (!restored) {
+        try { restore(JSON.parse(localStorage.getItem(storageKey) || "null")); } catch (_) {}
+      }
+
+      function render() {
+        const state = states.get(selected);
+        if (!state) return;
+        ui.group.value = state.group.id;
+        if (renderedGroup !== state.group.id) {
+          ui.state.replaceChildren(...state.group.states.map(item => new Option(item.label, item.id)));
+          renderedGroup = state.group.id;
+        }
+        ui.state.value = state.id;
+        ui.back.disabled = !history.length;
+        const alternate = states.get(state.alternate);
+        ui.alternate.hidden = !alternate;
+        ui.alternate.textContent = alternate ? "查看" + alternate.label : "";
+        ui["show-hotspots"].checked = showHotspots;
+        ui.stage.dataset.hotspots = String(showHotspots);
+        ui.note.value = notes[state.id] || "";
+        ui.note.setAttribute("aria-label", state.group.label + "，" + state.label + "的意见");
+        ui.image.alt = state.group.label + "：" + state.label;
+        ui.image.src = state.image;
+        const width = Number(state.width);
+        const height = Number(state.height);
+        if (width > 0 && height > 0) {
+          ui.image.width = width;
+          ui.image.height = height;
+        } else {
+          ui.image.removeAttribute("width");
+          ui.image.removeAttribute("height");
+        }
+        ui.current.textContent = state.group.label + " / " + state.label;
+        renderHotspots();
+        error("");
+      }
+
+      function renderHotspots() {
+        const state = states.get(selected);
+        const width = Number(state.width) || ui.image.naturalWidth;
+        const height = Number(state.height) || ui.image.naturalHeight;
+        ui.hotspots.replaceChildren();
+        if (!(width > 0 && height > 0)) return;
+        for (const item of Array.isArray(state.hotspots) ? state.hotspots : []) {
+          if (!item || !states.has(item.target)) continue;
+          const x = Math.max(0, Number(item.x));
+          const y = Math.max(0, Number(item.y));
+          const w = Math.min(Number(item.width), width - x);
+          const h = Math.min(Number(item.height), height - y);
+          if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "novum-hotspot cursor-interaction";
+          const label = String(item.label || states.get(item.target).label);
+          button.setAttribute("aria-label", label);
+          button.dataset.tooltip = label;
+          button.style.left = x / width * 100 + "%";
+          button.style.top = y / height * 100 + "%";
+          button.style.width = w / width * 100 + "%";
+          button.style.height = h / height * 100 + "%";
+          const text = document.createElement("span");
+          text.className = "novum-visually-hidden";
+          text.textContent = label;
+          button.append(text);
+          button.addEventListener("click", () => openHotspot(item.target));
+          ui.hotspots.append(button);
+        }
+      }
+
+      function openHotspot(target) {
+        // Saving a server edit returns to its original form. First-time Emby
+        // setup uses a password, while the UHDNow code flow uses a login code.
+        if (selected === "login-server" && target === "login-code") {
+          const origin = history.at(-1);
+          if (origin === "login-password" || origin === "login-code") {
+            navigate(history.pop(), false);
+            return;
+          }
+          if (origin === "login") target = "login-password";
+        }
+        navigate(target);
+      }
+
+      function navigate(id, rememberPrevious = true) {
+        if (!states.has(id) || id === selected) return;
+        if (rememberPrevious) history = [...history, selected].slice(-24);
+        selected = id;
+        ui["copy-fallback"].hidden = true;
+        announce("");
+        render();
+        persist(true);
+        ui.state.focus({ preventScroll: true });
+      }
+      ui.group.addEventListener("change", () => {
+        const group = groups.find(item => item.id === ui.group.value);
+        if (group) navigate(group.states[0].id);
+      });
+      ui.state.addEventListener("change", () => navigate(ui.state.value));
+      ui.alternate.addEventListener("click", () => navigate(states.get(selected).alternate));
+      ui.back.addEventListener("click", () => {
+        const previous = history.pop();
+        if (previous) navigate(previous, false);
+      });
+      ui["show-hotspots"].addEventListener("change", () => {
+        showHotspots = ui["show-hotspots"].checked;
+        ui.stage.dataset.hotspots = String(showHotspots);
+        persist(true);
+      });
+      ui.image.addEventListener("load", renderHotspots);
+      ui.image.addEventListener("error", () => error("此页截图无法显示，请切换页面重试。"));
+      ui.note.addEventListener("input", () => {
+        const previous = notes[selected] || "";
+        notes[selected] = ui.note.value;
+        if (!persist()) {
+          notes[selected] = previous;
+          ui.note.value = previous;
+          announce("意见总长已达保存上限，请精简后继续。");
+        } else {
+          announce(ui.note.value.trim() ? "已记下此页意见" : "已清除此页意见");
+        }
+      });
+
+      function summary() {
+        const rows = ["Novum 当前界面意见"];
+        for (const group of groups) {
+          for (const state of group.states) {
+            const note = (notes[state.id] || "").trim();
+            if (note) rows.push(group.label + " / " + state.label + "：" + note);
+          }
+        }
+        return rows.length > 1 ? rows.join("\n\n") : "Novum 当前界面：尚未填写意见。";
+      }
+      ui.copy.addEventListener("click", async () => {
+        const value = summary();
+        let copied = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+            copied = true;
+          }
+        } catch (_) {}
+        if (copied) {
+          ui["copy-fallback"].hidden = true;
+          announce("已复制意见汇总");
+        } else {
+          ui["copy-fallback"].hidden = false;
+          ui["copy-text"].value = value;
+          ui["copy-text"].focus();
+          ui["copy-text"].select();
+          announce("已选中汇总，可手动复制");
+        }
+      });
+      function updateZoom() {
+        const value = ui["zoom-range"].value;
+        ui["zoom-image"].style.width = value + "%";
+        ui["zoom-value"].value = value + "%";
+      }
+      ui.zoom.addEventListener("click", () => {
+        const state = states.get(selected);
+        ui["zoom-image"].src = state.image;
+        ui["zoom-image"].alt = state.group.label + "：" + state.label + "，放大查看";
+        root.querySelector("#novum-current-zoom-label").textContent = state.label;
+        ui["zoom-range"].value = "100";
+        updateZoom();
+        ui["zoom-viewport"].scrollTo(0, 0);
+        try { ui["zoom-dialog"].showModal(); } catch (_) { ui["zoom-dialog"].setAttribute("open", ""); }
+        ui["zoom-close"].focus();
+      });
+      ui["zoom-range"].addEventListener("input", updateZoom);
+      ui["zoom-close"].addEventListener("click", () => {
+        ui["zoom-dialog"].close();
+        ui.zoom.focus();
+      });
+      ui["zoom-dialog"].addEventListener("close", () => ui.zoom.focus());
+      ui["zoom-dialog"].addEventListener("click", event => {
+        if (event.target !== ui["zoom-dialog"]) return;
+        const bounds = ui["zoom-dialog"].getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+          ui["zoom-dialog"].close();
+        }
+      });
+      window.addEventListener("openai:set_globals", event => {
+        const value = event.detail?.globals?.widgetState;
+        if (restore(value)) {
+          clearTimeout(hostTimer);
+          ui["copy-fallback"].hidden = true;
+          announce("");
+          render();
+        }
+      });
+      render();
+    })();
+  </script>
+</section>

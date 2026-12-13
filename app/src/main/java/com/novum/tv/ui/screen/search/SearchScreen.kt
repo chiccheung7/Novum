@@ -1,47 +1,86 @@
 package com.novum.tv.ui.screen.search
 
-import androidx.compose.foundation.horizontalScroll
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
 import androidx.tv.material3.Text
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Icon
+import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
-import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumContentScaffold
+import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.component.NovumSkeletonPosterGrid
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.component.PosterGrid
+import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.screen.grid.GridSource
 import com.novum.tv.ui.screen.grid.GridViewModel
 import com.novum.tv.ui.screen.grid.SearchType
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.delay
 
@@ -81,8 +120,72 @@ fun SearchScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val recentSearches by historyViewModel.recentSearches.collectAsStateWithLifecycle()
     val inputFocus = remember { FocusRequester() }
+    val categoryFocus = remember { FocusRequester() }
+    val voiceFocus = remember { FocusRequester() }
+    var categoryDialogOpen by remember { mutableStateOf(false) }
+    var categoryReturnFocus by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val inputMode = LocalInputModeManager.current
+    val windowInfo = LocalWindowInfo.current
+    var voiceAvailable by remember(context) { mutableStateOf(isSpeechSearchAvailable(context)) }
+    var voiceInProgress by rememberSaveable { mutableStateOf(false) }
+    var voiceMessage by remember { mutableStateOf<Int?>(null) }
+    // 1 returns to the editable field; 2 returns to the originating voice action.
+    var voiceReturnFocus by rememberSaveable { mutableIntStateOf(0) }
+    val voiceLauncher = rememberLauncherForActivityResult(remember { SpeechSearchContract() }) { result ->
+        voiceInProgress = false
+        when (result) {
+            is SpeechSearchResult.Recognized -> {
+                query = result.query
+                onSearchStateChanged(result.query, category)
+                voiceMessage = null
+                voiceReturnFocus = 1
+            }
+            SpeechSearchResult.Cancelled -> voiceReturnFocus = 2
+            SpeechSearchResult.Empty -> {
+                voiceMessage = R.string.search_voice_empty
+                voiceReturnFocus = 2
+            }
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        // A provider can be installed or removed while this page is in the back stack.
+        voiceAvailable = isSpeechSearchAvailable(context)
+        // Activity results normally arrive before Resume. Some TV providers return
+        // without delivering one; do not leave a restored action permanently disabled.
+        if (voiceInProgress) {
+            voiceInProgress = false
+            voiceReturnFocus = 2
+        }
+    }
+    LaunchedEffect(voiceReturnFocus, windowInfo.isWindowFocused) {
+        if (voiceReturnFocus == 0 || !windowInfo.isWindowFocused) return@LaunchedEffect
+        val target = if (voiceReturnFocus == 2 && voiceAvailable) voiceFocus else inputFocus
+        repeat(4) {
+            inputMode.requestInputMode(InputMode.Keyboard)
+            withFrameNanos { }
+            if (runCatching { target.requestFocus() }.getOrDefault(false)) {
+                voiceReturnFocus = 0
+                return@LaunchedEffect
+            }
+        }
+    }
 
-    if (!submitted) NovumInitialFocus(inputFocus)
+    // Closing the separate dialog window must return to its originating control,
+    // even when the newly filtered results finish loading at the same time.
+    LaunchedEffect(categoryReturnFocus) {
+        if (categoryReturnFocus == 0) return@LaunchedEffect
+        repeat(4) {
+            withFrameNanos { }
+            if (runCatching { categoryFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+        }
+    }
+
+    // Keep the root page's entry target registered after results arrive. The
+    // initial-focus helper acquires focus once; its stable target also lets
+    // Down/OK on the selected Search tab return to the field after searching.
+    NovumInitialFocus(inputFocus)
 
     fun searchNow(
         keyword: String,
@@ -109,7 +212,8 @@ fun SearchScreen(
         )
     }
 
-    LaunchedEffect(query, category) {
+    LaunchedEffect(query, category, voiceInProgress) {
+        if (voiceInProgress) return@LaunchedEffect
         val keyword = query.trim()
         if (keyword.isEmpty()) {
             submitted = false
@@ -129,52 +233,49 @@ fun SearchScreen(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
         ) {
-            Text(
-                text = stringResource(R.string.search_title),
-                style = NovumType.Title,
-                color = NovumPalette.Paper,
-                modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal),
-            )
-
-            NovumTextField(
-                value = query,
-                onValueChange = {
+            SearchToolbar(
+                query = query,
+                category = category,
+                onQueryChange = {
                     query = it
+                    voiceMessage = null
                     onSearchStateChanged(it, category)
                 },
-                label = stringResource(R.string.search_label),
-                placeholder = stringResource(R.string.search_placeholder),
-                imeAction = ImeAction.Search,
-                keyboardActions = KeyboardActions(
-                    onSearch = { searchNow(query, category) },
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = NovumDimens.SafeHorizontal)
-                    .focusRequester(inputFocus),
+                onSearch = { searchNow(query, category) },
+                onChooseCategory = { categoryDialogOpen = true },
+                inputFocus = inputFocus,
+                categoryFocus = categoryFocus,
+                voiceFocus = voiceFocus,
+                voiceAvailable = voiceAvailable,
+                voiceInProgress = voiceInProgress,
+                onVoiceSearch = {
+                    keyboard?.hide()
+                    voiceMessage = null
+                    voiceInProgress = true
+                    try {
+                        voiceLauncher.launch(Unit)
+                    } catch (_: ActivityNotFoundException) {
+                        voiceInProgress = false
+                        voiceAvailable = false
+                        voiceMessage = R.string.search_voice_unavailable
+                        voiceReturnFocus = 1
+                    } catch (_: SecurityException) {
+                        voiceInProgress = false
+                        voiceAvailable = false
+                        voiceMessage = R.string.search_voice_unavailable
+                        voiceReturnFocus = 1
+                    }
+                },
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = NovumDimens.SafeHorizontal),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                SearchCategory.entries.forEach { candidate ->
-                    NovumChip(
-                        label = stringResource(candidate.labelRes),
-                        selected = candidate == category,
-                        onClick = {
-                            if (category != candidate) {
-                                category = candidate
-                                onSearchStateChanged(query, candidate)
-                                // An explicit filter choice should update results immediately.
-                                // Only text input needs the debounce window.
-                                searchNow(query, candidate, force = false, recordHistory = false)
-                            }
-                        },
-                    )
-                }
+            voiceMessage?.let { message ->
+                Text(
+                    text = stringResource(message),
+                    style = NovumType.Caption,
+                    color = NovumPalette.PaperMuted,
+                    modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
 
             if (!submitted) {
@@ -187,7 +288,12 @@ fun SearchScreen(
                             onSearchStateChanged(selectedQuery, SearchCategory.All)
                             runCatching { inputFocus.requestFocus() }.getOrNull()
                         },
-                        onClear = historyViewModel::clear,
+                        onClear = {
+                            // The clear control disappears with the history. Hand focus to
+                            // the stable input before removing it from the focus tree.
+                            runCatching { inputFocus.requestFocus() }.getOrNull()
+                            historyViewModel.clear()
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -205,11 +311,17 @@ fun SearchScreen(
                                 onRetry = { searchNow(query, category, recordHistory = false) },
                                 emptyMessage = stringResource(R.string.search_empty),
                             )
-                            is UiState.Error -> NovumStateView(
-                                state = current,
-                                onRetry = { searchNow(query, category, recordHistory = false) },
-                                onReturn = onBack,
-                            )
+                            is UiState.Error -> if (voiceInProgress || !windowInfo.isWindowFocused) {
+                                // An earlier request may fail while system speech owns
+                                // the screen. Defer its modal error until we return.
+                                NovumSkeletonPosterGrid()
+                            } else {
+                                NovumStateView(
+                                    state = current,
+                                    onRetry = { searchNow(query, category, recordHistory = false) },
+                                    onReturn = onBack,
+                                )
+                            }
                             is UiState.Success -> PosterGrid(
                                 items = current.data,
                                 onOpenDetail = { itemId ->
@@ -227,6 +339,153 @@ fun SearchScreen(
             }
         }
     }
+
+    if (categoryDialogOpen) {
+        NovumOptionListDialog(
+            title = stringResource(R.string.search_scope_title),
+            options = listOf(
+                stringResource(R.string.search_category_all),
+                stringResource(R.string.search_category_movies),
+                stringResource(R.string.search_category_series),
+            ),
+            selectedIndex = category.ordinal,
+            onSelect = { index ->
+                val candidate = SearchCategory.entries[index]
+                if (category != candidate) {
+                    category = candidate
+                    onSearchStateChanged(query, candidate)
+                    // Only typing is debounced. Choosing a category applies immediately.
+                    searchNow(query, candidate, force = false, recordHistory = false)
+                }
+                categoryDialogOpen = false
+                categoryReturnFocus++
+            },
+            onDismiss = {
+                categoryDialogOpen = false
+                categoryReturnFocus++
+            },
+            width = 360.dp,
+        )
+    }
+}
+
+/** Optional speech shares the existing field and search/debounce path. */
+@Composable
+private fun SearchToolbar(
+    query: String,
+    category: SearchCategory,
+    onQueryChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onChooseCategory: () -> Unit,
+    inputFocus: FocusRequester,
+    categoryFocus: FocusRequester,
+    voiceFocus: FocusRequester,
+    voiceAvailable: Boolean,
+    voiceInProgress: Boolean,
+    onVoiceSearch: () -> Unit,
+) {
+    val navigation = LocalNovumTabNavigation.current
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = NovumDimens.SafeHorizontal)) {
+        val stacked = maxWidth < (if (voiceAvailable) 680.dp else 560.dp) || LocalDensity.current.fontScale > 1.5f
+        val input: @Composable (Modifier) -> Unit = { inputModifier ->
+            NovumTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = stringResource(R.string.search_label),
+                placeholder = stringResource(R.string.search_placeholder),
+                showLabel = false,
+                imeAction = ImeAction.Search,
+                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                modifier = inputModifier.focusRequester(inputFocus).onPreviewKeyEvent { event ->
+                    // Left/Right belong to the text cursor. Down is the reliable
+                    // remote path to the adjacent actions, including an empty page.
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        (if (voiceAvailable && !voiceInProgress) voiceFocus else categoryFocus).requestFocus()
+                    } else if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp &&
+                        navigation?.active == true && !navigation.modalDrawer
+                    ) {
+                        // BasicTextField owns arrow keys for cursor movement, so
+                        // the page's focus-group exit does not receive this Up.
+                        navigation.retainHeaderFocus = true
+                        navigation.selectedTabFocus.requestFocus()
+                    } else false
+                },
+            )
+        }
+        val scope: @Composable (Modifier) -> Unit = { scopeModifier ->
+            val description = stringResource(R.string.search_scope_value, stringResource(category.labelRes))
+            Button(
+                onClick = onChooseCategory,
+                modifier = scopeModifier.heightIn(min = 58.dp).focusRequester(categoryFocus)
+                    .focusProperties {
+                        left = if (voiceAvailable && !voiceInProgress) voiceFocus else inputFocus
+                        up = inputFocus
+                    }
+                    .testTag("search-category-button").semantics { contentDescription = description },
+                shape = ButtonDefaults.shape(NovumShapes.Card),
+                scale = ButtonDefaults.scale(focusedScale = 1f),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                colors = ButtonDefaults.colors(
+                    containerColor = NovumPalette.SurfaceHigh,
+                    contentColor = NovumPalette.Paper,
+                    focusedContainerColor = NovumPalette.Paper,
+                    focusedContentColor = NovumPalette.Ink,
+                    pressedContainerColor = NovumPalette.PaperPressed,
+                    pressedContentColor = NovumPalette.Ink,
+                ),
+            ) {
+                Text(stringResource(category.labelRes), style = NovumType.Body)
+                Spacer(Modifier.size(16.dp))
+                Icon(NovumIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+        }
+        val voice: @Composable () -> Unit = {
+            if (voiceAvailable) {
+                val description = stringResource(R.string.search_voice_description)
+                Button(
+                    onClick = onVoiceSearch,
+                    enabled = !voiceInProgress,
+                    modifier = Modifier.heightIn(min = 58.dp).focusRequester(voiceFocus)
+                        .focusProperties { left = inputFocus; right = categoryFocus; up = inputFocus }
+                        .testTag("search-voice-button").semantics { contentDescription = description },
+                    shape = ButtonDefaults.shape(NovumShapes.Card),
+                    scale = ButtonDefaults.scale(focusedScale = 1f),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+                    colors = ButtonDefaults.colors(
+                        containerColor = NovumPalette.SurfaceHigh,
+                        contentColor = NovumPalette.Paper,
+                        focusedContainerColor = NovumPalette.Paper,
+                        focusedContentColor = NovumPalette.Ink,
+                        pressedContainerColor = NovumPalette.PaperPressed,
+                        pressedContentColor = NovumPalette.Ink,
+                    ),
+                ) {
+                    Icon(NovumIcons.Microphone, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(R.string.search_voice), style = NovumType.Body)
+                }
+            }
+        }
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                input(Modifier.fillMaxWidth())
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    voice()
+                    scope(Modifier)
+                }
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                input(Modifier.weight(1f))
+                voice()
+                scope(Modifier)
+            }
+        }
+    }
 }
 
 @Composable
@@ -239,8 +498,10 @@ private fun SearchHistory(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = NovumDimens.SafeHorizontal),
-        verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+            .padding(horizontal = NovumDimens.SafeHorizontal)
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = NovumDimens.SafeVertical),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -249,18 +510,37 @@ private fun SearchHistory(
                 color = NovumPalette.PaperMuted,
             )
             Spacer(Modifier.weight(1f))
-            NovumChip(
-                label = stringResource(R.string.search_history_clear),
-                selected = false,
+            Button(
                 onClick = onClear,
-            )
+                shape = ButtonDefaults.shape(NovumShapes.Card),
+                scale = ButtonDefaults.scale(focusedScale = 1f),
+                colors = ButtonDefaults.colors(
+                    containerColor = Color.Transparent,
+                    contentColor = NovumPalette.PaperMuted,
+                    focusedContainerColor = NovumPalette.Paper,
+                    focusedContentColor = NovumPalette.Ink,
+                ),
+            ) { Text(stringResource(R.string.search_history_clear), style = NovumType.Caption) }
         }
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Column(Modifier.widthIn(max = 600.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             searches.forEach { term ->
-                NovumChip(label = term, selected = false, onClick = { onSelect(term) })
+                ListItem(
+                    selected = false,
+                    onClick = { onSelect(term) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = ListItemDefaults.shape(NovumShapes.Card),
+                    scale = ListItemDefaults.scale(focusedScale = 1f),
+                    colors = ListItemDefaults.colors(
+                        containerColor = Color.Transparent,
+                        contentColor = NovumPalette.Paper,
+                        focusedContainerColor = NovumPalette.Paper,
+                        focusedContentColor = NovumPalette.Ink,
+                        pressedContainerColor = NovumPalette.PaperPressed,
+                        pressedContentColor = NovumPalette.Ink,
+                    ),
+                    leadingContent = { Icon(NovumIcons.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                    headlineContent = { Text(term, style = NovumType.Body, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                )
             }
         }
     }

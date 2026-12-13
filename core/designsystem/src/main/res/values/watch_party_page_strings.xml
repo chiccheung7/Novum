@@ -1,0 +1,11 @@
+<resources>
+    <string name="party_page_heading">与朋友同步观看</string>
+    <string name="party_page_description">各自使用自己的账户和播放线路，一起观看同一部影片。</string>
+    <string name="party_page_join_heading">加入朋友的房间</string>
+    <string name="party_page_invite_placeholder">输入8位房间邀请码</string>
+    <string name="party_page_join_hint">输入朋友分享的邀请码，即可同步播放进度。</string>
+    <string name="party_page_room_invite">房间邀请码</string>
+    <string name="party_page_members">房间成员</string>
+    <string name="party_page_member_count">%1$d / %2$d 人</string>
+    <string name="party_page_room_actions">房间管理</string>
+</resources>

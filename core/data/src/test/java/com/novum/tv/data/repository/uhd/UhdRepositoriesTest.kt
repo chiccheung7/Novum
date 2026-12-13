@@ -8,6 +8,7 @@ import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.repository.DefaultMediaRepository
 import com.novum.tv.data.repository.ProviderMediaRepository
+import com.novum.tv.data.repository.PlaybackProgressSync
 import com.novum.tv.data.repository.UhdFeaturesRepository
 import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.line.LineProbe
@@ -20,11 +21,16 @@ import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopNovumLogger
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -91,6 +97,34 @@ class UhdRepositoriesTest {
         assertEquals(1, second.receivedCount)
         assertFalse(first.totalIsExact)
         assertFalse(second.totalIsExact)
+        assertEquals("Local pages share one server search response", 1,
+            fixture.requests.count { it.url.encodedPath.endsWith("/library/search") })
+    }
+
+    @Test fun nativeSearchKeepsItsSnapshotAcrossPagesAndRefreshesForANewSubmissionOrAccount() = runBlocking {
+        var catalog = listOf("one", "two", "three")
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("normal")
+            request.url.encodedPath.endsWith("/library/search") ->
+                """{"items":[${catalog.joinToString(",") { media(it) }}],"truncated":false}"""
+            else -> error("Unexpected search endpoint")
+        } }
+        val repository = fixture.media()
+        val first = (repository.items(null, 0, 2, searchTerm = "sample") as NovumResult.Success).value
+        catalog = listOf("inserted", "one", "two", "three")
+        val second = (repository.items(null, 2, 2, searchTerm = "sample") as NovumResult.Success).value
+        assertEquals(listOf("one", "two", "three"), (first.items + second.items).map { UhdMediaId.decode(it.id)!!.rawId })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/library/search") })
+
+        val refreshed = (repository.items(null, 0, 2, searchTerm = "sample") as NovumResult.Success).value
+        assertEquals(listOf("inserted", "one"), refreshed.items.map { UhdMediaId.decode(it.id)!!.rawId })
+        assertEquals(2, fixture.requests.count { it.url.encodedPath.endsWith("/library/search") })
+
+        fixture.sessions.update(Session("https://other.example", "other-credential", "", "", "", "device", ServiceKind.UhdNow))
+        catalog = listOf("other-one", "other-two", "other-three")
+        val other = (repository.items(null, 2, 2, searchTerm = "sample") as NovumResult.Success).value
+        assertEquals(listOf("other-three"), other.items.map { UhdMediaId.decode(it.id)!!.rawId })
+        assertEquals(3, fixture.requests.count { it.url.encodedPath.endsWith("/library/search") })
     }
 
     @Test fun nativeLinePickerProbesEachAccessOriginAndRanksByApiLatency() = runBlocking {
@@ -258,6 +292,35 @@ class UhdRepositoriesTest {
         assertEquals(2, fixture.requests.size)
     }
 
+    @Test fun completedNativeItemsDiscardStaleResumePositionsForRewatch() = runBlocking {
+        for ((played, position, expected) in listOf(Triple(true, 90_000L, 0L),
+            Triple(false, 12_000L, 12_000L), Triple(false, -1L, 0L))) {
+            val episode = """{"id":"episode-raw","episode_number":1,"title":"Episode",
+                "user_state":{"played":$played,"position_ms":$position}}"""
+            val fixture = Fixture { request -> when {
+                request.url.encodedPath.endsWith("/episodes/episode-raw") ->
+                    """{"series":${media("series-raw")},"season":{"season_number":1},"episode":$episode}"""
+                request.url.encodedPath.endsWith("/movies/movie-raw") ->
+                    """{"id":"movie-raw","title":"Movie","user_state":{"played":$played,"position_ms":$position}}"""
+                request.url.encodedPath.endsWith("/assets") -> """{"videos":[],"subtitles":[]}"""
+                request.url.encodedPath.endsWith("/credits") -> """{"items":[]}"""
+                request.url.encodedPath.endsWith("/seasons") ->
+                    """{"items":[{"id":"season-raw","season_number":1}]}"""
+                request.url.encodedPath.endsWith("/episodes") -> """{"items":[$episode],"total":1}"""
+                else -> error("Unexpected rewatch endpoint")
+            } }
+            val repository = fixture.media()
+            for (id in listOf(UhdMediaId.encode("movie", "movie-raw"), UhdMediaId.encode("episode", "episode-raw"))) {
+                val detail = (repository.detail(id) as NovumResult.Success).value
+                assertEquals(played, detail.played)
+                assertEquals(expected, detail.resumePositionMs)
+            }
+            val listed = (repository.episodes(UhdMediaId.encode("tv", "series-raw"), null) as NovumResult.Success).value.single()
+            assertEquals(played, listed.played)
+            assertEquals(expected, listed.progressMs)
+        }
+    }
+
     @Test fun planUsesResolvedDomainAndReportsActualSelectedAssetWithoutTokenUrls() = runBlocking {
         val fixture = playbackFixture()
         val repository = fixture.playback()
@@ -297,6 +360,99 @@ class UhdRepositoriesTest {
         assertTrue(paths.any { it.endsWith("/playback/progress") })
         assertTrue(paths.any { it.endsWith("/playback/finished") })
         assertFalse(paths.any { it.endsWith("/playback/stopped") })
+    }
+
+    @Test fun nativeWatchReadsWaitForQueuedStopAndFinishReports() = runBlocking {
+        for (finished in listOf(false, true)) {
+            val position = AtomicLong(1_000L)
+            val played = AtomicBoolean(false)
+            val fixture = watchStateFixture { request ->
+                if (request.url.encodedPath.contains("/playback/")) {
+                    position.set(if (finished) 0L else 7_000L)
+                    played.set(finished)
+                }
+                """{"id":"movie-raw","title":"Movie","user_state":{"played":${played.get()},"position_ms":${position.get()}}}"""
+            }
+            val io = PausingDispatcher()
+            val playback = fixture.playback(io = io)
+            val item = UhdMediaId.encode("movie", "movie-raw")
+            val plan = (playback.plan(item) as NovumResult.Success).value
+            val reporter = playback.sessionReporter()
+            val media = fixture.media()
+            io.paused = true
+            val report = async(start = CoroutineStart.UNDISPATCHED) {
+                if (finished) reporter.reportFinished(item, 120_000L, plan.method, plan.playSessionId)
+                else reporter.reportStopped(item, 7_000L, plan.method, plan.playSessionId)
+            }
+            val read = async(start = CoroutineStart.UNDISPATCHED) { media.detail(item) }
+            val home = async(start = CoroutineStart.UNDISPATCHED) { media.feed() }
+            try {
+                assertFalse("A queued native report owns the read barrier before IO starts", read.isCompleted)
+                assertFalse("Home's native watch-state read shares the same report barrier", home.isCompleted)
+                assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/movies/movie-raw") })
+                assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/me/playback-states") })
+            } finally {
+                io.release()
+            }
+            report.await()
+            val detail = (read.await() as NovumResult.Success).value
+            assertTrue(home.await() is NovumResult.Success)
+            assertEquals(finished, detail.played)
+            assertEquals(if (finished) 0L else 7_000L, detail.resumePositionMs)
+            val paths = fixture.requests.map { it.url.encodedPath }
+            val endpoint = if (finished) "/playback/finished" else "/playback/stopped"
+            assertTrue(paths.indexOfFirst { it.endsWith(endpoint) } < paths.indexOfFirst { it.endsWith("/movies/movie-raw") })
+            assertTrue(paths.indexOfFirst { it.endsWith(endpoint) } < paths.indexOfFirst { it.endsWith("/me/playback-states") })
+        }
+    }
+
+    @Test fun failedOrCancelledNativeReportsReleaseReaders() = runBlocking {
+        for (cancelled in listOf(false, true)) {
+            val fixture = watchStateFixture(requestStatus = { if (it.url.encodedPath.endsWith("/playback/stopped")) 503 else 200 }) {
+                """{"id":"movie-raw","title":"Movie","user_state":{"position_ms":1000}}"""
+            }
+            val io = PausingDispatcher()
+            val playback = fixture.playback(io = io)
+            val item = UhdMediaId.encode("movie", "movie-raw")
+            val plan = (playback.plan(item) as NovumResult.Success).value
+            io.paused = true
+            val report = async(start = CoroutineStart.UNDISPATCHED) {
+                playback.reportStopped(item, 7_000L, plan.method, plan.playSessionId)
+            }
+            val read = async(start = CoroutineStart.UNDISPATCHED) { fixture.media().detail(item) }
+            try {
+                assertFalse(read.isCompleted)
+                if (cancelled) report.cancel()
+            } finally {
+                io.release()
+            }
+            if (cancelled) report.cancelAndJoin() else report.await()
+            assertTrue(read.await() is NovumResult.Success)
+            assertEquals(if (cancelled) 0 else 1, fixture.requests.count { it.url.encodedPath.endsWith("/playback/stopped") })
+        }
+    }
+
+    @Test fun nativeReadForANewAccountDoesNotWaitForThePreviousAccountsQueuedReport() = runBlocking {
+        val fixture = watchStateFixture { """{"id":"movie-raw","title":"Movie"}""" }
+        val io = PausingDispatcher()
+        val playback = fixture.playback(io = io)
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        val plan = (playback.plan(item) as NovumResult.Success).value
+        val oldReporter = playback.sessionReporter()
+        io.paused = true
+        val report = async(start = CoroutineStart.UNDISPATCHED) {
+            oldReporter.reportStopped(item, 7_000L, plan.method, plan.playSessionId)
+        }
+        fixture.sessions.update(Session("https://other.example", "other-credential", "", "", "", "device", ServiceKind.UhdNow))
+
+        try {
+            assertTrue(withTimeout(5_000L) { fixture.media().detail(item) } is NovumResult.Success)
+            assertFalse(report.isCompleted)
+        } finally {
+            io.release()
+        }
+        report.await()
+        assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/playback/stopped") })
     }
 
     @Test fun episodePlaybackRejectsAssetsWithoutTheExactEpisodeId() = runBlocking {
@@ -436,6 +592,7 @@ class UhdRepositoriesTest {
         }.build()
         val client = UhdNowClient(Json, sessions, transport)
         val libraryModes = UhdLibraryModeStore(client, sessions)
+        val playbackSync = PlaybackProgressSync(sessions)
         private val dispatchers = object : DispatcherProvider { override val io = Dispatchers.Unconfined; override val main = Dispatchers.Unconfined; override val default = Dispatchers.Unconfined }
         private fun dispatchers(io: CoroutineDispatcher) = object : DispatcherProvider {
             override val io = io
@@ -443,7 +600,7 @@ class UhdRepositoriesTest {
             override val default = Dispatchers.Unconfined
         }
         fun media(io: CoroutineDispatcher = Dispatchers.Unconfined) =
-            UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings, FakeSettingsRepository())
+            UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings, FakeSettingsRepository(), playbackSync)
         private val lineProbe = LineProbe(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("Native lines must not query Emby")
         }, sessions, NoopNovumLogger, client)
@@ -452,7 +609,7 @@ class UhdRepositoriesTest {
             override fun api(baseUrl: String): EmbyApi = error("No Emby endpoint may run")
         }, sessions, dispatchers, FakeMediaStrings, NoopNovumLogger), media(), sessions)
         fun playback(preferences: AppSettings = AppSettings(), io: CoroutineDispatcher = Dispatchers.Unconfined) =
-            UhdPlaybackRepository(client, sessions, FakeSettingsRepository(preferences), dispatchers(io), lineProbe)
+            UhdPlaybackRepository(client, sessions, FakeSettingsRepository(preferences), dispatchers(io), lineProbe, playbackSync)
     }
 
     private fun fixtureLibrary(mode: String) =
@@ -464,6 +621,31 @@ class UhdRepositoriesTest {
         request.url.encodedPath.endsWith("/assets") -> """{"videos":[${asset("asset-one", "one")},${asset("asset-two", "two")}],"subtitles":[{"asset_id":"sub","format":"srt","play_url":"/play/subtitle/sub","languages":["chi"]}]}"""
         else -> "{}"
     } }
+
+    private fun watchStateFixture(requestStatus: (Request) -> Int = { 200 }, state: (Request) -> String) =
+        Fixture(requestStatus = requestStatus) { request -> when {
+            request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
+            request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+            request.url.encodedPath.endsWith("/assets") -> """{"videos":[${asset("asset-one", "one")}],"subtitles":[]}"""
+            request.url.encodedPath.endsWith("/credits") -> """{"items":[]}"""
+            request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("normal")
+            request.url.encodedPath.endsWith("/library/collections") -> """{"items":[]}"""
+            request.url.encodedPath.endsWith("/me/playback-states") -> """{"resume":[],"next_up":[]}"""
+            else -> state(request)
+        } }
+
+    private class PausingDispatcher : CoroutineDispatcher() {
+        @Volatile var paused = false
+        private val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        override fun isDispatchNeeded(context: CoroutineContext): Boolean = paused
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (paused) queued.add(block) else block.run()
+        }
+        fun release() {
+            paused = false
+            while (true) (queued.poll() ?: return).run()
+        }
+    }
 
     private fun multiLinePlaybackFixture(malformedTracks: Boolean = false) = Fixture { request ->
         when {

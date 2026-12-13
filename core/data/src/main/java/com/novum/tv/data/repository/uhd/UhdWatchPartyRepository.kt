@@ -163,17 +163,28 @@ class UhdWatchPartyRepository(
 
     suspend fun switchItem(itemId: String, preferredAssetId: String?) {
         if (!state.value.isHost) return
+        val captured = identity ?: return
+        val id = roomId ?: return
+        val run = generation
+        fun ownsRoom(): Boolean = generation == run && identity === captured && roomId == id && sameOwner()
         try {
-            val captured = identity ?: return
             val ref = uhdRef(itemId, "movie", "episode")
             val endpoint = if (ref.kind == "movie") "movies" else "episodes"
             val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = captured).asObject()
             val videos = assets.rows("videos")
             val asset = if (preferredAssetId == null) videos.firstOrNull() else videos.firstOrNull { it.text("asset_id") == preferredAssetId }
             val assetId = asset?.requiredText("asset_id") ?: error("Missing room asset")
-            if (!switchAsset(assetId)) mutableState.update { it.copy(error = "command") }
+            // Asset lookup may finish after leaving and joining another room on the
+            // same account. That old action must not publish into the new membership.
+            operations.withLock {
+                if (ownsRoom() && !switchAsset(assetId)) mutableState.update { it.copy(error = "command") }
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (error: Exception) { mutableState.update { it.copy(error = errorKey(error)) } }
+        catch (error: Exception) {
+            operations.withLock {
+                if (ownsRoom()) mutableState.update { it.copy(error = errorKey(error)) }
+            }
+        }
     }
 
     fun status(status: String): Boolean {

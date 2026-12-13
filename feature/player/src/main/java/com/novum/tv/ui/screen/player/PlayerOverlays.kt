@@ -24,11 +24,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.text.Cue
 import androidx.media3.ui.CaptionStyleCompat
@@ -42,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.core.designsystem.R
 import kotlin.math.abs
 
 /** 字幕层、缓冲指示、兜底提示条及其专属常量。 */
@@ -247,13 +250,11 @@ internal fun configureSubtitleView(view: SubtitleView, cues: List<Cue>, style: C
  * 刻意做得小且暗：电视上大号转圈会把注意力从画面上拽走。
  *
  * @param visible 是否显示。
- * @param speedBps 网速状态（缓冲时在圆弧下方展示）；负值表示还没有样本。
  */
 @Composable
 internal fun BufferingIndicator(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    speedBps: State<Long>? = null,
 ) {
     AnimatedVisibility(
         visible = visible,
@@ -273,10 +274,12 @@ internal fun BufferingIndicator(
                 ),
                 label = "bufferingAngle",
             )
+            val description = stringResource(R.string.player_buffering)
             Canvas(
                 modifier = Modifier
                     .size(36.dp)
-                    .graphicsLayer { rotationZ = angle.value },
+                    .graphicsLayer { rotationZ = angle.value }
+                    .semantics { contentDescription = description },
             ) {
                 drawArc(
                     color = NovumPalette.Paper.copy(alpha = BUFFERING_ALPHA),
@@ -286,22 +289,8 @@ internal fun BufferingIndicator(
                     style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
-            speedBps?.let { BufferingSpeedLabel(it) }
         }
     }
-}
-
-/** Read network samples in this leaf so updates never recompose the player stage. */
-@Composable
-private fun BufferingSpeedLabel(speedBps: State<Long>) {
-    val value = speedBps.value
-    if (value < 0L) return
-    Text(
-        text = formatSpeed(value),
-        style = NovumType.Caption,
-        color = NovumPalette.PaperMuted,
-        modifier = Modifier.padding(top = 12.dp),
-    )
 }
 
 /**

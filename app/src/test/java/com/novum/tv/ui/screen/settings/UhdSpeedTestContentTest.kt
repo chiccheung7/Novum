@@ -37,6 +37,7 @@ import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -95,6 +96,12 @@ class UhdSpeedTestContentTest {
         composeRule.onNodeWithTag("uhd-speed-readout").assertTextEquals("12.3")
         composeRule.onNodeWithText("实时速度 · Mbps").assertExists()
         composeRule.onNodeWithText("16.0 / 64 MiB").assertExists()
+        composeRule.onNodeWithTag("uhd-speed-status").performScrollTo()
+        val actionBottom = composeRule.onNodeWithTag("uhd-speed-action")
+            .fetchSemanticsNode().boundsInRoot.bottom
+        val statusTop = composeRule.onNodeWithTag("uhd-speed-status")
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Speed controls should precede live status and readings", actionBottom <= statusTop)
         composeRule.onNodeWithTag("uhd-speed-progress").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0.25f, 0f..1f),
         ))

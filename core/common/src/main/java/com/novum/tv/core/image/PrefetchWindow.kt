@@ -1,12 +1,12 @@
-package com.novum.tv.image
+package com.novum.tv.core.image
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
-/** Keep only the current look-ahead window; completed Jobs retain Unit, never image results. */
-internal suspend fun Flow<List<String>>.collectPrefetchWindow(prefetch: suspend (String) -> Unit) = coroutineScope {
+/** Keep only the current look-ahead window; completed jobs retain Unit, never image results. */
+suspend fun Flow<List<String>>.collectPrefetchWindow(prefetch: suspend (String) -> Unit) = coroutineScope {
     val jobs = mutableMapOf<String, Job>()
     collect { window ->
         val wanted = window.toSet()

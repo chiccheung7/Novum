@@ -1,5 +1,4 @@
 <resources>
-    <string name="settings_all_categories">所有设置</string>
     <string name="settings_group_network">网络与测速</string>
     <string name="settings_subtitle_tab">字幕与音轨</string>
     <string name="settings_danmu_tab">弹幕</string>

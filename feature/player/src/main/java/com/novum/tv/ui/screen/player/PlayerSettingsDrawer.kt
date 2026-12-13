@@ -38,7 +38,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +57,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,7 +86,6 @@ import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.displayLine
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
-import com.novum.tv.ui.component.NovumAdjustmentRow
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumSwitchRow
@@ -161,7 +160,6 @@ internal data class TrackOption(
 internal class PlayerLiveStats {
     /** 系统公开 API 报告的显示模式，不等同于对物理面板时序的独立测量。 */
     var displayMode by mutableStateOf<String?>(null)
-    var displayMatchStatus by mutableStateOf<DisplayMatchStatus?>(null)
 
     /** 解码画面宽（onVideoSizeChanged；0 = 未上报）。 */
     var videoWidth by mutableIntStateOf(0)
@@ -170,9 +168,6 @@ internal class PlayerLiveStats {
     var videoHeight by mutableIntStateOf(0)
 
     var runtime by mutableStateOf(com.novum.tv.core.player.EngineRuntimeStats.EMPTY)
-
-    /** 缓冲健康：前方已缓冲秒数。 */
-    var bufferedAheadSeconds by mutableLongStateOf(0L)
 
     /** 音频输出路径文案（实时）：如「PCM 解码」「bitstream 直通」；null = 拿不到。 */
     var audioOutput by mutableStateOf<String?>(null)
@@ -261,14 +256,22 @@ internal fun PlayerSettingsDrawer(
     onSeekStepSecondsChanged: (Int) -> Unit = {},
     onClose: () -> Unit = {},
 ) {
+    // On the usual 960dp TV viewport, the former 560dp panel covered most of the film.
+    val windowWidth = LocalWindowInfo.current.containerSize.width
+    val viewportWidth = with(LocalDensity.current) { windowWidth.toDp() }
+    val drawerWidth = (viewportWidth * .42f).coerceAtMost(DRAWER_MAX_WIDTH)
     AnimatedVisibility(
         visible = visible,
         enter = slideInHorizontally(tween(DRAWER_ANIM_MS)) { it },
         exit = slideOutHorizontally(tween(DRAWER_ANIM_MS)) { it },
         modifier = modifier,
     ) {
-        // 退出动画结束后内容离开组合；再次打开从调用方指定页签开始。
+        // A quick reopen can interrupt the exit animation before this content is
+        // disposed. Reset on every opening, including that still-mounted case.
         var currentTab by remember { mutableStateOf(initialTab) }
+        LaunchedEffect(visible, initialTab) {
+            if (visible) currentTab = initialTab
+        }
         // 调节行获焦计数：多个调节行间焦点转移时 +1/-1 抵消，避免 false 闪烁
         // 导致父层误吞左右键。>0 = 有调节行获焦 → 父层放行左右键给无级调节。
         var adjustFocusCount by remember { mutableIntStateOf(0) }
@@ -296,7 +299,9 @@ internal fun PlayerSettingsDrawer(
         // AnimatedVisibility can finish its enter transition after the first frame. Keep
         // trying while the drawer's focus tree is becoming active so the initial tab cannot
         // fall back to a control behind the drawer.
-        NovumInitialFocus(tabFocus, key = initialTab)
+        // Remove the request while exiting so a delayed retry cannot steal focus
+        // from the controls. Reopening starts a fresh bounded focus hand-off.
+        if (visible) NovumInitialFocus(tabFocus, key = initialTab)
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
         LaunchedEffect(currentTab, currentEpisodeId) {
             contentScroll.scrollTo(0)
@@ -337,10 +342,10 @@ internal fun PlayerSettingsDrawer(
 
         Column(
             modifier = Modifier
-                .width(DRAWER_WIDTH)
-                .fillMaxHeight()
-                // 上下内收：抽屉不贴屏幕上下边缘
-                .padding(vertical = DRAWER_VERTICAL_INSET)
+                .width(drawerWidth + DRAWER_EDGE_INSET)
+                .fillMaxHeight(.90f)
+                .padding(end = DRAWER_EDGE_INSET)
+                .testTag("player-settings-drawer")
                 // 深色磨砂玻璃面板，保证白色文字的对比度。
                 .novumGlassPanel()
                 // 四向困焦：列表翻到顶/底、tab 行到头时
@@ -371,7 +376,7 @@ internal fun PlayerSettingsDrawer(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                    .padding(start = 16.dp, end = 16.dp, top = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -427,7 +432,7 @@ internal fun PlayerSettingsDrawer(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
                     .height(1.dp)
                     .background(NovumPalette.Border.copy(alpha = 0.6f)),
             )
@@ -438,7 +443,7 @@ internal fun PlayerSettingsDrawer(
                     LazyColumn(
                         state = contentList,
                         modifier = Modifier.fillMaxSize().testTag("player-drawer-list"),
-                        contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 28.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (currentTab == DrawerTab.Episodes) {
@@ -462,7 +467,7 @@ internal fun PlayerSettingsDrawer(
                     modifier = Modifier
                         .fillMaxSize()
                         .verticalScroll(contentScroll)
-                        .padding(horizontal = 24.dp)
+                        .padding(horizontal = 16.dp)
                         // 信息页额外留出渐隐带的滚动余量，末项规格可完整滚到遮罩上方。
                         .padding(
                             top = 8.dp,
@@ -1297,12 +1302,6 @@ private fun PlaybackSettingsTab(
         onAdjustFocus = onAdjustFocus,
     )
     NovumSwitchRow(
-        text = stringResource(R.string.settings_frame_rate_matching),
-        checked = settings.frameRateMatching,
-        onCheckedChange = { onChange(settings.copy(frameRateMatching = it)) },
-        consumeAtBoundary = true,
-    )
-    NovumSwitchRow(
         text = stringResource(R.string.settings_parallel_buffering),
         checked = settings.parallelBuffering,
         onCheckedChange = { onChange(settings.copy(parallelBuffering = it)) },
@@ -1342,9 +1341,6 @@ private fun QualityTab(
         ?.let { "${it.videoWidth}×${it.videoHeight}" }
     InfoLine(R.string.player_stats_video_size, liveSize ?: spec?.resolution)
     liveStats?.displayMode?.let { InfoLine(R.string.player_stats_reported_display_mode, it) }
-    liveStats?.displayMatchStatus?.let {
-        InfoLine(R.string.player_stats_frame_rate_match, displayMatchStatusText(it))
-    }
     InfoLine(
         R.string.player_info_video,
         listOfNotNull(
@@ -1367,6 +1363,9 @@ private fun QualityTab(
     liveStats?.let { stats ->
         val measured = stats.runtime
         val unknown = stringResource(R.string.player_info_unknown)
+        // -1 means no measurement yet. A measured zero is a valid idle sample.
+        InfoLine(R.string.player_network_speed, stats.network.receivedBitsPerSecond
+            .takeIf { it >= 0L }?.let(::formatSpeed))
         InfoLine(R.string.player_stats_engine, "Media3")
         InfoLine(R.string.player_stats_decoder, measured.decoderName ?: unknown)
         InfoLine(R.string.player_stats_runtime_codec, measured.videoCodec)
@@ -1407,24 +1406,6 @@ private fun QualityTab(
             if (android.os.Process.is64Bit()) 64 else 32,
         ))
     }
-}
-
-@Composable
-private fun displayMatchStatusText(status: DisplayMatchStatus): String = when (status.state) {
-    DisplayMatchState.Disabled -> stringResource(R.string.player_stats_frame_rate_match_disabled)
-    DisplayMatchState.SourceUnknown -> stringResource(R.string.player_stats_frame_rate_match_unknown)
-    DisplayMatchState.NoCompatibleMode -> stringResource(R.string.player_stats_frame_rate_match_unavailable)
-    DisplayMatchState.RequestPending -> status.requestedMode?.let { target ->
-        stringResource(
-            R.string.player_stats_frame_rate_match_pending,
-            target.refreshRate,
-            status.reportedMode.refreshRate,
-        )
-    } ?: stringResource(R.string.player_stats_frame_rate_match_unavailable)
-    DisplayMatchState.ReportedAtTarget -> stringResource(
-        R.string.player_stats_frame_rate_match_reported,
-        status.reportedMode.refreshRate,
-    )
 }
 
 /**
@@ -1547,7 +1528,7 @@ private fun DrawerRow(
     val step = onStep.takeIf { usesBar }
     val modifier = Modifier.bringIntoViewRequester(bringIntoView)
     if (onStep != null || segmentCount != null || adjustmentFraction != null) {
-        NovumAdjustmentRow(
+        PlayerDrawerAdjustmentRow(
             label = label,
             value = value.orEmpty(),
             onClick = onClick,
@@ -1647,17 +1628,17 @@ private fun formatDelay(ms: Long): String = if (ms == 0L) {
     "${signed}ms"
 }
 
-/** 抽屉宽度：1280dp 设计画布的 43.75%——字阶放大后仍保证「S01E03 · 分集标题」+ 时长不截断。 */
-private val DRAWER_WIDTH = 560.dp
+/** 播放面板限制在屏宽的 42%，大画布也不超过 420dp。 */
+private val DRAWER_MAX_WIDTH = 420.dp
 
-/** 抽屉上下内收：不贴屏幕边缘（由 48 收到 32，列表更长）。 */
-private val DRAWER_VERTICAL_INSET = 32.dp
+/** 右侧浮动安全区；面板高度为视口的 90%，上下留出画面。 */
+private val DRAWER_EDGE_INSET = 24.dp
 
 /** 内容区上下边缘渐隐高度。 */
 private val DRAWER_EDGE_FADE = 18.dp
 
 /** 标签栏两侧提示位；给芯片留出独立可见区域。 */
-private val TAB_OVERFLOW_HINT_WIDTH = 24.dp
+private val TAB_OVERFLOW_HINT_WIDTH = 16.dp
 
 /** 只读页整页翻的比例：一屏 85%，留 15% 上下文。 */
 private const val DRAWER_SCROLL_PAGE_RATIO = 0.85f

@@ -178,6 +178,23 @@ object NovumIcons {
         }
     }
 
+    /** 语音输入（麦克风）。 */
+    val Microphone: ImageVector by lazy {
+        stroked("novum_microphone") {
+            moveTo(9f, 6f)
+            curveTo(9f, 2f, 15f, 2f, 15f, 6f)
+            lineTo(15f, 11f)
+            curveTo(15f, 15f, 9f, 15f, 9f, 11f)
+            close()
+            moveTo(5.5f, 10.5f)
+            curveTo(5.5f, 19f, 18.5f, 19f, 18.5f, 10.5f)
+            moveTo(12f, 17f)
+            lineTo(12f, 21f)
+            moveTo(8.5f, 21f)
+            lineTo(15.5f, 21f)
+        }
+    }
+
     /** 收藏（心形，描边）。 */
     val Favorite: ImageVector by lazy {
         stroked("novum_favorite") {

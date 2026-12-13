@@ -12,7 +12,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -20,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.activity.compose.BackHandler
@@ -32,19 +35,27 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
 import com.novum.tv.model.MediaItem
-import com.novum.tv.image.collectPrefetchWindow
+import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -69,6 +80,7 @@ fun PosterGrid(
     header: (@Composable () -> Unit)? = null,
     focusOnEnter: Boolean = true,
     onBack: (() -> Unit)? = null,
+    contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
 ) {
     val gridState = rememberLazyGridState()
     NovumTabScrollBinding(gridState)
@@ -83,6 +95,26 @@ fun PosterGrid(
     val navigationScope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
     var pendingNavigationIndex by remember { mutableStateOf<Int?>(null) }
+    // NavHost saves the viewport, but a search field's initial-focus request can
+    // replace the grid's restored focus. Keep the clicked card and viewport until
+    // this destination resumes, after the incoming page's initial composition.
+    var detailReturnPending by rememberSaveable { mutableStateOf(false) }
+    var returnItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var returnContentIndex by rememberSaveable { mutableIntStateOf(0) }
+    var returnFirstVisibleIndex by rememberSaveable { mutableIntStateOf(0) }
+    var returnFirstVisibleOffset by rememberSaveable { mutableIntStateOf(0) }
+    var suppressInitialFocus by remember { mutableStateOf(detailReturnPending) }
+    var restoreOnResume by remember { mutableStateOf(detailReturnPending) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
+    val inputModeManager = LocalInputModeManager.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE && detailReturnPending) restoreOnResume = true
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler(enabled = onBack != null) {
         val returnToTop = gridState.firstVisibleItemIndex > 0 ||
@@ -106,13 +138,59 @@ fun PosterGrid(
 
     // 首焦落首卡：NovumInitialFocus 等帧重试——网格 item 在 measure 期才组合，
     // 数据刚到位的那一帧 requestFocus 会因节点未挂载而静默失败
-    if (focusOnEnter) {
+    if (focusOnEnter && !suppressInitialFocus) {
         NovumInitialFocus(firstFocus, key = items.firstOrNull()?.id)
     }
 
     // 页头槽占 item 0：预取/加载更多的「最后可见下标」按内容 item 数
     // 平移（header 非空时 layout 下标 = 内容下标 + 1），快照流统一用内容下标
     val headerOffset = if (header != null) 1 else 0
+    val returnTargetIndex = remember(items, returnItemId, returnContentIndex) {
+        if (returnItemId != null && items.getOrNull(returnContentIndex)?.id == returnItemId) returnContentIndex
+        else items.indexOfFirst { it.id == returnItemId }.takeIf { it >= 0 }
+                ?: returnContentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
+    }
+    val returnTargetId = items.getOrNull(returnTargetIndex)?.id
+    val returnTargetRequester = remember(returnTargetIndex, returnTargetId) {
+        if (returnTargetIndex == 0 || returnTargetId == null) firstFocus
+        else itemFocus.getOrPut(returnTargetId) { FocusRequester() }
+    }
+    val tabNavigation = LocalNovumTabNavigation.current
+    val returnFocusOwner = remember { Any() }
+    DisposableEffect(tabNavigation, lifecycleOwner, suppressInitialFocus, returnTargetRequester, focusOnEnter, items.isNotEmpty()) {
+        if (focusOnEnter && suppressInitialFocus && items.isNotEmpty()) {
+            // Keep drawer/tab entry available while the usual initial-focus
+            // composable is suppressed; entering content should use this card.
+            tabNavigation?.registerContentTarget(returnFocusOwner, returnTargetRequester, lifecycleOwner)
+        }
+        onDispose { tabNavigation?.unregisterContentTarget(returnFocusOwner) }
+    }
+    LaunchedEffect(restoreOnResume, lifecycleState, items, headerOffset) {
+        if (!restoreOnResume || !detailReturnPending || items.isEmpty() ||
+            lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
+        val targetIndex = returnTargetIndex
+        val targetLayoutIndex = targetIndex + headerOffset
+        gridState.scrollToItem(
+            returnFirstVisibleIndex.coerceIn(0, items.lastIndex + headerOffset),
+            returnFirstVisibleOffset,
+        )
+        withFrameNanos { }
+        // A refresh can remove/reorder the original card. Retain the saved
+        // viewport whenever it still contains the target or its nearest fallback.
+        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetLayoutIndex }) {
+            gridState.scrollToItem(targetLayoutIndex)
+        }
+        repeat(20) {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
+            withFrameNanos { }
+            if (runCatching { returnTargetRequester.requestFocus() }.getOrDefault(false)) {
+                detailReturnPending = false
+                restoreOnResume = false
+                return@LaunchedEffect
+            }
+            delay(100)
+        }
+    }
 
     val loadMore by rememberUpdatedState(onLoadMore)
     LaunchedEffect(gridState, items.size, headerOffset) {
@@ -128,12 +206,14 @@ fun PosterGrid(
     val context = LocalContext.current
     val density = LocalDensity.current
     // 预取尺寸必须与显示解码键一致；列数和显示端一样按可用宽度计算。
-    val windowWidthPx = LocalWindowInfo.current.containerSize.width
-    val safePx = with(density) { SafeMargin.toPx() }
+    val viewportWidthPx by remember(gridState) { derivedStateOf { gridState.layoutInfo.viewportSize.width } }
+    val gridWidthPx = viewportWidthPx.takeIf { it > 0 }
+        ?: LocalWindowInfo.current.containerSize.width
+    val safePx = with(density) { contentHorizontalPadding.toPx() }
     val gapPx = with(density) { COLUMN_GAP.toPx() }
     val minCardPx = with(density) { MIN_POSTER_WIDTH.toPx() }
-    val prefetchSize = remember(density, windowWidthPx, safePx, gapPx, minCardPx) {
-        val contentPx = windowWidthPx - safePx * 2
+    val prefetchSize = remember(density, gridWidthPx, safePx, gapPx, minCardPx) {
+        val contentPx = gridWidthPx - safePx * 2
         val columns = posterColumnCount(contentPx, minCardPx, gapPx)
         val cardPx = ((contentPx - gapPx * (columns - 1)) / columns)
             .roundToInt().coerceAtLeast(1)
@@ -155,7 +235,7 @@ fun PosterGrid(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // 内容区宽决定列数；卡宽、间距与首页和骨架网格共用尺寸令牌。
-        val contentWidth = maxWidth - SafeMargin * 2
+        val contentWidth = maxWidth - contentHorizontalPadding * 2
         val columns = posterColumnCount(contentWidth.value)
         // 卡宽按内容区宽减去列间距后均分，保证网格左右边缘与页头对齐。
         val cardWidth = mediaCardWidth(contentWidth)
@@ -186,8 +266,8 @@ fun PosterGrid(
                 contentPadding = PaddingValues(
                     // 首列卡静止位与首页安全线对齐；聚焦放大滑进
                     // 对齐线内侧的 padding 区，不会被网格视口裁剪
-                    start = SafeMargin,
-                    end = SafeMargin,
+                    start = contentHorizontalPadding,
+                    end = contentHorizontalPadding,
                     // top 必须同样预留：第一行卡片向上放大，缺这段会被网格视口裁掉顶边
                     top = bleed,
                     bottom = NovumDimens.SafeVertical + novumTabScrollBottomInset(),
@@ -317,12 +397,29 @@ fun PosterGrid(
                         width = cardWidth,
                         aspectRatio = POSTER_ASPECT,
                         imageUrl = item.imageUrl,
-                        onClick = { onOpenDetail(item.id) },
+                        onClick = {
+                            navigationJob?.cancel()
+                            pendingNavigationIndex = null
+                            returnItemId = item.id
+                            returnContentIndex = index
+                            returnFirstVisibleIndex = gridState.firstVisibleItemIndex
+                            returnFirstVisibleOffset = gridState.firstVisibleItemScrollOffset
+                            detailReturnPending = true
+                            suppressInitialFocus = true
+                            onOpenDetail(item.id)
+                        },
                         modifier = Modifier
                             .onFocusChanged {
                                 val layoutIndex = index + headerOffset
                                 if (it.hasFocus) {
                                     focusedIndex = layoutIndex
+                                    if (suppressInitialFocus && !detailReturnPending) {
+                                        // The drawer may lose its saved focused child after
+                                        // a refresh. Keep its fallback on the last browsed
+                                        // card, rather than the earlier detail-entry card.
+                                        returnItemId = item.id
+                                        returnContentIndex = index
+                                    }
                                     if (layoutIndex != headerOffset) returnedToTopAfterBack = false
                                 }
                                 else if (focusedIndex == layoutIndex) focusedIndex = -1
@@ -334,9 +431,6 @@ fun PosterGrid(
         }
     }
 }
-
-/** 内容对齐线（首页同款）：静止首列卡与页面标题同垂线。 */
-private val SafeMargin = NovumDimens.SafeHorizontal
 
 /** 2:3 海报的目标宽度。 */
 private val MIN_POSTER_WIDTH = NovumDimens.PosterCardWidth

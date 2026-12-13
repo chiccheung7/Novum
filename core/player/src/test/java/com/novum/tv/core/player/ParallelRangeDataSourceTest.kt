@@ -35,6 +35,54 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class ParallelRangeDataSourceTest {
+    @Test fun rangeRefillsAndSequentialRecoveryKeepTheHeadersCapturedAtOpen() {
+        for (recoverSequentially in listOf(false, true)) {
+            val bytes = fixtureBytes(5 * CHUNK + 37)
+            RangeServer(bytes).use { server ->
+                val failed = AtomicInteger()
+                if (recoverSequentially) server.respond = { request ->
+                    val reply = server.fileReply(request)
+                    if (request.start == PROBE.toLong() && failed.getAndIncrement() == 0) {
+                        reply.copy(body = reply.body.copyOf(17), declaredLength = reply.body.size.toLong())
+                    } else reply
+                }
+                val factory = factory(server).apply {
+                    setDefaultRequestProperties(mapOf("X-Fixture-Default" to "original", "X-Fixture-Choice" to "factory"))
+                }
+                val source = factory.createDataSource().apply {
+                    setRequestProperty("x-fixture-choice", "instance")
+                    setRequestProperty("X-Fixture-Instance", "original")
+                }
+                val request = spec(server).buildUpon()
+                    .setHttpRequestHeaders(mapOf("X-FIXTURE-CHOICE" to "spec")).build()
+                try {
+                    source.open(request)
+                    factory.setDefaultRequestProperties(mapOf("X-Fixture-Default" to "next", "X-Fixture-New" to "next"))
+                    source.setRequestProperty("X-Fixture-Instance", "next")
+                    source.setRequestProperty("X-Fixture-New-Instance", "next")
+                    assertArrayEquals(bytes, readAll(source))
+                    assertTrue(server.requests.all {
+                        it.headers["x-fixture-default"] == "original" &&
+                            it.headers["x-fixture-instance"] == "original" &&
+                            it.headers["x-fixture-choice"] == "spec" &&
+                            it.headers["x-fixture-new"] == null && it.headers["x-fixture-new-instance"] == null
+                    })
+                } finally { source.close() }
+                server.requests.clear()
+                try {
+                    source.open(request)
+                    assertArrayEquals(bytes, readAll(source))
+                    assertTrue(server.requests.all {
+                        it.headers["x-fixture-default"] == "next" &&
+                            it.headers["x-fixture-instance"] == "next" &&
+                            it.headers["x-fixture-choice"] == "spec" &&
+                            it.headers["x-fixture-new"] == "next" && it.headers["x-fixture-new-instance"] == "next"
+                    })
+                } finally { source.close() }
+            }
+        }
+    }
+
     @Test fun smallValidatedFirstRangeServesStartupAndSeekBeforeLaterBodiesFinish() {
         val bytes = fixtureBytes(4 * CHUNK + 137)
         for (position in listOf(0L, CHUNK + 101L)) {

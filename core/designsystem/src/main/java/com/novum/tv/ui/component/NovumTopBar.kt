@@ -18,11 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -48,6 +51,8 @@ import androidx.tv.material3.TabDefaults
 import androidx.tv.material3.TabRow
 import androidx.tv.material3.TabRowDefaults
 import androidx.tv.material3.Text
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.icon.NovumIcons
@@ -80,7 +85,15 @@ fun NovumTopBar(
     // Remember focus choices synchronously so reversing before recomposition
     // can still return from a newly requested tab to that source destination.
     var latestRequestedTab by remember(currentTabIsPage) { mutableStateOf(current) }
-    val enterContent = {
+    var repeatNavigation by remember { mutableStateOf(false) }
+    var pendingNavigation by remember { mutableStateOf<Job?>(null) }
+    val navigate by rememberUpdatedState(onNavigateTab)
+    val currentPage by rememberUpdatedState(current)
+    LaunchedEffect(current) {
+        if (navigation?.pendingTab == current) navigation.pendingTab = null
+        if (navigation?.pendingTab == null) latestRequestedTab = current
+    }
+    val enterCurrentContent = {
         if (navigation?.active == true) {
             // During an animated page change, wait for the current page's target.
             navigation.enterContent()
@@ -91,14 +104,67 @@ fun NovumTopBar(
             if (!requested) focusManager.moveFocus(FocusDirection.Down)
         }
     }
+    val enterContent: () -> Unit = {
+        if (repeatNavigation && latestRequestedTab != currentPage) {
+            // Down/OK commits the focused tab even before the repeat debounce
+            // expires; never hand focus to the old page under that tab.
+            val target = latestRequestedTab
+            pendingNavigation?.cancel()
+            navigation?.pendingTab = target
+            navigate(target)
+            pendingNavigation = scope.launch {
+                repeat(60) {
+                    withFrameNanos { }
+                    if (currentPage == target) {
+                        if (navigation?.active == true) {
+                            if (navigation.enterContent()) return@launch
+                        } else {
+                            enterCurrentContent()
+                            return@launch
+                        }
+                    }
+                }
+            }
+        } else enterCurrentContent()
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .onFocusChanged { state ->
+                if (!state.hasFocus) {
+                    pendingNavigation?.cancel()
+                    navigation?.pendingTab = null
+                    repeatNavigation = false
+                }
                 if (navigation != null && navigation.headerFocused != state.hasFocus) {
                     navigation.headerFocused = state.hasFocus
                     if (state.hasFocus) scope.launch { navigation.revealHeader() }
                 }
+            }
+            .onPreviewKeyEvent { event ->
+                // A horizontal key in this row explicitly chooses a page. A
+                // default focus assignment after content disappears does not.
+                if (event.key == Key.Back && event.type == KeyEventType.KeyDown) {
+                    pendingNavigation?.cancel()
+                    navigation?.pendingTab = null
+                }
+                if (event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
+                    if (event.type == KeyEventType.KeyDown) {
+                        navigation?.retainHeaderFocus = true
+                        repeatNavigation = event.nativeKeyEvent.repeatCount > 0
+                        if (!repeatNavigation) {
+                            pendingNavigation?.cancel()
+                            navigation?.pendingTab = null
+                        }
+                    } else if (event.type == KeyEventType.KeyUp && repeatNavigation) {
+                        pendingNavigation?.cancel()
+                        // At the row boundary extra repeats cannot fire onFocus.
+                        // Commit the final focused tab even if its job completed
+                        // or was cancelled while the native key was still held.
+                        navigate(latestRequestedTab)
+                    }
+                }
+                false
             }
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
@@ -114,13 +180,19 @@ fun NovumTopBar(
             contentColor = NovumPalette.Paper,
             separator = { Spacer(Modifier.width(4.dp)) },
             indicator = { positions, hasFocus ->
-                positions.getOrNull(tabs.indexOf(current))?.let { position ->
-                    TabRowDefaults.PillIndicator(
-                        currentTabPosition = position,
-                        doesTabRowHaveFocus = hasFocus,
-                        activeColor = NovumPalette.Paper,
-                        inactiveColor = NovumPalette.SurfaceHigh,
-                    )
+                val indicated = if (hasFocus) latestRequestedTab else current
+                positions.getOrNull(tabs.indexOf(indicated))?.let { position ->
+                    // The stock spring follows ordinary presses. During a held
+                    // key the capsule follows actual focus in the same frame,
+                    // instead of leaving a white trail across intermediate tabs.
+                    key(if (repeatNavigation) indicated else null) {
+                        TabRowDefaults.PillIndicator(
+                            currentTabPosition = position,
+                            doesTabRowHaveFocus = hasFocus,
+                            activeColor = NovumPalette.Paper,
+                            inactiveColor = NovumPalette.SurfaceHigh,
+                        )
+                    }
                 }
             },
         ) {
@@ -147,22 +219,49 @@ fun NovumTopBar(
                     Tab(
                         selected = current == target,
                         onFocus = {
-                            if (current != target || navigation?.contentHadFocus == true) {
-                                navigation?.retainHeaderFocus = true
-                            }
-                            // As in JetStream: focus chooses a page; DPAD Center enters it.
-                            // The host ignores its current destination. Calling it for every
-                            // focus event also handles a direction reversal before recomposition.
-                            val previousRequest = latestRequestedTab
-                            latestRequestedTab = target
-                            if (currentTabIsPage || current != target || previousRequest != target) {
-                                onNavigateTab(target)
+                            val automaticReturn = navigation?.let {
+                                it.active && it.contentHadFocus && !it.retainHeaderFocus
+                            } == true
+                            if (automaticReturn) {
+                                // A removed focused card can send default focus to Home.
+                                // Let the replacement content acquire focus without
+                                // navigating away or blocking its initial focus request.
+                                if (current != target) scope.launch {
+                                    withFrameNanos { }
+                                    if (navigation.headerFocused && !navigation.retainHeaderFocus) {
+                                        tabFocus.getValue(current).requestFocus()
+                                    }
+                                }
+                            } else {
+                                if (current != target || navigation?.contentHadFocus == true) {
+                                    navigation?.retainHeaderFocus = true
+                                }
+                                // As in JetStream: focus chooses a page; DPAD Center enters it.
+                                // The host ignores its current destination. Calling it for every
+                                // focus event also handles a direction reversal before recomposition.
+                                val previousRequest = latestRequestedTab
+                                latestRequestedTab = target
+                                if (currentTabIsPage || current != target || previousRequest != target) {
+                                    pendingNavigation?.cancel()
+                                    if (repeatNavigation) {
+                                        navigation?.pendingTab = target
+                                        // TabRow's official debounce example separates
+                                        // immediate focus from expensive content loads.
+                                        pendingNavigation = scope.launch {
+                                            delay(140L)
+                                            navigate(target)
+                                        }
+                                    } else navigate(target)
+                                }
                             }
                         },
                         onClick = {
-                            if (current != target || !currentTabIsPage) {
+                            if (repeatNavigation && current != target) {
+                                enterContent()
+                            } else if (current != target || !currentTabIsPage) {
+                                pendingNavigation?.cancel()
                                 navigation?.retainHeaderFocus = true
-                                onNavigateTab(target)
+                                navigate(target)
                             } else enterContent()
                         },
                         modifier = Modifier
@@ -199,12 +298,14 @@ fun NovumTopBar(
                         ),
                     ) {
                         Row(
-                            Modifier.padding(start = 12.dp, end = 16.dp),
+                            Modifier
+                                .height(tabHeight)
+                                .padding(horizontal = 20.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(label, style = NovumType.Button, maxLines = 1)
+                            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(label, style = NovumType.ButtonLg, maxLines = 1)
                         }
                     }
                 }
@@ -248,7 +349,7 @@ fun NovumContentScaffold(
     Box(modifier = modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(modifier = Modifier.height(
-                if (LocalNovumTabNavigation.current?.active == true) {
+                if (LocalNovumTabNavigation.current?.active == true && LocalNovumTabNavigation.current?.modalDrawer != true) {
                     novumVisibleTabContentInset()
                 } else NovumDimens.SafeVertical,
             ))

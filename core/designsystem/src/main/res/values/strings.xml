@@ -57,11 +57,9 @@
     <string name="settings_playback_line_current">当前线路</string>
 
     <!-- 收藏 -->
-    <string name="favorites_title">我的收藏</string>
     <string name="favorites_empty">还没有收藏的影片，去详情页点「收藏」试试</string>
 
     <!-- 搜索 -->
-    <string name="search_title">搜索</string>
     <string name="search_label">关键词</string>
     <string name="search_placeholder">片名 / 剧名</string>
     <string name="search_empty">没有找到相关内容</string>
@@ -271,7 +269,6 @@
     <string name="subtitle_weight_thin">细</string>
     <string name="subtitle_weight_normal">标准</string>
     <string name="subtitle_weight_bold">粗</string>
-    <string name="settings_group_data">数据与缓存</string>
     <string name="settings_clear_cache">清除图片缓存</string>
     <string name="settings_group_account">账户信息</string>
     <string name="settings_connection">用户名</string>

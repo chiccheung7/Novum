@@ -3,6 +3,12 @@ Copyright 2026 Novum contributors
 
 Novum original code is licensed under the Apache License, Version 2.0.
 
+TV layouts adapt portions of Google's JetStreamCompose sample from
+android/tv-samples, commit c2987fd91dc64e4e9249bf421bef1860840f3898.
+Copyright 2023-2024 Google LLC. Licensed under the Apache License, Version 2.0.
+Novum modifies the cast cards, profile/settings navigation and playback
+controls to connect its own media, preferences and remote-focus behavior.
+
 This project includes the Inter typeface, version 3.019.
 Copyright 2020 The Inter Project Authors.
 Inter is licensed under the SIL Open Font License, Version 1.1.

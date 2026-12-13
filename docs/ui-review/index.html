@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Novum 界面逐页审查</title>
+  <link rel="stylesheet" href="review.css">
+  <script src="review.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#review-stage">跳到当前页面</a>
+  <header class="masthead">
+    <a class="brand" href="#home" aria-label="Novum 界面审查首页">NOVUM<span>界面审查</span></a>
+    <p>已按六页选择实施，可放大对照本轮结果。</p>
+    <button class="summary-trigger" type="button">查看选择摘要<span id="selection-count">0 / 6 已决定</span></button>
+  </header>
+  <div class="review-shell">
+    <aside class="page-sidebar" aria-label="审查目录">
+      <nav id="page-navigation" aria-label="选择页面"></nav>
+      <p class="sidebar-note">已采用：详情 B、OSD B、搜索 B；其余保留 A。页面选项可记录后续意见。</p>
+      <p class="sidebar-date">审查稿 · 2026 年 12 月</p>
+    </aside>
+    <main id="review-stage" tabindex="-1" aria-labelledby="current-page-title"></main>
+  </div>
+  <footer class="page-footer">
+    <p>截图来自离线 Compose fixture，使用虚构或空白媒体素材，用于检查布局、文字和焦点；不代表真实电视、实际影片画面或播放效果。</p>
+    <p>所有备选都沿用黑白主题与官方 TV 布局模板。真实电视仍需检查遥控器连按、大字号、超扫安全区和长时间播放。</p>
+  </footer>
+  <dialog id="summary-dialog" aria-labelledby="summary-title">
+    <div class="dialog-header"><h2 id="summary-title">方案选择摘要</h2><button class="dialog-close" type="button" aria-label="关闭摘要">关闭</button></div>
+    <p>已显示本次选择与实施状态；后续审查意见也可复制回对话。</p>
+    <label class="sr-only" for="summary-text">可复制的方案摘要</label>
+    <textarea id="summary-text" rows="10" readonly></textarea>
+    <div class="dialog-actions"><button id="copy-summary" class="primary-button" type="button">复制摘要</button><span id="copy-status" role="status"></span></div>
+  </dialog>
+  <dialog id="image-dialog" aria-labelledby="image-title">
+    <div class="dialog-header"><h2 id="image-title">当前页面截图</h2><button class="dialog-close" type="button" aria-label="关闭截图">关闭</button></div>
+    <img id="enlarged-image" alt="">
+    <p id="image-caption"></p>
+  </dialog>
+  <noscript><p class="noscript-note">请开启 JavaScript 以逐页查看方案。本审查稿使用本地脚本，不读取账户或发送选择。</p></noscript>
+</body>
+</html>

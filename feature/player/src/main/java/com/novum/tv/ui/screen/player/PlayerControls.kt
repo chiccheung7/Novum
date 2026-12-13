@@ -1,8 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -42,12 +41,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
+import androidx.tv.material3.Surface
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Border
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumType
 
@@ -86,7 +88,6 @@ internal fun PlayerControlOverlay(
     /** 左上角 ClearLogo（标题位换透明底标题图）；null 回落文本标题。 */
     logoUrl: String?,
     episodeTitle: String? = null,
-    networkSpeed: State<Long>,
     isPlaying: Boolean,
     interactive: Boolean,
     focusedItem: ControlItem,
@@ -102,7 +103,6 @@ internal fun PlayerControlOverlay(
     progressRequester: FocusRequester,
     onFocusedItemChange: (ControlItem) -> Unit,
     onActivate: (ControlItem) -> Unit,
-    liveStats: PlayerLiveStats? = null,
 ) {
     // A configured ClearLogo owns the title slot while it is loading. Drawing a
     // text fallback underneath the image makes the two titles overlap during
@@ -117,41 +117,6 @@ internal fun PlayerControlOverlay(
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                // 外边距全站统一：水平 68dp 对齐线、垂直安全区 27dp
-                .padding(
-                    horizontal = NovumDimens.SafeHorizontal,
-                    vertical = NovumDimens.SafeVertical,
-                ),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            // 标题位：有 ClearLogo 用透明底标题图，无图回落文本标题
-            if (!logoUrl.isNullOrBlank() && !logoFailed) {
-                Box(modifier = Modifier.height(PLAYER_LOGO_HEIGHT).fillMaxWidth(PLAYER_LOGO_MAX_WIDTH_RATIO)) {
-                    NovumImage(
-                        url = logoUrl,
-                        // 标题语义兜底给读屏；无障碍名仍是作品标题
-                        contentDescription = title.ifBlank { null },
-                        contentScale = ContentScale.Fit,
-                        alignment = Alignment.CenterStart,
-                        modifier = Modifier.fillMaxSize(),
-                        onLoadState = { if (!it) logoFailed = true },
-                    )
-                }
-            } else {
-                PlayerTextTitle(title)
-            }
-            episodeTitle?.takeIf { it.isNotBlank() }?.let {
-                Text(text = it, style = NovumType.Body, color = NovumPalette.Paper,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.62f))
-            }
-        }
-
-        NetworkSpeedLabel(networkSpeed, liveStats, Modifier.align(Alignment.TopEnd)
-            .padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.SafeVertical))
-
-        Column(
-            modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(
@@ -160,6 +125,27 @@ internal fun PlayerControlOverlay(
                     bottom = NovumDimens.SafeVertical,
                 ),
         ) {
+            // Same frame as JetStream's VideoPlayerMainFrame: media identity
+            // and secondary actions share the first row; the seeker sits below.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Box(modifier = Modifier.weight(1f).padding(end = 20.dp)) {
+                    PlayerMediaTitle(title, logoUrl, episodeTitle, logoFailed) { logoFailed = true }
+                }
+                ActionRow(
+                    interactive = interactive,
+                    speedText = speedText,
+                    scaleText = scaleText,
+                    requesters = requesters,
+                    onFocusedItemChange = onFocusedItemChange,
+                    onActivate = onActivate,
+                    seekStepSeconds = seekStepSeconds,
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
             PlayerProgressBar(
                 position = position,
                 duration = duration,
@@ -171,17 +157,51 @@ internal fun PlayerControlOverlay(
                 onFocusChanged = { focused ->
                     if (focused) onFocusedItemChange(ControlItem.Progress)
                 },
+                leadingAction = {
+                    PlayPauseButton(
+                        isPlaying = isPlaying,
+                        interactive = interactive,
+                        allowWhenHidden = true,
+                        requester = requesters.getValue(ControlItem.PlayPause),
+                        onFocused = { onFocusedItemChange(ControlItem.PlayPause) },
+                        onActivate = { onActivate(ControlItem.PlayPause) },
+                    )
+                },
             )
-            Spacer(modifier = Modifier.height(6.dp))
-            ActionRow(
-                isPlaying = isPlaying,
-                interactive = interactive,
-                speedText = speedText,
-                scaleText = scaleText,
-                requesters = requesters,
-                onFocusedItemChange = onFocusedItemChange,
-                onActivate = onActivate,
-                seekStepSeconds = seekStepSeconds,
+        }
+    }
+}
+
+@Composable
+private fun PlayerMediaTitle(
+    title: String,
+    logoUrl: String?,
+    episodeTitle: String?,
+    logoFailed: Boolean,
+    onLogoFailed: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!logoUrl.isNullOrBlank() && !logoFailed) {
+            Box(modifier = Modifier.height(PLAYER_LOGO_HEIGHT).fillMaxWidth()) {
+                NovumImage(
+                    url = logoUrl,
+                    contentDescription = title.ifBlank { null },
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterStart,
+                    modifier = Modifier.fillMaxSize(),
+                    onLoadState = { if (!it) onLogoFailed() },
+                )
+            }
+        } else {
+            PlayerTextTitle(title)
+        }
+        episodeTitle?.takeIf { it.isNotBlank() }?.let {
+            Text(
+                text = it,
+                style = NovumType.Caption,
+                color = NovumPalette.PaperMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -194,27 +214,9 @@ private fun PlayerTextTitle(title: String) {
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** Keep half-second speed samples out of the controls' recomposition scope. */
-@Composable
-internal fun NetworkSpeedLabel(speed: State<Long>, stats: PlayerLiveStats?, modifier: Modifier = Modifier) {
-    val value = speed.value
-    val text = when {
-        value > 0L -> formatSpeed(value)
-        stats != null && !stats.network.transferring && stats.bufferedAheadSeconds > 0L ->
-            stringResource(R.string.player_network_buffered, stats.bufferedAheadSeconds)
-        else -> return
-    }
-    Text(text = text, style = NovumType.Caption, color = NovumPalette.Paper, modifier = modifier)
-}
-
-/**
- * 紧凑图标按钮沿用 v0.2.20：主播放圆钮，倍速和比例为图标与当前值。
- * 操作文案保留在语义上；声明顺序即左右焦点序。
- * 左右焦点移动由 Compose 焦点系统处理。
- */
+/** 快退/播放/快进居左，倍速/比例/设置居右；声明顺序保持左右焦点链。 */
 @Composable
 private fun ActionRow(
-    isPlaying: Boolean,
     interactive: Boolean,
     speedText: String,
     scaleText: String,
@@ -225,7 +227,7 @@ private fun ActionRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         ControlChip(
             icon = NovumIcons.Rewind,
@@ -235,14 +237,6 @@ private fun ActionRow(
             requester = requesters.getValue(ControlItem.SeekBack),
             onFocused = { onFocusedItemChange(ControlItem.SeekBack) },
             onActivate = { onActivate(ControlItem.SeekBack) },
-        )
-        PlayPauseButton(
-            isPlaying = isPlaying,
-            interactive = interactive,
-            allowWhenHidden = true,
-            requester = requesters.getValue(ControlItem.PlayPause),
-            onFocused = { onFocusedItemChange(ControlItem.PlayPause) },
-            onActivate = { onActivate(ControlItem.PlayPause) },
         )
         ControlChip(
             icon = NovumIcons.FastForward,
@@ -282,7 +276,7 @@ private fun ActionRow(
     }
 }
 
-/** 主播放键：v0.2.20 的 56dp 圆形，焦点态白底黑图标。 */
+/** 主播放操作使用 TV Material Surface；常驻节点保留隐藏/呼出时的焦点交接。 */
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
@@ -292,40 +286,25 @@ private fun PlayPauseButton(
     onFocused: () -> Unit,
     onActivate: () -> Unit,
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    val label = stringResource(if (isPlaying) R.string.player_control_pause else R.string.player_control_play)
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(56.dp)
-            .focusRequester(requester)
-            .focusProperties { canFocus = interactive }
-            .onFocusChanged {
-                isFocused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .clip(CircleShape)
-            .background(if (isFocused) NovumPalette.Paper else NovumPalette.GlassVideo)
-            .border(1.dp, if (isFocused) Color.Transparent else NovumPalette.ControlOutline, CircleShape)
-            .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
-            .then(
-                if (interactive || allowWhenHidden) Modifier.semantics(mergeDescendants = true) { contentDescription = label }
-                else Modifier.clearAndSetSemantics { },
-            ),
+    PlayerControlSurface(
+        label = stringResource(if (isPlaying) R.string.player_control_pause else R.string.player_control_play),
+        interactive = interactive,
+        allowWhenHidden = allowWhenHidden,
+        requester = requester,
+        onFocused = onFocused,
+        onActivate = onActivate,
+        primary = true,
     ) {
         Icon(
             imageVector = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
             contentDescription = null,
-            tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
+            tint = LocalContentColor.current,
             modifier = Modifier.size(26.dp),
         )
     }
 }
 
-/**
- * 次级控制按钮沿用 v0.2.20 的 20dp 图标与 14dp 内边距。
- * 倍速和比例在图标旁保留当前值，语义保留完整操作标签。
- */
+/** 紧凑次级操作；当前倍速与比例直接可见，焦点反馈交给 TV Material。 */
 @Composable
 private fun ControlChip(
     icon: ImageVector,
@@ -337,60 +316,89 @@ private fun ControlChip(
     allowWhenHidden: Boolean = false,
     valueText: String? = null,
 ) {
-    var isFocused by remember { mutableStateOf(false) }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    PlayerControlSurface(
+        label = label,
+        valueText = valueText,
+        interactive = interactive,
+        allowWhenHidden = allowWhenHidden,
+        requester = requester,
+        onFocused = onFocused,
+        onActivate = onActivate,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(22.dp))
+            valueText?.let { Text(it, style = NovumType.Caption, maxLines = 1) }
+        }
+    }
+}
+
+/**
+ * Mirrors JetStream's clickable TV Surface, with a stronger primary play action.
+ * The parent handles hidden-state media keys; only visible controls enter the focus chain.
+ */
+@Composable
+private fun PlayerControlSurface(
+    label: String,
+    interactive: Boolean,
+    allowWhenHidden: Boolean,
+    requester: FocusRequester,
+    onFocused: () -> Unit,
+    onActivate: () -> Unit,
+    valueText: String? = null,
+    primary: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onActivate,
+        enabled = interactive || allowWhenHidden,
         modifier = Modifier
             .focusRequester(requester)
             .focusProperties { canFocus = interactive }
-            .onFocusChanged {
-                isFocused = it.isFocused
-                if (it.isFocused) onFocused()
-            }
-            .clip(NovumShapes.Pill)
-            .background(if (isFocused) NovumPalette.Paper else NovumPalette.GlassVideoSoft)
-            .border(
-                width = 1.dp,
-                color = if (isFocused) Color.Transparent else NovumPalette.ControlOutline,
-                shape = NovumShapes.Pill,
-            )
-            .clickable(enabled = interactive || allowWhenHidden, onClick = onActivate)
+            .onFocusChanged { if (it.isFocused) onFocused() }
             .then(
-                if (interactive || allowWhenHidden) {
-                    Modifier.semantics(mergeDescendants = true) {
-                        contentDescription = label
-                        valueText?.let { stateDescription = it }
-                    }
-                } else {
-                    Modifier.clearAndSetSemantics { }
-                },
-            )
-            .padding(14.dp),
+                if (interactive || allowWhenHidden) Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = label
+                    valueText?.let { stateDescription = it }
+                } else Modifier.clearAndSetSemantics { },
+            ),
+        shape = ClickableSurfaceDefaults.shape(CircleShape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f, pressedScale = 1f),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = CircleShape),
+        ),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (primary) NovumPalette.RowSelected else NovumPalette.GlassVideoSoft,
+            contentColor = NovumPalette.Paper,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.PaperPressed,
+            pressedContentColor = NovumPalette.Ink,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = NovumPalette.Paper,
+        ),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isFocused) NovumPalette.Ink else NovumPalette.Paper,
-            modifier = Modifier.size(20.dp),
-        )
-        if (valueText != null) {
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(text = valueText, style = NovumType.Label,
-                color = if (isFocused) NovumPalette.Ink else NovumPalette.Paper, maxLines = 1)
-        }
+        Box(
+            modifier = when {
+                primary -> Modifier.size(56.dp)
+                valueText == null -> Modifier.size(48.dp)
+                else -> Modifier.heightIn(min = 48.dp)
+                    .padding(PaddingValues(horizontal = 14.dp, vertical = 12.dp))
+            },
+            contentAlignment = Alignment.Center,
+        ) { content() }
     }
 }
 
 /** 控制条渐变遮罩：纯黑视频上仍要保证文字可读，同时中间留空不压画面。 */
 internal val ControlScrimBrush: Brush = Brush.verticalGradient(
     0f to Color.Black.copy(alpha = 0.66f),
-    0.30f to Color.Transparent,
-    0.58f to Color.Transparent,
-    1f to Color.Black.copy(alpha = 0.82f),
+    0.22f to Color.Transparent,
+    0.62f to Color.Transparent,
+    1f to Color.Black.copy(alpha = 0.88f),
 )
 
 /** 播放页左上角 ClearLogo 高度：标题图在黑场遮罩上直出，比文本标题矮但更醒目。 */
-private val PLAYER_LOGO_HEIGHT = 52.dp
-
-/** ClearLogo 宽度上限（占屏比）：Fit 缩放下横版 logo 居左不满宽，超宽 logo 不吞屏。 */
-private const val PLAYER_LOGO_MAX_WIDTH_RATIO = 0.42f
+private val PLAYER_LOGO_HEIGHT = 40.dp

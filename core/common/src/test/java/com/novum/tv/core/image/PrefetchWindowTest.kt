@@ -1,4 +1,4 @@
-package com.novum.tv.image
+package com.novum.tv.core.image
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation

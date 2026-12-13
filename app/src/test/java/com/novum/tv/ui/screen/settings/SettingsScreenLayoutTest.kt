@@ -2,29 +2,32 @@ package com.novum.tv.ui.screen.settings
 
 import android.app.Application
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
@@ -50,18 +53,24 @@ import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.NoopNovumLogger
 import com.novum.tv.testing.RecordingToastSink
 import com.novum.tv.testing.RepoPaths
+import com.novum.tv.ui.preview.saveCurrentPagePreview
+import com.novum.tv.ui.component.NovumContentScaffold
+import com.novum.tv.ui.component.NovumNavTab
+import com.novum.tv.ui.component.NovumNavigationDrawer
+import com.novum.tv.ui.component.NovumNavigationRailWidth
+import com.novum.tv.ui.component.novumTabContentFocus
+import com.novum.tv.ui.component.LocalNovumTabNavigation
+import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.LinePickerViewModel
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.NovumToastController
 import com.novum.tv.ui.theme.NovumTheme
-import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -73,7 +82,25 @@ class SettingsScreenLayoutTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun categoryHubNavigatesWithDpadAndRestoresTheOpenedCard() {
+    fun currentFullSettingsPagesRenderWithProductionNavigation() {
+        showSettings(includeNavigation = true)
+        savePreview("current-settings-account.png")
+        selectSection("首页与外观")
+        savePreview("current-settings-appearance.png")
+        selectSection("播放设置")
+        savePreview("current-settings-playback.png")
+        selectSection("字幕与弹幕")
+        savePreview("current-settings-subtitles.png")
+        composeRule.onNodeWithText("弹幕").performScrollTo()
+        composeRule.onNodeWithContentDescription("弹幕开关").performScrollTo()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        savePreview("current-settings-danmaku.png")
+        selectSection("关于")
+        savePreview("current-settings-about.png")
+    }
+
+    @Test
+    fun categoryHubNavigatesWithDpadAndRestoresTheOpenedItem() {
         var backCount = 0
         showSettings(startSection = null, onBack = { backCount++ })
         composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsFocused()
@@ -84,13 +111,12 @@ class SettingsScreenLayoutTest {
         composeRule.onAllNodesWithText("团队管理").assertCountEquals(0)
         savePreview("settings-categories.png")
         composeRule.onNode(hasText("账户信息") and hasClickAction()).performKeyInput {
-            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
+            keyDown(Key.DirectionDown); keyUp(Key.DirectionDown)
         }
         composeRule.onNode(hasText("首页与外观") and hasClickAction()).assertIsFocused()
             .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("所有设置").assertIsFocused()
-        composeRule.onNodeWithContentDescription("界面大小")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithText("所有设置").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("界面大小").assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.onNode(hasText("首页与外观") and hasClickAction()).assertIsFocused()
         assertEquals(0, backCount)
@@ -99,38 +125,63 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun subtitleCategoryOwnsDanmuAndAboutOwnsCache() {
-        showSettings(startSection = null)
+    fun subtitleAndDanmuControlsShareOneScrollablePage() {
+        showSettings(startSection = null, snapshot = AppSettings(danmuEnabled = true))
         selectSection("字幕与弹幕")
         composeRule.onNodeWithContentDescription("默认开启字幕").assertIsDisplayed()
-        composeRule.onAllNodesWithText("开启弹幕").assertCountEquals(0)
-        composeRule.onNodeWithText("弹幕").performSemanticsAction(SemanticsActions.RequestFocus)
-            .performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithContentDescription("弹幕开关").assertIsDisplayed()
-        composeRule.onAllNodesWithText("默认开启字幕").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("弹幕开关").assertExists()
+        composeRule.onNodeWithText("字幕与音轨").assertIsDisplayed()
+        composeRule.onNodeWithText("弹幕").assertExists()
+        composeRule.onNodeWithContentDescription("默认开启字幕")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput {
+                repeat(3) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            }
+        composeRule.onNodeWithContentDescription("弹幕开关").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("弹幕开关").performKeyInput {
+            repeat(5) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+        }
+        composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
+        // The page identity remains visible at the end of a long settings list.
+        composeRule.onNode(hasText("字幕与弹幕") and !hasClickAction()).assertIsDisplayed()
+        savePreview("settings-subtitles-danmaku.png")
+        composeRule.onNodeWithText("首选字幕语言").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("弹幕大小").performScrollTo().assertIsDisplayed()
         selectSection("关于")
-        composeRule.onNodeWithText("数据与缓存").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("数据与缓存").assertDoesNotExist()
         composeRule.onNodeWithText(composeRule.activity.getString(R.string.settings_clear_cache))
             .performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun narrowCategoryHubKeepsNativeTeamAndTheLastCardReachableWithLargeText() {
+        val tabNavigation = NovumTabNavigationState().apply { active = true }
+        val sectionFocusers = SettingsSection.entries.associateWith { FocusRequester() }
+        val contentFocus = FocusRequester()
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
-                NovumTheme {
-                    Box(Modifier.requiredSize(432.dp, 450.dp)) {
-                        SettingsCategoryHub(
-                            nativeFeaturesAvailable = true,
-                            lastSection = SettingsSection.Team.name,
-                            onOpenSection = {},
-                        )
+                CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation) {
+                    NovumTheme {
+                        NovumContentScaffold(
+                            modifier = Modifier.requiredSize(432.dp, 450.dp),
+                            contentHorizontalPadding = 0.dp,
+                            bottomPadding = 0.dp,
+                        ) {
+                            SettingsCategoryHub(
+                                nativeFeaturesAvailable = true,
+                                selectedSection = SettingsSection.Team,
+                                sectionFocusers = sectionFocusers,
+                                onSectionFocused = {},
+                                contentFocus = contentFocus,
+                            )
+                        }
                     }
                 }
             }
         }
         val teamLabel = composeRule.activity.getString(R.string.uhd_team_title)
         composeRule.onNode(hasText(teamLabel) and hasClickAction())
+            .performScrollTo()
             .assertIsFocused().assertIsDisplayed()
             .performKeyInput {
                 keyDown(Key.DirectionDown)
@@ -254,7 +305,7 @@ class SettingsScreenLayoutTest {
         showSettings()
 
         val label = textBounds("退出登录")
-        assertEquals("右栏标题与选项标签同列", label.left, textBounds("账户信息").left, 0.5f)
+        assertTrue("分类标识位于设置列表左侧", sidebarBounds("账户信息").right < label.left)
         assertEquals("只读行与动作行标签同列", label.left, textBounds("用户名").left, 0.5f)
         assertEquals("只读行与动作行尾值同列", textBounds("退出").right, textBounds("未登录").right, 0.5f)
 
@@ -266,11 +317,24 @@ class SettingsScreenLayoutTest {
         showSettings()
         selectSection("关于")
 
-        composeRule.onNodeWithContentDescription("Novum").assertIsDisplayed()
+        composeRule.onAllNodesWithContentDescription("Novum").assertCountEquals(0)
+        composeRule.onNodeWithText("Novum").assertIsDisplayed()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
         composeRule.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").assertIsDisplayed()
+        composeRule.onNodeWithText("清除图片缓存").assertIsDisplayed()
+        composeRule.onNodeWithText("数据与缓存").assertDoesNotExist()
+        composeRule.onNodeWithText("0 KB").assertDoesNotExist()
+        val updateBounds = composeRule.onNode(hasText("检查更新") and hasClickAction())
+            .fetchSemanticsNode().boundsInRoot
+        val clearCacheBounds = composeRule.onNode(hasText("清除图片缓存") and hasClickAction())
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("关于页的可操作项连续排列", updateBounds.bottom < clearCacheBounds.top)
         savePreview("settings-about.png")
+        composeRule.onNode(hasText("检查更新") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+        composeRule.onNode(hasText("清除图片缓存") and hasClickAction()).assertIsFocused()
     }
 
     @Test
@@ -295,7 +359,7 @@ class SettingsScreenLayoutTest {
 
         composeRule.onNodeWithText("界面大小").assertIsDisplayed()
         composeRule.onNodeWithText("100%", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals("标题和调节行标签同列", textBounds("界面大小").left, textBounds("首页与外观").left, 0.5f)
+        assertTrue("分类标识位于调节行左侧", sidebarBounds("首页与外观").right < textBounds("界面大小").left)
         assertHintAbsent("画面显示不全就调小，字太小就调大")
 
         savePreview("settings-appearance.png")
@@ -348,18 +412,18 @@ class SettingsScreenLayoutTest {
         selectSection("播放设置")
 
         val actionLabel = textBounds("优先视频质量")
-        listOf("播放设置").forEach { text ->
-            assertEquals("$text 应与动作行标签同列", actionLabel.left, textBounds(text).left, 0.5f)
-        }
+        assertTrue("分类标识位于设置列表左侧", sidebarBounds("播放设置").right < actionLabel.left)
         composeRule.onAllNodesWithText("播放内核").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放模式").assertCountEquals(0)
         val valueRight = textBounds("默认").right
         val actionRow = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
-        composeRule.onNodeWithContentDescription("匹配视频刷新率").performScrollTo()
-        val switchRow = composeRule.onNodeWithContentDescription("匹配视频刷新率")
+        composeRule.onAllNodesWithText("匹配视频刷新率").assertCountEquals(0)
+        composeRule.onNodeWithContentDescription("多线程缓冲").performScrollTo()
+        val switchRow = composeRule.onNodeWithContentDescription("多线程缓冲")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals("独立开关与行尾值对齐，保留20dp内边距", actionRow.right - 20f, switchRow.right, 0.5f)
+        assertEquals("动作与开关采用同一整行焦点宽度", actionRow.left, switchRow.left, 0.5f)
+        assertEquals("动作与开关采用同一整行焦点宽度", actionRow.right, switchRow.right, 0.5f)
         assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, valueRight, 0.5f)
         composeRule.onNodeWithContentDescription("快进 / 快退步长").performScrollTo()
         assertEquals("快进 / 快退步长 应与动作行标签同列", actionLabel.left, textBounds("快进 / 快退步长").left, 0.5f)
@@ -370,6 +434,32 @@ class SettingsScreenLayoutTest {
         assertHintAbsent("弹幕可用时应用这些默认样式，播放侧栏也可随时调整。")
 
         savePreview("settings-playback.png")
+    }
+
+    @Test
+    fun fullPreferenceRowsKeepDpadFocusAndFixedPageHeadingWhileAdjusting() {
+        showSettings()
+        selectSection("播放设置")
+        val headingTop = textBounds("播放设置").top
+        val action = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
+        action.performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
+            keyDown(Key.DirectionDown); keyUp(Key.DirectionDown)
+        }
+        val switch = composeRule.onNodeWithContentDescription("多线程缓冲")
+        switch.assertIsFocused().performKeyInput {
+            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
+        }
+        switch.assertIsFocused()
+        assertEquals("开", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        switch.performKeyInput { repeat(3) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) } }
+        val stepper = composeRule.onNodeWithContentDescription("快进 / 快退步长")
+        stepper.assertIsFocused().assertIsDisplayed().performKeyInput {
+            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
+        }
+        stepper.assertIsFocused()
+        assertEquals("15 秒", stepper.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onNode(hasText("播放设置") and !hasClickAction()).assertIsDisplayed()
+        assertEquals(headingTop, textBounds("播放设置").top, 0.5f)
     }
 
     @Test
@@ -436,6 +526,7 @@ class SettingsScreenLayoutTest {
         height: Int = 720,
         session: SessionHolder = SessionHolder(),
         startSection: String? = "账户信息",
+        includeNavigation: Boolean = false,
     ) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val settings = FakeSettingsRepository(snapshot)
@@ -470,7 +561,22 @@ class SettingsScreenLayoutTest {
             ) {
                 NovumTheme {
                     Box(Modifier.requiredSize(width.dp, height.dp)) {
-                        SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines)
+                        if (includeNavigation) {
+                            val navigation = remember {
+                                NovumTabNavigationState().apply { active = true; modalDrawer = true; headerAvailable = true }
+                            }
+                            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                                NovumNavigationDrawer(
+                                    current = NovumNavTab.Settings, enabled = true, navigation = navigation,
+                                    onNavigate = {}, showCalendar = true, showWatchParty = true,
+                                ) {
+                                    SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines,
+                                        modifier = Modifier.fillMaxSize().padding(start = NovumNavigationRailWidth).novumTabContentFocus())
+                                }
+                            }
+                        } else {
+                            SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines)
+                        }
                     }
                 }
             }
@@ -480,15 +586,18 @@ class SettingsScreenLayoutTest {
     }
 
     private fun selectSection(label: String) {
-        if (composeRule.onAllNodesWithText("所有设置").fetchSemanticsNodes().isNotEmpty()) {
-            composeRule.onNodeWithText("所有设置").performSemanticsAction(SemanticsActions.OnClick)
-            composeRule.waitForIdle()
-        }
-        composeRule.onNode(hasText(label) and hasClickAction()).performScrollTo()
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-            .performSemanticsAction(SemanticsActions.OnClick)
+        val sidebar = composeRule.onNode(hasText(label) and hasClickAction())
+        sidebar.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        sidebar.assertIsFocused().assertIsSelected()
+        // JetStream previews the new right page on focus. Confirm only after
+        // that composition has replaced the old page, as a real OK press does.
+        sidebar.performKeyInput { keyDown(Key.DirectionCenter); keyUp(Key.DirectionCenter) }
         composeRule.waitForIdle()
     }
+
+    private fun sidebarBounds(text: String): Rect = composeRule
+        .onNode(hasText(text) and hasClickAction()).fetchSemanticsNode().boundsInRoot
 
     /** Prefer the section title if another label shares the same text. */
     private fun textBounds(text: String): Rect = composeRule
@@ -502,24 +611,7 @@ class SettingsScreenLayoutTest {
     }
 
     private fun savePreview(filename: String, width: Int = 1280, height: Int = 720) {
-        composeRule.mainClock.advanceTimeBy(800L)
-        composeRule.waitForIdle()
-        shadowOf(Looper.getMainLooper()).idleFor(32L, TimeUnit.MILLISECONDS)
         val output = RepoPaths.root.resolve("app/build/reports/ui-preview/$filename")
-        assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
-        composeRule.activityRule.scenario.onActivity { activity ->
-            val view = activity.window.decorView
-            assertEquals(width, view.width)
-            assertEquals(height, view.height)
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            view.invalidate()
-            view.draw(Canvas(bitmap))
-            output.outputStream().use { stream ->
-                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream))
-            }
-            bitmap.recycle()
-        }
-        assertTrue("Preview must contain pixel data", output.length() > 0L)
-        println("UI_PREVIEW ${output.absolutePath}")
+        composeRule.saveCurrentPagePreview(composeRule.activity, output, expectedWidth = width, expectedHeight = height)
     }
 }

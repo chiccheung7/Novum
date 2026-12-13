@@ -105,6 +105,7 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  *   用于有观看进度的分集卡；null 不渲染。
  * @param showText 是否渲染下方标题/副标题文字区；false = 纯图卡。
  * @param showSubtitle 是否渲染副标题（16:9 卡只显示作品名，传 false）。
+ * @param titleMaxLines 标题预留行数；分集卡使用两行以容纳集号和标题。
  * @param subtitleMaxLines 副标题行数；详情页选集卡的简介为 2 行。
  * @param glowing 是否为"当前选中"（如当前季/当前集）：图区左侧画 4dp 竖条，
  *   白描边专供焦点使用，两者不会互相抢占。
@@ -127,6 +128,7 @@ fun NovumCard(
     showText: Boolean = true,
     /** 是否显示副标题（16:9 卡只显示作品名）。 */
     showSubtitle: Boolean = true,
+    titleMaxLines: Int = 1,
     subtitleMaxLines: Int = 1,
     subtitleStyle: TextStyle = NovumType.Label,
     subtitleColor: Color = NovumPalette.PaperMuted,
@@ -217,7 +219,8 @@ fun NovumCard(
                 // 标题用 100% 白，副题降一档：10ft 距离下卡名是主要辨认信息
                 style = NovumType.CardTitle,
                 color = NovumPalette.Paper,
-                maxLines = 1,
+                maxLines = titleMaxLines,
+                minLines = titleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )

@@ -65,7 +65,6 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.displayLine
 import com.novum.tv.model.PlaybackPlan
-import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -130,6 +129,7 @@ internal fun PlayerStage(
     title: String,
     /** 左上角 ClearLogo（标题位换透明底标题图）；null 回落文本标题。 */
     logoUrl: String?,
+    artworkUrl: String? = null,
     episodeTitle: String? = null,
     overview: String? = null,
     subtitle: String,
@@ -179,13 +179,11 @@ internal fun PlayerStage(
     onRetryNextLine: (Long) -> Unit = {},
     initialSpeed: Float = 1f,
     onSpeedChanged: (Float) -> Unit = {},
-    /** 带宽估计（bps）：缓冲时展示网速。 */
+    /** 带宽估计（bps）：信息页中的网络诊断回退值。 */
     bandwidthEstimate: () -> Long = { 0L },
     networkSample: (() -> NetworkTransferSample)? = null,
     /** 系统报告的显示模式文本（null = 拿不到 Display）。 */
     displayModeText: () -> String? = { null },
-    /** 应用刷新率请求与系统反馈；不代表对面板实际时序的测量。 */
-    displayMatchStatus: () -> DisplayMatchStatus? = { null },
     /** 自动连播（设置，默认开）：片尾窗口倒计时 10 秒归零换集。 */
     autoPlayNext: Boolean = true,
     /** 弹幕会话（配置/加载状态/数据/偏移/搜索流程）。 */
@@ -261,6 +259,7 @@ internal fun PlayerStage(
     var drawerTab by remember { mutableStateOf(DrawerTab.Episodes) }
     // 抽屉换集待选版本的集（多版本 + 每次询问）
     var versionPickEpisode by remember { mutableStateOf<Episode?>(null) }
+    val modalPlaybackBlockedLive by rememberUpdatedState(confirmExit || speedPickerVisible || versionPickEpisode != null)
     // 关抽屉的焦点交接 tick（Back 分层用，见下方 LaunchedEffect(backFocusTick)）
     var backFocusTick by remember { mutableIntStateOf(0) }
     // 抽屉 tab 芯片行是否持有焦点：决定根节点要不要吞左右键（见 onPreviewKeyEvent）
@@ -294,8 +293,6 @@ internal fun PlayerStage(
     val position = remember { mutableLongStateOf(plan.startPositionMs) }
     val duration = remember { mutableLongStateOf(0L) }
     val buffered = remember { mutableLongStateOf(0L) }
-    // -1 表示尚无样本；0 表示当前采样区间没有网络字节。
-    val bandwidthBps = remember { mutableLongStateOf(-1L) }
     val bandwidthEstimateLive by rememberUpdatedState(bandwidthEstimate)
     val networkSampleLive by rememberUpdatedState(networkSample)
 
@@ -541,15 +538,23 @@ internal fun PlayerStage(
             duration.longValue = player.mediaDurationMs()
             buffered.longValue = player.mediaBufferedPositionMs()
             val sample = networkSampleLive?.invoke()
-            bandwidthBps.longValue = sample?.receivedBitsPerSecond ?: bandwidthEstimateLive()
-            liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthBps.longValue)
-            // 显示模式请求异步处理，轮询公开 API 的反馈，不能据此推定面板实际时序。
-            liveStats.runtime = engine?.runtimeStats() ?: com.novum.tv.core.player.EngineRuntimeStats.EMPTY
-            liveStats.bufferedAheadSeconds = (liveStats.runtime.cacheAheadMs ?: 0L) / 1_000L
-            liveStats.displayMode = displayModeText()
-            liveStats.displayMatchStatus = displayMatchStatus()
+            liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthEstimateLive())
+            // Diagnostics are only visible in the drawer. Keep network sampling continuous,
+            // but avoid decoder snapshots and Display queries during ordinary playback.
+            if (drawerVisible) {
+                liveStats.runtime = engine?.runtimeStats() ?: com.novum.tv.core.player.EngineRuntimeStats.EMPTY
+                liveStats.displayMode = displayModeText()
+                liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
+                    codec = format.sampleMimeType ?: format.codecs,
+                    passthrough = audioPassthrough,
+                    deviceSupports = passthroughCapable,
+                    pcmText = audioPcmText,
+                    bitstreamText = audioBitstreamText,
+                    pcmFallbackText = audioPcmFallbackText,
+                ) }
+            }
             if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
-                !drawerVisible && !playbackFailedLive
+                !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
@@ -566,15 +571,6 @@ internal fun PlayerStage(
                     null -> Unit
                 }
             }
-            // 音频输出路径（信息面板实时展示）：当前音轨编码 + 直通开关 + 设备能力
-            liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
-                codec = format.sampleMimeType ?: format.codecs,
-                passthrough = audioPassthrough,
-                deviceSupports = passthroughCapable,
-                pcmText = audioPcmText,
-                bitstreamText = audioBitstreamText,
-                pcmFallbackText = audioPcmFallbackText,
-            ) }
             delay(POSITION_TICK_MS)
         }
     }
@@ -589,7 +585,7 @@ internal fun PlayerStage(
                 durationMs = duration.longValue,
                 canAdvance = playWhenReady && !buffering && !watchPartyActiveLive &&
                     playbackState in setOf(Player.STATE_READY, Player.STATE_ENDED) &&
-                    !drawerVisible && !playbackFailedLive,
+                    !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive,
                 ended = playbackState == Player.STATE_ENDED,
                 enabled = autoNextEnabledLive,
                 cancelled = autoNextFired || autoNextCancelled && playbackState != Player.STATE_ENDED,
@@ -996,9 +992,6 @@ internal fun PlayerStage(
             }
             EngineVideoSurface(
                 player = player,
-                frameRateMatching = playbackSettings?.frameRateMatching != false,
-                frameRate = activePlan.videoSpec?.frameRate,
-                playbackSpeed = speed,
                 modifier = surfaceModifier,
             )
         }
@@ -1044,8 +1037,6 @@ internal fun PlayerStage(
 
         BufferingIndicator(
             visible = buffering,
-            // 将 State 交给叶子节点读取，避免 500ms 网速样本使整个 PlayerStage 重组。
-            speedBps = bandwidthBps,
             modifier = Modifier.align(Alignment.Center),
         )
 
@@ -1061,8 +1052,6 @@ internal fun PlayerStage(
             title = title,
             logoUrl = logoUrl,
             episodeTitle = episodeTitle,
-            networkSpeed = bandwidthBps,
-            liveStats = liveStats,
             isPlaying = playWhenReady,
             interactive = controlsVisible && !confirmExit,
             focusedItem = focusedItem,
@@ -1275,15 +1264,11 @@ internal fun PlayerStage(
         }
 
         if (confirmExit) {
-            NovumConfirmDialog(
-                title = stringResource(R.string.player_exit_title),
-                message = stringResource(R.string.player_exit_message),
-                confirmText = stringResource(R.string.player_exit_confirm),
-                cancelText = stringResource(R.string.action_cancel),
-                onConfirm = onExit,
+            PlayerExitAlert(
+                artworkUrl = artworkUrl,
+                logoUrl = logoUrl,
+                onExit = onExit,
                 onCancel = { confirmExit = false },
-                // 退出确认背后是视频画面本身，压太黑浪费
-                scrimAlpha = 0.45f,
             )
         }
 

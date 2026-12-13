@@ -79,6 +79,23 @@ class LogRedactionTest {
     }
 
     @Test
+    fun masksCompleteJsonSecretsContainingEscapedQuotesAndBackslashes() {
+        val raw = """{"password":"prefix\"secret-tail","token":"part\\\"credential-tail","Name":"diagnostic"}"""
+        val safe = LogRedaction.redact(raw)
+
+        assertEquals("""{"password":***,"token":***,"Name":"diagnostic"}""", safe)
+        assertFalse(safe.contains("secret-tail"))
+        assertFalse(safe.contains("credential-tail"))
+    }
+
+    @Test
+    fun masksEmbyAuthenticationPasswordField() {
+        val safe = LogRedaction.redact("""{"Username":"fixture","Pw":"fixture-secret"}""")
+
+        assertEquals("""{"Username":"fixture","Pw":***}""", safe)
+    }
+
+    @Test
     fun masksAllOccurrences() {
         val safe = LogRedaction.redact("a?api_key=k1 b?api_key=k2")
 

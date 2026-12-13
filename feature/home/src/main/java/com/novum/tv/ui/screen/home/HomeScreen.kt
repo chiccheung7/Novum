@@ -57,11 +57,9 @@ import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.novumTabContentInset
-import com.novum.tv.ui.component.novumVisibleTabContentInset
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.component.NovumNavTab
-import com.novum.tv.ui.component.NovumTopBar
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
@@ -71,12 +69,12 @@ import kotlinx.coroutines.launch
 /**
  * 首页：应用第一屏。
  *
- * 首页由顶栏、Hero、继续观看行和各媒体库内容行组成，内容置于全屏背景之上。
- * 顶栏固定在内容上方；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
+ * 首页由 Hero、继续观看行和各媒体库内容行组成，内容置于全屏背景之上。
+ * 导航宿主提供侧栏；内容与关键控件使用 [NovumDimens.SafeHorizontal] 对齐。
  *
  * 交互约定：
  * - 进入页面首焦落在 Hero 播放 CTA；无 Hero 时回落到继续观看卡或首个分库卡。
- * - 顶栏固定在内容上方；从内容区按上键可自然回到顶栏。
+ * - 根内容左边界由导航宿主接入模态侧栏。
  * - 从详情或播放页返回时，静默刷新继续观看和收藏状态。
  * - 内容区按 Back 滚回顶部并聚焦 Hero 播放 CTA；焦点已在 CTA（或无 Hero）时触发二次退出。
  * - 卡片点击进入详情；Hero 播放 CTA 直接播放电影/分集，剧集先解析默认播放集。
@@ -160,7 +158,7 @@ fun HomeScreen(
 
     // 首页 Back 分层：内容区先「回顶 + 焦点回 Hero 播放 CTA」，焦点已在播放
     // CTA（或无 Hero）才走二次退出——误按一次返回不会直接丢会话。
-    BackHandler {
+    BackHandler(enabled = isHomeResumed) {
         // 首页尚未完成首屏加载时没有可恢复的焦点目标；继续走回顶和二次
         // 退出门会把骨架页留在屏幕上，用户需要额外按两次返回才能离开。
         // 此时直接结束 Activity，避免从其他页签返回首页骨架后再次叠加退出层。
@@ -236,7 +234,7 @@ fun HomeScreen(
  *
  * 使用 [NovumBrowseScaffold] 处理首焦、行下标和顶部留白。
  *
- * 顶栏由导航宿主固定；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
+ * 侧栏由导航宿主提供；列表透明并叠放在全屏 [FullScreenBackdrop] 上。
  *
  * @param feed 聚合数据。
  * @param focusEpoch 首焦重锚版本号：load 成功后递增，驱动骨架重试首焦。
@@ -271,8 +269,7 @@ fun HomeContent(
 ) {
     val context = LocalContext.current
     val hostedNavigation = LocalNovumTabNavigation.current
-    val standaloneTabFocus = remember { FocusRequester() }
-    val topBarFocus = hostedNavigation?.selectedTabFocus ?: standaloneTabFocus
+    val topBarFocus = hostedNavigation?.takeIf { !it.modalDrawer }?.selectedTabFocus
 
     // 预取后续 Hero 候选背景图；预取与显示共用解码尺寸以命中内存缓存。
     val density = LocalDensity.current
@@ -454,7 +451,11 @@ fun HomeContent(
         NovumBrowseScaffold(
             listState = listState,
             topInset = if (displayEntry != null) 0.dp else novumTabContentInset(),
-            focusTopMargin = novumVisibleTabContentInset() + NovumDimens.FocusBleed,
+            focusTopMargin = NovumDimens.FocusBleed,
+            includeTabInsetInFocusMargin = hostedNavigation != null,
+            // Hero actions have no poster caption below them. Reusing the
+            // poster's text budget scrolls an otherwise visible CTA on entry.
+            focusBottomMargin = NovumDimens.SafeVertical.takeIf { heroActionsHaveFocus },
             firstFocus = firstFocus,
             focusEpoch = focusEpoch,
             enter = true,
@@ -518,21 +519,7 @@ fun HomeContent(
                 )
             }
         }
-        if (hostedNavigation == null) {
-            Box(
-                Modifier.align(Alignment.TopCenter)
-                    .padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.SafeVertical),
-            ) {
-                NovumTopBar(
-                    current = NovumNavTab.Home,
-                    onNavigateTab = onNavigateTab,
-                    showCalendar = showCalendar,
-                    showWatchParty = showCalendar,
-                    selectedTabFocus = topBarFocus,
-                    contentFocus = firstFocus,
-                )
-            }
-        }
+
     }
 }
 

@@ -10,7 +10,7 @@ import com.novum.tv.model.DanmuSpeed
  *
  * 默认值决定首次安装后的表现。
  *
- * @param frameRateMatching 允许按片源帧率匹配 Surface 刷新率。
+ * @param frameRateMatching 仅保留旧版偏好兼容；播放刷新率由电视系统处理。
  * @param audioPassthrough 音频直通：交给电视/功放解码杜比与 DTS。
  * @param subtitleEnabledByDefault 播放时自动开启字幕。
  * @param subtitleLanguage 字幕语言（BCP-47，空串表示跟随媒体默认轨）。
@@ -41,6 +41,7 @@ import com.novum.tv.model.DanmuSpeed
  * @param uiScale 界面大小档位（1 = 按 1280×720dp 设计画布原样）；>1 元素更大。
  */
 data class AppSettings(
+    /** Legacy preference only. Playback never reads this value. */
     val frameRateMatching: Boolean = true,
     /** 支持稳定字节范围的直连文件使用至多三个连接预取；不满足条件自动单路。 */
     val parallelBuffering: Boolean = true,

@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
@@ -19,8 +18,9 @@ import androidx.media3.common.Player
 import com.novum.tv.model.DanmuComment
 import com.novum.tv.model.DanmuConfig
 import com.novum.tv.model.DanmuArea
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.sqrt
 
@@ -132,25 +132,25 @@ private fun firstFreeLane(busyUntil: LongArray, atMs: Long, laneCount: Int): Int
     return -1
 }
 
-/** 基准字号（sp）：密度归一化画布下的弹幕字号基准，档位在其上缩放。 */
+/** 基准字高（dp）：密度归一化画布下的弹幕字高，档位在其上缩放。 */
 internal val DANMU_BASE_FONT_SP = 20
 
 /**
  * 弹幕覆盖层：挂在播放器 Surface 之上、控制层之下。
  *
  * 平滑度处理：
- * - 时钟按显示刷新回调（[withFrameNanos]）推进，而不是 `delay(50)` 轮询——
+ * - 时钟按显示刷新回调（`withFrameNanos`）推进，而不是 `delay(50)` 轮询——
  *   后者受主线程调度抖动影响，位移会一顿一顿；
  * - 时钟只在**绘制阶段**读取（`Canvas` 的 draw lambda），位置变化只触发重绘，
  *   不重组覆盖层；
- * - 文本宽度按字号缓存，逐帧只做车道分配；
+ * - 文本测量与车道分配在后台编译，逐帧只查询可见条目并计算横坐标；
  * - 白字黑边用「先描边后填充」两支 Paint，不用 `setShadowLayer`
  *   （文字阴影走软件路径，弹幕一多就掉帧）。
  *
  * @param comments 弹幕表（按时间升序）。
  * @param config 渲染配置。
  * @param offsetMs 弹幕时间偏移（正=延后显示）。
- * @param player 播放器（读取实时位置；暂停时位置停走，弹幕自然冻结）。
+ * @param player 播放器（同步播放状态、速度与拖动后的时间基准）。
  */
 @Composable
 internal fun DanmuOverlay(
@@ -164,18 +164,9 @@ internal fun DanmuOverlay(
     // 绘制时钟：只在 draw lambda 里读，写它只失效绘制、不触发重组
     val clockMs = remember(player) { mutableLongStateOf(player.mediaPositionMs()) }
     LaunchedEffect(player, config.enabled) {
-        var lastTickMs = 0L
-        while (isActive) {
-            withFrameNanos { frameNs ->
-                // 与显示时钟同步，最多 60fps；播放暂停时不请求多余重绘。
-                val nowMs = frameNs / 1_000_000L
-                if (nowMs - lastTickMs >= DANMU_TICK_MS) {
-                    lastTickMs = nowMs
-                    val position = player.mediaPositionMs()
-                    // 暂停时位置不变——写相同值不会失效绘制，等于零成本
-                    if (position != clockMs.longValue) clockMs.longValue = position
-                }
-            }
+        trackDanmuPlaybackPosition(player) { position ->
+            // State is read only by Canvas; unchanged paused positions do not redraw it.
+            if (position != clockMs.longValue) clockMs.longValue = position
         }
     }
     BoxWithConstraints(modifier = modifier) {
@@ -222,7 +213,9 @@ internal fun DanmuOverlay(
             timeline = withContext(Dispatchers.Default) {
                 val measurePaint = android.graphics.Paint(fillPaint)
                 val widths = TextWidthCache(measurePaint)
-                compileDanmuTimeline(comments, spec, widthPx, widths::width)
+                val context = currentCoroutineContext()
+                compileDanmuTimeline(comments, spec, widthPx,
+                    checkActive = { context.ensureActive() }, measure = widths::width)
             }
         }
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -279,24 +272,38 @@ internal class DanmuTimeline(
 }
 
 internal fun compileDanmuTimeline(
-    comments: List<DanmuComment>, spec: DanmuLayoutSpec, widthPx: Float, measure: (String) -> Float,
+    comments: List<DanmuComment>,
+    spec: DanmuLayoutSpec,
+    widthPx: Float,
+    checkActive: () -> Unit = {},
+    measure: (String) -> Float,
 ): DanmuTimeline {
+    checkActive()
     if (spec.laneCount == 0) return DanmuTimeline(emptyList(), widthPx, 0L)
     val free = LongArray(spec.laneCount)
     val exit = LongArray(spec.laneCount)
     val top = LongArray(spec.laneCount)
     val bottom = LongArray(spec.laneCount)
     val entries = ArrayList<ScheduledDanmu>()
-    comments.forEach { comment ->
-        if (!danmuKeptByDensity(comment, spec.density)) return@forEach
-        val width = measure(comment.text)
-        val lane = when (comment.mode) {
-            1 -> pickScrollLane(free, exit, comment.timeMs, widthPx, width, spec.scrollDurationMs)
+    comments.forEachIndexed { index, comment ->
+        if (index % COMPILE_CHECK_INTERVAL == 0) checkActive()
+        if (!danmuKeptByDensity(comment, spec.density)) return@forEachIndexed
+        // Discard full lanes before measuring text that can never be displayed.
+        val laneWithoutWidth = when (comment.mode) {
+            1 -> {
+                if (free.none { it <= comment.timeMs }) return@forEachIndexed
+                0 // The collision-safe scrolling lane also needs the measured text width.
+            }
             5 -> firstFreeLane(top, comment.timeMs, spec.laneCount)
             4 -> firstFreeLane(bottom, comment.timeMs, spec.laneCount)
             else -> -1
         }
-        if (lane < 0) return@forEach
+        if (laneWithoutWidth < 0) return@forEachIndexed
+        val width = measure(comment.text)
+        val lane = if (comment.mode == 1) {
+            pickScrollLane(free, exit, comment.timeMs, widthPx, width, spec.scrollDurationMs)
+        } else laneWithoutWidth
+        if (lane < 0) return@forEachIndexed
         val duration = if (comment.mode == 1) spec.scrollDurationMs else spec.fixedDurationMs
         when (comment.mode) {
             1 -> {
@@ -309,6 +316,7 @@ internal fun compileDanmuTimeline(
         val row = if (comment.mode == 4) spec.laneCount - lane - 1 else lane
         entries += ScheduledDanmu(comment, width, spec.topInsetPx + row * spec.laneHeightPx, duration)
     }
+    checkActive()
     return DanmuTimeline(entries, widthPx, maxOf(spec.scrollDurationMs, spec.fixedDurationMs))
 }
 
@@ -322,8 +330,8 @@ private class TextWidthCache(private val paint: android.graphics.Paint) {
     }
 }
 
-/** Smooth animation at up to 60fps while avoiding redundant layout work on 120Hz displays. */
-private const val DANMU_TICK_MS = 16L
+/** Bound cancellation latency when a different episode or layout replaces this schedule. */
+private const val COMPILE_CHECK_INTERVAL = 256
 
 /** 车道起扫位置的轮转步长：每 1 秒把起点后移一条车道。 */
 private const val LANE_ROTATE_STEP_MS = 1_000L

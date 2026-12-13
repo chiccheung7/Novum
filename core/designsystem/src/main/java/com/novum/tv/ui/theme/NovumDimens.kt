@@ -7,7 +7,8 @@ import androidx.compose.ui.unit.dp
 object NovumDimens {
     val SafeHorizontal = 58.dp
     val SafeVertical = 24.dp
-    val TopBarHeight = 32.dp
+    // Global navigation sits above the 40dp filters used within a page.
+    val TopBarHeight = 48.dp
     val Gutter = 10.dp
     val RowGap = 32.dp
     val TitleToRow = 12.dp

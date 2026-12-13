@@ -66,6 +66,8 @@ data class PlayerUiState(
     val title: String = "",
     /** 左上角 ClearLogo（标题位换透明底标题图）；无图为 null，界面回落文本标题。 */
     val logoUrl: String? = null,
+    /** Landscape artwork for the full-screen playback exit alert. */
+    val artworkUrl: String? = null,
     /** 分集名独立放在作品标题 / ClearLogo 下方。 */
     val episodeTitle: String? = null,
     val subtitle: String = "",
@@ -226,6 +228,9 @@ class PlayerViewModel @Inject constructor(
     private var seekStepAdopted = false
     private var parallelBufferingAdopted = false
     private var markerSkipSettingsAdopted = false
+    private var danmuEnabledAdopted = false
+    private var danmuConfigAdopted = false
+    private var danmuOffsetAdopted = false
 
     private fun replan(versionSwitching: Boolean = false, block: suspend CoroutineScope.() -> Unit) {
         planJob?.cancel()
@@ -449,6 +454,7 @@ class PlayerViewModel @Inject constructor(
      * 关闭时取消进行中的加载任务（否则抽屉会停在「正在匹配」）。
      */
     fun setDanmuEnabled(enabled: Boolean) {
+        danmuEnabledAdopted = true
         _state.update { it.copy(danmu = it.danmu.copy(config = it.danmu.config.copy(enabled = enabled))) }
         if (!enabled) {
             danmuJob?.cancel()
@@ -478,6 +484,7 @@ class PlayerViewModel @Inject constructor(
      * 弹幕渲染参数调节（透明度/区域/字号/密度/速度）：立即生效并写回全局设置。
      */
     fun updateDanmuConfig(transform: (DanmuConfig) -> DanmuConfig) {
+        danmuConfigAdopted = true
         val next = transform(_state.value.danmu.config)
         _state.update { it.copy(danmu = it.danmu.copy(config = next)) }
         viewModelScope.launch {
@@ -509,6 +516,7 @@ class PlayerViewModel @Inject constructor(
      * @param deltaMs 偏移增量（正=弹幕延后）。
      */
     fun adjustDanmuOffset(deltaMs: Long) {
+        danmuOffsetAdopted = true
         val next = (_state.value.danmu.offsetMs + deltaMs).coerceIn(-DANMU_OFFSET_LIMIT_MS, DANMU_OFFSET_LIMIT_MS)
         _state.update { it.copy(danmu = it.danmu.copy(offsetMs = next)) }
         viewModelScope.launch {
@@ -519,6 +527,7 @@ class PlayerViewModel @Inject constructor(
 
     /** 重置弹幕偏移（回到 0，同样落盘记忆）。 */
     fun resetDanmuOffset() {
+        danmuOffsetAdopted = true
         _state.update { it.copy(danmu = it.danmu.copy(offsetMs = 0L)) }
         viewModelScope.launch {
             runCatchingSuspend { playbackPrefs.update(itemId = itemId, danmuOffsetMs = 0L) }
@@ -765,12 +774,18 @@ class PlayerViewModel @Inject constructor(
                             rememberedPrefs = remembered,
                             versionStrategy = snapshot?.versionStrategy.orEmpty(),
                             autoPlayNext = snapshot?.autoPlayNext ?: true,
-                            danmu = DanmuSession(
-                                config = snapshot?.danmuConfig() ?: DanmuConfig(),
-                                offsetMs = remembered.danmuOffsetMs,
+                            // The request can outlive drawer interactions. Preserve the live
+                            // search and any adopted config/offset instead of restoring its old snapshot.
+                            danmu = it.danmu.copy(
+                                config = (if (danmuConfigAdopted) it.danmu.config else snapshot?.danmuConfig() ?: DanmuConfig())
+                                    .copy(enabled = if (danmuEnabledAdopted) it.danmu.config.enabled else snapshot?.danmuEnabled ?: false),
+                                offsetMs = if (danmuOffsetAdopted) it.danmu.offsetMs else remembered.danmuOffsetMs,
                             ),
                         )
                     }
+                    danmuEnabledAdopted = true
+                    danmuConfigAdopted = true
+                    danmuOffsetAdopted = true
                     // 弹幕跟随新计划启动：手动记忆的分集 > 文件名自动匹配
                     startDanmu(result.value.fileName, remembered.danmuEpisodeId)
                 }
@@ -788,6 +803,7 @@ class PlayerViewModel @Inject constructor(
         seriesDecorationJob?.cancel()
         _state.update { it.copy(
             title = detail?.title.orEmpty(), logoUrl = detail?.logoUrl,
+            artworkUrl = detail?.backdropUrl,
             episodeTitle = detail?.takeIf { it.type == "Episode" }?.let {
                 drawerEpisodeLabel(it.seasonIndex ?: 1, it.index ?: 1, it.title)
             },
@@ -799,7 +815,10 @@ class PlayerViewModel @Inject constructor(
             val series = (runCatchingSuspend { media.detail(seriesId) }.getOrNull() as? NovumResult.Success)?.value
                 ?: return@launch
             currentCoroutineContext().ensureActive()
-            _state.update { it.copy(title = series.title, logoUrl = series.logoUrl ?: detail.logoUrl) }
+            _state.update { it.copy(
+                title = series.title, logoUrl = series.logoUrl ?: detail.logoUrl,
+                artworkUrl = series.backdropUrl ?: detail.backdropUrl,
+            ) }
         }
     }
 
@@ -971,7 +990,6 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             val saved = runCatchingSuspend {
                 settings.update { current -> current.copy(
-                    frameRateMatching = next.frameRateMatching,
                     parallelBuffering = next.parallelBuffering,
                     autoSkipMarkers = next.autoSkipMarkers,
                 ) }

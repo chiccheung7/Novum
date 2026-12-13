@@ -14,6 +14,7 @@ import com.novum.tv.data.remote.uhd.UhdIdentity
 import com.novum.tv.data.remote.uhd.UhdMediaId
 import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.repository.PlaybackReporter
+import com.novum.tv.data.repository.PlaybackProgressSync
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.settings.SettingsRepository
@@ -28,8 +29,6 @@ import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -44,6 +43,7 @@ class UhdPlaybackRepository @Inject constructor(
     private val settings: SettingsRepository,
     private val dispatchers: DispatcherProvider,
     private val lineProbe: LineProbe,
+    private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessions),
 ) : PlaybackRepository {
     private data class Event(val endpoint: String, val positionMs: Long, val terminal: Boolean)
     private class Binding(val owner: SessionSnapshot, val identity: UhdIdentity, val itemId: String,
@@ -52,7 +52,6 @@ class UhdPlaybackRepository @Inject constructor(
         var terminal = false
         override fun toString(): String = "NativePlaybackBinding(redacted)"
     }
-    private val reportMutex = Mutex()
     private val bindings = object : LinkedHashMap<String, Binding>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Binding>?): Boolean = size > 64
     }
@@ -189,8 +188,10 @@ class UhdPlaybackRepository @Inject constructor(
             binding.pending = Event(endpoint, positionMs.coerceIn(0, MAX_POSITION_MS), terminal)
             if (terminal) binding.terminal = true
         }
-        withContext(dispatchers.io) {
-            reportMutex.withLock {
+        // Register before dispatching: a resumed page must wait even when the final
+        // report is still queued for IO. The existing binding keeps native coalescing.
+        playbackSync.report(owner) {
+            withContext(dispatchers.io) {
                 while (true) {
                     val event = synchronized(binding) { binding.pending.also { binding.pending = null } } ?: break
                     if (sessions.capture() !== owner) break

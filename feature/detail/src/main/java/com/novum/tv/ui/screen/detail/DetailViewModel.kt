@@ -113,6 +113,8 @@ data class DetailUiState(
      * 重新聚合，加载期间先回落剧集级，避免演职员行闪烁消失。
      */
     val seasonCast: List<CastMember>? = null,
+    /** Wait for the selected season's credits before restoring a person-page return target. */
+    val seasonCastLoading: Boolean = false,
 ) {
 
     /** 详情数据，非成功态为 null。 */
@@ -221,7 +223,7 @@ class DetailViewModel @Inject constructor(
     private val playbackPrefs: ItemPlaybackPrefsStore,
     private val logger: NovumLogger,
     @ApplicationContext private val appContext: Context,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
     /** 当前详情条目 id。 */
@@ -242,6 +244,8 @@ class DetailViewModel @Inject constructor(
     /** 分集加载任务：连续切季时取消旧请求，避免旧季结果覆盖新季。 */
     private var episodesJob: Job? = null
     private var episodesEpoch = 0
+    /** A watch refresh can overtake an already pending request for the same season. */
+    private var episodesRefreshEpoch = 0
 
     /** 季级演职员任务：与分集同步切换，旧季演员不能覆盖新季。 */
     private var seasonCastJob: Job? = null
@@ -322,6 +326,7 @@ class DetailViewModel @Inject constructor(
                     selectedSeasonId = null,
                     currentEpisodeId = null,
                     seasonCast = null,
+                    seasonCastLoading = false,
                     rememberedMediaSourceId = null,
                     episodesFailed = false,
                     episodesLoading = false,
@@ -378,11 +383,12 @@ class DetailViewModel @Inject constructor(
                 val freshSeasons = seasons?.await()
                 val freshEpisodes = episodes?.await()
                 ensureActive()
+                val refreshedEpisodes = freshEpisodes
+                    ?.takeIf { _state.value.selectedSeasonId == seasonId && episodesEpoch == episodeRequest }
+                    ?.valueOrNull()
+                if (refreshedEpisodes != null) episodesRefreshEpoch++
                 _state.update { current ->
                     val currentData = current.data ?: return@update current
-                    val refreshedEpisodes = freshEpisodes
-                        ?.takeIf { current.selectedSeasonId == seasonId && episodesEpoch == episodeRequest }
-                        ?.valueOrNull()
                     current.copy(
                         // 收藏可能在刷新期间完成，不能整份回写服务端旧快照。
                         detail = if (freshDetail is NovumResult.Success) {
@@ -430,13 +436,14 @@ class DetailViewModel @Inject constructor(
      */
     private fun launchSeasonCast(seasonId: String) {
         seasonCastJob?.cancel()
+        _state.update { it.copy(seasonCastLoading = true) }
         seasonCastJob = viewModelScope.launch {
             val cast = when (val result = repository.seasonCast(itemId, seasonId)) {
                 is NovumResult.Success -> result.value.ifEmpty { null }
                 is NovumResult.Failure -> null
             }
             if (isActive && _state.value.selectedSeasonId == seasonId) {
-                _state.update { it.copy(seasonCast = cast) }
+                _state.update { it.copy(seasonCast = cast, seasonCastLoading = false) }
             }
         }
     }
@@ -448,6 +455,7 @@ class DetailViewModel @Inject constructor(
      */
     fun selectSeason(seasonId: String) {
         if (_state.value.selectedSeasonId == seasonId) return
+        savedStateHandle[SELECTED_SEASON_KEY] = seasonId
         // 手动切季清空当前集定位——它只服务进场，换季后由切季首焦
         // （第一未看集）接管，旧季的集 id 留着会让信息块指向已不存在的卡
         _state.update {
@@ -531,6 +539,9 @@ class DetailViewModel @Inject constructor(
     fun markSeasonPlayed(played: Boolean) {
         val episodes = _state.value.episodes
         if (episodes.isEmpty() || _state.value.playedBusy) return
+        // Episode season numbers can be absent (and mapped to 1) by a gateway.
+        // Bind the operation to the selected season before the user can switch it.
+        val seasonId = _state.value.selectedSeasonId ?: episodes.firstOrNull()?.seasonId
         refreshJob?.cancel()
         viewModelScope.launch {
             _state.update { it.copy(playedBusy = true, playedFailed = false) }
@@ -566,11 +577,12 @@ class DetailViewModel @Inject constructor(
             val newUnplayed = mergedEpisodes.count { !it.played }
             fun applyResult(current: DetailUiState, detail: UiState<MediaDetail>): DetailUiState {
                 val seasonIndex = episodes.firstOrNull()?.seasonIndex
-                val seasons = if (seasonIndex == null) {
+                val seasons = if (seasonId == null && seasonIndex == null) {
                     current.seasons
                 } else {
                     current.seasons.map { s ->
-                        if (s.index == seasonIndex) s.copy(unplayedCount = newUnplayed) else s
+                        val matches = if (seasonId != null) s.id == seasonId else s.index == seasonIndex
+                        if (matches) s.copy(unplayedCount = newUnplayed) else s
                     }
                 }
                 return current.copy(
@@ -675,6 +687,7 @@ class DetailViewModel @Inject constructor(
         val targetEpisode = episodeId?.let { id ->
             _state.value.episodes.firstOrNull { it.id == id } ?: return
         }
+        val targetSeasonId = _state.value.selectedSeasonId ?: targetEpisode?.seasonId
         // 目标状态：单集看该集当前状态，否则看条目状态
         val currentPlayed = targetEpisode?.played ?: item.played
         val targetId = episodeId ?: item.id
@@ -705,6 +718,7 @@ class DetailViewModel @Inject constructor(
                                 seasons = if (result.value != targetEpisode.played) {
                                     adjustSeasonUnplayed(
                                         current.seasons,
+                                        targetSeasonId,
                                         targetEpisode.seasonIndex,
                                         if (result.value) -1 else 1,
                                     )
@@ -783,10 +797,16 @@ class DetailViewModel @Inject constructor(
      * 服务端不在标记响应里回传季计数，重拉季列表又太重；本地按 ±1 维护，
      * 与「本季未看」角标、"已看 x/y 集"聚合保持即时一致。缺字段的季不动。
      */
-    private fun adjustSeasonUnplayed(seasons: List<Season>, seasonIndex: Int, delta: Int): List<Season> =
+    private fun adjustSeasonUnplayed(
+        seasons: List<Season>,
+        seasonId: String?,
+        seasonIndex: Int,
+        delta: Int,
+    ): List<Season> =
         seasons.map { season ->
             val unplayed = season.unplayedCount
-            if (season.index == seasonIndex && unplayed != null) {
+            val matches = if (seasonId != null) season.id == seasonId else season.index == seasonIndex
+            if (matches && unplayed != null) {
                 val max = season.episodeCount ?: Int.MAX_VALUE
                 season.copy(unplayedCount = (unplayed + delta).coerceIn(0, max))
             } else {
@@ -815,13 +835,16 @@ class DetailViewModel @Inject constructor(
                     // 部分网关不下发分集季序号（ParentIndexNumber 缺失时会被
                     // 兜底成 1），按序号会错误落到第一季；再按序号，最后按
                     // 「还有未看的季」/第一常规季（特别篇 index 0 不当默认）
-                    val default = hint?.let { h ->
+                    val restoredSeason = savedStateHandle.get<String>(SELECTED_SEASON_KEY)
+                        ?.let { id -> seasons.firstOrNull { it.id == id } }
+                    val default = restoredSeason ?: hint?.let { h ->
                         seasons.firstOrNull { it.id == h.seasonId }
                             ?: seasons.firstOrNull { it.index == h.seasonIndex }
                     }
                         ?: seasons.firstOrNull { (it.unplayedCount ?: 0) > 0 }
                         ?: seasons.firstOrNull { it.index > 0 }
                         ?: seasons.firstOrNull()
+                    if (restoredSeason == null) savedStateHandle.remove<String>(SELECTED_SEASON_KEY)
                     _state.update {
                         it.copy(seasons = seasons, selectedSeasonId = default?.id, episodesLoading = default != null)
                     }
@@ -842,9 +865,15 @@ class DetailViewModel @Inject constructor(
     }
 
     private suspend fun loadEpisodes(seasonId: String, nextUpHint: Episode? = null) {
-        val result = repository.episodes(seriesId = itemId, seasonId = seasonId)
+        val refreshEpoch = episodesRefreshEpoch
+        val response = repository.episodes(seriesId = itemId, seasonId = seasonId)
         currentCoroutineContext().ensureActive()
         if (_state.value.selectedSeasonId != seasonId) return
+        // Keep a newer resume refresh, but still apply this request's NextUp
+        // anchor against its episodes. Both success and failure can arrive late.
+        val result = if (refreshEpoch != episodesRefreshEpoch) {
+            NovumResult.Success(_state.value.episodes)
+        } else response
         when (result) {
             is NovumResult.Success -> {
                 _state.update {
@@ -881,3 +910,4 @@ class DetailViewModel @Inject constructor(
 
 /** 日志标签（设置流失败留痕）。 */
 private const val TAG = "DetailVM"
+private const val SELECTED_SEASON_KEY = "detailSelectedSeason"

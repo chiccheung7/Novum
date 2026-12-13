@@ -1,5 +1,11 @@
 package com.novum.tv.data.repository
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
@@ -7,6 +13,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +67,79 @@ class DanmuRepositoryParseTest {
         }
         val comments = parseComments(response)
         assertEquals(listOf(5_000L, 20_000L), comments.map { it.timeMs })
+    }
+
+    @Test
+    fun sortingPreservesSameTimeOrderAndRepeatedComments() {
+        val response = buildJsonObject {
+            putJsonArray("comments") {
+                add(buildJsonObject { put("p", "20,1,16777215"); put("m", "same-time first") })
+                add(buildJsonObject { put("p", "5,1,16777215"); put("m", "earlier") })
+                add(buildJsonObject { put("p", "20,5,65280"); put("m", "same-time second") })
+                add(buildJsonObject { put("p", "20,1,16777215"); put("m", "same-time first") })
+            }
+        }
+
+        val comments = parseComments(response)
+
+        assertEquals(listOf("earlier", "same-time first", "same-time second", "same-time first"),
+            comments.map { it.text })
+        assertEquals(listOf(1, 1, 5, 1), comments.map { it.mode })
+    }
+
+    @Test
+    fun cancellationAfterParsingStartsStopsBeforeReadingTheRemainingEpisode() {
+        val job = Job()
+        val cancelled = CancellationException("fixture parsing cancelled")
+        val row = buildJsonObject { put("p", "5,1,16777215"); put("m", "fixture") }
+        var reads = 0
+        val rows = object : AbstractList<JsonElement>() {
+            override val size = MAX_COMMENTS
+            override fun get(index: Int): JsonElement {
+                reads++
+                if (reads == 129) job.cancel(cancelled)
+                return row
+            }
+        }
+
+        val error = runCatching {
+            parseComments(JsonObject(mapOf("comments" to JsonArray(rows)))) { job.ensureActive() }
+        }.exceptionOrNull()
+
+        assertSame(cancelled, error)
+        assertTrue("Cancellation must stop a running parser within its next batch: $reads reads",
+            reads in 129..256)
+    }
+
+    @Test
+    fun cancellationDuringSortingPropagatesTheOriginalException() {
+        val job = Job()
+        val cancelled = CancellationException("fixture sorting cancelled")
+        val count = 2_048
+        var reads = 0
+        var checksAfterParsing = 0
+        val rows = object : AbstractList<JsonElement>() {
+            override val size = count
+            override fun get(index: Int): JsonElement {
+                reads++
+                return buildJsonObject {
+                    put("p", "${count - index},1,16777215")
+                    put("m", "fixture $index")
+                }
+            }
+        }
+
+        val error = runCatching {
+            parseComments(JsonObject(mapOf("comments" to JsonArray(rows)))) {
+                if (reads == count && ++checksAfterParsing == 3) job.cancel(cancelled)
+                job.ensureActive()
+            }
+        }.exceptionOrNull()
+
+        assertEquals(count, reads)
+        assertEquals("A running sort must check cancellation again after its first comparison", 3,
+            checksAfterParsing)
+        assertSame(cancelled, error)
     }
 
     @Test

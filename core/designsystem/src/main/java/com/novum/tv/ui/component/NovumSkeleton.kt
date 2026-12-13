@@ -100,9 +100,10 @@ fun NovumSkeletonCardGrid(
     rows: Int = 2,
     header: (@Composable () -> Unit)? = null,
     maxColumns: Int? = null,
+    contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
+        val contentWidth = maxWidth - contentHorizontalPadding * 2
         val isPoster = aspectRatio == POSTER_ASPECT
         val (cardWidth, columns) = when {
             isPoster -> mediaCardWidth(contentWidth) to mediaGridColumns(contentWidth.value)
@@ -128,8 +129,8 @@ fun NovumSkeletonCardGrid(
             columns = if (isPoster || maxColumns != null) GridCells.Fixed(columns) else GridCells.FixedSize(cardWidth),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                start = NovumDimens.SafeHorizontal,
-                end = NovumDimens.SafeHorizontal,
+                start = contentHorizontalPadding,
+                end = contentHorizontalPadding,
                 top = bleed,
                 bottom = NovumDimens.SafeVertical,
             ),
@@ -154,7 +155,9 @@ fun NovumSkeletonPosterGrid(
     modifier: Modifier = Modifier,
     rows: Int = 2,
     header: (@Composable () -> Unit)? = null,
-) = NovumSkeletonCardGrid(modifier = modifier, rows = rows, header = header)
+    contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
+) = NovumSkeletonCardGrid(modifier = modifier, rows = rows, header = header,
+    contentHorizontalPadding = contentHorizontalPadding)
 
 /** Shared loading header: title, metadata, synopsis and two actions. */
 @Composable

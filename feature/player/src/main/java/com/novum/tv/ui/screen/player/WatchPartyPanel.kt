@@ -58,6 +58,7 @@ fun WatchPartyPanel(
     onOpenMedia: (itemId: String, assetId: String, positionMs: Long) -> Unit,
     modifier: Modifier = Modifier,
     createAssetId: String? = null,
+    fullPage: Boolean = false,
     viewModel: WatchPartyViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -72,6 +73,7 @@ fun WatchPartyPanel(
         onKick = viewModel::kick,
         modifier = modifier,
         createAssetId = createAssetId,
+        fullPage = fullPage,
     )
 }
 
@@ -87,7 +89,21 @@ internal fun WatchPartyPanelContent(
     onKick: (String) -> Unit,
     modifier: Modifier = Modifier,
     createAssetId: String? = null,
+    fullPage: Boolean = false,
 ) {
+    if (fullPage) {
+        WatchPartyPageContent(
+            state = state,
+            onOpenMedia = onOpenMedia,
+            onJoin = onJoin,
+            onLeave = onLeave,
+            onLock = onLock,
+            onTransfer = onTransfer,
+            onKick = onKick,
+            modifier = modifier,
+        )
+        return
+    }
     var invite by remember { mutableStateOf("") }
     val initialFocus = remember { FocusRequester() }
     NovumInitialFocus(initialFocus, key = state.room?.id)

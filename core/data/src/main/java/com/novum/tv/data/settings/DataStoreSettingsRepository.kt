@@ -45,6 +45,7 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences.remove(SettingsKeys.PlaybackMode)
             preferences.remove(SettingsKeys.PlayerEngine)
             preferences.remove(SettingsKeys.MaxStreamingBitrate)
+            // Preserve the retired preference for older installations; playback ignores it.
             preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
             preferences[SettingsKeys.ParallelBuffering] = next.parallelBuffering
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough

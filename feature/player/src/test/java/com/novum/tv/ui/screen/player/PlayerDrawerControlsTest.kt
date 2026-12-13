@@ -78,36 +78,25 @@ class PlayerDrawerControlsTest {
     private var adjusting = false
 
     @Test
-    fun informationShowsTheSystemReportSeparatelyFromTheRequestedRefreshRate() {
-        val target = ModeCandidate(1, 1920, 1080, 50f)
-        val reported = ModeCandidate(2, 1920, 1080, 60f)
+    fun informationShowsOnlyTheSystemsReportedDisplayMode() {
         val stats = PlayerLiveStats().apply {
-            displayMode = modeText(reported.width, reported.height, reported.refreshRate)
-            displayMatchStatus = displayMatchStatus(true, 25f, target, reported)
+            displayMode = "1920×1080 @ 60.00 Hz"
         }
         showDrawer(DrawerTab.Quality, liveStats = stats)
         composeRule.onNodeWithText("系统报告显示模式").assertIsDisplayed()
         composeRule.onNodeWithText("1920×1080 @ 60.00 Hz").assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activity.getString(
-            R.string.player_stats_frame_rate_match_pending, 50f, 60f,
-        )).assertIsDisplayed()
-        composeRule.onAllNodesWithText(composeRule.activity.getString(
-            R.string.player_stats_frame_rate_match_reported, 50f,
-        )).assertCountEquals(0)
+        composeRule.onAllNodesWithText("帧率匹配").assertCountEquals(0)
 
         composeRule.runOnIdle {
-            stats.displayMode = modeText(target.width, target.height, target.refreshRate)
-            stats.displayMatchStatus = displayMatchStatus(true, 25f, target, target)
+            stats.displayMode = "1920×1080 @ 50.00 Hz"
         }
         composeRule.onNodeWithText("1920×1080 @ 50.00 Hz").assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activity.getString(
-            R.string.player_stats_frame_rate_match_reported, 50f,
-        )).assertIsDisplayed()
     }
 
     @Test
     fun seekStepChangesWithRemoteAndKeepsItsFocus() {
         showDrawer(DrawerTab.Playback)
+        composeRule.onAllNodesWithText("匹配视频刷新率").assertCountEquals(0)
         focus("快进 / 快退步长")
         assertProgress("快进 / 快退步长", 0.25f, steps = 3)
         press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)

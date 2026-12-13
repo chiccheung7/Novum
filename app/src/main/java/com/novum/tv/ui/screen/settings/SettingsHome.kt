@@ -12,14 +12,13 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.ui.component.NovumOptionListDialog
-import com.novum.tv.ui.component.NovumSwitchRow
 
 /** Home recommendations keep the selected library id even when its display name changes. */
 @Composable
 internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: SettingsViewModel) {
     val sources by viewModel.homeHeroSources.collectAsStateWithLifecycle()
     var pickerOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(viewModel) { viewModel.loadHomeHeroSources(retry = true) }
+    LaunchedEffect(viewModel) { viewModel.loadHomeHeroSources() }
 
     val libraries = (sources as? UiState.Success)?.data.orEmpty()
     val sourceId = viewModel.homeHeroSourceId(settings)
@@ -36,11 +35,11 @@ internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: Settin
         label = stringResource(R.string.settings_home_source),
         value = sourceLabel,
         onAction = {
-            viewModel.loadHomeHeroSources(retry = true)
+            viewModel.loadHomeHeroSources()
             pickerOpen = true
         },
     )
-    NovumSwitchRow(
+    SettingsSwitchRow(
         text = stringResource(R.string.settings_home_include_watched),
         checked = settings.homeHeroIncludeWatched,
         onCheckedChange = viewModel::setHomeHeroIncludeWatched,

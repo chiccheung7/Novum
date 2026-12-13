@@ -19,24 +19,24 @@ import org.robolectric.annotation.Config
 class PlayerPlaybackSpeedTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun externalRoomSpeedDrivesCadenceAndRetiredPlayerCannotOverwriteIt() {
+    @Test fun externalRoomSpeedUpdatesControlsAndRetiredPlayerCannotOverwriteIt() {
         val first = FakePlayer(1f)
         val second = FakePlayer(1.5f)
         val current = mutableStateOf(first.instance)
         compose.setContent {
             val speed = rememberPlaybackSpeed(current.value)
-            Text("speed=$speed cadence=${matchingFrameRate(true, 24f, speed)}")
+            Text("speed=$speed")
         }
-        compose.onNodeWithText("speed=1.0 cadence=24.0").assertExists()
+        compose.onNodeWithText("speed=1.0").assertExists()
         compose.runOnIdle { first.changeSpeed(1.25f) }
-        compose.onNodeWithText("speed=1.25 cadence=30.0").assertExists()
+        compose.onNodeWithText("speed=1.25").assertExists()
         compose.runOnIdle { current.value = second.instance }
-        compose.onNodeWithText("speed=1.5 cadence=36.0").assertExists()
+        compose.onNodeWithText("speed=1.5").assertExists()
         compose.runOnIdle {
             assertTrue(first.listeners.isEmpty())
             first.changeSpeed(2f)
         }
-        compose.onNodeWithText("speed=1.5 cadence=36.0").assertExists()
+        compose.onNodeWithText("speed=1.5").assertExists()
     }
 
     private class FakePlayer(speed: Float) {

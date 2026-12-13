@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -40,6 +41,8 @@ import com.novum.tv.ui.theme.NovumPalette
  *
  * @param listState 可注入列表状态；有行级滚动语义时由宿主持有。
  * @param topInset 列表顶部留白。
+ * @param includeTabInsetInFocusMargin 计算焦点边距时读取当前顶栏余量，避免滚动逐帧重组页面。
+ * @param focusBottomMargin 专用焦点的底部余量；null 使用海报文字和缩放预算。
  * @param firstFocus 首焦目标；null 表示页面自管。
  * @param focusEpoch 重锚版本号；null 表示仅首次挂载时抓焦。
  * @param enter 是否播放入场动画。
@@ -52,6 +55,8 @@ fun NovumBrowseScaffold(
     listState: LazyListState = rememberLazyListState(),
     topInset: Dp = 0.dp,
     focusTopMargin: Dp = NovumDimens.FocusBleed,
+    includeTabInsetInFocusMargin: Boolean = false,
+    focusBottomMargin: Dp? = null,
     firstFocus: FocusRequester? = null,
     focusEpoch: Any? = null,
     enter: Boolean = false,
@@ -68,6 +73,7 @@ fun NovumBrowseScaffold(
     // bring-into-view；「按住快滚自建重复」已退役——TCL 键流带原生 repeatCount，
     // 不再需要 KeyDown/KeyUp 计时合成。
     val focusManager = LocalFocusManager.current
+    val repeatGate = remember { BrowseRepeatGate() }
     val syncStep: (FocusDirection) -> Unit = { dir ->
         // 只 moveFocus，位移交给 bring-into-view，避免同帧叠加滚动。
         focusManager.moveFocus(dir)
@@ -86,35 +92,38 @@ fun NovumBrowseScaffold(
         // 纵向焦点滚动边距：底边覆盖标准卡图下的文字块；预算包含图文间距、文字高度、底部安全区、缩放外溢和落地余摆。
         NovumColumnFocusScrollScope(
             topMargin = focusTopMargin,
-            bottomMargin = NovumDimens.CardImageToTextGap +
+            includeTabInset = includeTabInsetInFocusMargin,
+            bottomMargin = focusBottomMargin ?: (NovumDimens.CardImageToTextGap +
                 NovumDimens.CardTextBlockMaxHeight(1) +
                 NovumDimens.SafeVertical +
                 POSTER_CARD_COLUMN_GROWTH +
-                COLUMN_BOTTOM_SETTLE_DEAD_ZONE,
+                COLUMN_BOTTOM_SETTLE_DEAD_ZONE),
         ) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    // repeat 键流消费事件，避免系统同帧再执行 bring-into-view；焦点由首次 KeyDown 建立，repeat 期间系统不再移动焦点。
+                    // Save this level of the nested lazy focus path for drawer returns.
+                    .focusRestorer()
+                    // Handle native repeats once, with enough time between focus steps for lazy layout.
                     .onPreviewKeyEvent { event ->
                         val isNavDown = event.type == KeyEventType.KeyDown &&
                             (event.key == Key.DirectionUp || event.key == Key.DirectionDown)
-                        if (isNavDown && event.nativeKeyEvent.repeatCount > 0) {
-                            NovumFastNav.poke()
-                            // repeat 逐格即时位移（/4.63）。
-                            // **消费事件**——原返回 false 让系统再走一次
-                            // bring-into-view，一帧内两次滚动（我们整格 + 系统补差）
-                            // 叠加成「抽帧/掉帧」观感；消费后视口位移只有我们这一套。
-                            // 焦点移动由上一个非 repeat KeyDown 建立，repeat 期间
-                            // 系统本就不再移动焦点（TCL 键流 repeatCount 语义）
-                            syncStep(
-                                if (event.key == Key.DirectionDown) FocusDirection.Down else FocusDirection.Up,
-                            )
-                            true
-                        } else {
-                            if (isNavDown) NovumFastNav.onNavKeyDown()
+                        if (!isNavDown) return@onPreviewKeyEvent false
+                        val native = event.nativeKeyEvent
+                        if (native.repeatCount == 0) {
+                            repeatGate.accept(native.keyCode, native.eventTime, repeat = false)
+                            NovumFastNav.onNavKeyDown()
                             false
+                        } else {
+                            NovumFastNav.poke()
+                            // TV remotes can emit 30+ repeats per second. Keep
+                            // one useful focus step per short interval so lazy
+                            // composition and the current scroll can progress.
+                            if (repeatGate.accept(native.keyCode, native.eventTime, repeat = true)) {
+                                syncStep(if (event.key == Key.DirectionDown) FocusDirection.Down else FocusDirection.Up)
+                            }
+                            true
                         }
                     }
                     .graphicsLayer {
@@ -205,3 +214,20 @@ private val POSTER_CARD_COLUMN_GROWTH =
         NovumDimens.CardImageToTextGap +
         NovumDimens.CardTextBlockMaxHeight(1)) *
         (NovumFocusTokens.CardScale - 1f) / 2f
+
+/** Bound held vertical navigation work while accepting taps and direction reversals immediately. */
+internal class BrowseRepeatGate(private val intervalMs: Long = 80L) {
+    private var lastKeyCode = -1
+    private var lastStepTimeMs = Long.MIN_VALUE
+
+    fun accept(keyCode: Int, eventTimeMs: Long, repeat: Boolean): Boolean {
+        if (!repeat || keyCode != lastKeyCode || eventTimeMs < lastStepTimeMs ||
+            eventTimeMs - lastStepTimeMs >= intervalMs
+        ) {
+            lastKeyCode = keyCode
+            lastStepTimeMs = eventTimeMs
+            return true
+        }
+        return false
+    }
+}

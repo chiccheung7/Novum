@@ -2,12 +2,47 @@ package com.novum.tv.ui.screen.player
 
 import com.novum.tv.model.DanmuComment
 import com.novum.tv.model.DanmuArea
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DanmuLayoutTest {
+    @Test
+    fun aCancelledCompilationStopsBeforeMeasuringTheRemainingEpisode() {
+        val job = Job()
+        val cancelled = CancellationException("episode replaced")
+        val comments = (0 until 10_000).map { comment(it * 10_000L, text = "t$it") }
+        var measurements = 0
+        val error = runCatching {
+            compileDanmuTimeline(comments, spec(), 1280f, checkActive = { job.ensureActive() }) {
+                if (++measurements == 129) job.cancel(cancelled)
+                measure(it)
+            }
+        }.exceptionOrNull()
+        assertSame(cancelled, error)
+        assertTrue("Obsolete layout must stop within the next batch: $measurements", measurements in 129..256)
+    }
+
+    @Test
+    fun saturatedLanesDoNotMeasureCommentsThatCannotEnter() {
+        for (mode in listOf(1, 4, 5)) {
+            val comments = (0 until 10_000).map { comment(0L, mode = mode, text = "t$it") }
+            var measurements = 0
+            val timeline = compileDanmuTimeline(comments, spec(laneCount = 4), 1280f) {
+                measurements++
+                measure(it)
+            }
+            var visible = 0
+            timeline.forEachVisible(100L) { _, _, _, _ -> visible++ }
+            assertEquals(4, visible)
+            assertEquals("Mode $mode: full lanes reject comments before expensive text measurement", 4, measurements)
+        }
+    }
 
     @Test
     fun compiledTimelineDoesNotRepeatTextMeasurementsAcrossFramesAndSeeks() {
@@ -55,7 +90,7 @@ class DanmuLayoutTest {
         widthPx: Float,
         measure: (String) -> Float,
     ): List<DanmuItem> = buildList {
-        compileDanmuTimeline(comments, spec, widthPx, measure).forEachVisible(positionMs) { text, x, y, color ->
+        compileDanmuTimeline(comments, spec, widthPx, measure = measure).forEachVisible(positionMs) { text, x, y, color ->
             add(DanmuItem(text, x, y, color))
         }
     }

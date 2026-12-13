@@ -26,7 +26,7 @@ object LogRedaction {
     private val patterns: List<Regex> = listOf(
         // JSON：键被引号包住、分隔符是冒号，与查询串的 `key=value` 完全不同形态
         Regex(
-            """(?i)("(?:api[_-]?key|access[_-]?token|token|password|passwd|pwd)"\s*:\s*)("[^"]*"|[^,}\s]+)""",
+            """(?i)("(?:api[_-]?key|access[_-]?token|token|password|passwd|pwd|pw)"\s*:\s*)("(?:\\.|[^"\\])*"|[^,}\s]+)""",
         ),
         Regex("""(?i)((?:api[_-]?key|access[_-]?token|token|password|passwd|pwd)\s*=\s*)("[^"]*"|'[^']*'|[^&\s"']+)"""),
         // 鉴权头：`Bearer <token>` 要连 scheme 一起算前缀，否则只遮住 "Bearer"

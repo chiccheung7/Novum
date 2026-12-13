@@ -1,9 +1,6 @@
 package com.novum.tv.ui.screen.login
 
 import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -29,6 +26,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.performImeAction
@@ -53,9 +51,9 @@ import com.novum.tv.data.repository.LoginIntent
 import com.novum.tv.data.session.Session
 import com.novum.tv.testing.NoopAuthRepository
 import com.novum.tv.testing.RepoPaths
+import com.novum.tv.ui.preview.saveCurrentPagePreview
 import com.novum.tv.ui.component.NovumFocusScrollTuning
 import com.novum.tv.ui.theme.NovumTheme
-import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,7 +61,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -87,9 +84,14 @@ class LoginScreenLayoutTest {
             composeRule.onNode(hasText(text)).assertDoesNotExist()
         }
         savePreview("login-providers.png")
+        assertFocusedChoiceHasVisibleEdges("Emby")
 
         action("Emby").performKeyInput { pressKey(Key.DirectionRight) }
-        action("UHDNow").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        action("UHDNow").assertIsFocused()
+        composeRule.mainClock.advanceTimeBy(300)
+        assertFocusedChoiceHasVisibleEdges("UHDNow")
+        savePreview("login-provider-uhd-focused.png")
+        action("UHDNow").performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNode(hasText("选择登录方式")).assertIsDisplayed()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
         action("登录码").assertIsFocused()
@@ -418,6 +420,41 @@ class LoginScreenLayoutTest {
         assertNoBackAction()
     }
 
+    @Test
+    fun authenticationMethodsShareCenteredSubmitAndUniformServerSpacing() {
+        val viewModel = LoginViewModel(NoopAuthRepository)
+        showLogin(viewModel)
+        chooseUhdMethod("登录码")
+        configureServer("https://api.example")
+
+        val codeSubmit = action("登录").fetchSemanticsNode().boundsInRoot
+        val codeServer = action("更换服务器").fetchSemanticsNode().boundsInRoot
+        assertEquals("登录码按钮保持紧凑宽度", 216f, codeSubmit.width, 0.5f)
+        assertEquals("按钮与服务器入口居中对齐", codeServer.center.x, codeSubmit.center.x, 0.5f)
+        assertEquals("登录与更换服务器间距固定", 12f, codeServer.top - codeSubmit.bottom, 0.5f)
+
+        input("8 位登录码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action("更换服务器").assertIsFocused()
+        pressBack()
+        click("账号密码")
+
+        val passwordSubmit = action("登录").fetchSemanticsNode().boundsInRoot
+        val passwordServer = action("更换服务器").fetchSemanticsNode().boundsInRoot
+        assertEquals("账号密码按钮保持与登录码按钮相同的宽度", codeSubmit.width, passwordSubmit.width, 0.5f)
+        assertEquals("切换登录方式时按钮保持原位", codeSubmit.top, passwordSubmit.top, 0.5f)
+        assertEquals("账号密码按钮与服务器入口居中对齐", passwordServer.center.x, passwordSubmit.center.x, 0.5f)
+        assertEquals("账号密码登录与更换服务器间距一致", 12f, passwordServer.top - passwordSubmit.bottom, 0.5f)
+
+        input("用户名").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        input("密码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        action("登录").assertIsFocused()
+    }
+
     private fun assertNoBackAction() {
         listOf("返回", "返回选择服务", "返回选择方式", "返回登录").forEach { text ->
             composeRule.onNode(hasText(text) and hasClickAction()).assertDoesNotExist()
@@ -467,32 +504,21 @@ class LoginScreenLayoutTest {
     }
 
     private fun savePreview(filename: String) {
-        composeRule.mainClock.advanceTimeBy(800L)
-        composeRule.waitForIdle()
-        shadowOf(Looper.getMainLooper()).idleFor(32L, TimeUnit.MILLISECONDS)
         val output = RepoPaths.root.resolve("app/build/reports/ui-preview/$filename")
-        assertTrue(output.parentFile!!.isDirectory || output.parentFile!!.mkdirs())
-        composeRule.activityRule.scenario.onActivity { activity ->
-            val view = activity.window.decorView
-            assertEquals("Preview uses the real window", 960, view.width)
-            assertEquals("Preview uses the real window", 540, view.height)
-            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            fun invalidateTree(node: android.view.View) {
-                node.invalidate()
-                if (node is android.view.ViewGroup) {
-                    repeat(node.childCount) { invalidateTree(node.getChildAt(it)) }
-                }
-            }
-            invalidateTree(view)
-            view.draw(Canvas(bitmap))
-            output.outputStream().use { stream -> assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) }
-            bitmap.recycle()
-        }
-        assertTrue("Preview contains image data", output.length() > 0L)
-        println("UI_PREVIEW ${output.absolutePath}")
+        composeRule.saveCurrentPagePreview(composeRule.activity, output, expectedWidth = 960, expectedHeight = 540)
     }
 
     private fun action(text: String) = composeRule.onNode(hasText(text) and hasClickAction())
+
+    private fun assertFocusedChoiceHasVisibleEdges(text: String) {
+        composeRule.waitForIdle()
+        val viewport = composeRule.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+        val card = action(text).assertIsFocused().fetchSemanticsNode().boundsInRoot
+        assertTrue("$text 的左边框必须在滚动视口内", card.left > viewport.left + 1f)
+        assertTrue("$text 的右边框必须在滚动视口内", card.right < viewport.right - 1f)
+        assertTrue("$text 的上边框必须在滚动视口内", card.top > viewport.top + 1f)
+        assertTrue("$text 的下边框必须在滚动视口内", card.bottom < viewport.bottom - 1f)
+    }
     private fun protocolOption(text: String) = composeRule.onNode(hasText(text) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
     private fun input(description: String) = composeRule.onNode(hasContentDescription(description) and hasSetTextAction())
     private fun rememberSwitch() = composeRule.onNode(hasContentDescription("记住登录状态") and hasClickAction())

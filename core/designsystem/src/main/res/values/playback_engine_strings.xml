@@ -1,17 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_parallel_buffering">多线程缓冲</string>
-    <string name="settings_frame_rate_matching">匹配视频刷新率</string>
     <string name="player_stats_video_output">视频输出</string>
     <string name="player_stats_source_fps">容器帧率</string>
     <string name="player_stats_source_fps_fmt">%1$.2f fps</string>
     <string name="player_stats_reported_display_mode">系统报告显示模式</string>
-    <string name="player_stats_frame_rate_match">帧率匹配</string>
-    <string name="player_stats_frame_rate_match_disabled">已关闭</string>
-    <string name="player_stats_frame_rate_match_unknown">片源帧率未知</string>
-    <string name="player_stats_frame_rate_match_unavailable">没有兼容的刷新率</string>
-    <string name="player_stats_frame_rate_match_pending">已请求 %1$.2f Hz，系统仍报告 %2$.2f Hz</string>
-    <string name="player_stats_frame_rate_match_reported">系统报告目标 %1$.2f Hz</string>
     <string name="player_stats_cache_wait">等待网络缓冲</string>
     <string name="player_stats_cache_wait_yes">是</string>
     <string name="player_stats_cache_wait_no">否</string>

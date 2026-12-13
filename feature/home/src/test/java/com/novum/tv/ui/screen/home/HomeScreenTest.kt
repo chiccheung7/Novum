@@ -37,11 +37,11 @@ import org.robolectric.annotation.Config
 /**
  * 首页 Compose UI 测试（Robolectric，无需真机/模拟器）。
  *
- * 直接渲染 [HomeContent] 注入假数据，绕开 ViewModel 与 Hilt。覆盖：顶栏
- * 图标导航接线、顶栏 DOWN 下移焦点行为、Hero 信息块（双 CTA：播放 CTA
+ * 直接渲染 [HomeContent] 注入假数据，绕开 ViewModel 与 Hilt。覆盖：侧栏
+ * 图标导航接线、侧栏 RIGHT 移入内容行为、Hero 信息块（双 CTA：播放 CTA
  * 电影/剧集播放回调、详情 CTA）、继续观看行、「查看全部」接线。
  *
- * 这些接线测试使用独立预览顶栏；共享导航宿主的滚动行为另见 HomeHostedNavigationTest。
+ * 导航用例使用实际模态抽屉；共享导航宿主的滚动行为另见 HomeHostedNavigationTest。
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1920dp-h1080dp-xhdpi")
@@ -50,7 +50,7 @@ class HomeScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    /** 任意区块为空的首页数据：只剩顶栏可见。 */
+    /** 任意区块为空的首页数据。 */
     private val emptyFeed = HomeFeed(
         hero = emptyList(),
         resume = null,
@@ -94,22 +94,26 @@ class HomeScreenTest {
         composeRule.runOnIdle { assertEquals("无导航副作用的按键 repeat 不应使整页重组", before, compositions) }
     }
 
-    /** 独立首页预览中的顶栏与内容。 */
-    private fun mountWithTopBar(
+    /** 实际模态导航宿主与独立首页内容。 */
+    private fun mountWithNavigation(
         feed: HomeFeed,
         onNavigateTab: (NovumNavTab) -> Unit = {},
         nativeFeatures: Boolean = false,
     ) {
         composeRule.setContent {
             NovumTheme {
-                HomeContent(
-                    feed = feed,
-                    onOpenDetail = {},
-                    onPlay = {},
-                    onOpenLibrary = { _, _ -> },
-                    onNavigateTab = onNavigateTab,
-                    showCalendar = nativeFeatures,
-                )
+                HomeNavigationFixture(
+                    initialDrawerFocus = feed.hero.isEmpty(),
+                    nativeFeatures = nativeFeatures,
+                    onNavigate = onNavigateTab,
+                ) {
+                    HomeContent(
+                        feed = feed,
+                        onOpenDetail = {},
+                        onPlay = {},
+                        onOpenLibrary = { _, _ -> },
+                    )
+                }
             }
         }
     }
@@ -121,11 +125,12 @@ class HomeScreenTest {
         onPlay: (String) -> Unit = {},
         onOpenLibrary: (String, String) -> Unit = { _, _ -> },
         heroRotateIdleMs: Long = 6_000L,
+        withContentFocusTarget: Boolean = false,
     ) {
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
-                    feed = feed,
+                    feed = if (withContentFocusTarget) feed.withContentFocusTarget() else feed,
                     onOpenDetail = onOpenDetail,
                     onPlay = { onPlay(it.id) },
                     onOpenLibrary = onOpenLibrary,
@@ -136,10 +141,10 @@ class HomeScreenTest {
     }
 
     @Test
-    fun showsBrandAndTopIcons() {
-        mountWithTopBar(emptyFeed)
+    fun sharedDrawerShowsTheRootNavigationIcons() {
+        mountWithNavigation(emptyFeed)
 
-        // 首页导航固定在内容上方，所有入口使用图标 + 药丸文字。
+        // 导航由宿主的官方模态抽屉提供，首页不再挂载顶栏。
         composeRule.onNodeWithText("Novum").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("首页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("收藏").assertIsDisplayed()
@@ -151,11 +156,13 @@ class HomeScreenTest {
     @Test
     fun nativeHomeOffersWatchPartyNavigation() {
         val received = mutableListOf<NovumNavTab>()
-        mountWithTopBar(emptyFeed, onNavigateTab = received::add, nativeFeatures = true)
-        // The native TV tab row may focus its selected item when first mounted.
+        mountWithNavigation(emptyFeed, onNavigateTab = received::add, nativeFeatures = true)
         composeRule.runOnIdle { received.clear() }
         composeRule.onNodeWithContentDescription("同播").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.runOnIdle { assertTrue(received.isEmpty()) }
+        composeRule.onNodeWithContentDescription("同播")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals(listOf(NovumNavTab.WatchParty), received) }
     }
 
@@ -168,9 +175,9 @@ class HomeScreenTest {
     }
 
     @Test
-    fun focusingEachTabSelectsItsPage() {
+    fun focusingDestinationsWaitsForConfirmationBeforeSelectingAPage() {
         val received = mutableListOf<NovumNavTab>()
-        mountWithTopBar(emptyFeed, onNavigateTab = { received.add(it) })
+        mountWithNavigation(emptyFeed, onNavigateTab = { received.add(it) })
 
         composeRule.runOnIdle { received.clear() }
         composeRule.onNodeWithContentDescription("搜索")
@@ -178,32 +185,33 @@ class HomeScreenTest {
         composeRule.onNodeWithContentDescription("收藏")
             .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         composeRule.waitForIdle()
+        composeRule.runOnIdle { assertTrue("仅移动焦点不能切换页面", received.isEmpty()) }
+        composeRule.onNodeWithContentDescription("收藏")
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         assertEquals(
-            "标签获得焦点应按序切换页面",
-            listOf(NovumNavTab.Search, NovumNavTab.Favorites),
+            "确认目的地后才切换页面",
+            listOf(NovumNavTab.Favorites),
             received,
         )
     }
 
     @Test
-    fun navRowDownKeyMovesFocusIntoContent() {
-        mountWithTopBar(
+    fun drawerRightKeyMovesFocusIntoContent() {
+        mountWithNavigation(
             emptyFeed.copy(
                 hero = listOf(HomeEntry(id = "m1", title = "顺流逆流", type = "Movie")),
             ),
         )
 
-        // 焦点先落到顶栏「收藏」图标（流式列表 item 0 内的首个可聚焦项）
+        // 抽屉允许浏览其他目的地，但不改变当前首页。
         composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
 
-        // 顶栏按 DOWN 必须能把焦点移入下方内容区。
-        // 浮层时代几何焦点搜索失控（「不能下移」）；流式布局后这是同一条列表的
-        // 普通焦点搜索，Hero 卡或双 CTA 任一获焦即算通过
+        // RIGHT 收起模态抽屉并将焦点交回当前页面。
         composeRule.onNodeWithContentDescription("收藏").performKeyPress(
             ComposeKeyEvent(
-                NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN, 0),
+                NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0),
             ),
         )
         composeRule.waitForIdle()
@@ -214,7 +222,7 @@ class HomeScreenTest {
             .fetchSemanticsNodes()
             .flatMap { node -> node.config.getOrElse(SemanticsProperties.Text) { emptyList() } }
             .map { it.text }
-        assertTrue("顶栏 DOWN 后焦点应落在内容区（Hero 卡或 CTA）", focusedTexts.any { it in contentTexts })
+        assertTrue("抽屉 RIGHT 后焦点应回到内容区（Hero 卡或 CTA）", focusedTexts.any { it in contentTexts })
     }
 
     @Test
@@ -334,14 +342,15 @@ class HomeScreenTest {
                 ),
             ),
             heroRotateIdleMs = 1_000L,
+            withContentFocusTarget = true,
         )
-        // 先完成入场动画；顶栏获焦不会把 Hero 滚出视口。
+        // 用真实内容卡移出 CTA，避免依赖已移除的首页顶栏。
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("收藏")
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET).assertIsFocused()
         composeRule.onNodeWithText("立即播放").assertIsNotFocused()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.waitForIdle()
@@ -367,13 +376,13 @@ class HomeScreenTest {
                 ),
             ),
             heroRotateIdleMs = 1_000L,
+            withContentFocusTarget = true,
         )
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("收藏")
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.mainClock.advanceTimeBy(600L)
-        composeRule.onNodeWithContentDescription("收藏").performKeyPress(
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET).performKeyPress(
             ComposeKeyEvent(
                 NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 0),
             ),
@@ -402,7 +411,7 @@ class HomeScreenTest {
         composeRule.setContent {
             NovumTheme {
                 HomeContent(
-                    feed = feed,
+                    feed = feed.withContentFocusTarget(),
                     onOpenDetail = {},
                     onPlay = {},
                     onOpenLibrary = { _, _ -> },
@@ -413,7 +422,7 @@ class HomeScreenTest {
         }
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("收藏")
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
             .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.runOnIdle { pageVisible.value = false }
         composeRule.mainClock.advanceTimeByFrame()
@@ -443,6 +452,7 @@ class HomeScreenTest {
             )),
             heroRotateIdleMs = 1_000L,
             onPlay = { playedId = it },
+            withContentFocusTarget = true,
         )
         composeRule.mainClock.advanceTimeBy(600L)
         composeRule.onNodeWithText("立即播放").assertIsFocused()
@@ -453,7 +463,8 @@ class HomeScreenTest {
         composeRule.mainClock.advanceTimeBy(2_600L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsFocused()
-        composeRule.onNodeWithContentDescription("收藏").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
+            .performSemanticsAction(SemanticsActions.RequestFocus)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText("海报二").assertIsDisplayed()

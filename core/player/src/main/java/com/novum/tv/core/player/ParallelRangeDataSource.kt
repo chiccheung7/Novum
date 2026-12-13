@@ -50,7 +50,6 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
         override fun createDataSource(): HttpDataSource = ParallelRangeDataSource(this)
         override fun setDefaultRequestProperties(defaultRequestProperties: Map<String, String>): Factory {
             defaults = defaultRequestProperties.toMap()
-            upstreamFactory.setDefaultRequestProperties(defaultRequestProperties)
             return this
         }
 
@@ -95,34 +94,40 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
     override fun clearAllRequestProperties() = requestProperties.clear()
 
     override fun open(dataSpec: DataSpec): Long {
+        // All speculative ranges and a later sequential continuation belong to one request.
+        // Resolve case-insensitive precedence once; mutations apply only to the next open.
+        val headers = linkedMapOf<String, Pair<String, String>>()
+        listOf(factory.defaults, requestProperties.snapshot, dataSpec.httpRequestHeaders).forEach { entries ->
+            entries.forEach { (name, value) -> headers[name.lowercase()] = name to value }
+        }
+        val spec = dataSpec.buildUpon().setHttpRequestHeaders(headers.values.toMap()).build()
         val openGeneration = synchronized(this) {
             check(closed) { "Close the previous media request before reopening it" }
             closed = false
-            original = dataSpec
+            original = spec
             metadata = null
             delivered = 0
             currentOffset = 0
             remaining = C.LENGTH_UNSET.toLong()
             generation.incrementAndGet()
         }
-        val headers = factory.defaults + requestProperties.snapshot + dataSpec.httpRequestHeaders
-        val eligible = factory.enabled && !factory.unsupported(dataSpec.uri) &&
-            dataSpec.httpMethod == DataSpec.HTTP_METHOD_GET && dataSpec.httpBody == null &&
-            dataSpec.position <= Long.MAX_VALUE - CHUNK_BYTES &&
-            dataSpec.uri.scheme in setOf("http", "https") && !dataSpec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP) &&
-            (dataSpec.length == C.LENGTH_UNSET.toLong() || dataSpec.length > CHUNK_BYTES) &&
-            headers.keys.none { it.equals("Range", true) || it.startsWith("If-", true) } &&
-            headers.entries.none { it.key.equals("Accept-Encoding", true) && !it.value.equals("identity", true) } &&
-            factory.shouldParallelize(dataSpec.uri)
-        if (!eligible) return openSequential(dataSpec, openGeneration)
+        val eligible = factory.enabled && !factory.unsupported(spec.uri) &&
+            spec.httpMethod == DataSpec.HTTP_METHOD_GET && spec.httpBody == null &&
+            spec.position <= Long.MAX_VALUE - CHUNK_BYTES &&
+            spec.uri.scheme in setOf("http", "https") && !spec.isFlagSet(DataSpec.FLAG_ALLOW_GZIP) &&
+            (spec.length == C.LENGTH_UNSET.toLong() || spec.length > CHUNK_BYTES) &&
+            spec.httpRequestHeaders.keys.none { it.equals("Range", true) || it.startsWith("If-", true) } &&
+            spec.httpRequestHeaders.entries.none { it.key.equals("Accept-Encoding", true) && !it.value.equals("identity", true) } &&
+            factory.shouldParallelize(spec.uri)
+        if (!eligible) return openSequential(spec, openGeneration)
         // The eligibility predicate may outlive close/reopen. Do not let that old open borrow
         // the new request's generation, or publish a delegate into the new session.
         val reserved = synchronized(this) {
             ensureOpen(openGeneration)
             factory.reserve()
         }
-        if (!reserved) return openSequential(dataSpec, openGeneration)
-        val pipeline = RangeSession(dataSpec)
+        if (!reserved) return openSequential(spec, openGeneration)
+        val pipeline = RangeSession(spec)
         try {
             synchronized(this) {
                 ensureOpen(openGeneration)
@@ -133,8 +138,8 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
             return synchronized(this) {
                 ensureOpen(openGeneration)
                 metadata = info
-                remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) info.total - dataSpec.position
-                    else minOf(dataSpec.length, info.total - dataSpec.position)
+                remaining = if (spec.length == C.LENGTH_UNSET.toLong()) info.total - spec.position
+                    else minOf(spec.length, info.total - spec.position)
                 pipeline.finishOpen(info, remaining)
                 remaining
             }
@@ -144,9 +149,9 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
                 if (session === pipeline) session = null
                 ensureOpen(openGeneration)
             }
-            if (error !is UnsupportedProbe) throw httpError(error, HttpDataSource.HttpDataSourceException.TYPE_OPEN, dataSpec)
-            factory.rememberUnsupported(dataSpec.uri)
-            return openSequential(dataSpec, openGeneration)
+            if (error !is UnsupportedProbe) throw httpError(error, HttpDataSource.HttpDataSourceException.TYPE_OPEN, spec)
+            factory.rememberUnsupported(spec.uri)
+            return openSequential(spec, openGeneration)
         }
     }
 
@@ -238,7 +243,6 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
     }
 
     private fun upstream(): HttpDataSource = factory.upstreamFactory.createDataSource().also { source ->
-        requestProperties.snapshot.forEach(source::setRequestProperty)
         listeners.forEach(source::addTransferListener)
     }
 

@@ -52,6 +52,8 @@ class UhdTeamMembersLazyTest {
                 }
             }
         }
+        composeRule.onNodeWithText("已加载 1000 名成员。名额占用数见团队概览，成员列表不提供总数。")
+            .assertDoesNotExist()
         composeRule.onNodeWithText("user-0").assertExists()
         composeRule.onNodeWithText("user-999").assertDoesNotExist()
         composeRule.onNodeWithTag("team-members").performScrollTo()

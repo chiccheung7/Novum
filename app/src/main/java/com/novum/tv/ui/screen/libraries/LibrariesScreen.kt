@@ -4,10 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -23,7 +21,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.model.MediaLibrary
@@ -41,8 +38,6 @@ import com.novum.tv.ui.component.mediaGridColumnsForMinimumWidth
 import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
-import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumType
 
 /**
  * 媒体库目录：16:9 库卡网格，点击进入该库条目页。
@@ -62,7 +57,7 @@ fun LibrariesScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val firstFocus = remember { FocusRequester() }
 
-    // 全出血宿主（与首页同款）：安全区由标题行与网格 contentPadding 自管；
+    // 全出血宿主（与首页同款）：首列安全边距由网格 contentPadding 自管；
     // 底部归网格 contentPadding 持有（宿主 bottomPadding=0，避免 54dp 死区）
     NovumContentScaffold(
         modifier = modifier,
@@ -70,13 +65,6 @@ fun LibrariesScreen(
         bottomPadding = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Text(
-                text = stringResource(R.string.library_title),
-                style = NovumType.Title,
-                color = NovumPalette.Paper,
-                modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal),
-            )
-            Spacer(modifier = Modifier.height(NovumDimens.TitleToRow))
             when (val current = state) {
                 UiState.Loading -> NovumSkeletonCardGrid(
                     aspectRatio = LANDSCAPE_ASPECT,
@@ -94,7 +82,7 @@ fun LibrariesScreen(
                 )
 
                 is UiState.Success -> {
-                    // 首焦只在库卡到位后绑定；页标题在所有状态中保持同一位置。
+                    // 首焦只在库卡到位后绑定。
                     NovumInitialFocus(firstFocus)
                     LibraryGrid(
                         libraries = current.data,
