@@ -20,6 +20,7 @@ internal fun currentDisplayModeText(activity: Activity): String? {
 }
 
 /** Use the selected stream's average video bitrate, never a peak or a network speed sample. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun playbackInfoFields(spec: VideoSpec?, selected: Format?, reportedHeight: Int) = playbackInfoFields(
     spec = spec,
     liveHeight = selected?.height?.takeIf { it > 0 } ?: reportedHeight,
