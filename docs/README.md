@@ -7,6 +7,6 @@
 | 构建与提交代码 | [开发环境](development.md) · [贡献指南](contributing.md) · [安全报告](security.md) |
 | 排查播放与流畅度 | [播放架构](playback-engines.md) · [实机检查](tv-playback-validation.md) |
 | 重建原生组件 | [FFmpeg](ffmpeg.md) · [libass](libass.md) · [APK 原生库检查](native-runtime.md) |
-| 查询版本与许可 | [发布说明](releases/) · [第三方声明](third-party-notices.md) · [许可原件](licenses/README.md) |
+| 查询版本与许可 | [最新发布说明](https://github.com/chiccheung7/Novum/releases/latest) · [第三方声明](third-party-notices.md) · [许可原件](licenses/README.md) |
 
 [返回项目首页](../README.md)

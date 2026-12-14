@@ -19,6 +19,7 @@ import com.novum.tv.cast.CastReceiverOption
 import com.novum.tv.cast.DlnaCastController
 import com.novum.tv.cast.DlnaReceiver
 import com.novum.tv.cast.LocalCastReceiver
+import com.novum.tv.cast.dlnaReceivingEnabled
 import com.novum.tv.core.designsystem.R as DesignR
 import com.novum.tv.perf.attachJankStats
 import com.novum.tv.ui.NovumApp
@@ -53,9 +54,13 @@ class MainActivity : ComponentActivity() {
         enabled = savedInstanceState
             ?.takeIf { it.containsKey("dlna") }
             ?.getBoolean("dlna")
-            ?: true
+            ?: dlnaReceivingEnabled
         setContent {
-            CompositionLocalProvider(LocalCastReceiver provides CastReceiverOption(enabled, ::setReceiving)) {
+            val option = CastReceiverOption(enabled) { value ->
+                dlnaReceivingEnabled = value
+                setReceiving(value)
+            }
+            CompositionLocalProvider(LocalCastReceiver provides option) {
                 NovumApp()
             }
         }

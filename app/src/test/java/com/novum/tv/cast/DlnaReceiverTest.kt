@@ -32,6 +32,16 @@ class DlnaReceiverTest {
     @After
     fun close() = receiver.close()
 
+    @Test
+    fun receivingDefaultsOnAndRemembersExplicitChangesAcrossContexts() {
+        assertTrue(context.dlnaReceivingEnabled)
+        context.dlnaReceivingEnabled = false
+        val recreated = context.createConfigurationContext(context.resources.configuration)
+        assertFalse(recreated.dlnaReceivingEnabled)
+        recreated.dlnaReceivingEnabled = true
+        assertTrue(context.dlnaReceivingEnabled)
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test
     fun realMediaFactoryUsesThePhonePlaylistTypeOnlyForExtensionlessUrls() {

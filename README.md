@@ -6,16 +6,16 @@ Novum 是用遥控器操作的 Android TV 影音客户端。连接 Emby、Jellyf
 
 ## 开始使用
 
-- **安装**　支持 Android TV 7.0 及以上版本。按电视系统架构选择 `arm64-v8a` 或 `armeabi-v7a`。发布包所含功能以[版本说明](docs/releases/)为准。
+- **安装**　支持 Android TV 7.0 及以上版本。按电视系统架构选择 `arm64-v8a` 或 `armeabi-v7a`。更新内容见[最新发布说明](https://github.com/chiccheung7/Novum/releases/latest)。
 - **登录**　Emby、Jellyfin 使用服务器地址和账号密码。UHDNow 也可使用八位登录码。日历、同播和线路测速仅在 UHDNow 下提供。
-- **投屏**　在「设置 → 网络与测速」开启手机投屏。保持应用在前台，用同一局域网内支持 DLNA 的手机应用选择 **Novum TV**。电视需要能直接访问媒体地址。
+- **投屏**　DLNA 投屏默认开启，可在「设置 → 播放设置」关闭。保持 Novum 在前台，用同一可信局域网内的手机选择 **Novum TV**。电视需要能直接访问媒体地址。
 - **播放**　Media3 优先使用设备硬解，支持切换音轨和字幕。ASS/SSA 由本地 libass 渲染，部分格式可用可选的 FFmpeg 扩展软解。详情见[解码与性能](docs/playback-engines.md)。
 
 Jellyfin 和 DLNA 仍需在真实服务器、手机与电视上验证兼容性。UHDNow 测速会使用账户流量，结果表示所选线路的单连接下载速度。
 
 ## 界面方案
 
-A 版首页采用顶部横向导航和全幅影片背景。首焦落在播放按钮，按上进入导航，按下进入「继续观看」。下载后用浏览器打开[应用截图集](docs/ui-preview-current/index.html)，点击切换页面。也可打开[交互原型](docs/ui-concept.html)，用方向键移动，回车确认，Esc 返回。两者均使用演示数据。
+首页首焦在「立即播放」，按上进入导航，按下进入「继续观看」。在本地浏览器打开[界面截图集](docs/ui-preview-current/index.html)，或下载仓库后打开[播放控制预览](docs/ui-preview-current/osd-interactive.html)。用方向键移动，回车确认，Esc 返回。两者均使用演示数据。
 
 ## 开发
 
