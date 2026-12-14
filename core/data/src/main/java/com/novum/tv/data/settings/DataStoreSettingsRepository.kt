@@ -47,7 +47,8 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences.remove(SettingsKeys.MaxStreamingBitrate)
             // Preserve the retired preference for older installations; playback ignores it.
             preferences[SettingsKeys.FrameRateMatching] = next.frameRateMatching
-            preferences[SettingsKeys.ParallelBuffering] = next.parallelBuffering
+            // These choices are fixed on. Remove opt-outs from older versions.
+            preferences.remove(SettingsKeys.LegacyParallelBuffering)
             preferences[SettingsKeys.AudioPassthrough] = next.audioPassthrough
             preferences[SettingsKeys.SubtitleEnabled] = next.subtitleEnabledByDefault
             preferences[SettingsKeys.SubtitleLanguage] = next.subtitleLanguage
@@ -67,13 +68,15 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.AutoSkipMarkers] = next.autoSkipMarkers
             preferences.remove(SettingsKeys.LegacyAutoSkipIntro)
             preferences.remove(SettingsKeys.LegacyAutoSkipOutro)
-            preferences[SettingsKeys.SeekStepSeconds] = next.seekStepSeconds
+            preferences[SettingsKeys.SeekForwardStepSeconds] = next.seekForwardStepSeconds
+            preferences[SettingsKeys.SeekBackStepSeconds] = next.seekBackStepSeconds
+            preferences.remove(SettingsKeys.LegacySeekStepSeconds)
             preferences[SettingsKeys.PinnedLineUrl] = next.pinnedLineUrl
             preferences[SettingsKeys.PinnedLineName] = next.pinnedLineName
             preferences[SettingsKeys.PinnedLineAccountKey] = next.pinnedLineAccountKey
             preferences[SettingsKeys.PinnedLineCleartextConfirmed] = next.pinnedLineCleartextConfirmed
             preferences[SettingsKeys.PlaybackSpeed] = next.playbackSpeed
-            preferences[SettingsKeys.AutoPlayNext] = next.autoPlayNext
+            preferences.remove(SettingsKeys.LegacyAutoPlayNext)
             preferences[SettingsKeys.DanmuEnabled] = next.danmuEnabled
             preferences[SettingsKeys.DanmuOpacity] = next.danmuOpacity
             preferences[SettingsKeys.DanmuDensity] = next.danmuDensity
@@ -84,7 +87,7 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.UiScale] = next.uiScale
             preferences[SettingsKeys.HomeHeroSourceId] = next.homeHeroSourceId
             preferences[SettingsKeys.HomeHeroSourceAccountKey] = next.homeHeroSourceAccountKey
-            preferences[SettingsKeys.HomeHeroIncludeWatched] = next.homeHeroIncludeWatched
+            preferences.remove(SettingsKeys.LegacyHomeHeroIncludeWatched)
         }
     }
 }
@@ -96,7 +99,7 @@ private object SettingsKeys {
     val PlayerEngine = stringPreferencesKey("player_engine")
     val MaxStreamingBitrate = longPreferencesKey("max_streaming_bitrate")
     val FrameRateMatching = booleanPreferencesKey("frame_rate_matching")
-    val ParallelBuffering = booleanPreferencesKey("parallel_buffering")
+    val LegacyParallelBuffering = booleanPreferencesKey("parallel_buffering")
     val AudioPassthrough = booleanPreferencesKey("audio_passthrough")
     val SubtitleEnabled = booleanPreferencesKey("subtitle_enabled")
     val SubtitleLanguage = stringPreferencesKey("subtitle_language")
@@ -112,13 +115,15 @@ private object SettingsKeys {
     val AutoSkipMarkers = booleanPreferencesKey("auto_skip_markers")
     val LegacyAutoSkipIntro = booleanPreferencesKey("auto_skip_intro")
     val LegacyAutoSkipOutro = booleanPreferencesKey("auto_skip_outro")
-    val SeekStepSeconds = intPreferencesKey("seek_step_seconds")
+    val SeekForwardStepSeconds = intPreferencesKey("seek_forward_step_seconds")
+    val SeekBackStepSeconds = intPreferencesKey("seek_back_step_seconds")
+    val LegacySeekStepSeconds = intPreferencesKey("seek_step_seconds")
     val PinnedLineUrl = stringPreferencesKey("pinned_line_url")
     val PinnedLineName = stringPreferencesKey("pinned_line_name")
     val PinnedLineAccountKey = stringPreferencesKey("pinned_line_account_key")
     val PinnedLineCleartextConfirmed = booleanPreferencesKey("pinned_line_cleartext_confirmed")
     val PlaybackSpeed = floatPreferencesKey("playback_speed")
-    val AutoPlayNext = booleanPreferencesKey("auto_play_next")
+    val LegacyAutoPlayNext = booleanPreferencesKey("auto_play_next")
     val DanmuEnabled = booleanPreferencesKey("danmu_enabled")
     val DanmuOpacity = floatPreferencesKey("danmu_opacity")
     val DanmuDensity = floatPreferencesKey("danmu_density")
@@ -129,7 +134,7 @@ private object SettingsKeys {
     val UiScale = floatPreferencesKey("ui_scale")
     val HomeHeroSourceId = stringPreferencesKey("home_hero_source_id")
     val HomeHeroSourceAccountKey = stringPreferencesKey("home_hero_source_account_key")
-    val HomeHeroIncludeWatched = booleanPreferencesKey("home_hero_include_watched")
+    val LegacyHomeHeroIncludeWatched = booleanPreferencesKey("home_hero_include_watched")
 }
 
 /** 把持久化层数据映射为不可变设置快照，缺失键回落到默认值。 */
@@ -137,7 +142,7 @@ private fun Preferences.toAppSettings(): AppSettings {
     val defaults = AppSettings()
     return AppSettings(
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
-        parallelBuffering = this[SettingsKeys.ParallelBuffering] ?: defaults.parallelBuffering,
+        parallelBuffering = true,
         audioPassthrough = this[SettingsKeys.AudioPassthrough] ?: defaults.audioPassthrough,
         subtitleEnabledByDefault = this[SettingsKeys.SubtitleEnabled]
             ?: defaults.subtitleEnabledByDefault,
@@ -152,14 +157,19 @@ private fun Preferences.toAppSettings(): AppSettings {
         // Preserve an explicit opt-out from either old switch when merging them.
         autoSkipMarkers = this[SettingsKeys.AutoSkipMarkers]
             ?: (this[SettingsKeys.LegacyAutoSkipIntro] != false && this[SettingsKeys.LegacyAutoSkipOutro] != false),
-        seekStepSeconds = this[SettingsKeys.SeekStepSeconds] ?: defaults.seekStepSeconds,
+        // The old preference represented both directions. Migrate it only when a
+        // direction-specific value has not already been saved.
+        seekForwardStepSeconds = this[SettingsKeys.SeekForwardStepSeconds]
+            ?: this[SettingsKeys.LegacySeekStepSeconds] ?: defaults.seekForwardStepSeconds,
+        seekBackStepSeconds = this[SettingsKeys.SeekBackStepSeconds]
+            ?: this[SettingsKeys.LegacySeekStepSeconds] ?: defaults.seekBackStepSeconds,
         pinnedLineUrl = this[SettingsKeys.PinnedLineUrl] ?: defaults.pinnedLineUrl,
         pinnedLineName = this[SettingsKeys.PinnedLineName] ?: defaults.pinnedLineName,
         pinnedLineAccountKey = this[SettingsKeys.PinnedLineAccountKey] ?: defaults.pinnedLineAccountKey,
         pinnedLineCleartextConfirmed = this[SettingsKeys.PinnedLineCleartextConfirmed]
             ?: defaults.pinnedLineCleartextConfirmed,
         playbackSpeed = this[SettingsKeys.PlaybackSpeed] ?: defaults.playbackSpeed,
-        autoPlayNext = this[SettingsKeys.AutoPlayNext] ?: defaults.autoPlayNext,
+        autoPlayNext = true,
         danmuEnabled = this[SettingsKeys.DanmuEnabled] ?: defaults.danmuEnabled,
         danmuOpacity = this[SettingsKeys.DanmuOpacity] ?: defaults.danmuOpacity,
         danmuDensity = this[SettingsKeys.DanmuDensity] ?: defaults.danmuDensity,
@@ -170,7 +180,6 @@ private fun Preferences.toAppSettings(): AppSettings {
         uiScale = this[SettingsKeys.UiScale] ?: defaults.uiScale,
         homeHeroSourceId = this[SettingsKeys.HomeHeroSourceId] ?: defaults.homeHeroSourceId,
         homeHeroSourceAccountKey = this[SettingsKeys.HomeHeroSourceAccountKey] ?: defaults.homeHeroSourceAccountKey,
-        homeHeroIncludeWatched = this[SettingsKeys.HomeHeroIncludeWatched] ?: defaults.homeHeroIncludeWatched,
     ).sanitized()
 }
 
@@ -182,7 +191,8 @@ private fun AppSettings.sanitized(): AppSettings {
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),
         skipIntroSeconds = skipIntroSeconds.coerceIn(15, 600),
-        seekStepSeconds = seekStepSeconds.clampedSeekStepSeconds(),
+        seekForwardStepSeconds = seekForwardStepSeconds.clampedSeekStepSeconds(),
+        seekBackStepSeconds = seekBackStepSeconds.clampedSeekStepSeconds(),
         playbackSpeed = if (playbackSpeed.isFinite() && playbackSpeed > 0f) {
             playbackSpeed.coerceIn(0.75f, 2f)
         } else defaults.playbackSpeed,

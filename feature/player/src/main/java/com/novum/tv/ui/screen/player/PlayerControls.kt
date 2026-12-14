@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -70,7 +71,8 @@ import com.novum.tv.ui.theme.NovumType
  * @param focusedItem 当前焦点项。
  * @param speedText 倍速钮当前档位文案。
  * @param scaleText 画面比例钮当前档位文案。
- * @param seekStepSeconds 快退/快进单次步长。
+ * @param seekForwardStepSeconds 快进单次步长。
+ * @param seekBackStepSeconds 快退单次步长。
  * @param alpha 控制层透明度，绘制期读取。
  * @param position 播放位置（State，避免外层重组）。
  * @param duration 总时长。
@@ -92,7 +94,8 @@ internal fun PlayerControlOverlay(
     focusedItem: ControlItem,
     speedText: String,
     scaleText: String,
-    seekStepSeconds: Int,
+    seekForwardStepSeconds: Int,
+    seekBackStepSeconds: Int,
     alpha: State<Float>,
     position: State<Long>,
     duration: State<Long>,
@@ -114,6 +117,16 @@ internal fun PlayerControlOverlay(
             // 绘制期读动画值：显隐逐帧只重绘，不重组整棵控制条
             .graphicsLayer { this.alpha = alpha.value },
     ) {
+        PlayerMediaTitle(
+            title = title,
+            logoUrl = logoUrl,
+            episodeTitle = episodeTitle,
+            logoFailed = logoFailed,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = NovumDimens.SafeHorizontal, top = NovumDimens.SafeVertical)
+                .widthIn(max = 500.dp),
+        ) { logoFailed = true }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -124,16 +137,7 @@ internal fun PlayerControlOverlay(
                     bottom = NovumDimens.SafeVertical,
                 ),
         ) {
-            // Same frame as JetStream's VideoPlayerMainFrame: media identity
-            // and secondary actions share the first row; the seeker sits below.
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Box(modifier = Modifier.weight(1f).padding(end = 20.dp)) {
-                    PlayerMediaTitle(title, logoUrl, episodeTitle, logoFailed) { logoFailed = true }
-                }
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
                 ActionRow(
                     interactive = interactive,
                     speedText = speedText,
@@ -141,7 +145,8 @@ internal fun PlayerControlOverlay(
                     requesters = requesters,
                     onFocusedItemChange = onFocusedItemChange,
                     onActivate = onActivate,
-                    seekStepSeconds = seekStepSeconds,
+                    seekForwardStepSeconds = seekForwardStepSeconds,
+                    seekBackStepSeconds = seekBackStepSeconds,
                 )
             }
             Spacer(modifier = Modifier.height(16.dp))
@@ -177,9 +182,10 @@ private fun PlayerMediaTitle(
     logoUrl: String?,
     episodeTitle: String?,
     logoFailed: Boolean,
+    modifier: Modifier = Modifier,
     onLogoFailed: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!logoUrl.isNullOrBlank() && !logoFailed) {
             Box(modifier = Modifier.height(PLAYER_LOGO_HEIGHT).fillMaxWidth()) {
                 NovumImage(
@@ -222,7 +228,8 @@ private fun ActionRow(
     requesters: Map<ControlItem, FocusRequester>,
     onFocusedItemChange: (ControlItem) -> Unit,
     onActivate: (ControlItem) -> Unit,
-    seekStepSeconds: Int,
+    seekForwardStepSeconds: Int,
+    seekBackStepSeconds: Int,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -230,7 +237,8 @@ private fun ActionRow(
     ) {
         ControlChip(
             icon = NovumIcons.Rewind,
-            label = stringResource(R.string.player_control_rewind, seekStepSeconds),
+            label = stringResource(R.string.player_control_rewind, seekBackStepSeconds),
+            valueText = stringResource(R.string.settings_seconds, seekBackStepSeconds),
             interactive = interactive,
             allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekBack),
@@ -239,7 +247,8 @@ private fun ActionRow(
         )
         ControlChip(
             icon = NovumIcons.FastForward,
-            label = stringResource(R.string.player_control_forward, seekStepSeconds),
+            label = stringResource(R.string.player_control_forward, seekForwardStepSeconds),
+            valueText = stringResource(R.string.settings_seconds, seekForwardStepSeconds),
             interactive = interactive,
             allowWhenHidden = true,
             requester = requesters.getValue(ControlItem.SeekFwd),

@@ -42,7 +42,9 @@ internal fun SettingsCategoryHub(
     contentFocus: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val sections = SettingsSection.entries.filter { it != SettingsSection.Team || nativeFeaturesAvailable }
+    val sections = SettingsSection.entries.filter {
+        nativeFeaturesAvailable || (it != SettingsSection.Team && it != SettingsSection.Network)
+    }
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
     NovumTabScrollBinding(scrollState)

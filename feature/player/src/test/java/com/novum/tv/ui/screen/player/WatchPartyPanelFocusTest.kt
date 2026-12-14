@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -32,6 +33,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.data.repository.uhd.WatchPartyMedia
 import com.novum.tv.data.repository.uhd.WatchPartyMember
@@ -53,9 +56,11 @@ class WatchPartyPanelFocusTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun connectedRoomStartsAtPlaybackAndTheRemoteCanReachMembersAndLeave() {
+    fun drawerCanEnterConnectedRoomControlsAndReachMembersAndLeave() {
         show(mutableStateOf(WatchPartyState(room = ROOM, connected = true)))
 
+        composeRule.onNodeWithText("同播").assertIsFocused()
+        press("同播", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("进入同播播放").assertIsFocused()
         press("进入同播播放", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
@@ -67,8 +72,10 @@ class WatchPartyPanelFocusTest {
     fun drawerBusyWhileReconnectingFocusesTheFirstMemberInsteadOfDisabledActions() {
         val state = mutableStateOf(WatchPartyState(room = ROOM, reconnecting = true, busy = true))
         show(state)
+        composeRule.onNodeWithText("同播").assertIsFocused()
         composeRule.onNodeWithText("进入同播播放").assertIsNotEnabled()
         composeRule.onNodeWithText("退出同播房间").assertIsNotEnabled()
+        press("同播", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
         composeRule.runOnIdle { state.value = state.value.copy(busy = false) }
         press("fixture-host · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
@@ -85,6 +92,8 @@ class WatchPartyPanelFocusTest {
         show(mutableStateOf(WatchPartyState(room = room, connected = true, isHost = true)),
             onTransfer = { target = it })
         composeRule.onNodeWithText("internal-guest-id", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("同播").assertIsFocused()
+        press("同播", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         press("进入同播播放", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("成员 1 · 在线").assertIsFocused()
         press("成员 1 · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
@@ -98,22 +107,34 @@ class WatchPartyPanelFocusTest {
     }
 
     @Test
-    fun joiningAReconnectingRoomHasAnEnabledFocusTargetAndReconnectPreservesMemberFocus() {
+    fun drawerRetainsCategoryFocusAcrossRoomAndConnectionUpdates() {
         val state = mutableStateOf(WatchPartyState())
         show(state)
-        composeRule.onNodeWithContentDescription("8 位房间邀请码").assertIsFocused()
+        composeRule.onNodeWithText("同播").assertIsFocused()
 
-        composeRule.runOnIdle { state.value = WatchPartyState(room = ROOM, reconnecting = true) }
+        composeRule.runOnIdle { state.value = WatchPartyState(room = ROOM, connected = true) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithText("同播").assertIsFocused()
 
-        composeRule.onNodeWithText("进入同播播放").assertIsNotEnabled()
+        composeRule.runOnIdle { state.value = state.value.copy(connected = false, reconnecting = true) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("同播").assertIsFocused()
+    }
+
+    @Test
+    fun drawerDoesNotResetAnExplicitlyFocusedMemberWhenRoomStatusChanges() {
+        val state = mutableStateOf(WatchPartyState(room = ROOM, connected = true))
+        show(state)
+        composeRule.onNodeWithText("同播").assertIsFocused()
+        press("同播", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        press("进入同播播放", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
+
+        composeRule.runOnIdle { state.value = state.value.copy(connected = false, reconnecting = true) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
+        press("fixture-host · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("退出同播房间").assertIsFocused()
-        press("退出同播房间", NativeKeyEvent.KEYCODE_DPAD_UP)
-        composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
-
-        composeRule.runOnIdle { state.value = state.value.copy(connected = true, reconnecting = false) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
     }
 
     @Test
@@ -238,6 +259,11 @@ class WatchPartyPanelFocusTest {
               NovumTheme {
                 Box(Modifier.fillMaxSize().background(NovumPalette.Ink).then(if (fullPage) Modifier.padding(start = 58.dp, end = 58.dp, top = 92.dp, bottom = 24.dp) else Modifier)) {
                   Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    if (!fullPage) {
+                        val tabFocus = androidx.compose.runtime.remember { FocusRequester() }
+                        NovumInitialFocus(tabFocus)
+                        NovumOptionRow("同播", false, {}, focusRequester = tabFocus)
+                    }
                     WatchPartyPanelContent(
                         state = state.value,
                         onOpenMedia = { _, _, _ -> },

@@ -63,6 +63,13 @@ class PlayerModalCompletionTest {
         assertEquals(1, advanced())
     }
 
+    @Test fun nextEpisodeButtonRemainsAvailableDuringTheSilentAutoNextWindow() = withStage(nextEpisodeId = "next") { player, _, _ ->
+        compose.runOnIdle { player.positionMs = 48_000L }
+        settle()
+        compose.onNodeWithText("下一集").assertExists()
+        compose.onNodeWithText("10 秒后自动播放").assertDoesNotExist()
+    }
+
     private fun withStage(
         outroStartMs: Long? = null,
         nextEpisodeId: String? = null,

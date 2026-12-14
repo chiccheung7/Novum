@@ -94,7 +94,8 @@ class PlayerCurrentPreviewTest {
                         versions = VERSIONS, versionTitlePrefix = "示例剧集 · S01E02", selectedVersionId = "source-1080",
                         overview = "这是用于离线界面预览的示例简介。实际播放时，这里显示媒体库返回的作品或分集简介。",
                         playbackSettings = settings, onPlaybackSettingsChanged = { settings = it },
-                        onSeekStepSecondsChanged = { settings = settings.copy(seekStepSeconds = it) },
+                        onSeekForwardStepSecondsChanged = { settings = settings.copy(seekForwardStepSeconds = it) },
+                        onSeekBackStepSecondsChanged = { settings = settings.copy(seekBackStepSeconds = it) },
                         danmu = danmu, danmuSearchPrefill = "示例剧集",
                         danmuActions = DanmuActions(
                             setEnabled = { danmu = danmu.copy(config = danmu.config.copy(enabled = it)) },

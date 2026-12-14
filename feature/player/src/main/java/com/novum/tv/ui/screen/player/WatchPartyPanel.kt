@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,7 +24,6 @@ import com.novum.tv.data.repository.uhd.UhdWatchPartyRepository
 import com.novum.tv.data.repository.uhd.WatchPartyState
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumTextField
-import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -100,22 +97,22 @@ internal fun WatchPartyPanelContent(
         )
         return
     }
+    // In the player drawer, its category tab keeps initial focus. Avoid requesting
+    // a child target here when a room arrives, which would steal focus from that tab.
     var invite by remember { mutableStateOf("") }
-    val initialFocus = remember { FocusRequester() }
-    NovumInitialFocus(initialFocus, key = state.room?.id)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.party_description), style = NovumType.Body, color = NovumPalette.PaperMuted)
         val room = state.room
         if (room == null) {
             if (createAssetId != null) {
                 NovumOptionRow(stringResource(R.string.party_create), false, { onCreate(createAssetId) },
-                    enabled = !state.busy, focusRequester = initialFocus.takeUnless { state.busy })
+                    enabled = !state.busy)
             }
             NovumTextField(
                 value = invite,
                 onValueChange = { invite = it.filter(Char::isDigit).take(8) },
                 label = stringResource(R.string.party_invite_label),
-                modifier = Modifier.fillMaxWidth().then(if (createAssetId == null || state.busy) Modifier.focusRequester(initialFocus) else Modifier),
+                modifier = Modifier.fillMaxWidth(),
                 keyboardType = KeyboardType.Number, imeAction = ImeAction.Done,
             )
             NovumOptionRow(stringResource(if (state.busy) R.string.party_connecting else R.string.party_join),
@@ -129,14 +126,13 @@ internal fun WatchPartyPanelContent(
             NovumOptionRow(stringResource(R.string.party_open_player), false, {
                 onOpenMedia(room.media.encodedItemId, room.media.assetId,
                     room.positionAt(System.currentTimeMillis() + state.serverOffsetMs))
-            }, enabled = state.connected, focusRequester = initialFocus.takeIf { state.connected })
+            }, enabled = state.connected)
             room.members.forEachIndexed { index, member ->
                 key(member.userId) {
                     val label = member.displayLabel(index)
                     WatchPartyMemberRow(
                         name = label,
                         online = member.online,
-                        focusRequester = initialFocus.takeIf { !state.connected && state.busy && index == 0 },
                         compact = true,
                     )
                     if (state.isHost && member.userId != room.hostId) {
@@ -150,9 +146,9 @@ internal fun WatchPartyPanelContent(
             if (state.isHost) NovumOptionRow(stringResource(if (room.locked) R.string.party_unlock else R.string.party_lock),
                 false, { onLock(!room.locked) }, enabled = !state.busy)
             // A reconnecting room cannot enter playback. Keep a mounted, enabled target
-            // for the initial focus request so the remote can still reach its controls.
+            // in the navigation order so the remote can still reach its controls.
             NovumOptionRow(stringResource(R.string.party_leave), false, { onLeave(false) },
-                enabled = !state.busy, focusRequester = initialFocus.takeIf { !state.connected && !state.busy })
+                enabled = !state.busy)
             if (state.isHost) NovumOptionRow(stringResource(R.string.party_end), false,
                 { onLeave(true) }, enabled = !state.busy)
         }

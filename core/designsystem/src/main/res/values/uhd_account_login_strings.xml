@@ -16,7 +16,8 @@
     <string name="uhd_account_usage_section">订阅与用量</string>
     <string name="uhd_account_plan">套餐</string>
     <string name="uhd_account_expires">到期时间</string>
-    <string name="uhd_account_traffic">流量</string>
+    <string name="uhd_account_remaining_traffic">剩余流量</string>
+    <string name="uhd_account_unlimited">不限</string>
     <string name="uhd_updating">正在更新</string>
     <string name="uhd_refresh">刷新</string>
     <string name="uhd_account_traffic_unlimited">%1$s / 不限流量</string>

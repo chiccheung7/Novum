@@ -78,7 +78,8 @@ class UhdAccountSettingsLayoutTest {
         composeRule.onAllNodesWithText("集合显示与排列").assertCountEquals(0)
         composeRule.onNodeWithText("刷新").assertExists()
         composeRule.onNodeWithText("套餐").assertExists()
-        composeRule.onNodeWithText("流量").assertExists()
+        composeRule.onNodeWithText("剩余流量").assertExists()
+        composeRule.onNodeWithText("995.00 GiB").assertExists()
         for (text in listOf("账户信息", "账户 ID", "用户名", "流量更新时间", "数据状态", "下载权限", "自动续订", "登录设备上限")) {
             composeRule.onAllNodesWithText(text).assertCountEquals(0)
         }

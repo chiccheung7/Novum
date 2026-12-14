@@ -226,7 +226,7 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
-    fun includeWatchedPreferenceChangesOnlyHeroAndKeepsTheFullCollectionRow() = runBlocking {
+    fun homeHeroIncludesWatchedItemsAndKeepsTheFullCollectionRow() = runBlocking {
         val fixture = Fixture { request -> when {
             request.url.encodedPath.endsWith("/library/collections/collection/items") ->
                 """{"items":[{"id":"movie","type":"movie","title":"Played","fanart_url":"/movie.jpg","user_state":{"played":true}},{"id":"series","type":"tv","title":"Unwatched","fanart_url":"/series.jpg"}]}"""
@@ -235,13 +235,9 @@ class UhdHeroOverviewsTest {
         } }
         val repository = fixture.repository()
 
-        val default = (repository.feed() as NovumResult.Success).value
-        assertEquals(listOf("Unwatched"), default.hero.map { it.title })
-        assertEquals(2, default.latest.single().items.size)
-        fixture.settings.update { it.copy(homeHeroIncludeWatched = true) }
-
-        val includeWatched = (repository.feed() as NovumResult.Success).value
-        assertEquals(listOf("Played", "Unwatched"), includeWatched.hero.map { it.title })
+        val feed = (repository.feed() as NovumResult.Success).value
+        assertEquals(listOf("Played", "Unwatched"), feed.hero.map { it.title })
+        assertEquals(2, feed.latest.single().items.size)
     }
 
     @Test

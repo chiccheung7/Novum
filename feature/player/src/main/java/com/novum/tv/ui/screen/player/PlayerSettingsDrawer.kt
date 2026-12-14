@@ -242,7 +242,8 @@ internal fun PlayerSettingsDrawer(
     /** 播放内核与策略共用设置快照，变更由上层按当前进度重建。 */
     playbackSettings: AppSettings? = null,
     onPlaybackSettingsChanged: (AppSettings) -> Unit = {},
-    onSeekStepSecondsChanged: (Int) -> Unit = {},
+    onSeekForwardStepSecondsChanged: (Int) -> Unit = {},
+    onSeekBackStepSecondsChanged: (Int) -> Unit = {},
     onClose: () -> Unit = {},
 ) {
     // On the usual 960dp TV viewport, the former 560dp panel covered most of the film.
@@ -495,7 +496,8 @@ internal fun PlayerSettingsDrawer(
                             PlaybackSettingsTab(
                                 settings = it,
                                 onChange = onPlaybackSettingsChanged,
-                                onSeekStepSecondsChanged = onSeekStepSecondsChanged,
+                                onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
+                                onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
                                 onAdjustFocus = ::onAdjustFocus,
                             )
                             PlaybackMarkerRows(
@@ -1239,30 +1241,21 @@ private fun AudioTab(
 private fun PlaybackSettingsTab(
     settings: AppSettings,
     onChange: (AppSettings) -> Unit,
-    onSeekStepSecondsChanged: (Int) -> Unit,
+    onSeekForwardStepSecondsChanged: (Int) -> Unit,
+    onSeekBackStepSecondsChanged: (Int) -> Unit,
     onAdjustFocus: (Boolean) -> Unit,
 ) {
-    val seekLevel = SEEK_STEP_STEPS.indexOfFirst { it >= settings.seekStepSeconds }
-        .let { if (it >= 0) it else SEEK_STEP_STEPS.lastIndex }
-    DrawerRow(
-        label = stringResource(R.string.settings_seek_step),
-        value = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
-        selected = false,
-        onClick = { onSeekStepSecondsChanged(SEEK_STEP_STEPS.firstOrNull { it > settings.seekStepSeconds } ?: SEEK_STEP_STEPS.first()) },
-        onStep = { direction ->
-            val value = if (direction > 0) SEEK_STEP_STEPS.firstOrNull { it > settings.seekStepSeconds } ?: SEEK_STEP_STEPS.last()
-                else SEEK_STEP_STEPS.lastOrNull { it < settings.seekStepSeconds } ?: SEEK_STEP_STEPS.first()
-            onSeekStepSecondsChanged(value)
-        },
-        segmentCount = SEEK_STEP_STEPS.size,
-        segmentLevel = seekLevel,
+    SeekStepSettingRow(
+        label = stringResource(R.string.settings_seek_back_step),
+        seconds = settings.seekBackStepSeconds,
+        onChanged = onSeekBackStepSecondsChanged,
         onAdjustFocus = onAdjustFocus,
     )
-    NovumSwitchRow(
-        text = stringResource(R.string.settings_parallel_buffering),
-        checked = settings.parallelBuffering,
-        onCheckedChange = { onChange(settings.copy(parallelBuffering = it)) },
-        consumeAtBoundary = true,
+    SeekStepSettingRow(
+        label = stringResource(R.string.settings_seek_forward_step),
+        seconds = settings.seekForwardStepSeconds,
+        onChanged = onSeekForwardStepSecondsChanged,
+        onAdjustFocus = onAdjustFocus,
     )
     NovumSwitchRow(
         text = stringResource(R.string.settings_auto_skip_markers),
@@ -1271,6 +1264,31 @@ private fun PlaybackSettingsTab(
         consumeAtBoundary = true,
     )
 
+}
+
+@Composable
+private fun SeekStepSettingRow(
+    label: String,
+    seconds: Int,
+    onChanged: (Int) -> Unit,
+    onAdjustFocus: (Boolean) -> Unit,
+) {
+    val seekLevel = SEEK_STEP_STEPS.indexOfFirst { it >= seconds }
+        .let { if (it >= 0) it else SEEK_STEP_STEPS.lastIndex }
+    DrawerRow(
+        label = label,
+        value = stringResource(R.string.settings_seconds, seconds),
+        selected = false,
+        onClick = { onChanged(SEEK_STEP_STEPS.firstOrNull { it > seconds } ?: SEEK_STEP_STEPS.first()) },
+        onStep = { direction ->
+            val value = if (direction > 0) SEEK_STEP_STEPS.firstOrNull { it > seconds } ?: SEEK_STEP_STEPS.last()
+                else SEEK_STEP_STEPS.lastOrNull { it < seconds } ?: SEEK_STEP_STEPS.first()
+            onChanged(value)
+        },
+        segmentCount = SEEK_STEP_STEPS.size,
+        segmentLevel = seekLevel,
+        onAdjustFocus = onAdjustFocus,
+    )
 }
 
 /**

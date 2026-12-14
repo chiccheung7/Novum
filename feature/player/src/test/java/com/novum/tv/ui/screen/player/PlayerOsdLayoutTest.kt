@@ -68,7 +68,8 @@ class PlayerOsdLayoutTest {
                         title = "测试作品", logoUrl = null, episodeTitle = "S01E02 · 第二集",
                         isPlaying = true, interactive = true,
                         focusedItem = ControlItem.PlayPause, speedText = "1.0x", scaleText = "默认",
-                        seekStepSeconds = 10, alpha = remember { mutableStateOf(1f) }, position = remember { mutableStateOf(60_000L) },
+                        seekForwardStepSeconds = 10, seekBackStepSeconds = 5,
+                        alpha = remember { mutableStateOf(1f) }, position = remember { mutableStateOf(60_000L) },
                         duration = remember { mutableStateOf(3_600_000L) }, buffered = remember { mutableStateOf(90_000L) },
                         scrubTarget = null, requesters = requesters, progressRequester = progress,
                         onFocusedItemChange = {}, onActivate = { activated = it },
@@ -83,17 +84,17 @@ class PlayerOsdLayoutTest {
         compose.onNodeWithText("-59:00").assertIsDisplayed()
         val title = compose.onNodeWithText("测试作品").fetchSemanticsNode().boundsInRoot
         val progressBounds = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
-        val seekRow = compose.onNodeWithContentDescription("后退10秒").fetchSemanticsNode().boundsInRoot
+        val seekRow = compose.onNodeWithContentDescription("后退5秒").fetchSemanticsNode().boundsInRoot
         val playBounds = play.fetchSemanticsNode().boundsInRoot
-        assertTrue("JetStream main frame places title/actions above the seeker", title.bottom <= progressBounds.top)
-        assertTrue("Seek actions remain beside the title", seekRow.top < progressBounds.top)
+        assertTrue("The media identity belongs in the upper-left OSD slot", title.bottom < seekRow.top)
+        assertTrue("The transport row remains above the timeline", seekRow.top < progressBounds.top)
         assertTrue("Play/pause begins the horizontal seeker row", playBounds.right <= progressBounds.left)
         val forward = compose.onNodeWithContentDescription("快进10秒")
         press("暂停", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithContentDescription("播放进度").assertIsFocused()
         press("播放进度", NativeKeyEvent.KEYCODE_DPAD_UP)
-        compose.onNodeWithContentDescription("后退10秒").assertIsFocused()
-        press("后退10秒", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithContentDescription("后退5秒").assertIsFocused()
+        press("后退5秒", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
         forward.assertIsFocused()
         press("快进10秒", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithContentDescription("倍速").assertIsFocused()

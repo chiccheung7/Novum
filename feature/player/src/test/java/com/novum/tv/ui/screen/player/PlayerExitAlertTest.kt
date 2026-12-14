@@ -91,13 +91,14 @@ class PlayerExitAlertTest {
         fixtureLoader.shutdown()
     }
 
-    @Test fun centeredFullScreenAlertStartsOnCancelAndLeftSelectsExit() {
+    @Test fun bottomOverlayStartsOnCancelAndLeftSelectsExit() {
         var exits = 0
         compose.setContent {
             NovumTheme { PlayerExitAlert(null, null, onExit = { exits++ }, onCancel = {}) }
         }
         compose.mainClock.advanceTimeBy(500)
         val alert = compose.onNodeWithTag("player-exit-alert").fetchSemanticsNode().boundsInRoot
+        val panel = compose.onNodeWithTag("player-exit-panel").fetchSemanticsNode().boundsInRoot
         val title = compose.onNodeWithText("退出播放？").fetchSemanticsNode().boundsInRoot
         val message = compose.onNodeWithText("当前进度已保存，下次可以从这里继续看").fetchSemanticsNode().boundsInRoot
         val exit = compose.onNodeWithText("退出")
@@ -106,12 +107,15 @@ class PlayerExitAlertTest {
         val cancelBounds = cancel.fetchSemanticsNode().boundsInRoot
         assertEquals(960f, alert.width, 1f)
         assertEquals(540f, alert.height, 1f)
-        assertEquals(alert.center.x, title.center.x, 1f)
-        assertTrue(title.bottom < message.top && message.bottom < exitBounds.top)
-        assertEquals(172f, exitBounds.width, 1f)
+        assertEquals("The overlay spans the screen width", 960f, panel.width, 1f)
+        assertEquals("The overlay is attached to the screen bottom", alert.bottom, panel.bottom, 1f)
+        assertTrue("The panel occupies the lower portion of the screen", panel.top > alert.top + 240f)
+        assertTrue(title.top >= panel.top && message.bottom <= panel.bottom)
+        assertTrue("Exit is the left-hand action", exitBounds.left < cancelBounds.left)
+        assertTrue("Actions remain separated", cancelBounds.left - exitBounds.right >= 16f)
+        assertTrue("Action controls stay inside the overlay", exitBounds.left >= panel.left && cancelBounds.right <= panel.right)
+        assertTrue(exitBounds.width > 170f)
         assertEquals(52f, exitBounds.height, 1f)
-        assertTrue("Focused controls remain separated", cancelBounds.left - exitBounds.right >= 16f)
-        assertEquals(alert.center.x, (exitBounds.left + cancelBounds.right) / 2f, 1f)
         cancel.assertIsFocused()
         val initialPreview = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/player-current-exit-cancel.png")
         initialPreview.parentFile!!.mkdirs()
@@ -202,7 +206,7 @@ class PlayerExitAlertTest {
         compose.setContent {
             NovumTheme { PlayerExitAlert(urls.value.first, urls.value.second, {}, {}) }
         }
-        val noArtworkTitle = compose.onNodeWithText("退出播放？").fetchSemanticsNode().boundsInRoot
+        val noArtworkPanel = compose.onNodeWithTag("player-exit-panel").fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { urls.value = "fixture://failed-artwork" to "fixture://failed-logo" }
         compose.waitForIdle()
         compose.waitUntil(timeoutMillis = 5_000) { "fixture://failed-logo" in imageRequests }
@@ -210,8 +214,8 @@ class PlayerExitAlertTest {
             compose.onAllNodesWithTag("player-exit-logo").fetchSemanticsNodes().isEmpty()
         }
         compose.onNodeWithTag("player-exit-artwork").assertDoesNotExist()
-        val failedArtworkTitle = compose.onNodeWithText("退出播放？").fetchSemanticsNode().boundsInRoot
-        assertEquals("Failed images leave no extra image or spacer", noArtworkTitle.top, failedArtworkTitle.top, 1f)
+        val failedArtworkPanel = compose.onNodeWithTag("player-exit-panel").fetchSemanticsNode().boundsInRoot
+        assertEquals("Failed images leave no extra image or spacer", noArtworkPanel.height, failedArtworkPanel.height, 1f)
 
         compose.runOnIdle { urls.value = "fixture://artwork" to "fixture://failed-logo" }
         compose.waitForIdle()
@@ -232,6 +236,9 @@ class PlayerExitAlertTest {
         }
         compose.mainClock.advanceTimeBy(500)
         val alert = compose.onNodeWithTag("player-exit-alert").fetchSemanticsNode().boundsInRoot
+        val panel = compose.onNodeWithTag("player-exit-panel").fetchSemanticsNode().boundsInRoot
+        assertEquals(alert.bottom, panel.bottom, 1f)
+        assertTrue("The compact layout keeps its content above the panel edge", panel.top < panel.bottom)
         listOf("退出播放？", "当前进度已保存，下次可以从这里继续看", "退出", "取消").forEach { label ->
             val node = compose.onNodeWithText(label).assertIsDisplayed()
             val bounds = node.fetchSemanticsNode().boundsInRoot

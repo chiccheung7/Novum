@@ -85,7 +85,7 @@ class UhdSpeedTestContentTest {
     }
 
     @Test
-    fun runningShowsWindowSpeedAndActualByteProgressThenCompletionShowsTheAverage() {
+    fun runningShowsInstantSpeedAndProgressThenCompletionShowsTheAverage() {
         val state = mutableStateOf(UhdSpeedTestState(
             running = true, selectedSizeMiB = 64,
             progress = UhdSpeedTestProgress("测试线路", UhdSpeedSample(16 * MIB, 500, 8.1, 12.3, 20.0),
@@ -99,8 +99,9 @@ class UhdSpeedTestContentTest {
             }
         }
         composeRule.onNodeWithTag("uhd-speed-readout").assertTextEquals("12.3")
-        composeRule.onNodeWithText("实时速度 · Mbps").assertExists()
-        composeRule.onNodeWithText("16.0 / 64 MiB").assertExists()
+        composeRule.onNodeWithText("实时速度").assertExists()
+        composeRule.onNodeWithText("16.0 / 64 MiB").assertDoesNotExist()
+        composeRule.onNodeWithText("已下载").assertDoesNotExist()
         composeRule.onNodeWithTag("uhd-speed-status").performScrollTo()
         val actionBottom = composeRule.onNodeWithTag("uhd-speed-action")
             .fetchSemanticsNode().boundsInRoot.bottom
@@ -114,16 +115,18 @@ class UhdSpeedTestContentTest {
             state.value = state.value.copy(progress = UhdSpeedTestProgress("测试线路",
                 UhdSpeedSample(64 * MIB, 2000, 8.1, 12.3, 20.0), UhdSpeedTestPhase.Report, 64))
         }
-        composeRule.onNodeWithText("平均速度 · Mbps").assertExists()
+        composeRule.onNodeWithText("平均速度").assertExists()
         composeRule.onNodeWithTag("uhd-speed-readout").assertTextEquals("8.1")
-        composeRule.onNodeWithText("1.0 MB/s · 下载耗时 2000 ms").assertExists()
+        composeRule.onNodeWithText("Mbps").assertExists()
+        composeRule.onNodeWithText("1.0 MB/s · 下载耗时 2000 ms").assertDoesNotExist()
         composeRule.runOnIdle {
             state.value = UhdSpeedTestState(selectedSizeMiB = 64,
                 result = UhdSpeedTestResult("测试线路", "", UhdSpeedMeasurement(64 * MIB, 2000, 8.1, 20.0, 8), true, 64))
         }
         composeRule.onNodeWithTag("uhd-speed-readout").assertTextEquals("8.1")
-        composeRule.onNodeWithText("平均速度 · Mbps").assertExists()
-        composeRule.onNodeWithText("实时速度 · Mbps").assertDoesNotExist()
+        composeRule.onNodeWithText("平均速度").assertExists()
+        composeRule.onNodeWithText("实时速度").assertDoesNotExist()
+        composeRule.onNodeWithText("测速完成").assertDoesNotExist()
         composeRule.onNodeWithTag("uhd-speed-action").assertTextEquals("重新测速")
         composeRule.onNodeWithTag("uhd-speed-progress").assert(SemanticsMatcher.expectValue(
             SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(1f, 0f..1f),
@@ -179,8 +182,8 @@ class UhdSpeedTestContentTest {
         for ((testWidth, scale) in listOf(432.dp to 1.3f, 432.dp to 2f, 900.dp to 1f)) {
             composeRule.runOnIdle { width.value = testWidth; fontScale.value = scale }
             composeRule.onNodeWithTag("uhd-speed-action").performScrollTo().assertIsDisplayed()
-            for (text in listOf("正在下载测速数据…", "实时速度 · Mbps", "1000000.0", "测试大小", "100 MiB",
-                "取消测速", "峰值速度", "1000000.0 Mbps", "已下载", "95.0 / 100 MiB")) {
+            for (text in listOf("正在下载测速数据…", "实时速度", "Mbps", "1000000.0", "测试大小", "100 MiB",
+                "取消测速", "峰值速度", "1000000.0 Mbps")) {
                 val layouts = mutableListOf<TextLayoutResult>()
                 composeRule.onNodeWithText(text, useUnmergedTree = true)
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }

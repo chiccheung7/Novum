@@ -97,32 +97,48 @@ class SettingsCurrentPreviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun currentNetworkPageUsesTheRealLineAndSpeedTestControls() {
-        show(SettingsSection.Network) {
+    fun currentPlaybackPageUsesTheLinePickerAndDlnaOption() {
+        show(SettingsSection.Playback) {
             SettingsRow(stringResource(R.string.settings_playback_line),
                 stringResource(R.string.settings_playback_line_auto), {}, opensList = true)
-            SettingsSwitchRow(stringResource(R.string.cast_receiver_option), checked = false, onCheckedChange = {})
+            SettingsSwitchRow(stringResource(R.string.cast_receiver_option), checked = true, onCheckedChange = {})
+        }
+        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsDisplayed()
+        snapshot("current-settings-playback.png")
+        // Exercise the same focus path as a remote entering the settings tab.
+        compose.onNodeWithContentDescription("设置").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(hasText("播放设置") and hasClickAction()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithContentDescription("播放线路").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.cast_receiver_option)).assertIsFocused()
+        snapshot("current-settings-playback-focus.png")
+    }
+
+    @Test
+    fun currentNetworkPageKeepsOnlySpeedTestControlsAndNoCompletionLabels() {
+        show(SettingsSection.Network) {
             UhdSpeedTestContent(
                 UhdSpeedTestState(selectedSizeMiB = 64, result = UhdSpeedTestResult(
-                    lineName = "演示线路", location = "离线预览",
+                    lineName = "测试线路", location = "本地预览",
                     measurement = UhdSpeedMeasurement(64L * 1024 * 1024, 2_560, 209.7, 238.4, 10),
                     reportSubmitted = true, sizeMiB = 64,
                 )), onToggle = {},
             )
         }
-        compose.onNodeWithText("平均速度 · Mbps").assertExists()
-        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsDisplayed()
+        compose.onNodeWithText("平均速度").assertExists()
+        compose.onNodeWithText("测试线路").assertIsDisplayed()
+        compose.onNodeWithText("演示线路").assertDoesNotExist()
+        compose.onNodeWithText("测速完成").assertDoesNotExist()
+        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("播放线路").assertDoesNotExist()
         snapshot("current-settings-network.png")
         val action = compose.onNodeWithTag("uhd-speed-action")
-        // Exercise the same focus path as a remote entering the settings tab.
         compose.onNodeWithContentDescription("设置").performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNode(hasText("网络与测速") and hasClickAction()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNodeWithContentDescription("播放线路").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.cast_receiver_option)).assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithTag("uhd-speed-size").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText(compose.activity.getString(R.string.uhd_speed_hint, 64)).assertIsDisplayed()

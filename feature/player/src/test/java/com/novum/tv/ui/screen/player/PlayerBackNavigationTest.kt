@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
@@ -52,7 +53,7 @@ class PlayerBackNavigationTest {
 
     @Test fun visibleControlsCloseBeforeTheSecondBackShowsExitConfirmationAndHeldBackDoesNotSkipLayers() = withStage {
         composeRule.onNodeWithContentDescription("播放").assertIsFocused()
-        composeRule.onNodeWithContentDescription("后退10秒").assertExists()
+        composeRule.onNodeWithContentDescription("后退5秒").assertExists()
         composeRule.onNodeWithContentDescription("播放").assertExists()
         composeRule.onNodeWithContentDescription("快进10秒").assertExists()
         composeRule.onNodeWithContentDescription("倍速").assertExists()
@@ -63,9 +64,11 @@ class PlayerBackNavigationTest {
         composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("10").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
-        for (label in listOf("后退10秒", "快进10秒", "播放设置")) {
-            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        }
+        composeRule.onNodeWithContentDescription("后退5秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("快进10秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("播放设置").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithText("5 秒").assertExists()
+        composeRule.onNodeWithText("10 秒").assertExists()
         composeRule.onNodeWithText("1.0×").assertExists()
         savePreview("player-controls.png")
         key(NativeKeyEvent.KEYCODE_BACK)
@@ -100,7 +103,7 @@ class PlayerBackNavigationTest {
         press(NativeKeyEvent.KEYCODE_BACK)
 
         composeRule.onNodeWithContentDescription("暂停").assertExists()
-        composeRule.onNodeWithContentDescription("后退10秒").assertIsEnabled()
+        composeRule.onNodeWithContentDescription("后退5秒").assertIsEnabled()
         composeRule.onNodeWithContentDescription("快进10秒").assertIsEnabled()
         composeRule.onAllNodesWithContentDescription("画面比例").assertCountEquals(0)
         composeRule.onAllNodesWithContentDescription("播放设置").assertCountEquals(0)
@@ -112,11 +115,13 @@ class PlayerBackNavigationTest {
             .performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    @Test fun controlsRemainReadableAtDoubleFontSizeAndExposeTheConfiguredSeekStep() = withStage(fontScale = 2f, seekStepSeconds = 30) {
+    @Test fun controlsRemainReadableAtDoubleFontSizeAndShowIndependentSeekSteps() = withStage(fontScale = 2f, seekBackStepSeconds = 30, seekForwardStepSeconds = 15) {
         composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
-        for (label in listOf("后退30秒", "快进30秒", "播放设置")) {
-            composeRule.onNodeWithContentDescription(label).assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        }
+        composeRule.onNodeWithContentDescription("后退30秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("快进15秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("播放设置").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithText("30 秒").assertExists()
+        composeRule.onNodeWithText("15 秒").assertExists()
         composeRule.onNodeWithText("1.0×").assertExists()
         composeRule.onAllNodesWithText("设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
@@ -124,7 +129,7 @@ class PlayerBackNavigationTest {
 
         // This UI fixture intentionally has no prepared media timeline; seek behavior is
         // covered by SeekStepTest and PlayerTimelineTest.
-        composeRule.onNodeWithContentDescription("快进30秒").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("快进15秒").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithContentDescription("后退30秒").performSemanticsAction(SemanticsActions.OnClick)
     }
 
@@ -168,7 +173,12 @@ class PlayerBackNavigationTest {
     private lateinit var rootView: android.view.View
     private var exits = 0
 
-    private fun withStage(fontScale: Float = 1f, seekStepSeconds: Int = 10, test: () -> Unit) {
+    private fun withStage(
+        fontScale: Float = 1f,
+        seekBackStepSeconds: Int = 5,
+        seekForwardStepSeconds: Int = 10,
+        test: () -> Unit,
+    ) {
         player = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val mounted = mutableStateOf(true)
         composeRule.mainClock.autoAdvance = false
@@ -194,7 +204,8 @@ class PlayerBackNavigationTest {
                         nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> }, onExit = { exits++ },
                         audioPassthrough = false, onSetPassthrough = {}, onRetryNextLine = {},
-                        seekStepSeconds = seekStepSeconds,
+                        seekBackStepSeconds = seekBackStepSeconds,
+                        seekForwardStepSeconds = seekForwardStepSeconds,
                     )
                     }
                 }

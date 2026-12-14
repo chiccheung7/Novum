@@ -333,13 +333,12 @@ private fun JsonObject.displayName(resources: Resources): String = teamText("use
 @Composable
 private fun TeamSummary(team: JsonObject) {
     val resources = LocalResources.current
-    val limit = team.teamLong("member_limit").takeUnless { it == 0L }?.toString()
-        ?: resources.getString(R.string.uhd_team_unlimited)
+    val trafficLimit = team.teamLong("traffic_limit_bytes")
+    val trafficUsed = team.teamLong("traffic_used_bytes")
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        InfoRow(resources.getString(R.string.uhd_team_occupied_slots), team.teamLong("member_count").toString() + " / " + limit)
-        InfoRow(resources.getString(R.string.uhd_team_traffic_period),
-            gib(team.teamLong("traffic_used_bytes")) + " / " + gib(team.teamLong("traffic_limit_bytes")))
-        if (!teamMayCreate(team)) TeamNote(resources.getString(R.string.uhd_team_create_unavailable))
+        InfoRow(resources.getString(R.string.uhd_team_occupied_slots), team.teamLong("member_count").toString())
+        InfoRow(resources.getString(R.string.uhd_team_traffic_period), gib((trafficLimit - trafficUsed).coerceAtLeast(0L)))
+        InfoRow(resources.getString(R.string.uhd_team_expiry), formatAccountDateTime(team.teamText("expires_at")))
     }
 }
 

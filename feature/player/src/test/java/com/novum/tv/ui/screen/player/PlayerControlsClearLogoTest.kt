@@ -105,6 +105,26 @@ class PlayerControlsClearLogoTest {
         awaitLogo()
     }
 
+    @Test
+    fun seekButtonsShowTheirDefaultStepSeconds() {
+        showOverlay(mutableStateOf(validLogo))
+
+        composeRule.onNodeWithContentDescription("后退5秒").assertIsDisplayed()
+        composeRule.onNodeWithText("5 秒").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("快进10秒").assertIsDisplayed()
+        composeRule.onNodeWithText("10 秒").assertIsDisplayed()
+    }
+
+    @Test
+    fun seekButtonsShowIndependentlyConfiguredStepSeconds() {
+        showOverlay(mutableStateOf(validLogo), seekBackStepSeconds = 30, seekForwardStepSeconds = 15)
+
+        composeRule.onNodeWithContentDescription("后退30秒").assertIsDisplayed()
+        composeRule.onNodeWithText("30 秒").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("快进15秒").assertIsDisplayed()
+        composeRule.onNodeWithText("15 秒").assertIsDisplayed()
+    }
+
     private fun awaitLogo() {
         try {
             composeRule.waitUntil(timeoutMillis = 5_000) {
@@ -119,7 +139,11 @@ class PlayerControlsClearLogoTest {
         composeRule.onNodeWithContentDescription(TITLE).assertIsDisplayed()
     }
 
-    private fun showOverlay(logo: State<String?>) {
+    private fun showOverlay(
+        logo: State<String?>,
+        seekBackStepSeconds: Int = 5,
+        seekForwardStepSeconds: Int = 10,
+    ) {
         composeRule.setContent {
             val requesters = remember { ControlItem.entries.associateWith { FocusRequester() } }
             val progress = remember { FocusRequester() }
@@ -134,7 +158,8 @@ class PlayerControlsClearLogoTest {
                         focusedItem = ControlItem.PlayPause,
                         speedText = "1.0x",
                         scaleText = "默认",
-                        seekStepSeconds = 10,
+                        seekBackStepSeconds = seekBackStepSeconds,
+                        seekForwardStepSeconds = seekForwardStepSeconds,
                         alpha = remember { mutableStateOf(1f) },
                         position = remember { mutableStateOf(0L) },
                         duration = remember { mutableStateOf(60_000L) },

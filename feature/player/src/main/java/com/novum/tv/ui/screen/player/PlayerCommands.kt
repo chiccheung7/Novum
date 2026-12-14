@@ -89,6 +89,10 @@ internal fun resolvePlayerCommand(
     overlayActionFocused: Boolean = false,
     coarseStepMs: Long = 10_000L,
     fineStepMs: Long = (coarseStepMs / 2L).coerceAtLeast(1_000L),
+    coarseBackStepMs: Long = coarseStepMs,
+    coarseForwardStepMs: Long = coarseStepMs,
+    fineBackStepMs: Long = fineStepMs,
+    fineForwardStepMs: Long = fineStepMs,
 ): PlayerCommand? {
     // 弹层打开时按键交给弹层自己（确认框是独立 Dialog 窗口），父层不介入
     if (confirmVisible) return null
@@ -99,15 +103,15 @@ internal fun resolvePlayerCommand(
 
     // 专用快进/快退键不承担焦点导航，控制条显示时也应立即跳转。
     when (key) {
-        Key.MediaRewind -> return PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseStepMs))
-        Key.MediaFastForward -> return PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseStepMs))
+        Key.MediaRewind -> return PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseBackStepMs))
+        Key.MediaFastForward -> return PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseForwardStepMs))
     }
 
     if (!controlsVisible) {
         return when (key) {
             Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> PlayerCommand.TogglePlay
-            Key.DirectionLeft -> PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseStepMs))
-            Key.DirectionRight -> PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseStepMs))
+            Key.DirectionLeft -> PlayerCommand.SeekBy(-seekStepMs(repeatCount, coarseBackStepMs))
+            Key.DirectionRight -> PlayerCommand.SeekBy(seekStepMs(repeatCount, coarseForwardStepMs))
             Key.DirectionUp, Key.DirectionDown -> PlayerCommand.ShowControls
             Key.Menu -> PlayerCommand.OpenSettings
             else -> null
@@ -117,8 +121,8 @@ internal fun resolvePlayerCommand(
     // 显示态：只有进度条聚焦时才需要父层截走左右键做精细 seek
     if (progressFocused) {
         return when (key) {
-            Key.DirectionLeft -> PlayerCommand.FineSeek(-fineSeekStepMs(repeatCount, fineStepMs))
-            Key.DirectionRight -> PlayerCommand.FineSeek(fineSeekStepMs(repeatCount, fineStepMs))
+            Key.DirectionLeft -> PlayerCommand.FineSeek(-fineSeekStepMs(repeatCount, fineBackStepMs))
+            Key.DirectionRight -> PlayerCommand.FineSeek(fineSeekStepMs(repeatCount, fineForwardStepMs))
             Key.Menu -> PlayerCommand.OpenSettings
             else -> null
         }

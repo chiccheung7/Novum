@@ -94,24 +94,27 @@ class PlayerDrawerControlsTest {
     }
 
     @Test
-    fun seekStepChangesWithRemoteAndKeepsItsFocus() {
+    fun seekDirectionsChangeIndependentlyWithRemoteAndKeepTheirFocus() {
         showDrawer(DrawerTab.Playback)
         composeRule.onAllNodesWithText("匹配视频刷新率").assertCountEquals(0)
-        focus("快进 / 快退步长")
-        assertProgress("快进 / 快退步长", 0.25f, steps = 3)
-        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
-        composeRule.runOnIdle { assertEquals(15, playbackSettings.value.seekStepSeconds); assertTrue(adjusting) }
-        composeRule.onNodeWithContentDescription("快进 / 快退步长").assertIsFocused()
-        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_LEFT)
-        composeRule.runOnIdle { assertEquals(10, playbackSettings.value.seekStepSeconds) }
-        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        composeRule.runOnIdle { assertEquals(15, playbackSettings.value.seekStepSeconds) }
-        composeRule.runOnIdle { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = 60) }
-        press("快进 / 快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        focus("快退步长")
+        assertProgress("快退步长", 0f, steps = 3)
+        press("快退步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
         composeRule.runOnIdle {
-            assertEquals(60, playbackSettings.value.seekStepSeconds)
+            assertEquals(10, playbackSettings.value.seekBackStepSeconds)
+            assertEquals(10, playbackSettings.value.seekForwardStepSeconds)
+            assertTrue(adjusting)
         }
-        composeRule.onNodeWithContentDescription("快进 / 快退步长").assertIsFocused()
+        composeRule.onNodeWithContentDescription("快退步长").assertIsFocused()
+        press("快退步长", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals(15, playbackSettings.value.seekBackStepSeconds) }
+        focus("快进步长")
+        press("快进步长", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.runOnIdle {
+            assertEquals(15, playbackSettings.value.seekForwardStepSeconds)
+            assertEquals(15, playbackSettings.value.seekBackStepSeconds)
+        }
+        composeRule.onNodeWithContentDescription("快进步长").assertIsFocused()
         savePreview("drawer-playback.png")
     }
 
@@ -350,7 +353,8 @@ class PlayerDrawerControlsTest {
                             liveStats = liveStats,
                             playbackSettings = playbackSettings.value.takeIf { tab == DrawerTab.Playback },
                             onPlaybackSettingsChanged = { playbackChanges++; playbackSettings.value = it },
-                            onSeekStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekStepSeconds = it) },
+                            onSeekForwardStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekForwardStepSeconds = it) },
+                            onSeekBackStepSecondsChanged = { playbackSettings.value = playbackSettings.value.copy(seekBackStepSeconds = it) },
                             introEndMs = introEnd.value,
                             outroStartMs = outroStart.value,
                             onSetIntroEndMarker = { introEnd.value = 80_000L },
@@ -408,7 +412,7 @@ class PlayerDrawerControlsTest {
         ))
     }
 
-    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "快进 / 快退步长", "重置片头标记", "重置片尾标记", "自动跳过片头/片尾")) {
+    private fun target(text: String) = if (text in setOf("音频延迟", "字幕延迟", "字幕高度", "字幕粗细", "显示区域", "时间偏移", "快退步长", "快进步长", "重置片头标记", "重置片尾标记", "自动跳过片头/片尾")) {
         composeRule.onNodeWithContentDescription(text)
     } else {
         composeRule.onNodeWithText(text)

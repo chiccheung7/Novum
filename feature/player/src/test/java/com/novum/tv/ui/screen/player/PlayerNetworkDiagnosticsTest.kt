@@ -89,7 +89,7 @@ class PlayerNetworkDiagnosticsTest {
             compose.onNodeWithText("12.5 MB/s").assertDoesNotExist()
             compose.onNodeWithText("42 秒", substring = true).assertDoesNotExist()
             compose.onNodeWithContentDescription("播放").assertIsFocused()
-            for (label in listOf("后退10秒", "快进10秒", "倍速", "画面比例", "播放设置", "播放进度")) {
+            for (label in listOf("后退5秒", "快进10秒", "倍速", "画面比例", "播放设置", "播放进度")) {
                 compose.onNodeWithContentDescription(label).assertIsDisplayed()
             }
             savePreview()

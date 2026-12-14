@@ -258,7 +258,7 @@ class UhdMediaRepository @Inject constructor(
             }
         val source = latest.firstOrNull { it.libraryId == heroSourceId }
         val hero = source?.items?.filter {
-            it.backdropUrl != null && (preferences.homeHeroIncludeWatched || !it.isPlayed)
+            it.backdropUrl != null
         }?.take(12).orEmpty()
         HomeFeed(hero = heroOverviews.enrich(hero, identity),
             resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,

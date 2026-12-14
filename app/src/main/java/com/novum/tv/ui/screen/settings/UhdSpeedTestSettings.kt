@@ -215,14 +215,7 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
 
         SpeedGauge(speed, peak, averaged = averaged,
             modifier = Modifier.align(Alignment.CenterHorizontally))
-        val elapsed = if (state.running) sample?.elapsedMs else result?.measurement?.elapsedMs
-        if (speed != null && elapsed != null) {
-            Text(stringResource(R.string.uhd_speed_equivalent, rate(speed / 8), elapsed),
-                style = NovumType.Caption, color = NovumPalette.PaperMuted,
-                modifier = Modifier.align(Alignment.CenterHorizontally))
-        }
-
-        SpeedStatistics(peak, downloaded, measuredSize)
+        SpeedStatistics(peak)
         Canvas(Modifier.fillMaxWidth().height(5.dp).testTag("uhd-speed-progress")
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) }) {
             drawLine(NovumPalette.SurfaceHigh, Offset(0f, size.height / 2),
@@ -246,7 +239,7 @@ private fun speedStatus(state: UhdSpeedTestState): String? = when {
         UhdSpeedTestPhase.Report -> R.string.uhd_speed_reporting
     })
     state.error != null -> speedError(state.error)
-    state.result != null -> stringResource(if (state.result.reportSubmitted) R.string.uhd_speed_complete else R.string.uhd_speed_report_failed)
+    state.result != null && !state.result.reportSubmitted -> stringResource(R.string.uhd_speed_report_failed)
     state.cancelled -> stringResource(R.string.uhd_speed_cancelled)
     else -> null
 }
@@ -298,30 +291,17 @@ private fun SpeedGauge(speed: Double?, peak: Double?, averaged: Boolean, modifie
                 style = NovumType.Caption, color = NovumPalette.PaperMuted, textAlign = TextAlign.Center)
             Text(number, style = numberStyle, color = NovumPalette.Paper,
                 textAlign = TextAlign.Center, modifier = Modifier.testTag("uhd-speed-readout"))
+            Text(stringResource(R.string.uhd_speed_unit), style = NovumType.Caption, color = NovumPalette.PaperMuted)
         }
     }
 }
 
 @Composable
-private fun SpeedStatistics(peak: Double?, downloaded: Long, totalMiB: Int) {
+private fun SpeedStatistics(peak: Double?) {
     val peakLabel = stringResource(R.string.uhd_speed_peak)
     val peakValue = peak?.let { stringResource(R.string.uhd_speed_rate, rate(it)) } ?: "—"
-    val downloadedLabel = stringResource(R.string.uhd_speed_downloaded)
-    val downloadedValue = stringResource(R.string.uhd_speed_download_value,
-        rate(downloaded / (1024.0 * 1024)), totalMiB)
-    val fontScale = LocalDensity.current.fontScale
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 600.dp || fontScale > 1.4f) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SpeedStatistic(peakLabel, peakValue)
-                SpeedStatistic(downloadedLabel, downloadedValue)
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                SpeedStatistic(peakLabel, peakValue, Modifier.weight(1f))
-                SpeedStatistic(downloadedLabel, downloadedValue, Modifier.weight(1f))
-            }
-        }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        SpeedStatistic(peakLabel, peakValue)
     }
 }
 

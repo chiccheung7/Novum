@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.settings
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import com.novum.tv.ui.component.LineOption
 import com.novum.tv.ui.component.NovumLinePickerDialog
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.update.installedAppArchitecture
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,7 +102,9 @@ fun SettingsScreen(
 
     var selected by rememberSaveable { mutableStateOf(SettingsSection.Account.name) }
     val selectedSection = SettingsSection.entries.firstOrNull { it.name == selected }
-        ?.takeUnless { it == SettingsSection.Team && !viewModel.nativeFeaturesAvailable }
+        ?.takeUnless {
+            !viewModel.nativeFeaturesAvailable && (it == SettingsSection.Team || it == SettingsSection.Network)
+        }
         ?: SettingsSection.Account
     val sectionFocusers = remember { SettingsSection.entries.associateWith { FocusRequester() } }
     val detailFocus = remember { FocusRequester() }
@@ -108,7 +112,7 @@ fun SettingsScreen(
     var contentHasFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(selectedSection) {
-        if (selectedSection == SettingsSection.Network && viewModel.supportsLinePicker) linePickerViewModel.ensureLoaded()
+        if (selectedSection == SettingsSection.Playback && viewModel.supportsLinePicker) linePickerViewModel.ensureLoaded()
     }
     val currentLine = pickerState.currentLine(pinnedLine)
     val currentLineName = currentLine?.value?.displayName?.takeIf { it.isNotBlank() }
@@ -293,17 +297,12 @@ private fun SectionContent(
     val scrollState = rememberScrollState()
     var confirmLogout by remember { mutableStateOf(false) }
     if (confirmLogout) {
-        NovumConfirmDialog(
-            title = stringResource(R.string.settings_logout_confirm_title),
-            message = stringResource(R.string.settings_logout_confirm_message),
-            confirmText = stringResource(R.string.settings_logout_confirm),
-            cancelText = stringResource(R.string.action_cancel),
+        SettingsLogoutOverlay(
             onConfirm = {
                 confirmLogout = false
                 viewModel.logout(onLoggedOut)
             },
             onCancel = { confirmLogout = false },
-            scrimAlpha = 0.45f,
         )
     }
 
@@ -364,7 +363,11 @@ private fun SectionContent(
                     }
 
                     SettingsSection.Network -> {
-                        // 播放线路置顶；锁定时展示线路名，未锁定时自动选取延迟最低的线路。
+                        if (viewModel.nativeFeaturesAvailable) UhdSpeedTestSettings()
+                    }
+
+                    SettingsSection.Playback -> {
+                        // 线路和 DLNA 均属于播放配置，网络分区只保留测速。
                         if (viewModel.supportsLinePicker) SettingsRow(
                             label = stringResource(R.string.settings_playback_line),
                             value = pinnedLineLabel.ifBlank {
@@ -380,20 +383,10 @@ private fun SectionContent(
                                 onCheckedChange = receiver.onChange,
                             )
                         }
-                        if (viewModel.nativeFeaturesAvailable) UhdSpeedTestSettings()
-                    }
-
-                    SettingsSection.Playback -> {
                         PreferenceRow(
                             stringResource(R.string.settings_pref_quality), QUALITY_OPTIONS,
                             settings.versionStrategy, viewModel::setVersionStrategy,
                         )
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.settings_parallel_buffering),
-                            checked = settings.parallelBuffering,
-                            onCheckedChange = viewModel::setParallelBuffering,
-                        )
-
                         SettingsSwitchRow(
                             text = stringResource(R.string.settings_audio_passthrough),
                             checked = settings.audioPassthrough,
@@ -405,19 +398,21 @@ private fun SectionContent(
                             onCheckedChange = viewModel::setAutoSkipMarkers,
                         )
                         SettingsChoiceRow(
-                            label = stringResource(R.string.settings_seek_step),
+                            label = stringResource(R.string.settings_seek_back_step),
                             options = SEEK_STEP_STEPS.map { stringResource(R.string.settings_seconds, it) },
-                            selectedIndex = SEEK_STEP_STEPS.indexOf(settings.seekStepSeconds),
-                            fallbackValue = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
-                            onSelect = viewModel::setSeekStepSecondsLevel,
+                            selectedIndex = SEEK_STEP_STEPS.indexOf(settings.seekBackStepSeconds),
+                            fallbackValue = stringResource(R.string.settings_seconds, settings.seekBackStepSeconds),
+                            onSelect = viewModel::setSeekBackStepSecondsLevel,
                         )
-                        // 自动连播默认开启，片尾倒计时 10 秒，任意键取消。
+                        SettingsChoiceRow(
+                            label = stringResource(R.string.settings_seek_forward_step),
+                            options = SEEK_STEP_STEPS.map { stringResource(R.string.settings_seconds, it) },
+                            selectedIndex = SEEK_STEP_STEPS.indexOf(settings.seekForwardStepSeconds),
+                            fallbackValue = stringResource(R.string.settings_seconds, settings.seekForwardStepSeconds),
+                            onSelect = viewModel::setSeekForwardStepSecondsLevel,
+                        )
+                        // 自动连播固定开启，片尾 10 秒窗口触发，任意键取消。
                         // 季末 nextEpisodeId 为 null，播放结束返回详情页。
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.settings_autoplay_next),
-                            checked = settings.autoPlayNext,
-                            onCheckedChange = viewModel::setAutoPlayNext,
-                        )
                     }
 
                     SettingsSection.Subtitle -> {
@@ -502,16 +497,13 @@ private fun SectionContent(
                     }
 
                     SettingsSection.About -> {
+                        val architecture = installedAppArchitecture(
+                            nativeLibraryDir = context.applicationInfo.nativeLibraryDir,
+                            deviceSupportedAbis = Build.SUPPORTED_ABIS.toList(),
+                        )
                         InfoRow(
                             label = stringResource(R.string.settings_version),
-                            value = BuildConfig.VERSION_NAME,
-                        )
-                        val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-                        SettingsUpdate(
-                            state = updateState,
-                            onCheck = viewModel::checkForUpdate,
-                            onDownload = viewModel::downloadUpdate,
-                            onCancelDownload = viewModel::cancelUpdateDownload,
+                            value = "$architecture ${BuildConfig.VERSION_NAME}",
                         )
                         // 文案在组合期解析，配置变化会自动重读；回调里只做展示
                         val clearCacheToast = stringResource(R.string.toast_cache_cleared)
@@ -528,6 +520,13 @@ private fun SectionContent(
                                     toastSink.show(clearCacheToast)
                                 }
                             },
+                        )
+                        val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+                        SettingsUpdate(
+                            state = updateState,
+                            onCheck = viewModel::checkForUpdate,
+                            onDownload = viewModel::downloadUpdate,
+                            onCancelDownload = viewModel::cancelUpdateDownload,
                         )
                     }
 

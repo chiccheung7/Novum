@@ -65,7 +65,7 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun localPlaybackOptionsPersistAcrossAnUnrelatedWrite() = runTest {
+    fun fixedPlaybackDefaultsPersistAcrossAnUnrelatedWrite() = runTest {
         val dataStore = createDataStore()
         val repository = DataStoreSettingsRepository(dataStore)
         repository.update { it.copy(
@@ -76,7 +76,7 @@ class DataStoreSettingsRepositoryTest {
 
         val saved = DataStoreSettingsRepository(dataStore).settings.first()
         assertFalse(saved.frameRateMatching)
-        assertFalse(saved.parallelBuffering)
+        assertTrue(saved.parallelBuffering)
     }
 
     @Test
@@ -105,17 +105,18 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun parallelBufferingSurvivesClosingAndReopeningTheSettingsFile() = runTest {
-        val writerJob = SupervisorJob()
-        try {
-            val repository = CoroutineScope(coroutineContext + writerJob).createRepository()
-            repository.update { it.copy(parallelBuffering = false) }
-            repository.update { it.copy(subtitleSize = 4) }
-        } finally {
-            writerJob.cancelAndJoin()
-        }
-        val reopened = createRepository().settings.first()
-        assertFalse(reopened.parallelBuffering)
+    fun legacyDisabledParallelBufferingIsIgnoredAndRemoved() = runTest {
+        val dataStore = createDataStore()
+        val legacy = booleanPreferencesKey("parallel_buffering")
+        dataStore.edit { it[legacy] = false }
+        assertTrue(DataStoreSettingsRepository(dataStore).settings.first().parallelBuffering)
+
+        val repository = DataStoreSettingsRepository(dataStore)
+        repository.update { it.copy(parallelBuffering = false) }
+        repository.update { it.copy(subtitleSize = 4) }
+        val reopened = DataStoreSettingsRepository(dataStore).settings.first()
+        assertTrue(reopened.parallelBuffering)
+        assertNull(dataStore.data.first()[legacy])
         assertEquals(4, reopened.subtitleSize)
     }
 
@@ -236,18 +237,22 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun seekStepPersistsAndClampsToSupportedRange() = runTest {
+    fun seekForwardAndBackStepsPersistAndClampIndependently() = runTest {
         val repository = createRepository()
-        assertEquals(10, repository.settings.first().seekStepSeconds)
+        assertEquals(10, repository.settings.first().seekForwardStepSeconds)
+        assertEquals(5, repository.settings.first().seekBackStepSeconds)
 
-        repository.update { it.copy(seekStepSeconds = 30) }
-        assertEquals(30, repository.settings.first().seekStepSeconds)
+        repository.update { it.copy(seekForwardStepSeconds = 30) }
+        assertEquals(30, repository.settings.first().seekForwardStepSeconds)
+        assertEquals(5, repository.settings.first().seekBackStepSeconds)
 
-        repository.update { it.copy(seekStepSeconds = 99) }
-        assertEquals(60, repository.settings.first().seekStepSeconds)
+        repository.update { it.copy(seekBackStepSeconds = 60) }
+        assertEquals(30, repository.settings.first().seekForwardStepSeconds)
+        assertEquals(60, repository.settings.first().seekBackStepSeconds)
 
-        repository.update { it.copy(seekStepSeconds = Int.MIN_VALUE) }
-        assertEquals(3, repository.settings.first().seekStepSeconds)
+        repository.update { it.copy(seekForwardStepSeconds = 99, seekBackStepSeconds = Int.MIN_VALUE) }
+        assertEquals(60, repository.settings.first().seekForwardStepSeconds)
+        assertEquals(3, repository.settings.first().seekBackStepSeconds)
     }
 
     @Test
@@ -256,47 +261,52 @@ class DataStoreSettingsRepositoryTest {
         val writerScope = CoroutineScope(coroutineContext + writerJob)
         try {
             val repository = writerScope.createRepository()
-            repository.update { it.copy(seekStepSeconds = 15) }
+            repository.update { it.copy(seekForwardStepSeconds = 15, seekBackStepSeconds = 30) }
             repository.update { it.copy(audioPassthrough = false) }
         } finally {
             writerJob.cancelAndJoin()
         }
 
         val reopened = createRepository().settings.first()
-        assertEquals(15, reopened.seekStepSeconds)
+        assertEquals(15, reopened.seekForwardStepSeconds)
+        assertEquals(30, reopened.seekBackStepSeconds)
         assertFalse(reopened.audioPassthrough)
     }
 
     @Test
-    fun seekStepLegacyValueAndSharedOptionsStayCompatible() = runTest {
+    fun legacyStepMigratesToBothDirectionsWhileNewKeysStayIndependent() = runTest {
         val dataStore = createDataStore()
         dataStore.edit { it[intPreferencesKey("seek_step_seconds")] = 7 }
         val repository = DataStoreSettingsRepository(dataStore)
-        assertEquals("Retain valid custom seconds from previous versions", 7, repository.settings.first().seekStepSeconds)
+        assertEquals("Retain legacy custom forward seconds", 7, repository.settings.first().seekForwardStepSeconds)
+        assertEquals("Retain legacy custom back seconds", 7, repository.settings.first().seekBackStepSeconds)
         assertEquals(listOf(5, 10, 15, 30, 60), SEEK_STEP_STEPS)
-        assertEquals(AppSettings().seekStepSeconds, DEFAULT_SEEK_STEP_SECONDS)
-        SEEK_STEP_STEPS.forEach { seconds ->
-            repository.update { it.copy(seekStepSeconds = seconds) }
-            assertEquals(seconds, repository.settings.first().seekStepSeconds)
-        }
+        assertEquals(10, AppSettings().seekForwardStepSeconds)
+        assertEquals(5, AppSettings().seekBackStepSeconds)
+
+        repository.update { it.copy(seekForwardStepSeconds = 30, seekBackStepSeconds = 5) }
+        assertEquals(30, repository.settings.first().seekForwardStepSeconds)
+        assertEquals(5, repository.settings.first().seekBackStepSeconds)
+        assertFalse("Legacy preference is retired after migration", dataStore.data.first().asMap().keys.any { it.name == "seek_step_seconds" })
     }
 
     @Test
-    fun heroSourceAndRewatchPreferencePersistWithAccountOwnership() = runTest {
+    fun heroSourcePersistsWithAccountOwnershipAndLegacyWatchedFilterIsRemoved() = runTest {
         val dataStore = createDataStore()
+        val oldWatchedFilter = booleanPreferencesKey("home_hero_include_watched")
+        dataStore.edit { it[oldWatchedFilter] = false }
         val repository = DataStoreSettingsRepository(dataStore)
         val defaults = repository.settings.first()
         assertEquals("", defaults.homeHeroSourceId)
-        assertFalse(defaults.homeHeroIncludeWatched)
         assertNull(defaults.homeHeroSourceIdFor("account-a"))
 
-        repository.update { it.copy(homeHeroSourceId = "library-7", homeHeroSourceAccountKey = "account-a", homeHeroIncludeWatched = true) }
+        repository.update { it.copy(homeHeroSourceId = "library-7", homeHeroSourceAccountKey = "account-a") }
         repository.update { it.copy(audioPassthrough = false) }
 
         val saved = DataStoreSettingsRepository(dataStore).settings.first()
         assertEquals("library-7", saved.homeHeroSourceIdFor("account-a"))
         assertEquals("account-a", saved.homeHeroSourceAccountKey)
-        assertTrue(saved.homeHeroIncludeWatched)
+        assertNull(dataStore.data.first()[oldWatchedFilter])
         assertNull(saved.homeHeroSourceIdFor("account-b"))
         assertNull(saved.homeHeroSourceIdFor(null))
         assertNull(saved.copy(homeHeroSourceAccountKey = "").homeHeroSourceIdFor("account-a"))
@@ -317,16 +327,17 @@ class DataStoreSettingsRepositoryTest {
     }
 
     @Test
-    fun persistsAutoPlayNextToggle() = runTest {
-        val repository = createRepository()
-        assertTrue("自动连播默认开启", repository.settings.first().autoPlayNext)
+    fun legacyDisabledAutoPlayIsIgnoredAndRemoved() = runTest {
+        val dataStore = createDataStore()
+        val legacy = booleanPreferencesKey("auto_play_next")
+        dataStore.edit { it[legacy] = false }
+        val repository = DataStoreSettingsRepository(dataStore)
+        assertTrue("自动连播固定开启", repository.settings.first().autoPlayNext)
 
         repository.update { it.copy(autoPlayNext = false) }
 
-        assertFalse(
-            "关闭自动连播后必须真的写盘，否则每次启动都会回落到默认 true",
-            repository.settings.first().autoPlayNext,
-        )
+        assertTrue(repository.settings.first().autoPlayNext)
+        assertNull(dataStore.data.first()[legacy])
     }
 
     @Test

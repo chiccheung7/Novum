@@ -95,7 +95,7 @@ class SettingsTabNavigationTest {
         composeRule.onNode(hasText("播放设置") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNodeWithContentDescription("优先视频质量").assertIsFocused()
+        composeRule.onNodeWithContentDescription("播放线路").assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.onNode(hasText("播放设置") and hasClickAction()).assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { assertTrue(backCount == 0) }
@@ -116,19 +116,18 @@ class SettingsTabNavigationTest {
     }
 
     @Test
-    fun reopeningAPreferencePageKeepsItsSelectedValuesAndItsSidebarAvailable() {
+    fun appearanceHasNoWatchedFilterControlAndKeepsItsSidebarAvailable() {
         mount()
         val appearance = composeRule.onNode(hasText("首页与外观") and hasClickAction())
         appearance.performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.onNodeWithContentDescription("包含已看作品")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithContentDescription("包含已看作品").assertDoesNotExist()
+        composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         appearance.assertIsFocused()
         composeRule.onNode(hasText("账户信息") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
         appearance.performSemanticsAction(SemanticsActions.RequestFocus)
-        composeRule.onNodeWithContentDescription("包含已看作品").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("包含已看作品").assertDoesNotExist()
         composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsDisplayed()
         composeRule.onNodeWithText("所有设置").assertDoesNotExist()
     }

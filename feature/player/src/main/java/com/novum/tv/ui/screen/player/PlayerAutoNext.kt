@@ -25,7 +25,7 @@ internal fun validatedOutroStartMs(durationMs: Long, introEndMs: Long?, outroSta
 /** 自动连播倒计时长度（10 秒）。 */
 internal const val AUTO_NEXT_COUNTDOWN_MS = 10_000L
 
-/** 自动连播倒计时秒数上限（展示取整用）。 */
+/** 自动切集窗口秒数上限，用于内部剩余时长计算。 */
 internal const val AUTO_NEXT_COUNTDOWN_S = 10
 
 /** 自动连播切换点距结尾的留量。 */

@@ -96,7 +96,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun savesHeroLibraryByIdForTheCurrentAccountAndKeepsTheRewatchPreference() = runTest {
+    fun savesHeroLibraryByIdForTheCurrentAccount() = runTest {
         val holder = SessionHolder().apply {
             update(Session("https://media.example", "test-token", "user-1", "User", "", "device-1"))
         }
@@ -109,12 +109,9 @@ class SettingsViewModelTest {
             assertEquals("library-1", selected.homeHeroSourceId)
             assertEquals(holder.playbackPrefsNamespace(), selected.homeHeroSourceAccountKey)
             assertEquals("library-1", viewModel.homeHeroSourceId(selected))
-            viewModel.setHomeHeroIncludeWatched(true)
-            val rewatch = awaitSuccess().data
-            assertTrue(rewatch.homeHeroIncludeWatched)
-            assertEquals("library-1", rewatch.homeHeroSourceId)
+            assertEquals("library-1", selected.homeHeroSourceId)
             holder.update(Session("https://media.example", "other-token", "user-2", "Other", "", "device-1"))
-            assertEquals("", viewModel.homeHeroSourceId(rewatch))
+            assertEquals("", viewModel.homeHeroSourceId(selected))
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -173,36 +170,25 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun togglesParallelBuffering() = runTest {
-        val repository = FakeSettingsRepository()
-        val (viewModel, toast) = viewModel(repository)
-
-        viewModel.uiState.test {
-            awaitSuccess()
-            viewModel.setParallelBuffering(false)
-            assertTrue(toast.texts.isEmpty())
-            val updated = awaitSuccess()
-            assertFalse(updated.data.parallelBuffering)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun seekStepSelectorUsesTheSharedAbsoluteLevelsWithoutResettingPlaybackOptions() = runTest {
+    fun seekDirectionsUseIndependentAbsoluteLevels() = runTest {
         val repository = FakeSettingsRepository()
         val (viewModel, _) = viewModel(repository)
 
         viewModel.uiState.test {
             awaitSuccess()
             SEEK_STEP_STEPS.forEachIndexed { level, seconds ->
-                viewModel.setSeekStepSecondsLevel(level)
+                viewModel.setSeekForwardStepSecondsLevel(level)
                 val saved = awaitSuccess().data
-                assertEquals(seconds, saved.seekStepSeconds)
+                assertEquals(seconds, saved.seekForwardStepSeconds)
             }
-            viewModel.setSeekStepSecondsLevel(-1)
-            assertEquals(SEEK_STEP_STEPS.first(), awaitSuccess().data.seekStepSeconds)
-            viewModel.setSeekStepSecondsLevel(Int.MAX_VALUE)
-            assertEquals(SEEK_STEP_STEPS.last(), awaitSuccess().data.seekStepSeconds)
+            viewModel.setSeekBackStepSecondsLevel(Int.MAX_VALUE)
+            val withBackLevel = awaitSuccess().data
+            assertEquals(SEEK_STEP_STEPS.last(), withBackLevel.seekBackStepSeconds)
+            assertEquals(SEEK_STEP_STEPS.last(), withBackLevel.seekForwardStepSeconds)
+            viewModel.setSeekForwardStepSecondsLevel(-1)
+            val withForwardLevel = awaitSuccess().data
+            assertEquals(SEEK_STEP_STEPS.first(), withForwardLevel.seekForwardStepSeconds)
+            assertEquals(SEEK_STEP_STEPS.last(), withForwardLevel.seekBackStepSeconds)
             cancelAndIgnoreRemainingEvents()
         }
     }
@@ -222,7 +208,7 @@ class SettingsViewModelTest {
 
     @Test
     fun markerSkipSwitchUpdatesWithoutErasingOtherPreferences() = runTest {
-        val initial = AppSettings(seekStepSeconds = 30, subtitleSize = 4)
+        val initial = AppSettings(seekForwardStepSeconds = 30, seekBackStepSeconds = 15, subtitleSize = 4)
         val repository = FakeSettingsRepository(initial)
         val (viewModel, _) = viewModel(repository)
 

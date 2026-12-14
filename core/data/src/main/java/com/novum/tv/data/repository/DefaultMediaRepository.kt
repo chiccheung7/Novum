@@ -487,7 +487,6 @@ class DefaultMediaRepository @Inject constructor(
                 val hero = if (sourceId == null) emptyList() else heroPool.select(
                     owner = owner,
                     sourceId = sourceId,
-                    includeWatched = preferences.homeHeroIncludeWatched,
                     force = forceHero,
                     sourceItems = sourceItems,
                     reserved = reserved,

@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.settings
 
+import android.os.Build
 import android.app.Application
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -22,16 +23,17 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHasNoClickAction
-import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performKeyInput
@@ -51,6 +53,7 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.BuildConfig
+import com.novum.tv.update.installedAppArchitecture
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
 import com.novum.tv.data.remote.emby.SessionHolder
@@ -111,9 +114,10 @@ class SettingsScreenLayoutTest {
         var backCount = 0
         showSettings(startSection = null, onBack = { backCount++ })
         composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsFocused()
-        listOf("首页与外观", "播放设置", "字幕与弹幕", "网络与测速", "关于").forEach {
+        listOf("首页与外观", "播放设置", "字幕与弹幕", "关于").forEach {
             composeRule.onNode(hasText(it) and hasClickAction()).assertIsDisplayed()
         }
+        composeRule.onNode(hasText("网络与测速") and hasClickAction()).assertDoesNotExist()
         composeRule.onAllNodesWithText("数据与缓存").assertCountEquals(0)
         composeRule.onAllNodesWithText("团队管理").assertCountEquals(0)
         savePreview("settings-categories.png")
@@ -281,7 +285,7 @@ class SettingsScreenLayoutTest {
             ),
             session = session,
         )
-        selectSection("网络与测速")
+        selectSection("播放设置")
 
         composeRule.onNodeWithText("中国大陆优化").assertIsDisplayed()
         composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
@@ -301,7 +305,7 @@ class SettingsScreenLayoutTest {
             ),
             session = session,
         )
-        selectSection("网络与测速")
+        selectSection("播放设置")
 
         composeRule.onNodeWithText("播放线路").assertIsDisplayed()
         composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
@@ -345,7 +349,11 @@ class SettingsScreenLayoutTest {
         composeRule.onNodeWithText("架构版本").assertDoesNotExist()
         composeRule.onNodeWithText("检查 GitHub 稳定版").assertDoesNotExist()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
-        composeRule.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
+        val architecture = installedAppArchitecture(
+            nativeLibraryDir = composeRule.activity.applicationInfo.nativeLibraryDir,
+            deviceSupportedAbis = Build.SUPPORTED_ABIS.toList(),
+        )
+        composeRule.onNodeWithText("$architecture ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").assertIsDisplayed()
         composeRule.onNodeWithText("清除图片缓存").assertIsDisplayed()
         composeRule.onNodeWithText("数据与缓存").assertDoesNotExist()
@@ -354,12 +362,12 @@ class SettingsScreenLayoutTest {
             .fetchSemanticsNode().boundsInRoot
         val clearCacheBounds = composeRule.onNode(hasText("清除图片缓存") and hasClickAction())
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("关于页的可操作项连续排列", updateBounds.bottom < clearCacheBounds.top)
+        assertTrue("图片缓存位于应用更新前", clearCacheBounds.bottom < updateBounds.top)
         savePreview("settings-about.png")
-        composeRule.onNode(hasText("检查更新") and hasClickAction())
+        composeRule.onNode(hasText("清除图片缓存") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
-        composeRule.onNode(hasText("清除图片缓存") and hasClickAction()).assertIsFocused()
+        composeRule.onNode(hasText("检查更新") and hasClickAction()).assertIsFocused()
     }
 
     @Test
@@ -391,19 +399,13 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun emptyLibrariesKeepTheRewatchSettingUsable() {
+    fun appearanceHidesTheRemovedWatchedFilter() {
         showSettings()
         selectSection("首页与外观")
         composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
         composeRule.onNodeWithText("暂无可用媒体库").assertIsDisplayed()
         composeRule.onNodeWithText("推荐来源").assertHasNoClickAction()
-        val rewatch = composeRule.onNodeWithContentDescription("包含已看作品")
-        assertEquals("关", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        rewatch.performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.waitForIdle()
-        selectSection("账户信息")
-        selectSection("首页与外观")
-        assertEquals("开", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onNodeWithContentDescription("包含已看作品").assertDoesNotExist()
         savePreview("settings-home.png")
     }
 
@@ -444,17 +446,19 @@ class SettingsScreenLayoutTest {
         val actionRow = composeRule.onNodeWithContentDescription("优先视频质量")
             .fetchSemanticsNode().boundsInRoot
         composeRule.onAllNodesWithText("匹配视频刷新率").assertCountEquals(0)
-        composeRule.onNodeWithContentDescription("多线程缓冲").performScrollTo()
-        val switchRow = composeRule.onNodeWithContentDescription("多线程缓冲")
+        composeRule.onAllNodesWithContentDescription("多线程缓冲").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("自动联播").assertCountEquals(0)
+        composeRule.onAllNodesWithText("多线程缓冲").assertCountEquals(0)
+        val switchRow = composeRule.onNodeWithContentDescription("音频直通")
             .fetchSemanticsNode().boundsInRoot
         assertTrue("Only the value is inside the focus target", actionLabel.right < actionRow.left)
         composeRule.onNodeWithText("优先视频质量").assertHasNoClickAction()
-        composeRule.onNodeWithText("多线程缓冲").assertHasNoClickAction()
+        composeRule.onNodeWithText("音频直通").assertHasNoClickAction()
         assertEquals("开关和选项的右侧对齐", actionRow.right, switchRow.right, 0.5f)
-        val seek = composeRule.onNodeWithContentDescription("快进 / 快退步长").performScrollTo()
-        assertEquals("快进 / 快退步长 应与动作行标签同列", actionLabel.left, textBounds("快进 / 快退步长").left, 0.5f)
-        assertEquals(actionRow.right, seek.fetchSemanticsNode().boundsInRoot.right, 0.5f)
-        assertEquals("10 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        val backStep = composeRule.onNodeWithContentDescription("快退步长").performScrollTo()
+        assertEquals("5 秒", backStep.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        val forwardStep = composeRule.onNodeWithContentDescription("快进步长").performScrollTo()
+        assertEquals("10 秒", forwardStep.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         assertHintAbsent("播放行为")
         assertHintAbsent("弹幕显示")
         assertHintAbsent("这些选项影响后续播放；音频直通还取决于电视和音响支持。")
@@ -464,33 +468,46 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun dpadMovesBetweenValuesAndLeftReturnsToTheSectionWithoutEditing() {
+    fun playbackSwitchChangesOnlyOnCenterAndLeftReturnsToTheSection() {
         showSettings()
         selectSection("播放设置")
         val category = composeRule.onNode(hasText("播放设置") and hasClickAction())
-        val action = composeRule.onNodeWithContentDescription("优先视频质量")
-        action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        val switch = composeRule.onNodeWithContentDescription("多线程缓冲")
-        switch.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        val switch = composeRule.onNodeWithContentDescription("音频直通")
+        switch.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         assertEquals("关", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         switch.performKeyInput { pressKey(Key.DirectionRight) }
         switch.assertIsFocused()
         assertEquals("关", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         switch.performKeyInput { pressKey(Key.DirectionLeft) }
         category.assertIsFocused().assertIsSelected().performKeyInput { pressKey(Key.DirectionRight) }
-        switch.assertIsFocused().performKeyInput { repeat(3) { pressKey(Key.DirectionDown) } }
-        val seek = composeRule.onNodeWithContentDescription("快进 / 快退步长")
-        seek.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNode(hasText("10 秒") and hasAnyAncestor(isDialog())).assertIsFocused().assertIsSelected()
-            .performKeyInput { pressKey(Key.DirectionDown) }
-        assertEquals("10 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        composeRule.onNode(hasText("15 秒") and hasAnyAncestor(isDialog())).assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionCenter) }
-        seek.assertIsFocused()
-        assertEquals("15 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        seek.performKeyInput { pressKey(Key.DirectionLeft) }
-        category.assertIsFocused().assertIsSelected()
-        assertEquals("15 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        switch.assertIsFocused()
+        composeRule.onAllNodesWithContentDescription("多线程缓冲").assertCountEquals(0)
+        composeRule.onAllNodesWithText("自动联播").assertCountEquals(0)
+    }
+
+    @Test
+    fun forwardAndBackStepsCanBeSelectedIndependently() {
+        showSettings()
+        selectSection("播放设置")
+        val back = composeRule.onNodeWithContentDescription("快退步长").performScrollTo()
+        val forward = composeRule.onNodeWithContentDescription("快进步长").performScrollTo()
+        assertEquals("5 秒", back.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("10 秒", forward.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+
+        back.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("15 秒") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("15 秒", back.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("10 秒", forward.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("30 秒") and hasAnyAncestor(isDialog()))
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("15 秒", back.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertEquals("30 秒", forward.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
     }
 
     @Test
@@ -512,6 +529,11 @@ class SettingsScreenLayoutTest {
         composeRule.onNode(hasText("退出登录") and hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("退出登录？").assertIsDisplayed()
+        val overlayBounds = composeRule.onNodeWithTag(SETTINGS_LOGOUT_OVERLAY_TAG)
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("logout confirmation should occupy a wide lower-screen overlay", overlayBounds.width > 900f)
+        assertTrue("logout confirmation should be anchored near the lower screen edge", overlayBounds.bottom > 600f)
+        composeRule.onNodeWithText("取消").assertIsFocused()
         composeRule.runOnIdle { assertTrue(!loggedOut) }
 
         composeRule.onNodeWithText("取消").performSemanticsAction(SemanticsActions.OnClick)

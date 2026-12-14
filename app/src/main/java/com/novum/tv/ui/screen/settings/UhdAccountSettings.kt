@@ -68,15 +68,15 @@ internal fun UhdAccountContent(
     val traffic = state.traffic
     val used = traffic?.long("used_bytes")
     val limit = traffic?.long("limit_bytes")
-    if (userName.isNotBlank() || planName != null || expires != null || used != null) {
+    if (userName.isNotBlank() || planName != null || expires != null || used != null || limit != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (userName.isNotBlank()) InfoRow(stringResource(R.string.settings_connection), userName)
             if (planName != null) InfoRow(stringResource(R.string.uhd_account_plan), planName)
             if (expires != null) InfoRow(stringResource(R.string.uhd_account_expires), expires)
-            if (used != null) InfoRow(stringResource(R.string.uhd_account_traffic), when {
-                traffic.bool("display_unlimited_traffic") == true -> stringResource(R.string.uhd_account_traffic_unlimited, gib(used))
-                limit != null -> gib(used) + " / " + gib(limit)
-                else -> gib(used)
+            if (used != null || limit != null) InfoRow(stringResource(R.string.uhd_account_remaining_traffic), when {
+                traffic.bool("display_unlimited_traffic") == true -> stringResource(R.string.uhd_account_unlimited)
+                limit != null -> gib((limit - (used ?: 0L)).coerceAtLeast(0L))
+                else -> "—"
             })
         }
     }

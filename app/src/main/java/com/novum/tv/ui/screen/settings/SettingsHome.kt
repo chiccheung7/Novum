@@ -37,9 +37,4 @@ internal fun HomeRecommendationSettings(settings: AppSettings, viewModel: Settin
             onSelect = { index -> viewModel.setHomeHeroSource(libraries[index].id) },
         )
     }
-    SettingsSwitchRow(
-        text = stringResource(R.string.settings_home_include_watched),
-        checked = settings.homeHeroIncludeWatched,
-        onCheckedChange = viewModel::setHomeHeroIncludeWatched,
-    )
 }

@@ -145,8 +145,10 @@ internal fun PlayerStage(
     subtitleOffsetLevel: Int = 0,
     introEndMs: Long? = null,
     outroStartMs: Long? = null,
-    seekStepSeconds: Int = 10,
-    onSeekStepSecondsChanged: (Int) -> Unit = {},
+    seekForwardStepSeconds: Int = 10,
+    seekBackStepSeconds: Int = 5,
+    onSeekForwardStepSecondsChanged: (Int) -> Unit = {},
+    onSeekBackStepSecondsChanged: (Int) -> Unit = {},
     onSetIntroEndMarker: (Long?) -> Unit = {},
     onSetOutroStartMarker: (Long?) -> Unit = {},
     subtitlesEnabled: Boolean,
@@ -184,7 +186,7 @@ internal fun PlayerStage(
     networkSample: (() -> NetworkTransferSample)? = null,
     /** 系统报告的显示模式文本（null = 拿不到 Display）。 */
     displayModeText: () -> String? = { null },
-    /** 自动连播（设置，默认开）：片尾窗口倒计时 10 秒归零换集。 */
+    /** 自动连播固定开启：片尾 10 秒窗口开始后自动切集，用户交互可取消。 */
     autoPlayNext: Boolean = true,
     /** 弹幕会话（配置/加载状态/数据/偏移/搜索流程）。 */
     danmu: DanmuSession = DanmuSession(),
@@ -303,15 +305,14 @@ internal fun PlayerStage(
     // 临近结束「下一集」浮钮：最后 60 秒且确有下一集时浮出
     // 出现即落焦（OK 直接切集）；Back 收起后本集不再弹出（片尾仍会自动退出）。
     // 位置/时长是 500ms 高频 State，包 derivedStateOf——只在布尔翻转时才重组本层
-    // 自动连播（默认开 / 10 秒 / 季末回详情）状态先行声明
-    // （showNextEpisode 的让位条件引用 autoNextSecondsLeft）：季末语义天然满足
-    // nextEpisodeId 由 ViewModel 按同季分集推导、季末为 null → 无倒计时 → 播放
+    // 自动连播（固定开启 / 10 秒 / 季末回详情）状态先行声明。
+    // nextEpisodeId 由 ViewModel 按同季分集推导，季末为 null → 不自动切集 → 播放
     // 结束走既有退出链路回详情页。归零换集走 onOpenEpisode（与浮钮/抽屉选集同
     // 链路，替换当前播放页）；任意键取消且键照常生效。
     var autoNextCancelled by remember { mutableStateOf(false) }
     var autoNextFired by remember { mutableStateOf(false) }
 
-    /** 倒计时剩余秒数（0 = 不在场）。由播放位置驱动——暂停即冻结，不偷跑。 */
+    /** 内部自动切集计时剩余秒数（0 = 未开始）。暂停时冻结，不在画面上展示。 */
     val autoNextSecondsLeft = remember { mutableIntStateOf(0) }
     // 采集闭包经 rememberUpdatedState 取最新参数（LaunchedEffect(plan.url) 不随参数重启）
     val autoNextEnabledLive by rememberUpdatedState(autoPlayNext)
@@ -332,9 +333,7 @@ internal fun PlayerStage(
     val showNextEpisode by remember(nextEpisodeId) {
         derivedStateOf {
             nextEpisodeId != null && !nextEpisodeDismissed && duration.longValue > 0 &&
-                duration.longValue - position.longValue in 1..NEXT_EPISODE_WINDOW_MS &&
-                // 自动连播倒计时在场时让位（同槽位；取消后倒计时退场即恢复）
-                autoNextSecondsLeft.intValue == 0
+                duration.longValue - position.longValue in 1..NEXT_EPISODE_WINDOW_MS
         }
     }
     val nextEpisodeFocusWindow by remember(nextEpisodeId) {
@@ -702,7 +701,7 @@ internal fun PlayerStage(
     }
 
     // 「下一集」浮钮只在片尾最终 10 秒窗口落焦：出现得较早时不打断正常播放，
-    // 控制条/抽屉/确认框在场时也不接手焦点。自动连播倒计时浮层本身不抢焦。
+    // 控制条/抽屉/确认框在场时也不接手焦点。自动切集期间不显示倒计时提示。
     // 必须声明在「焦点跟随显隐」之后：控制条隐藏瞬间两边都要落焦，后声明者
     // 后恢复执行，浮钮落焦胜出
     LaunchedEffect(nextEpisodeFocusWindow, controlsVisible, peeked, drawerVisible, confirmExit) {
@@ -783,8 +782,8 @@ internal fun PlayerStage(
                 else if (player.playWhenReady) player.pause() else player.play()
             }
 
-            ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekStepSeconds * 1_000L))
-            ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekStepSeconds * 1_000L))
+            ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekBackStepSeconds * 1_000L))
+            ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekForwardStepSeconds * 1_000L))
 
             ControlItem.Speed -> if (timelineLockedLive) { notice = partyControlLocked } else { speedPickerVisible = true }
 
@@ -862,7 +861,7 @@ internal fun PlayerStage(
                 // be triggered behind it even by an explicitly routed key event.
                 if (playbackFailed) return@onPreviewKeyEvent true
 
-                // 自动连播倒计时：任意键取消且键照常生效——放在管线
+                // 自动切集计时：任意键取消且键照常生效——放在管线
                 // 最前，返回键也先取消再走确认退出（倒计时不会在确认框在场时悄悄触发）
                 if (autoNextSecondsLeft.intValue > 0) autoNextCancelled = true
 
@@ -885,13 +884,13 @@ internal fun PlayerStage(
 
                         Key.DirectionLeft -> {
                             requestPlayerFocus(rootRequester)
-                            seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
+                            seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount, seekBackStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
 
                         Key.DirectionRight -> {
                             requestPlayerFocus(rootRequester)
-                            seekBy(seekStepMs(event.nativeKeyEvent.repeatCount, seekStepSeconds * 1_000L))
+                            seekBy(seekStepMs(event.nativeKeyEvent.repeatCount, seekForwardStepSeconds * 1_000L))
                             return@onPreviewKeyEvent true
                         }
 
@@ -918,8 +917,10 @@ internal fun PlayerStage(
                     progressFocused = focusedItem == ControlItem.Progress,
                     confirmVisible = confirmExit,
                     overlayActionFocused = playbackFailed,
-                    coarseStepMs = seekStepSeconds * 1_000L,
-                    fineStepMs = seekStepSeconds * 1_000L,
+                    coarseBackStepMs = seekBackStepSeconds * 1_000L,
+                    coarseForwardStepMs = seekForwardStepSeconds * 1_000L,
+                    fineBackStepMs = seekBackStepSeconds * 1_000L,
+                    fineForwardStepMs = seekForwardStepSeconds * 1_000L,
                 )
 
                 // 可见态下任何按键都重置自动隐藏计时（包括交给焦点系统处理的那些）
@@ -1057,7 +1058,8 @@ internal fun PlayerStage(
             focusedItem = focusedItem,
             speedText = speedLabel(speed),
             scaleText = scaleText,
-            seekStepSeconds = seekStepSeconds,
+            seekForwardStepSeconds = seekForwardStepSeconds,
+            seekBackStepSeconds = seekBackStepSeconds,
             alpha = controlsAlpha,
             position = position,
             duration = duration,
@@ -1099,43 +1101,6 @@ internal fun PlayerStage(
             }
         }
 
-        // 自动连播倒计时：占「下一集」浮钮同槽位（浮钮在场时让位）。
-        // 纯信息层不抢焦——任意键取消且键照常生效（根节点按键管线最前统一处理）
-        // 秒数由播放位置驱动，暂停即冻结
-        AnimatedVisibility(
-            visible = autoNextSecondsLeft.intValue > 0,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd),
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(
-                        end = NovumDimens.SafeHorizontal,
-                        bottom = NEXT_EPISODE_BOTTOM_PAD,
-                    )
-                    .clip(NovumShapes.Pill)
-                    .background(NovumPalette.Scrim)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    text = stringResource(
-                        R.string.player_autonext_countdown,
-                        autoNextSecondsLeft.intValue,
-                    ),
-                    style = NovumType.ButtonLg,
-                    color = NovumPalette.Paper,
-                )
-                Text(
-                    text = stringResource(R.string.player_autonext_cancel_hint),
-                    style = NovumType.Caption,
-                    color = NovumPalette.PaperMuted,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-        }
-
         NoticeBanner(
             notice = notice,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -1152,7 +1117,8 @@ internal fun PlayerStage(
                 onClose = { handleBackKey() },
                 playbackSettings = playbackSettings,
                 onPlaybackSettingsChanged = onPlaybackSettingsChanged,
-                onSeekStepSecondsChanged = onSeekStepSecondsChanged,
+                onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
+                onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
                 initialTab = drawerTab,
                 onTabsFocusChanged = { drawerTabsFocused = it },
                 onAdjustFocusChanged = { drawerAdjusting = it },

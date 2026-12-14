@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +32,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var browserAuthorization: UhdBrowserAuthorization
     @Inject lateinit var castController: DlnaCastController
     private var receiver: DlnaReceiver? = null
-    private var enabled by mutableStateOf(false)
+    private var enabled by mutableStateOf(true)
     private var visible = false
     private val localNetworkPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startIfVisible() else {
@@ -43,8 +45,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         receiveAuthorization(intent)
         enableEdgeToEdge()
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.statusBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         attachJankStats(window)
-        enabled = savedInstanceState?.getBoolean("dlna") == true
+        enabled = savedInstanceState
+            ?.takeIf { it.containsKey("dlna") }
+            ?.getBoolean("dlna")
+            ?: true
         setContent {
             CompositionLocalProvider(LocalCastReceiver provides CastReceiverOption(enabled, ::setReceiving)) {
                 NovumApp()

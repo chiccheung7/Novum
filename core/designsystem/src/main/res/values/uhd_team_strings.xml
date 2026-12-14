@@ -30,9 +30,9 @@
     <string name="uhd_team_clear_message">清除已保存的管理地址及加密 API Key。团队账号和当前播放登录不会改变。</string>
     <string name="uhd_team_clear">清除凭证</string>
     <string name="uhd_team_load_overview">查询团队概览</string>
-    <string name="uhd_team_occupied_slots">已占用成员名额</string>
+    <string name="uhd_team_occupied_slots">成员数量</string>
     <string name="uhd_team_unlimited">不限</string>
-    <string name="uhd_team_traffic_period">团队当期流量</string>
+    <string name="uhd_team_traffic_period">剩余流量</string>
     <string name="uhd_team_member_list">成员列表</string>
     <string name="uhd_team_new_member">新增成员</string>
     <string name="uhd_team_create_unavailable">团队订阅已到期或成员名额已满，暂时不能新增成员。</string>

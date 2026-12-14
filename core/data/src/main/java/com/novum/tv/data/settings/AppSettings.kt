@@ -21,7 +21,8 @@ import com.novum.tv.model.DanmuSpeed
  * @param skipIntro 只为兼容旧数据保留读取；不再参与播放或写入，新版仅按保存的标记跳过。
  * @param skipIntroSeconds 旧版固定片头秒数，只读兼容；不再参与播放或写入。
  * @param autoSkipMarkers 按当前剧集或影片保存的标记，同时自动跳过片头和片尾。
- * @param seekStepSeconds 快进快退单次步长（秒）；长按加速为该值的三倍。
+ * @param seekForwardStepSeconds 快进单次步长（秒）。
+ * @param seekBackStepSeconds 快退单次步长（秒）。
  * @param pinnedLineUrl 手动锁定的线路地址；空串表示未锁定，由测速选择线路。
  *   Emby 切换媒体流线路，UHDNow 切换接入线路并在播放前解析交付域名。
  * @param pinnedLineName 锁定线路的显示名（`data[].name`），与 [pinnedLineUrl]
@@ -60,7 +61,8 @@ data class AppSettings(
     val skipIntroSeconds: Int = 90,
     /** 自动应用剧集共享或影片单独保存的片头、片尾标记。 */
     val autoSkipMarkers: Boolean = true,
-    val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
+    val seekForwardStepSeconds: Int = DEFAULT_SEEK_FORWARD_STEP_SECONDS,
+    val seekBackStepSeconds: Int = DEFAULT_SEEK_BACK_STEP_SECONDS,
     val pinnedLineUrl: String = "",
     val pinnedLineName: String = "",
     val pinnedLineAccountKey: String = "",
@@ -89,8 +91,6 @@ data class AppSettings(
     /** 首页推荐来源库；空值使用首个可用视频库。库 id 只对所属账号有效。 */
     val homeHeroSourceId: String = "",
     val homeHeroSourceAccountKey: String = "",
-    /** 允许重温已看作品；已看作品仍降低推荐权重。 */
-    val homeHeroIncludeWatched: Boolean = false,
 )
 
 fun AppSettings.homeHeroSourceIdFor(accountKey: String?): String? = homeHeroSourceId.takeIf {

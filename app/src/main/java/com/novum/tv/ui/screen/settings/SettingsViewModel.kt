@@ -124,10 +124,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setHomeHeroIncludeWatched(enabled: Boolean) {
-        update { it.copy(homeHeroIncludeWatched = enabled) }
-    }
-
     private val reloadTrigger = MutableSharedFlow<Unit>(replay = 1).apply { tryEmit(Unit) }
 
     /**
@@ -161,9 +157,6 @@ class SettingsViewModel @Inject constructor(
         reloadTrigger.tryEmit(Unit)
     }
 
-    fun setParallelBuffering(enabled: Boolean) {
-        update { it.copy(parallelBuffering = enabled) }
-    }
     /** 切换「音频直通」。 */
     fun setAudioPassthrough(enabled: Boolean) {
         update { it.copy(audioPassthrough = enabled) }
@@ -194,12 +187,6 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(autoSkipMarkers = enabled) }
     }
 
-    /** 自动连播开关：默认开启，片尾倒计时 10 秒，任意键取消。 */
-    fun setAutoPlayNext(enabled: Boolean) {
-        update { it.copy(autoPlayNext = enabled) }
-        toastPref(R.string.settings_autoplay_next, enabled)
-    }
-
     /** 界面传入绝对档位，避免持久化回写延迟导致连续按键丢步。 */
     fun setUiScaleLevel(level: Int) {
         val next = UI_SCALE_STEPS[level.coerceIn(0, UI_SCALE_STEPS.lastIndex)]
@@ -217,10 +204,15 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(subtitleWeight = level.coerceIn(0, 2)) }
     }
 
-    /** 设置遥控器快进/快退的单次步长；长按加速档按三倍计算。 */
-    fun setSeekStepSecondsLevel(level: Int) {
+    /** 快进、快退使用独立的步长档位。 */
+    fun setSeekForwardStepSecondsLevel(level: Int) {
         val next = SEEK_STEP_STEPS[level.coerceIn(0, SEEK_STEP_STEPS.lastIndex)]
-        update { it.copy(seekStepSeconds = next) }
+        update { it.copy(seekForwardStepSeconds = next) }
+    }
+
+    fun setSeekBackStepSecondsLevel(level: Int) {
+        val next = SEEK_STEP_STEPS[level.coerceIn(0, SEEK_STEP_STEPS.lastIndex)]
+        update { it.copy(seekBackStepSeconds = next) }
     }
 
     /** 弹幕显示区域档位：0=仅顶部，1=上半屏，2=全屏。 */

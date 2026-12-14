@@ -20,7 +20,8 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.settings.SettingsRepository
-import com.novum.tv.data.settings.DEFAULT_SEEK_STEP_SECONDS
+import com.novum.tv.data.settings.DEFAULT_SEEK_BACK_STEP_SECONDS
+import com.novum.tv.data.settings.DEFAULT_SEEK_FORWARD_STEP_SECONDS
 import com.novum.tv.data.settings.clampedSeekStepSeconds
 import com.novum.tv.data.settings.danmuConfig
 import com.novum.tv.model.DanmuAnime
@@ -96,8 +97,9 @@ data class PlayerUiState(
     val overview: String? = null,
     /** 记忆的倍速档：起播即应用、切换即持久化。 */
     val playbackSpeed: Float = 1f,
-    /** 全局快进/快退步长（秒）。 */
-    val seekStepSeconds: Int = DEFAULT_SEEK_STEP_SECONDS,
+    /** 独立的快退、快进步长（秒）。 */
+    val seekBackStepSeconds: Int = DEFAULT_SEEK_BACK_STEP_SECONDS,
+    val seekForwardStepSeconds: Int = DEFAULT_SEEK_FORWARD_STEP_SECONDS,
     /** 音频能力位：允许渲染器按实际格式进一步查询 DSP offload 支持。 */
     val offloadCapable: Boolean = false,
     /** 音轨语言偏好（设置，空串=自动选最高规格；起播经 ExoPlayer 语言偏好消费）。 */
@@ -108,7 +110,7 @@ data class PlayerUiState(
     val rememberedPrefs: ItemPlaybackPrefsStore.ItemPrefs? = null,
     /** 优先视频质量策略（设置）：抽屉换集在「每次询问」档先弹版本层。 */
     val versionStrategy: String = "",
-    /** 自动连播（设置，默认开）：片尾倒计时 10 秒归零换集。 */
+    /** 自动连播固定开启：片尾 10 秒窗口开始后自动切集，用户交互可取消。 */
     val autoPlayNext: Boolean = true,
     /** 弹幕会话（配置 + 加载状态 + 数据 + 偏移 + 手动搜索流程）。 */
     val danmu: DanmuSession = DanmuSession(),
@@ -229,7 +231,8 @@ class PlayerViewModel @Inject constructor(
     private var subtitleSizeAdopted = false
     private var subtitleWeightAdopted = false
     private var subtitleOffsetAdopted = false
-    private var seekStepAdopted = false
+    private var seekBackStepAdopted = false
+    private var seekForwardStepAdopted = false
     private var parallelBufferingAdopted = false
     private var markerSkipSettingsAdopted = false
     private var danmuEnabledAdopted = false
@@ -310,14 +313,26 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 调整遥控器快进/快退的全局单次步长。 */
-    fun setSeekStepSeconds(seconds: Int) {
+    /** 调整快退单次步长。 */
+    fun setSeekBackStepSeconds(seconds: Int) {
         val value = seconds.clampedSeekStepSeconds()
-        seekStepAdopted = true
-        _state.update { it.copy(seekStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekStepSeconds = value)) }
+        seekBackStepAdopted = true
+        _state.update { it.copy(seekBackStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekBackStepSeconds = value)) }
         viewModelScope.launch {
             runCatchingSuspend {
-                settings.update { it.copy(seekStepSeconds = value) }
+                settings.update { it.copy(seekBackStepSeconds = value) }
+            }.onFailure { logger.w(TAG, "快退步长偏好写入失败", it) }
+        }
+    }
+
+    /** 调整快进单次步长。 */
+    fun setSeekForwardStepSeconds(seconds: Int) {
+        val value = seconds.clampedSeekStepSeconds()
+        seekForwardStepAdopted = true
+        _state.update { it.copy(seekForwardStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekForwardStepSeconds = value)) }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                settings.update { it.copy(seekForwardStepSeconds = value) }
             }.onFailure { logger.w(TAG, "快进步长偏好写入失败", it) }
         }
     }
@@ -639,9 +654,22 @@ class PlayerViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             runCatchingSuspend {
-                settings.settings.map { it.seekStepSeconds.clampedSeekStepSeconds() }.distinctUntilChanged().collect { seconds ->
-                    seekStepAdopted = true
-                    _state.update { it.copy(seekStepSeconds = seconds, playbackSettings = it.playbackSettings.copy(seekStepSeconds = seconds)) }
+                settings.settings.map {
+                    it.seekBackStepSeconds.clampedSeekStepSeconds() to
+                        it.seekForwardStepSeconds.clampedSeekStepSeconds()
+                }.distinctUntilChanged().collect { (back, forward) ->
+                    seekBackStepAdopted = true
+                    seekForwardStepAdopted = true
+                    _state.update {
+                        it.copy(
+                            seekBackStepSeconds = back,
+                            seekForwardStepSeconds = forward,
+                            playbackSettings = it.playbackSettings.copy(
+                                seekBackStepSeconds = back,
+                                seekForwardStepSeconds = forward,
+                            ),
+                        )
+                    }
                 }
             }.onFailure { logger.w(TAG, "Seek step settings could not be observed", it) }
         }
@@ -792,12 +820,14 @@ class PlayerViewModel @Inject constructor(
                                 audioPassthrough = if (audioPassthroughAdopted) {
                                     _state.value.audioPassthrough
                                 } else snapshot?.audioPassthrough ?: true,
-                                seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
+                                seekBackStepSeconds = if (seekBackStepAdopted) it.seekBackStepSeconds else snapshot?.seekBackStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_BACK_STEP_SECONDS,
+                                seekForwardStepSeconds = if (seekForwardStepAdopted) it.seekForwardStepSeconds else snapshot?.seekForwardStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_FORWARD_STEP_SECONDS,
                                 parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
                                 autoSkipMarkers = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipMarkers else snapshot?.autoSkipMarkers ?: true,
                             ),
                             playbackSpeed = speed,
-                            seekStepSeconds = if (seekStepAdopted) it.seekStepSeconds else snapshot?.seekStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_STEP_SECONDS,
+                            seekBackStepSeconds = if (seekBackStepAdopted) it.seekBackStepSeconds else snapshot?.seekBackStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_BACK_STEP_SECONDS,
+                            seekForwardStepSeconds = if (seekForwardStepAdopted) it.seekForwardStepSeconds else snapshot?.seekForwardStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_FORWARD_STEP_SECONDS,
                             offloadCapable = audioPassthroughAvailable,
                             preferredAudioLanguage = snapshot?.audioLanguage.orEmpty(),
                             preferredSubtitleLanguage = snapshot?.subtitleLanguage.orEmpty(),
@@ -1031,7 +1061,10 @@ class PlayerViewModel @Inject constructor(
                 logger.w(TAG, "播放设置写入失败", it)
                 return@launch
             }
-            _state.update { it.copy(playbackSettings = saved.copy(seekStepSeconds = it.seekStepSeconds)) }
+            _state.update { it.copy(playbackSettings = saved.copy(
+                seekBackStepSeconds = it.seekBackStepSeconds,
+                seekForwardStepSeconds = it.seekForwardStepSeconds,
+            )) }
             if (previousParallelBuffering != saved.parallelBuffering) retryPlayback(positionMs, activePlan)
         }
     }

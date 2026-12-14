@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="settings_home_source">推荐来源</string>
-    <string name="settings_home_include_watched">包含已看作品</string>
     <string name="settings_home_source_unavailable">当前媒体库不可用</string>
     <string name="settings_home_sources_loading">正在读取媒体库…</string>
     <string name="settings_home_sources_empty">暂无可用媒体库</string>

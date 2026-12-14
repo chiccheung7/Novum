@@ -94,6 +94,14 @@ class UhdTeamNavigationTest {
                     model.state.value.team != null && !model.state.value.loading
                 }
             }
+            composeRule.onNodeWithText("成员数量").assertIsDisplayed()
+            composeRule.onNodeWithText("1").assertIsDisplayed()
+            composeRule.onNodeWithText("剩余流量").assertIsDisplayed()
+            composeRule.onNodeWithText("100.00 GiB").assertIsDisplayed()
+            composeRule.onNodeWithText("到期时间").assertIsDisplayed()
+            composeRule.onNodeWithText(formatAccountDateTime("2099-12-31T23:59:59+08:00")).assertIsDisplayed()
+            composeRule.onNodeWithText("已占用成员名额").assertDoesNotExist()
+            composeRule.onNodeWithText("团队当期流量").assertDoesNotExist()
             composeRule.onNodeWithText("成员列表").performScrollTo()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
                 .performSemanticsAction(SemanticsActions.OnClick)

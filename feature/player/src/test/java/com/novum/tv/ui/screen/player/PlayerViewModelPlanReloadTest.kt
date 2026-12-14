@@ -649,50 +649,56 @@ class PlayerViewModelPlanReloadTest {
 
 
     @Test
-    fun seekStepChangesImmediatelyInBothSnapshotsAndPersistsWithoutReloadingPlayback() = runTest {
+    fun seekDirectionsChangeIndependentlyInBothSnapshotsAndPersistWithoutReloadingPlayback() = runTest {
         val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(seekStepSeconds = 15, subtitleWeight = 2))
+        val settings = FakeSettingsRepository(AppSettings(seekBackStepSeconds = 15, seekForwardStepSeconds = 10, subtitleWeight = 2))
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
-        assertEquals(15, vm.state.value.seekStepSeconds)
-        vm.setSeekStepSeconds(30)
-        assertEquals(30, vm.state.value.seekStepSeconds)
-        assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
+        assertEquals(15, vm.state.value.seekBackStepSeconds)
+        assertEquals(10, vm.state.value.seekForwardStepSeconds)
+        vm.setSeekBackStepSeconds(30)
+        assertEquals(30, vm.state.value.seekBackStepSeconds)
+        assertEquals(10, vm.state.value.seekForwardStepSeconds)
+        assertEquals(30, vm.state.value.playbackSettings.seekBackStepSeconds)
         advanceUntilIdle()
-        assertEquals(30, settings.settings.first().seekStepSeconds)
+        assertEquals(30, settings.settings.first().seekBackStepSeconds)
+        assertEquals(10, settings.settings.first().seekForwardStepSeconds)
         assertEquals(2, settings.settings.first().subtitleWeight)
         assertEquals(1, playback.calls.size)
         vm.load(startOverrideMs = 25_000)
         advanceUntilIdle()
-        assertEquals(30, vm.state.value.seekStepSeconds)
-        assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
+        assertEquals(30, vm.state.value.seekBackStepSeconds)
+        assertEquals(10, vm.state.value.seekForwardStepSeconds)
     }
 
 
     @Test
-    fun externalGlobalSeekStepChangesPropagateToActualPlaybackWithoutAPlanRequest() = runTest {
+    fun externalGlobalSeekStepChangesPropagateIndependentlyWithoutAPlanRequest() = runTest {
         val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(seekStepSeconds = 10))
+        val settings = FakeSettingsRepository(AppSettings(seekBackStepSeconds = 5, seekForwardStepSeconds = 10))
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
-        settings.update { it.copy(seekStepSeconds = 60) }
+        settings.update { it.copy(seekBackStepSeconds = 60, seekForwardStepSeconds = 30) }
         advanceUntilIdle()
-        assertEquals(60, vm.state.value.seekStepSeconds)
-        assertEquals(60, vm.state.value.playbackSettings.seekStepSeconds)
+        assertEquals(60, vm.state.value.seekBackStepSeconds)
+        assertEquals(30, vm.state.value.seekForwardStepSeconds)
+        assertEquals(60, vm.state.value.playbackSettings.seekBackStepSeconds)
+        assertEquals(30, vm.state.value.playbackSettings.seekForwardStepSeconds)
         assertEquals(1, playback.calls.size)
     }
 
 
     @Test
-    fun seekStepDoesNotRevertWhenAPlaybackReloadReadsAnOlderSettingsSnapshot() = runTest {
+    fun independentSeekStepsDoNotRevertWhenReloadReadsAnOlderSnapshot() = runTest {
         val vm = viewModel(RecordingPlaybackRepository(), StaleSettingsRepository(playbackSpeed = 1f))
         advanceUntilIdle()
-        vm.setSeekStepSeconds(30)
+        vm.setSeekBackStepSeconds(30)
+        vm.setSeekForwardStepSeconds(15)
         advanceUntilIdle()
         vm.load(startOverrideMs = 25_000)
         advanceUntilIdle()
-        assertEquals(30, vm.state.value.seekStepSeconds)
-        assertEquals(30, vm.state.value.playbackSettings.seekStepSeconds)
+        assertEquals(30, vm.state.value.seekBackStepSeconds)
+        assertEquals(15, vm.state.value.seekForwardStepSeconds)
     }
 
 
@@ -815,7 +821,7 @@ class PlayerViewModelPlanReloadTest {
     @Test
     fun markerSkipSwitchSyncsBetweenGlobalSettingsAndDrawerWithoutReplanning() = runTest {
         val playback = RecordingPlaybackRepository()
-        val settings = FakeSettingsRepository(AppSettings(subtitleSize = 4, seekStepSeconds = 30))
+        val settings = FakeSettingsRepository(AppSettings(subtitleSize = 4, seekForwardStepSeconds = 30, seekBackStepSeconds = 15))
         val vm = viewModel(playback, settings)
         advanceUntilIdle()
 
@@ -827,7 +833,8 @@ class PlayerViewModelPlanReloadTest {
         advanceUntilIdle()
         assertTrue(settings.settings.first().autoSkipMarkers)
         assertEquals(4, settings.settings.first().subtitleSize)
-        assertEquals(30, settings.settings.first().seekStepSeconds)
+        assertEquals(30, settings.settings.first().seekForwardStepSeconds)
+        assertEquals(15, settings.settings.first().seekBackStepSeconds)
         assertEquals(1, playback.calls.size)
         assertEquals(0, vm.state.value.playbackAttempt)
     }

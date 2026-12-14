@@ -21,7 +21,7 @@ class HomeHeroPoolTest {
 
     @After fun restoreSeed() { _heroSeedProvider = originalSeed }
 
-    @Test fun enrichmentFiltersFirstAndBackfillsSixteenFromTheWholeBoundedCatalog() = runTest {
+    @Test fun enrichmentKeepsWatchedItemsAndBackfillsSixteenFromTheWholeBoundedCatalog() = runTest {
         val candidates = (1..120).map { candidate("movie-$it") }
         var requested = emptyList<String>()
         val result = select(candidates, enrich = { ids ->
@@ -31,8 +31,8 @@ class HomeHeroPoolTest {
 
         assertEquals(HERO_CANDIDATE_LIMIT, requested.size)
         assertEquals(HERO_LIMIT, result.size)
-        assertTrue(result.all { it.Id!!.removePrefix("movie-").toInt() > 70 })
         assertEquals(HERO_LIMIT, result.map { it.Id }.distinct().size)
+        assertTrue(result.any { it.UserData?.Played == true })
     }
 
     @Test fun blankEnrichedSynopsisKeepsTheUsefulListSynopsis() = runTest {
@@ -57,7 +57,7 @@ class HomeHeroPoolTest {
         assertEquals(listOf("keep"), result.map { it.Id })
     }
 
-    @Test fun progressRefreshKeepsThePoolOrderButNewlyWatchedAndReservedItemsAreReplaced() = runTest {
+    @Test fun progressRefreshKeepsWatchedItemsInOrderAndRemovesOnlyReservedItems() = runTest {
         val source = (1..40).map { candidate("movie-$it") }
         val initial = select(source)
         _heroSeedProvider = { 900L }
@@ -68,8 +68,10 @@ class HomeHeroPoolTest {
             ids.map { id -> candidate(id).copy(UserData = UserDataDto(Played = id == watchedId)) }
         })
         assertEquals(HERO_LIMIT, updated.size)
-        assertEquals(initial.drop(2).map { it.Id }, updated.take(14).map { it.Id })
-        assertTrue(updated.none { it.Id == watchedId || it.Id == resumedId })
+        val priorOrderWithoutReservation = initial.filterNot { it.Id == resumedId }.map { it.Id }
+        assertEquals(priorOrderWithoutReservation, updated.take(priorOrderWithoutReservation.size).map { it.Id })
+        assertTrue(updated.any { it.Id == watchedId && it.UserData?.Played == true })
+        assertTrue(updated.none { it.Id == resumedId })
     }
 
     @Test fun explicitRefreshAndTtlReplaceThePoolWhileRecentExposureDiscouragesRepeats() = runTest {
@@ -109,7 +111,11 @@ class HomeHeroPoolTest {
         assertEquals(HERO_CANDIDATE_LIMIT, enrichedIds.size)
         assertTrue("A fresh item must enter a previously full catalog", "new-unwatched" in enrichedIds)
         assertFalse("A successful source response removes vanished members", "old-1" in enrichedIds)
-        assertEquals(listOf("new-unwatched"), updated.map { it.Id })
+        assertEquals(HERO_LIMIT, updated.size)
+        assertTrue("The selected pool cannot retain a vanished catalog member",
+            updated.none { it.Id == "old-1" })
+        assertTrue(updated.all { it.Id in newSource.mapNotNull(ItemDto::Id) })
+        assertFalse(updated.any { it.Id == "old-1" })
         assertEquals(updated, select(null, enrich = { null }))
     }
 
@@ -122,11 +128,10 @@ class HomeHeroPoolTest {
         assertTrue(select(null).isEmpty())
     }
 
-    @Test fun includeWatchedMakesRewatchExplicitAndChangesThePoolKey() = runTest {
+    @Test fun watchedCandidatesRemainAvailableWithoutASeparateFilter() = runTest {
         val watched = candidate("rewatch").copy(UserData = UserDataDto(Played = true))
-        assertTrue(select(listOf(watched)).isEmpty())
-        assertEquals(listOf("rewatch"), select(listOf(watched), includeWatched = true).map { it.Id })
-        assertTrue(select(null, includeWatched = false).isEmpty())
+        assertEquals(listOf("rewatch"), select(listOf(watched)).map { it.Id })
+        assertEquals(listOf("rewatch"), select(null).map { it.Id })
     }
 
     @Test fun enrichmentCannotInjectItemsAndKnownAnimationNeverReentersThroughSparseMetadata() = runTest {
@@ -150,10 +155,10 @@ class HomeHeroPoolTest {
     }
 
     private suspend fun select(
-        source: List<ItemDto>?, sourceId: String = "source", includeWatched: Boolean = false,
+        source: List<ItemDto>?, sourceId: String = "source",
         force: Boolean = false, reserved: Set<String> = emptySet(), owner: SessionSnapshot = sessions.capture(),
         enrich: suspend (List<String>) -> List<ItemDto>? = { emptyList() },
-    ) = pool.select(owner, sourceId, includeWatched, force, source, reserved, enrich)
+    ) = pool.select(owner, sourceId, force, source, reserved, enrich)
 
     private fun candidate(id: String) = ItemDto(Id = id, Type = "Movie", Name = id, BackdropImageTags = listOf("background"))
     private fun session() = Session("https://fixture.example", "fixture-token", "user", "user", "Fixture", "device")
