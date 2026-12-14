@@ -1,7 +1,6 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
@@ -21,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,7 +100,7 @@ fun NovumMediaInfoBlock(
                 horizontalArrangement = Arrangement.spacedBy(MEDIA_INFO_CHIP_GAP),
                 verticalArrangement = Arrangement.spacedBy(MEDIA_INFO_META_TO_TAGS),
             ) {
-                genreTags.forEach { NovumTagChip(text = it, outlined = true) }
+                genreTags.forEach { NovumTagChip(text = it) }
                 formatBadges.forEach { NovumTagChip(text = it) }
             }
         }
@@ -123,31 +121,15 @@ fun NovumMediaInfoBlock(
     }
 }
 
-/**
- * 信息块小胶囊：细描边 + Label 小字。
- *
- * 实底档使用 [NovumPalette.Glass]；空心档保持透明底与细描边。两种样式等高，
- * 水平中线一致，文字垂直居中。
- */
+/** 信息标签用深色玻璃底，描边留给可操作按钮。 */
 @Composable
-fun NovumTagChip(text: String, outlined: Boolean = false) {
+fun NovumTagChip(text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .heightIn(min = 30.dp)
             .clip(NovumShapes.Pill)
-            .background(
-                if (outlined) {
-                    Color.Transparent
-                } else {
-                    NovumPalette.Glass
-                },
-            )
-            .border(
-                width = 1.dp,
-                color = NovumPalette.Paper.copy(alpha = 0.35f),
-                shape = NovumShapes.Pill,
-            )
+            .background(NovumPalette.GlassDeep)
             .padding(horizontal = 12.dp, vertical = 4.dp),
     ) {
         Text(

@@ -49,7 +49,8 @@ internal fun libassSubtitleLift(offsetLevel: Int, controlsShown: Boolean): Dp {
         4 -> (-80).dp
         else -> 0.dp
     }
-    return manualLift + if (controlsShown) 112.dp else 0.dp
+    if (!controlsShown) return manualLift
+    return SUBTITLE_BOTTOM_WITH_CONTROLS - SUBTITLE_BOTTOM_IDLE + manualLift.coerceAtLeast(0.dp)
 }
 
 /**

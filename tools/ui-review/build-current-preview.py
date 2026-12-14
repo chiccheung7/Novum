@@ -18,7 +18,8 @@ PLAYER = "feature/player/build/reports/ui-preview/"
 
 GROUPS = [
     ("home", "首页", [("home", "推荐影片", HOME + "home-feature.png"),
-                              ("home-nav", "顶部导航", HOME + "home-navigation.png")]),
+                              ("home-nav", "顶部导航", HOME + "home-navigation.png"),
+                              ("home-indicator", "轮播焦点切换", HOME + "home-indicator.png")]),
     ("libraries", "媒体库", [("libraries", "媒体库列表", APP + "current-libraries.png")]),
     ("grid", "分类列表", [("grid", "分类作品", APP + "current-grid.png")]),
     ("favorites", "收藏", [("favorites", "收藏作品", APP + "current-favorites.png")]),
@@ -44,6 +45,7 @@ GROUPS = [
                                   ("player-exit", "退出提醒", PLAYER + "player-current-exit-cancel.png")]),
     ("settings", "设置", [("settings" if key == "account" else "settings-" + key, label, APP + "current-settings-" + key + ".png")
                                   for key, label in [("account", "账户信息"), ("appearance", "首页与外观"),
+                                                     ("home-order", "首页栏目排序"),
                                                      ("playback", "播放设置"), ("subtitles", "字幕"),
                                                      ("danmaku", "弹幕"), ("network", "网络与测速"),
                                                      ("network-readings", "测速结果"),
@@ -73,9 +75,12 @@ NAV = {"首页": "home", "媒体库": "libraries", "收藏": "favorites", "日�
 SECTIONS = {"账户信息": "settings", "首页与外观": "settings-appearance",
             "播放设置": "settings-playback", "字幕与弹幕": "settings-subtitles",
             "网络与测速": "settings-network", "关于": "settings-about", "团队管理": "team"}
-TABS = {"选集": "player-episodes", "版本": "player-versions", "简介": "player-overview",
-        "音轨": "player-audio", "字幕": "player-subtitles", "弹幕": "player-danmaku",
-        "信息": "player-information", "画质": "player-information", "播放": "player-playback"}
+# OSD tools link to the corresponding captured panels. Only the full drawer
+# exposes tabs such as 播放, which must never match the play/pause action.
+TRACK_TOOLS = {"字幕": "player-subtitles", "音轨": "player-audio", "弹幕": "player-danmaku", "版本": "player-versions"}
+OSD_TOOLS = {**TRACK_TOOLS, "更多": "player-playback"}
+DRAWER_TABS = {**TRACK_TOOLS, "选集": "player-episodes", "简介": "player-overview",
+               "信息": "player-information", "画质": "player-information", "播放": "player-playback"}
 
 
 def target_for(state: str, label: str, previous: str | None, navigation: bool = False) -> str | None:
@@ -98,17 +103,13 @@ def target_for(state: str, label: str, previous: str | None, navigation: bool = 
             if "密码" in label: return "team-password"
             if "流量" in label: return "team-traffic"
             if "编辑" in label: return "team-edit"
-    if state.startswith("player"):
+    if state == "player":
+        return OSD_TOOLS.get(primary)
+    if state.startswith("player-"):
         if state == "player-exit" and primary == "退出": return "detail"
-        if label in TABS: return TABS[label]
+        if label in DRAWER_TABS: return DRAWER_TABS[label]
         if label in ("继续播放", "取消退出"): return "player"
         if label in ("退出播放", "确认退出"): return "detail"
-        if state == "player":
-            if primary == "播放设置": return "player-playback"
-            if primary == "音轨": return "player-audio"
-            if primary == "字幕": return "player-subtitles"
-            if primary == "弹幕": return "player-danmaku"
-            if primary == "选集": return "player-episodes"
     if state == "libraries": return "grid"
     if state.startswith("search"):
         if "范围" in label or "全部类型" in label: return "search-category"
@@ -124,8 +125,9 @@ def target_for(state: str, label: str, previous: str | None, navigation: bool = 
         if "播放" in label: return "player"
         if any(role in label for role in (" · 饰 ", " · 导演", " · 编剧")):
             return "detail-cast" if state == "detail" else "person"
-    if state in ("home", "home-nav"):
+    if state in ("home", "home-nav", "home-indicator"):
         if "播放" in label: return "player"
+        if primary == "查看全部": return "grid"
         if label.startswith("推荐第 "): return None
         if label not in ("加入收藏", "取消收藏"): return "detail"
     if state.startswith("watchparty"):

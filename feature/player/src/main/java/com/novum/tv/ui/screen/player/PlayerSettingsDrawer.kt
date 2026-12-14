@@ -143,8 +143,7 @@ internal data class TrackOption(
  * 播放实时状态（画质 tab「实时播放状态」分区的数据载体）。
  *
  * State 字段由 PlayerStage 的播放器 listener（画面尺寸）与 500ms 轮询
- * （内核运行状态/显示模式/带宽）写入，抽屉画质 tab 读取——读取方只在抽屉打开且画质
- * tab 在场时组合，常态下零重组成本。
+ * 写入。OSD 只读取视频格式和实时网速，详细诊断按需采集。
  */
 internal class PlayerLiveStats {
     /** 系统公开 API 报告的显示模式，不等同于对物理面板时序的独立测量。 */
@@ -155,6 +154,8 @@ internal class PlayerLiveStats {
 
     /** 解码画面高。 */
     var videoHeight by mutableIntStateOf(0)
+
+    var videoFormat by mutableStateOf<androidx.media3.common.Format?>(null)
 
     var runtime by mutableStateOf(com.novum.tv.core.player.EngineRuntimeStats.EMPTY)
 
@@ -245,6 +246,7 @@ internal fun PlayerSettingsDrawer(
     onSeekForwardStepSecondsChanged: (Int) -> Unit = {},
     onSeekBackStepSecondsChanged: (Int) -> Unit = {},
     onClose: () -> Unit = {},
+    availableTabs: List<DrawerTab> = DrawerTab.entries,
 ) {
     // On the usual 960dp TV viewport, the former 560dp panel covered most of the film.
     val windowWidth = LocalWindowInfo.current.containerSize.width
@@ -382,7 +384,7 @@ internal fun PlayerSettingsDrawer(
                             .fillMaxWidth()
                             .horizontalScroll(tabRowScroll),
                     ) {
-                        DrawerTab.entries
+                        availableTabs
                             .filter { tab -> tab != DrawerTab.Versions || versions.size > 1 }
                             .filter { tab -> tab != DrawerTab.Playback || playbackSettings != null }
                             .filter { tab -> tab != DrawerTab.WatchParty || watchPartyAvailable }
@@ -495,6 +497,7 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.Playback -> playbackSettings?.let {
                             PlaybackSettingsTab(
                                 settings = it,
+                                showSeekSteps = availableTabs == DrawerTab.entries,
                                 onChange = onPlaybackSettingsChanged,
                                 onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
                                 onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
@@ -1240,23 +1243,26 @@ private fun AudioTab(
 @Composable
 private fun PlaybackSettingsTab(
     settings: AppSettings,
+    showSeekSteps: Boolean,
     onChange: (AppSettings) -> Unit,
     onSeekForwardStepSecondsChanged: (Int) -> Unit,
     onSeekBackStepSecondsChanged: (Int) -> Unit,
     onAdjustFocus: (Boolean) -> Unit,
 ) {
-    SeekStepSettingRow(
-        label = stringResource(R.string.settings_seek_back_step),
-        seconds = settings.seekBackStepSeconds,
-        onChanged = onSeekBackStepSecondsChanged,
-        onAdjustFocus = onAdjustFocus,
-    )
-    SeekStepSettingRow(
-        label = stringResource(R.string.settings_seek_forward_step),
-        seconds = settings.seekForwardStepSeconds,
-        onChanged = onSeekForwardStepSecondsChanged,
-        onAdjustFocus = onAdjustFocus,
-    )
+    if (showSeekSteps) {
+        SeekStepSettingRow(
+            label = stringResource(R.string.settings_seek_back_step),
+            seconds = settings.seekBackStepSeconds,
+            onChanged = onSeekBackStepSecondsChanged,
+            onAdjustFocus = onAdjustFocus,
+        )
+        SeekStepSettingRow(
+            label = stringResource(R.string.settings_seek_forward_step),
+            seconds = settings.seekForwardStepSeconds,
+            onChanged = onSeekForwardStepSecondsChanged,
+            onAdjustFocus = onAdjustFocus,
+        )
+    }
     NovumSwitchRow(
         text = stringResource(R.string.settings_auto_skip_markers),
         checked = settings.autoSkipMarkers,

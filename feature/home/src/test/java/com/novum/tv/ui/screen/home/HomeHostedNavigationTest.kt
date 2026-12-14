@@ -124,7 +124,11 @@ class HomeHostedNavigationTest {
                     backdropUrl = "fixture://art0", genres = listOf("剧情", "悬疑"), resolution = "4K",
                     videoFormats = listOf("HDR"), runtimeMinutes = 117,
                     overview = "停航七年后，灯塔又亮了。回岛的邮差带着最后一封信，去寻找一个早已消失的村庄。",
-                ), HomeEntry("next-hero", "下一部推荐", type = "Movie")), resume = HomeRow(HOME_ROW_RESUME, resume))
+                ), HomeEntry("next-hero", "风的边界", type = "Movie", year = 2026,
+                    backdropUrl = "fixture://art2", genres = listOf("剧情", "冒险"), runtimeMinutes = 112,
+                    resolution = "4K", videoFormats = listOf("HDR"),
+                    overview = "冬天来临前，两名向导再次翻越雪山，寻找多年前在山口失踪的同伴。")),
+                    resume = HomeRow(HOME_ROW_RESUME, resume))
             }
             var favoriteId: String? = null
             composeRule.setContent {
@@ -159,7 +163,9 @@ class HomeHostedNavigationTest {
             composeRule.onNodeWithContentDescription("加入收藏").performKeyInput { pressKey(Key.DirectionRight) }
             composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsFocused()
                 .performKeyInput { pressKey(Key.DirectionRight) }
-            composeRule.onNodeWithText("下一部推荐").assertIsDisplayed()
+            composeRule.onNodeWithText("冬天来临前", substring = true).assertIsDisplayed()
+            composeRule.mainClock.advanceTimeBy(800L)
+            savePreview("home-indicator.png")
             composeRule.onNodeWithContentDescription("推荐第 2 页，共 2 页").assertIsFocused()
                 .performKeyInput { pressKey(Key.DirectionCenter) }
             play.assertIsFocused()

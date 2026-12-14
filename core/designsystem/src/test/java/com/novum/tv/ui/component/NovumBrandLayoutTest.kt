@@ -61,7 +61,7 @@ class NovumBrandLayoutTest {
     }
 
     @Test
-    fun browseHeaderKeepsTheBrandTabsAndClockInsideTheSameSafeArea() {
+    fun browseHeaderKeepsTheBrandAndTabsInTheSafeAreaWithoutAClock() {
         val navigation = NovumTabNavigationState().apply { active = true }
         mount {
             CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
@@ -70,14 +70,13 @@ class NovumBrandLayoutTest {
         }
         val horizontal = compose.onNodeWithTag("novum-brand-lockup").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
-        val clock = compose.onNodeWithTag("novum-header-clock").assertIsDisplayed()
-            .fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("novum-header-clock").assertDoesNotExist()
         assertEquals(28f, horizontal.height, .5f)
         assertEquals(28f * 489f / 130f, horizontal.width, .5f)
         assertEquals(NovumDimens.SafeHorizontal.value, horizontal.left, .5f)
-        assertEquals(1280f - NovumDimens.SafeHorizontal.value, clock.right, .5f)
         assertTrue(horizontal.right < compose.onNodeWithContentDescription("首页").fetchSemanticsNode().boundsInRoot.left)
-        assertTrue(clock.left > compose.onNodeWithContentDescription("设置").fetchSemanticsNode().boundsInRoot.right)
+        val settings = compose.onNodeWithContentDescription("设置").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(settings.right <= 1280f - NovumDimens.SafeHorizontal.value)
         compose.onNodeWithTag("novum-brand-mark").assertDoesNotExist()
     }
 

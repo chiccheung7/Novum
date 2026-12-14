@@ -1,4 +1,6 @@
 <resources>
+    <string name="uhd_speed_line">测速线路</string>
+    <string name="uhd_speed_follow_playback">跟随播放线路</string>
     <string name="uhd_speed_start">开始测速</string>
     <string name="uhd_speed_cancel">取消测速</string>
     <string name="uhd_speed_retest">重新测速</string>

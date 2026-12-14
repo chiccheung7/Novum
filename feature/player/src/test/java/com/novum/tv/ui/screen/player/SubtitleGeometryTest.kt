@@ -8,8 +8,8 @@ class SubtitleGeometryTest {
     @Test fun libassHeightStepsAndControlsAvoidanceCombine() {
         val levels = listOf(4, 3, 0, 1, 2)
         assertEquals(listOf(-80.dp, -40.dp, 0.dp, 40.dp, 80.dp), levels.map { libassSubtitleLift(it, false) })
-        assertEquals(listOf(32.dp, 72.dp, 112.dp, 152.dp, 192.dp), levels.map { libassSubtitleLift(it, true) })
-        assertEquals(32.dp, libassSubtitleLift(99, true))
+        assertEquals(listOf(156.dp, 156.dp, 156.dp, 196.dp, 236.dp), levels.map { libassSubtitleLift(it, true) })
+        assertEquals(156.dp, libassSubtitleLift(99, true))
         assertEquals(0.dp, libassSubtitleLift(-1, false))
     }
 

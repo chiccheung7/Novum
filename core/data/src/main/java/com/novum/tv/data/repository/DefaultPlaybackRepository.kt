@@ -359,27 +359,29 @@ class DefaultPlaybackRepository @Inject constructor(
     }
 }
 
-/** 视频流是否标记为 Dolby Vision（VideoRangeType 的 DOVI* 或 VideoRange 含 Dolby）。 */
-private fun MediaSourceDto.isDolbyVision(): Boolean {
-    val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return false
-    return video.VideoRangeType?.contains("DOVI", ignoreCase = true) == true ||
-        video.VideoRange?.contains("Dolby", ignoreCase = true) == true ||
-        video.CodecTag?.let { it.startsWith("dvhe", ignoreCase = true) || it.startsWith("dvh1", ignoreCase = true) } == true ||
-        video.Profile?.let { it.contains("Dolby Vision", ignoreCase = true) || it.contains("DOVI", ignoreCase = true) } == true ||
-        video.DvProfile != null
+private val dolbyVisionMarker = Regex("""(?i)\b(?:dolby[ -]?vision|dovi|dvhe|dvh1|dva1|dvav|dav1|dv\b)""")
+private val dolbyVisionProfileTag = Regex("""(?i)\b(?:dvhe|dvh1|dva1|dvav|dav1)\.(\d{1,2})\b""")
+private val dolbyVisionProfileName = Regex("""(?i)\b(?:dolby[ -]?vision|dovi|dv)[ ._-]*(?:p(?:rofile)?\s*)?(\d{1,2})\b""")
+private val numericProfile = Regex("""(?i)(?:p(?:rofile)?\s*)?(\d{1,2})""")
+
+private fun MediaStreamDto.isDolbyVision(): Boolean =
+    DvProfile?.let { it > 0 } == true ||
+        listOfNotNull(VideoRangeType, VideoRange, CodecTag, Profile).any(dolbyVisionMarker::containsMatchIn)
+
+/** 服务器明确的档位优先。dvhe.08.05 的 08 是档位，05 是级别。 */
+private fun MediaStreamDto.dolbyVisionProfile(): Int? {
+    DvProfile?.takeIf { it > 0 }?.let { return it }
+    if (!isDolbyVision()) return null
+    for (field in listOfNotNull(CodecTag, Profile, VideoRangeType, VideoRange)) {
+        val match = dolbyVisionProfileTag.find(field) ?: dolbyVisionProfileName.find(field)
+        if (match != null) return match.groupValues[1].toInt()
+    }
+    return numericProfile.matchEntire(Profile.orEmpty().trim())?.groupValues?.get(1)?.toInt()
 }
 
 /** Profile 5 has no HDR10 base layer; other DV profiles must not show the color warning. */
-internal fun MediaSourceDto.isDolbyVisionProfile5(): Boolean {
-    val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return false
-    return video.DvProfile == 5 ||
-        video.CodecTag?.let { Regex("(?i)^dv(?:he|h1)\\.0?5(?:[.\\s]|$)").containsMatchIn(it) } == true ||
-        video.Profile?.let { profile ->
-            (isDolbyVision() && profile.trim() == "5") ||
-                Regex("(?i)(?:dolby\\s*vision|dovi|dvhe|dvh1).*?(?:profile\\s*)?0?5(?:\\D|$)").containsMatchIn(profile) ||
-                Regex("(?i)^profile\\s*0?5$").matches(profile.trim())
-        } == true
-}
+internal fun MediaSourceDto.isDolbyVisionProfile5(): Boolean =
+    MediaStreams.firstOrNull { it.Type == "Video" }?.dolbyVisionProfile() == 5
 
 /** 相对地址补全为绝对地址；空值原样返回 null。 */
 private fun String?.toAbsoluteUrl(server: String): String? {
@@ -420,7 +422,7 @@ internal fun MediaSourceDto.danmuFileName(): String? {
 /**
  * 从媒体源提取视频规格，供播放器信息面板展示。
  *
- * HDR 只认服务端明确标注的 HDR / Dolby，SDR 保持 null，界面按「SDR」展示。
+ * HDR 只认服务端明确标注的动态范围和杜比视界档位，SDR 保持 null。
  */
 private fun MediaSourceDto.videoSpec(): VideoSpec? {
     val video = MediaStreams.firstOrNull { it.Type == "Video" } ?: return null
@@ -432,8 +434,12 @@ private fun MediaSourceDto.videoSpec(): VideoSpec? {
         bitrate = video.BitRate,
         frameRate = sequenceOf(video.FrameRate, video.AverageFrameRate, video.RealFrameRate)
             .filterNotNull().firstOrNull { it.isFinite() && it > 0f },
-        hdr = video.VideoRange?.takeIf { range ->
-            range.contains("HDR", ignoreCase = true) || range.contains("Dolby", ignoreCase = true)
+        hdr = if (video.isDolbyVision()) {
+            video.dolbyVisionProfile()?.let { "Dolby Vision P$it" } ?: "Dolby Vision"
+        } else {
+            sequenceOf(video.VideoRangeType, video.VideoRange).filterNotNull().firstOrNull { range ->
+                range.contains("HDR", ignoreCase = true) || range.equals("HLG", ignoreCase = true)
+            }
         },
         container = Container,
         audioCodec = audio?.Codec,

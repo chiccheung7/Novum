@@ -27,8 +27,9 @@ import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumTabScrollBinding
+import com.novum.tv.ui.component.novumListItemBorder
+import com.novum.tv.ui.component.novumListItemColors
 import com.novum.tv.ui.icon.NovumIcons
-import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
@@ -79,16 +80,8 @@ internal fun SettingsCategoryHub(
                     .onFocusChanged { if (it.isFocused) onSectionFocused(section) },
                 shape = ListItemDefaults.shape(shape = NovumShapes.Card),
                 scale = ListItemDefaults.scale(focusedScale = 1f),
-                colors = ListItemDefaults.colors(
-                    containerColor = NovumPalette.InkElevated,
-                    contentColor = NovumPalette.Paper,
-                    selectedContainerColor = NovumPalette.SurfaceHigh,
-                    selectedContentColor = NovumPalette.Paper,
-                    focusedContainerColor = NovumPalette.Paper,
-                    focusedContentColor = NovumPalette.Ink,
-                    pressedContainerColor = NovumPalette.PaperPressed,
-                    pressedContentColor = NovumPalette.Ink,
-                ),
+                colors = novumListItemColors(),
+                border = novumListItemBorder(),
             )
         }
     }

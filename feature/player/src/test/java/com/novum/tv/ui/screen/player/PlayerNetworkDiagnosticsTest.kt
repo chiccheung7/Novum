@@ -48,10 +48,10 @@ class PlayerNetworkDiagnosticsTest {
     private lateinit var rootView: android.view.View
 
     @Test
-    fun highNetworkAndBufferSamplesStayOffTheOsdAndUpdateInsideInformation() {
+    fun upperRightOsdShowsLiveMegabytesWhileDetailedBufferStatsStayInInformation() {
         val previewPlayer = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val mounted = mutableStateOf(true)
-        var network = NetworkTransferSample(receivedBitsPerSecond = 100_000_000, transferring = true)
+        var network = NetworkTransferSample(receivedBitsPerSecond = 97_600_000, transferring = true)
         var runtime = EngineRuntimeStats(cacheAheadMs = 42_000)
         var runtimeReads = 0
         var displayReads = 0
@@ -86,13 +86,25 @@ class PlayerNetworkDiagnosticsTest {
                 assertEquals(0, displayReads)
                 assertTrue("Network intervals still advance with the drawer closed", networkReads > 0)
             }
-            compose.onNodeWithText("12.5 MB/s").assertDoesNotExist()
+            val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+            val rate = compose.onNodeWithText("12.20MB/s").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("The live transfer rate belongs in the upper right corner",
+                rate.left > root.left + root.width * .75f && rate.bottom < root.top + root.height * .25f)
             compose.onNodeWithText("42 秒", substring = true).assertDoesNotExist()
             compose.onNodeWithContentDescription("播放").assertIsFocused()
-            for (label in listOf("后退5秒", "快进10秒", "倍速", "画面比例", "播放设置", "播放进度")) {
+            for (label in listOf("后退5秒", "快进10秒", "字幕", "音轨", "弹幕", "版本", "更多", "播放进度")) {
                 compose.onNodeWithContentDescription(label).assertIsDisplayed()
             }
+            compose.onNodeWithContentDescription("倍速").assertDoesNotExist()
+            compose.onNodeWithContentDescription("画面比例").assertDoesNotExist()
             savePreview()
+
+            compose.runOnIdle { network = network.copy(receivedBitsPerSecond = 100_000_000) }
+            settle()
+            compose.onNodeWithText("12.20MB/s").assertDoesNotExist()
+            compose.onNodeWithText("12.50MB/s").assertIsDisplayed()
+            compose.onNodeWithText("12.5 MB/s").assertDoesNotExist()
+            compose.onNodeWithContentDescription("播放").assertIsFocused()
 
             compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
                 NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_MENU, 0)))
@@ -116,6 +128,7 @@ class PlayerNetworkDiagnosticsTest {
             compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
                 NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0)))
             settle()
+            compose.onNodeWithText("0.00MB/s").assertIsDisplayed()
             val readsAfterClose = runtimeReads to displayReads
             val networkAfterClose = networkReads
             compose.mainClock.advanceTimeBy(2_000)

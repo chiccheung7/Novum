@@ -28,7 +28,7 @@ object NovumPalette {
     /** 浮层面板底（三级表面）#141418，比 [InkElevated] 略亮。 */
     val Surface: Color = Color(0xFF141418)
 
-    /** 三级表面 #2A2A2A（菜单/浮层内聚焦底、选中行、进度槽）。 */
+    /** 三级表面 #2A2A2A，供进度槽等实底元素使用。 */
     val SurfaceHigh: Color = Color(0xFF2A2A2A)
 
     /**
@@ -45,6 +45,7 @@ object NovumPalette {
      * 按压态底 #D9D9D9：白底聚焦的按钮按下时略压暗，文字仍用 [Ink]。
      */
     val PaperPressed: Color = Color(0xFFD9D9D9)
+    val IndicatorInactive: Color = Paper.copy(alpha = .32f)
     val CardGlow: Color = Paper.copy(alpha = .42f)
     val CardGlowPressed: Color = PaperPressed.copy(alpha = .30f)
 
@@ -62,13 +63,7 @@ object NovumPalette {
     /** 滚动条滑块：Paper@.60。 */
     val ScrollbarThumb: Color = Color(0x99F5F5F7)
 
-    /**
-     * 列表行「选中未聚焦」底色：白 12%。
-     *
-     * 抽屉/设置面板的底色本身就是玻璃黑，原先复用的 [Glass] 叠上去几乎不可见，
-     * 远看只剩文字亮度差。改用一层淡白底把选中行从面板上"抬"出来，
-     * 配合勾选图标区分当前选项与遥控器焦点。
-     */
+    /** 选中但未聚焦的控件使用 12% 白色底，配合勾选或图标表达状态。 */
     val RowSelected: Color = Color(0x1FFFFFFF)
 
     /** 强调色 #FFFFFF：进度条已播段、输入光标等实底元素。 */
@@ -83,19 +78,25 @@ object NovumPalette {
     /** 交互控件常态底：烟玻璃 #141418@.62（按钮/芯片未聚焦时的底）。 */
     val Glass: Color = Color(0x9E141418)
 
-    /** 叠加在视频画面上的控件底·主档 #141418@.55（播放器主按钮/开关）。 */
-    val GlassVideo: Color = Color(0x8C141418)
-
-    /**
-     * 播放器控件常态底·次档 #141418@.45（控制条其余 Chip，与 [GlassVideo]
-     * 构成播放器内主/次双档）。
-     */
-    val GlassVideoSoft: Color = Color(0x73141418)
-
     /**
      * 控件禁用态底，比常态更沉更平。
      */
     val GlassDisabled: Color = Color(0x4D141418)
+
+    /** 自绘控件与 TV Material 按钮共用状态优先级。 */
+    fun controlBackground(focused: Boolean, pressed: Boolean, selected: Boolean, enabled: Boolean = true): Color = when {
+        !enabled -> GlassDisabled
+        pressed -> PaperPressed
+        focused -> Paper
+        selected -> RowSelected
+        else -> Glass
+    }
+
+    fun controlContent(focused: Boolean, pressed: Boolean, enabled: Boolean = true): Color = when {
+        !enabled -> PaperFaint
+        focused || pressed -> Ink
+        else -> Paper
+    }
 
     /** 深玻璃面板底 #141418@.76：播放器抽屉、信息面板与卡图角标/进度文案。 */
     val GlassDeep: Color = Color(0xC2141418)

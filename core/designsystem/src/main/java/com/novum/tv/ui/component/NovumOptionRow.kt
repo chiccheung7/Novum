@@ -2,6 +2,7 @@ package com.novum.tv.ui.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.tv.material3.Text
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Border
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemBorder
 import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.LocalContentColor
 import com.novum.tv.core.designsystem.R
@@ -99,7 +101,6 @@ fun NovumOptionRow(
             value = value,
             focusRequester = focusRequester,
             onFocused = onFocused,
-            alwaysOpaque = alwaysOpaque,
             enabled = enabled,
             played = played,
             textMaxLines = textMaxLines,
@@ -188,6 +189,40 @@ fun NovumOptionRow(
     }
 }
 
+/** Shared by TV selection lists, settings categories and search history. */
+@Composable
+fun novumListItemColors() = ListItemDefaults.colors(
+    containerColor = NovumPalette.Glass,
+    contentColor = NovumPalette.Paper,
+    focusedContainerColor = NovumPalette.Paper,
+    focusedContentColor = NovumPalette.Ink,
+    pressedContainerColor = NovumPalette.PaperPressed,
+    pressedContentColor = NovumPalette.Ink,
+    selectedContainerColor = NovumPalette.RowSelected,
+    selectedContentColor = NovumPalette.Paper,
+    focusedSelectedContainerColor = NovumPalette.Paper,
+    focusedSelectedContentColor = NovumPalette.Ink,
+    pressedSelectedContainerColor = NovumPalette.PaperPressed,
+    pressedSelectedContentColor = NovumPalette.Ink,
+    disabledContainerColor = NovumPalette.GlassDisabled,
+    disabledContentColor = NovumPalette.PaperFaint,
+)
+
+@Composable
+fun novumListItemBorder(): ListItemBorder {
+    val outline = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Card)
+    return ListItemDefaults.border(
+        border = outline,
+        selectedBorder = outline,
+        focusedBorder = Border.None,
+        focusedSelectedBorder = Border.None,
+        pressedBorder = Border.None,
+        pressedSelectedBorder = Border.None,
+        disabledBorder = Border.None,
+        focusedDisabledBorder = Border.None,
+    )
+}
+
 /** Official TV list item owns selection, focus, click and disabled semantics. */
 @Composable
 private fun NovumSelectableOptionRow(
@@ -198,7 +233,6 @@ private fun NovumSelectableOptionRow(
     value: String?,
     focusRequester: FocusRequester?,
     onFocused: ((Boolean) -> Unit)?,
-    alwaysOpaque: Boolean,
     enabled: Boolean,
     played: Boolean,
     textMaxLines: Int,
@@ -215,19 +249,8 @@ private fun NovumSelectableOptionRow(
         shape = ListItemDefaults.shape(NovumShapes.Card),
         // Drawer rows fill their panel; scaling would overlap the neighboring rows.
         scale = ListItemDefaults.scale(focusedScale = 1f),
-        border = ListItemDefaults.border(focusedDisabledBorder = Border.None),
-        colors = ListItemDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = if (alwaysOpaque) NovumPalette.Paper else NovumPalette.PaperMuted,
-            focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            pressedContainerColor = NovumPalette.PaperPressed,
-            pressedContentColor = NovumPalette.Ink,
-            selectedContainerColor = NovumPalette.RowSelected,
-            selectedContentColor = NovumPalette.Paper,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = NovumPalette.PaperFaint,
-        ),
+        border = novumListItemBorder(),
+        colors = novumListItemColors(),
         headlineContent = {
             Text(
                 text = text,

@@ -22,7 +22,7 @@ internal fun formatRemaining(positionMs: Long, durationMs: Long): String {
 }
 
 /** 倍速展示：1 → `1.0×`。 */
-internal fun speedLabel(speed: Float): String = "%.2f×".format(speed).replace(".00×", ".0×")
+internal fun speedLabel(speed: Float): String = "$speed×"
 
 /** 码率展示：12.4 Mbps / 820 kbps。 */
 internal fun formatBitrate(bps: Long): String =

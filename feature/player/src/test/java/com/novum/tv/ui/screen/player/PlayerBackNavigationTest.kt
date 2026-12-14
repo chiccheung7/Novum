@@ -13,7 +13,6 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
@@ -56,20 +55,22 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithContentDescription("后退5秒").assertExists()
         composeRule.onNodeWithContentDescription("播放").assertExists()
         composeRule.onNodeWithContentDescription("快进10秒").assertExists()
-        composeRule.onNodeWithContentDescription("倍速").assertExists()
-        composeRule.onNodeWithContentDescription("画面比例").assertExists()
+        for (tool in listOf("字幕", "音轨", "弹幕", "版本", "更多")) {
+            composeRule.onNodeWithContentDescription(tool).assertExists()
+        }
+        composeRule.onNodeWithContentDescription("倍速").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("画面比例").assertDoesNotExist()
         composeRule.onAllNodesWithText("设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("倍速").assertCountEquals(0)
         composeRule.onAllNodesWithText("画面比例").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
-        composeRule.onAllNodesWithText("10").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
-        composeRule.onNodeWithContentDescription("后退5秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithContentDescription("快进10秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithContentDescription("播放设置").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithText("5 秒").assertExists()
-        composeRule.onNodeWithText("10 秒").assertExists()
-        composeRule.onNodeWithText("1.0×").assertExists()
+        composeRule.onNodeWithContentDescription("后退5秒").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("快进10秒").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("更多").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithText("5").assertExists()
+        composeRule.onNodeWithText("10").assertExists()
+        composeRule.onNodeWithText("1.0×").assertDoesNotExist()
         savePreview("player-controls.png")
         key(NativeKeyEvent.KEYCODE_BACK)
         // A held remote button must not count as another deliberate Back press.
@@ -106,7 +107,7 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithContentDescription("后退5秒").assertIsEnabled()
         composeRule.onNodeWithContentDescription("快进10秒").assertIsEnabled()
         composeRule.onAllNodesWithContentDescription("画面比例").assertCountEquals(0)
-        composeRule.onAllNodesWithContentDescription("播放设置").assertCountEquals(0)
+        composeRule.onAllNodesWithContentDescription("更多").assertCountEquals(0)
 
         composeRule.onNodeWithContentDescription("暂停")
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -117,12 +118,12 @@ class PlayerBackNavigationTest {
 
     @Test fun controlsRemainReadableAtDoubleFontSizeAndShowIndependentSeekSteps() = withStage(fontScale = 2f, seekBackStepSeconds = 30, seekForwardStepSeconds = 15) {
         composeRule.onNodeWithContentDescription("播放").assertWidthIsEqualTo(56.dp).assertHeightIsEqualTo(56.dp)
-        composeRule.onNodeWithContentDescription("后退30秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithContentDescription("快进15秒").assertWidthIsAtLeast(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithContentDescription("播放设置").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
-        composeRule.onNodeWithText("30 秒").assertExists()
-        composeRule.onNodeWithText("15 秒").assertExists()
-        composeRule.onNodeWithText("1.0×").assertExists()
+        composeRule.onNodeWithContentDescription("后退30秒").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("快进15秒").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithContentDescription("更多").assertWidthIsEqualTo(48.dp).assertHeightIsEqualTo(48.dp)
+        composeRule.onNodeWithText("30").assertExists()
+        composeRule.onNodeWithText("15").assertExists()
+        composeRule.onNodeWithText("1.0×").assertDoesNotExist()
         composeRule.onAllNodesWithText("设置").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放设置").assertCountEquals(0)
         savePreview("player-controls-v020-large-font.png")
@@ -153,7 +154,7 @@ class PlayerBackNavigationTest {
 
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         settle()
-        composeRule.onNodeWithContentDescription("播放设置").assertIsFocused()
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
         composeRule.onAllNodesWithText("退出播放？").assertCountEquals(0)
 
         composeRule.runOnIdle { dispatcher.onBackPressed() }
@@ -166,6 +167,95 @@ class PlayerBackNavigationTest {
         composeRule.onNodeWithText("退出", substring = false).performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(1, exits)
+    }
+
+    @Test fun moreOpensValueListsAndRestoresTheInvokingRowAndIcon() = withStage {
+        openTool("更多")
+        composeRule.onNodeWithText("播放倍速").assertIsFocused()
+        for (item in listOf("字幕", "音轨", "版本", "弹幕", "播放信息")) {
+            composeRule.onNodeWithText(item).assertDoesNotExist()
+        }
+        clickRow("画面比例")
+        composeRule.onNodeWithText("默认").assertIsFocused()
+        popupKey("默认", NativeKeyEvent.KEYCODE_BACK)
+        composeRule.onNodeWithText("画面比例").assertIsFocused()
+        popupKey("画面比例", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
+        openTool("更多")
+        popupKey("播放倍速", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        composeRule.onNodeWithText("1.0×").assertIsFocused()
+        clickRow("1.5×")
+        composeRule.runOnIdle { assertEquals(1.5f, player.playbackParameters.speed) }
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
+        openTool("更多")
+        clickRow("播放倍速")
+        composeRule.onNodeWithText("1.5×").assertIsFocused()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        settle()
+        composeRule.onNodeWithText("播放倍速").assertIsFocused()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        settle()
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
+    }
+
+    @Test fun selectedAspectAndBothSeekStepsRemainIndependentAcrossReopen() = withStage {
+        openTool("更多")
+        clickRow("画面比例")
+        clickRow("裁剪")
+        openTool("更多")
+        clickRow("画面比例")
+        composeRule.onNodeWithText("裁剪").assertIsFocused()
+        popupKey("裁剪", NativeKeyEvent.KEYCODE_BACK)
+        clickRow("快退步长")
+        clickRow("30 秒")
+        composeRule.onNodeWithContentDescription("后退30秒").assertExists()
+        composeRule.onNodeWithContentDescription("快进10秒").assertExists()
+        openTool("更多")
+        clickRow("快进步长")
+        clickRow("15 秒")
+        composeRule.onNodeWithText("30").assertExists()
+        composeRule.onNodeWithText("15").assertExists()
+        composeRule.onNodeWithContentDescription("快进15秒").assertExists()
+        composeRule.onNodeWithContentDescription("后退30秒").assertExists()
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
+    }
+
+    @Test fun moreDoesNotDuplicateTrackTabsOrPlaybackInfoInsideAdvancedSettings() = withStage {
+        openTool("更多")
+        clickRow("高级设置")
+        composeRule.onNodeWithText("简介").assertIsFocused()
+        for (label in listOf("字幕", "音轨", "弹幕", "版本", "信息")) {
+            composeRule.onNodeWithText(label).assertDoesNotExist()
+        }
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        settle()
+        composeRule.onNodeWithContentDescription("更多").assertIsFocused()
+    }
+
+    @Test fun unavailableQuickListsAlwaysHaveAFocusableWayOut() = withStage {
+        for (label in listOf("字幕", "音轨", "弹幕", "版本")) {
+            openTool(label)
+            composeRule.onNodeWithText("没有可用选项").assertExists()
+            composeRule.onNodeWithText("关闭").assertIsFocused()
+            popupKey("关闭", NativeKeyEvent.KEYCODE_BACK)
+            composeRule.onNodeWithContentDescription(label).assertIsFocused()
+        }
+        composeRule.onNodeWithText("退出播放？").assertDoesNotExist()
+    }
+
+    private fun openTool(label: String) {
+        composeRule.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun clickRow(label: String) {
+        composeRule.onNodeWithText(label).performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun popupKey(label: String, code: Int) {
+        composeRule.onNodeWithText(label).performKeyPress(ComposeKeyEvent(NativeKeyEvent(0, 0, NativeKeyEvent.ACTION_DOWN, code, 0)))
+        settle()
     }
 
     private lateinit var player: ExoPlayer
@@ -181,6 +271,8 @@ class PlayerBackNavigationTest {
     ) {
         player = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val mounted = mutableStateOf(true)
+        val backStep = mutableStateOf(seekBackStepSeconds)
+        val forwardStep = mutableStateOf(seekForwardStepSeconds)
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
@@ -204,8 +296,10 @@ class PlayerBackNavigationTest {
                         nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> }, onExit = { exits++ },
                         audioPassthrough = false, onSetPassthrough = {}, onRetryNextLine = {},
-                        seekBackStepSeconds = seekBackStepSeconds,
-                        seekForwardStepSeconds = seekForwardStepSeconds,
+                        seekBackStepSeconds = backStep.value,
+                        seekForwardStepSeconds = forwardStep.value,
+                        onSeekBackStepSecondsChanged = { backStep.value = it },
+                        onSeekForwardStepSecondsChanged = { forwardStep.value = it },
                     )
                     }
                 }

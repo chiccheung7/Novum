@@ -1,7 +1,9 @@
 package com.novum.tv.ui.screen.player
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.view.KeyEvent as NativeKeyEvent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,9 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -36,8 +40,10 @@ import androidx.compose.ui.unit.dp
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.testing.RepoPaths
-import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumTheme
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,8 +53,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.json.JSONArray
-import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
@@ -57,22 +61,33 @@ class PlayerOsdLayoutTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun transportAndSecondaryControlsRemainOneRemoteFocusRowWithVisibleTime() {
+    fun playbackInfoToolsTimelineAndCenteredTransportUseTheNewTvLayout() {
         val requesters = ControlItem.entries.associateWith { FocusRequester() }
         val progress = FocusRequester()
         var activated: ControlItem? = null
+        val still = BitmapFactory.decodeFile(
+            RepoPaths.root.resolve("feature/home/src/test/resources/art/art0.jpg").absolutePath,
+        ).asImageBitmap()
         compose.setContent {
             NovumTheme {
                 Box(Modifier.fillMaxSize().background(NovumPalette.Ink)) {
+                    Image(still, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    Box(Modifier.fillMaxSize().background(ControlScrimBrush))
                     PlayerControlOverlay(
-                        title = "测试作品", logoUrl = null, episodeTitle = "S01E02 · 第二集",
+                        title = "灯塔之下", logoUrl = null, episodeTitle = "第 2 季 · 第 4 集　灰烬与回声",
                         isPlaying = true, interactive = true,
-                        focusedItem = ControlItem.PlayPause, speedText = "1.0x", scaleText = "默认",
+                        focusedItem = ControlItem.PlayPause,
                         seekForwardStepSeconds = 10, seekBackStepSeconds = 5,
-                        alpha = remember { mutableStateOf(1f) }, position = remember { mutableStateOf(60_000L) },
-                        duration = remember { mutableStateOf(3_600_000L) }, buffered = remember { mutableStateOf(90_000L) },
+                        alpha = remember { mutableStateOf(1f) }, position = remember { mutableStateOf(1_938_000L) },
+                        duration = remember { mutableStateOf(5_238_000L) }, buffered = remember { mutableStateOf(3_352_320L) },
                         scrubTarget = null, requesters = requesters, progressRequester = progress,
-                        onFocusedItemChange = {}, onActivate = { activated = it },
+                        onFocusedItemChange = {},
+                        onActivate = { activated = it },
+                        playbackInfo = listOf("HEVC", "2160p", "24fps", "17.3Mbps"),
+                        videoBadge = VideoBadge.DolbyVision, atmosTrack = true,
+                        networkSpeedText = { "12.20MB/s" },
+                        canSkipPrevious = true,
+                        canSkipNext = true,
                     )
                 }
             }
@@ -80,30 +95,114 @@ class PlayerOsdLayoutTest {
         compose.runOnIdle { requesters.getValue(ControlItem.PlayPause).requestFocus() }
         val play = compose.onNodeWithContentDescription("暂停")
         play.assertIsFocused()
-        compose.onNodeWithText("01:00").assertIsDisplayed()
-        compose.onNodeWithText("-59:00").assertIsDisplayed()
-        val title = compose.onNodeWithText("测试作品").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithText("32:18").assertIsDisplayed()
+        compose.onNodeWithText("-55:00").assertIsDisplayed()
+        val title = compose.onNodeWithText("灯塔之下").fetchSemanticsNode().boundsInRoot
+        val fields = listOf("HEVC", "2160p", "24fps", "17.3Mbps").map {
+            compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        val infoBounds = fields.last()
+        val vision = compose.onNodeWithContentDescription("Dolby Vision").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val atmos = compose.onNodeWithContentDescription("Dolby Atmos").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val firstTool = compose.onNodeWithContentDescription("字幕").fetchSemanticsNode().boundsInRoot
+        (fields + vision + atmos).zipWithNext().forEach { (previous, next) ->
+            assertTrue("Adjacent metadata items need 10–12dp of space", next.left - previous.right in 19f..25f)
+            assertEquals(previous.center.y, next.center.y, 1f)
+        }
+        assertTrue(atmos.right < firstTool.left)
+        assertTrue(vision.width > vision.height * 6 && atmos.width > atmos.height * 6)
+        val networkBounds = compose.onNodeWithText("12.20MB/s").fetchSemanticsNode().boundsInRoot
         val progressBounds = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
-        val seekRow = compose.onNodeWithContentDescription("后退5秒").fetchSemanticsNode().boundsInRoot
+        val tools = compose.onNodeWithContentDescription("更多")
+        val toolBounds = tools.fetchSemanticsNode().boundsInRoot
+        val seekRow = compose.onNodeWithContentDescription("后退5秒")
+        val seekBounds = seekRow.fetchSemanticsNode().boundsInRoot
+        val nextBounds = compose.onNodeWithContentDescription("下一集").fetchSemanticsNode().boundsInRoot
         val playBounds = play.fetchSemanticsNode().boundsInRoot
-        assertTrue("The media identity belongs in the upper-left OSD slot", title.bottom < seekRow.top)
-        assertTrue("The transport row remains above the timeline", seekRow.top < progressBounds.top)
-        assertTrue("Play/pause begins the horizontal seeker row", playBounds.right <= progressBounds.left)
+        assertTrue("The media identity belongs in the upper-left OSD slot", title.top < infoBounds.top)
+        assertTrue("Playback metadata and quick actions sit above the timeline", infoBounds.top < progressBounds.top && toolBounds.top < progressBounds.top)
+        assertTrue("Network throughput remains at the upper-right", networkBounds.top < infoBounds.top)
+        assertTrue("The timeline is above the centered transport controls", progressBounds.bottom < seekBounds.top)
+        assertEquals("Play/pause sits on the screen centerline",
+            compose.onRoot().fetchSemanticsNode().boundsInRoot.center.x, playBounds.center.x, 1f)
+        assertTrue("Previous and next controls share the transport row", kotlin.math.abs(nextBounds.center.y - seekBounds.center.y) < 4f)
+        assertTrue("Seek buttons show the configured independent values", seekRow.fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription) == "5 秒")
+        compose.onNodeWithContentDescription("快进10秒").assertIsDisplayed()
         val forward = compose.onNodeWithContentDescription("快进10秒")
+        for ((button, seconds) in listOf(seekRow to "5", forward to "10")) {
+            val bounds = button.fetchSemanticsNode().boundsInRoot
+            val number = compose.onNodeWithText(seconds, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertEquals("Step is centered inside the arrow", bounds.center.x, number.center.x, 1f)
+            assertTrue("Step fits inside the ring", number.width < bounds.width * .45f && number.height < bounds.height * .45f)
+            assertTrue("Step sits at the center of the arc", kotlin.math.abs(bounds.center.y - number.center.y) <= 3f)
+        }
         press("暂停", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        forward.assertIsFocused()
+        press("快进10秒", NativeKeyEvent.KEYCODE_DPAD_UP)
         compose.onNodeWithContentDescription("播放进度").assertIsFocused()
         press("播放进度", NativeKeyEvent.KEYCODE_DPAD_UP)
-        compose.onNodeWithContentDescription("后退5秒").assertIsFocused()
-        press("后退5秒", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
-        forward.assertIsFocused()
-        press("快进10秒", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
-        compose.onNodeWithContentDescription("倍速").assertIsFocused()
-        press("倍速", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        tools.assertIsFocused()
+        tools.performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(ControlItem.More, activated)
+        for (label in listOf("版本", "弹幕", "音轨", "字幕")) {
+            compose.onNode(androidx.compose.ui.test.isFocused()).performKeyPress(
+                KeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_LEFT, 0)),
+            )
+            compose.onNodeWithContentDescription(label).assertIsFocused()
+        }
+        press("字幕", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         compose.onNodeWithContentDescription("播放进度").assertIsFocused()
-        compose.runOnIdle { requesters.getValue(ControlItem.PlayPause).requestFocus() }
-        play.performSemanticsAction(SemanticsActions.OnClick)
-        compose.runOnIdle { assertEquals(ControlItem.PlayPause, activated) }
+        press("播放进度", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        play.assertIsFocused()
         savePreview("player-osd-960.png")
+    }
+
+    @Test
+    fun compactFormatRowKeepsMetadataAndBothMarksVisibleAcrossTrackChanges() {
+        val info = listOf("HEVC", "2160p", "23.976fps", "17.3Mbps")
+        val badge = mutableStateOf<VideoBadge?>(VideoBadge.DolbyVision)
+        val atmos = mutableStateOf(true)
+        compose.setContent {
+            NovumTheme {
+                PlaybackFormatRow(info, badge.value, atmos.value, Modifier.width(196.dp))
+            }
+        }
+        val metadata = info.map { field ->
+            val node = compose.onNodeWithText(field).assertIsDisplayed()
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(layouts.single().hasVisualOverflow)
+            node.fetchSemanticsNode().boundsInRoot
+        }
+        val vision = compose.onNodeWithContentDescription("Dolby Vision").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val audio = compose.onNodeWithContentDescription("Dolby Atmos").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(metadata.maxOf { it.bottom } <= vision.top)
+        assertTrue(vision.right < audio.left && vision.width > vision.height * 5 && audio.width > audio.height * 5)
+
+        compose.runOnIdle { badge.value = VideoBadge.Hdr10Plus }
+        compose.onNodeWithContentDescription("Dolby Vision").assertDoesNotExist()
+        compose.onNodeWithContentDescription("HDR10+").assertIsDisplayed()
+        compose.runOnIdle { badge.value = VideoBadge.Hdr10; atmos.value = false }
+        compose.onNodeWithContentDescription("HDR10+").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Dolby Atmos").assertDoesNotExist()
+        compose.onNodeWithContentDescription("HDR10").assertIsDisplayed()
+        compose.runOnIdle { badge.value = null }
+        compose.onNodeWithContentDescription("HDR10").assertDoesNotExist()
+        info.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun quickMenusOpenAboveTheIconAndStayInsideTheTvSafeArea() {
+        val provider = AboveAnchorPopupPositionProvider(Density(2f))
+        val window = androidx.compose.ui.unit.IntSize(1920, 1080)
+        val menu = androidx.compose.ui.unit.IntSize(680, 600)
+        for (left in listOf(1260, 1372, 1484, 1596, 1708)) {
+            val anchor = androidx.compose.ui.unit.IntRect(left, 712, left + 96, 808)
+            val pos = provider.calculatePosition(anchor, window, androidx.compose.ui.unit.LayoutDirection.Ltr, menu)
+            assertEquals(anchor.top - 16, pos.y + menu.height)
+            assertTrue(pos.y >= 48 && pos.x >= 48 && pos.x + menu.width <= window.width - 48)
+            assertTrue(anchor.center.x in pos.x..(pos.x + menu.width))
+        }
     }
 
     @Test

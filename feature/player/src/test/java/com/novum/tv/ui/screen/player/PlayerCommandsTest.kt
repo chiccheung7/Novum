@@ -173,11 +173,4 @@ class PlayerCommandsTest {
         assertNull(resolve(Key.MediaPlayPause))
         assertNull(resolve(Key.MediaPlayPause, controlsVisible = true, progressFocused = true))
     }
-
-    @Test
-    fun `画面比例档位循环 适应 拉伸 裁剪`() {
-        assertEquals(VideoScaleMode.Stretch, VideoScaleMode.Fit.next())
-        assertEquals(VideoScaleMode.Crop, VideoScaleMode.Stretch.next())
-        assertEquals(VideoScaleMode.Fit, VideoScaleMode.Crop.next())
-    }
 }

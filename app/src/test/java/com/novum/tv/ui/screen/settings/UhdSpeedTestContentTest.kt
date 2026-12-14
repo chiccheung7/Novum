@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
@@ -20,12 +21,18 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -36,6 +43,8 @@ import com.novum.tv.data.remote.uhd.UhdSpeedTransferException
 import com.novum.tv.data.repository.uhd.UhdSpeedTestPhase
 import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
+import com.novum.tv.ui.LinePickerState
+import com.novum.tv.ui.component.LineOption
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,6 +59,51 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class UhdSpeedTestContentTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun selectingATestLineClearsReadingsRetainsSizeAndCanReturnToPlaybackWithoutDownloading() {
+        val selected = LineOption("https://other.example", "备用线路", "", 21)
+        val blocked = LineOption("http://unconfirmed.example", "未确认线路", "", Long.MAX_VALUE, true)
+        val state = mutableStateOf(UhdSpeedTestState(
+            selectedSizeMiB = 64,
+            result = UhdSpeedTestResult("主线路", "", UhdSpeedMeasurement(64 * MIB, 500, 100.0, 105.0, 8), true, 64),
+        ))
+        var opens = 0
+        composeRule.setContent {
+            NovumTheme {
+                Column(Modifier.width(600.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+                    UhdSpeedTestContent(
+                        state.value, onToggle = { error("No test requested") },
+                        pickerState = LinePickerState(lines = listOf(selected, blocked)),
+                        playbackLineName = "主线路",
+                        onLoadLines = { opens++ },
+                        onSelectLine = { state.value = state.value.withLine(it) },
+                    )
+                }
+            }
+        }
+        val picker = composeRule.onNodeWithTag("uhd-speed-line")
+        val follow = composeRule.onNode(hasText("跟随播放线路") and hasAnyAncestor(isDialog()))
+        val manual = composeRule.onNode(hasText("备用线路") and hasAnyAncestor(isDialog()))
+        picker.assertTextEquals("主线路").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("未确认线路").assertDoesNotExist()
+        follow.assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        manual.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        picker.assertTextEquals("备用线路")
+        composeRule.onNodeWithTag("uhd-speed-readout").assertDoesNotExist()
+        composeRule.onNodeWithTag("uhd-speed-size").assertTextEquals("64 MiB")
+        composeRule.onNodeWithTag("uhd-speed-action").assertTextEquals("开始测速")
+        composeRule.runOnIdle { assertEquals(selected, state.value.testLine) }
+        picker.performSemanticsAction(SemanticsActions.OnClick)
+        manual.assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        follow.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        picker.assertTextEquals("主线路")
+        composeRule.runOnIdle {
+            assertEquals(2, opens)
+            assertEquals(UhdSpeedTestState(selectedSizeMiB = 64), state.value)
+        }
+    }
 
     @Test
     fun selectingASizeUsesTheSharedPickerAndTheActionKeepsFocusAcrossStartAndCancel() {
@@ -77,6 +131,7 @@ class UhdSpeedTestContentTest {
         action.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         action.performSemanticsAction(SemanticsActions.OnClick)
         action.assertIsFocused().assertTextEquals("取消测速")
+        composeRule.onNodeWithTag("uhd-speed-line").assertIsNotEnabled()
         composeRule.onNodeWithTag("uhd-speed-size").assertIsNotEnabled()
         composeRule.onNodeWithText("64 MiB").assertExists()
         action.performSemanticsAction(SemanticsActions.OnClick)

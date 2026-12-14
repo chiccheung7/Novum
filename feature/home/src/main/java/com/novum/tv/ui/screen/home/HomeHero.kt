@@ -1,11 +1,14 @@
 package com.novum.tv.ui.screen.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -13,18 +16,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.draw.rotate
-import androidx.compose.foundation.border
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -32,11 +33,11 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.CarouselDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
+import com.novum.tv.ui.component.NovumIconButton
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.novumButtonBorder
 import com.novum.tv.ui.component.novumButtonColors
@@ -113,7 +114,7 @@ internal fun HeroSection(
                         formats.forEach { label ->
                             Text(label, style = NovumType.Label, color = NovumPalette.Paper,
                                 modifier = Modifier.widthIn(max = 104.dp)
-                                    .border(1.dp, NovumPalette.ControlOutline, NovumShapes.Badge)
+                                    .background(NovumPalette.GlassDeep, NovumShapes.Badge)
                                     .padding(horizontal = 5.dp, vertical = 1.dp),
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -157,26 +158,26 @@ internal fun HeroSection(
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.home_hero_detail), style = NovumType.ButtonLg, maxLines = 1)
                         }
-                        HeroAction(
+                        NovumIconButton(
+                            icon = if (entry.isFavorite) NovumIcons.Check else NovumIcons.Add,
+                            contentDescription = stringResource(
+                                if (entry.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite,
+                            ),
                             onClick = { onFavorite(entry) },
-                            iconOnly = true,
+                            selected = entry.isFavorite,
+                            size = 40.dp,
+                            iconSize = 22.dp,
                             modifier = Modifier.focusRequester(favorite).focusProperties {
                                 left = detail
                                 right = if (pageCount > 1) indicator else FocusRequester.Cancel
-                            }.semantics { selected = entry.isFavorite },
-                        ) {
-                            Icon(
-                                if (entry.isFavorite) NovumIcons.Check else NovumIcons.Add,
-                                stringResource(if (entry.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite),
-                                Modifier.size(22.dp),
-                            )
-                        }
+                            },
+                        )
                     }
                     // Keep the target attached through a refresh until focus has returned to Play.
                     if (pageCount > 1 || choosingPage) {
                         LaunchedEffect(pageCount) { if (pageCount <= 1) play.requestFocus() }
                         HeroIndicator(
-                            pageIndex, pageCount, onPageChange, onConfirm = { play.requestFocus() },
+                            pageIndex, pageCount, onPageChange, focused = choosingPage, onConfirm = { play.requestFocus() },
                             modifier = Modifier.focusRequester(indicator).onFocusChanged {
                                 choosingPage = it.isFocused
                                 onIndicatorFocusChanged(it.isFocused)
@@ -196,13 +197,15 @@ private fun HeroIndicator(
     page: Int,
     count: Int,
     onChange: (Int) -> Unit,
+    focused: Boolean,
     onConfirm: () -> Unit,
     modifier: Modifier,
 ) {
     val description = stringResource(R.string.home_hero_page_description, page + 1, count)
-    Button(
-        onClick = onConfirm,
-        modifier = modifier.height(40.dp).semantics { contentDescription = description }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier.height(40.dp)
+            .semantics { contentDescription = description }
             .onPreviewKeyEvent { event ->
                 val delta = when (event.key) {
                     Key.DirectionLeft -> -1
@@ -213,18 +216,25 @@ private fun HeroIndicator(
                     onChange((page + delta + count) % count)
                 }
                 true
-            },
-        shape = ButtonDefaults.shape(NovumShapes.Pill),
-        colors = novumButtonColors(idle = NovumPalette.GlassDeep),
-        scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.CompactButtonScale, pressedScale = 1f),
-        contentPadding = PaddingValues(horizontal = 10.dp),
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null,
+                role = Role.Button, onClick = onConfirm,
+            )
+            .padding(horizontal = 12.dp),
     ) {
-        Icon(NovumIcons.ChevronDown, null, Modifier.size(16.dp).rotate(90f))
-        CarouselDefaults.IndicatorRow(count, page, modifier = Modifier.padding(horizontal = 6.dp), spacing = 5.dp) { active ->
-            val ink = LocalContentColor.current
-            Box(Modifier.size(6.dp).background(if (active) ink else ink.copy(alpha = .32f), CircleShape))
+        CarouselDefaults.IndicatorRow(count, page, spacing = 1.dp) { active ->
+            val highlight = focused && active
+            Box(
+                modifier = Modifier.size(14.dp).then(
+                    if (highlight) Modifier.border(1.5.dp, NovumPalette.Paper, CircleShape) else Modifier,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                val color = if (active) NovumPalette.Paper else NovumPalette.IndicatorInactive
+                Box(Modifier.size(if (highlight) 7.dp else 6.dp).background(color, CircleShape))
+            }
         }
-        Icon(NovumIcons.ChevronDown, null, Modifier.size(16.dp).rotate(-90f))
     }
 }
 
@@ -234,17 +244,16 @@ private fun HeroAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = false,
-    iconOnly: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
     Button(
         onClick = onClick,
-        modifier = if (iconOnly) modifier.size(40.dp) else modifier.heightIn(min = 40.dp),
-        border = novumButtonBorder(primary, outlined = false),
+        modifier = modifier.heightIn(min = 40.dp),
+        border = novumButtonBorder(primary),
         shape = ButtonDefaults.shape(NovumShapes.Pill),
         scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.ButtonScale, pressedScale = 1f),
-        contentPadding = if (iconOnly) PaddingValues(0.dp) else PaddingValues(horizontal = 18.dp, vertical = 8.dp),
-        colors = novumButtonColors(primary, idle = NovumPalette.SurfaceHigh),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        colors = novumButtonColors(primary),
         content = content,
     )
 }

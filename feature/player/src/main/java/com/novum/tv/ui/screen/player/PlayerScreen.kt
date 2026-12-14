@@ -160,11 +160,13 @@ fun PlayerScreen(
             .setLoadControl(memoryAwareLoadControl(context))
             .setBandwidthMeter(bandwidthMeter)
         // 保留现有音频 offload/直通和默认 MediaCodec 视频解码器。
+        val videoOutput = RenderedVideoFormat()
         val renderers = OffloadRenderersFactory(
             context = context,
             offloadCapable = state.offloadCapable,
             passthrough = state.audioPassthrough,
             preferSoftwareVideo = preferSoftwareVideo,
+            onVideoCodecConfigured = videoOutput::onDecoderConfigured,
             audioDelayMs = { audioDelayMs },
         )
         val subtitles = LibassSession.createIfAvailable()
@@ -187,7 +189,7 @@ fun PlayerScreen(
             },
         )
         continuity.replace(engine.player)
-        engine to subtitles
+        engine to videoOutput
     }
     val engine = playback.first
     val player = engine.player
@@ -450,6 +452,7 @@ fun PlayerScreen(
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
+                    videoOutput = playback.second,
                     watchPartyAvailable = !viewModel.isExternalCast && viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
                     watchPartyActive = !viewModel.isExternalCast && party.room != null,
                     timelineLocked = !viewModel.isExternalCast && party.room != null && (!party.isHost || !party.connected),

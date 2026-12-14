@@ -2,11 +2,10 @@ package com.novum.tv.ui.screen.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
@@ -39,8 +38,8 @@ import com.novum.tv.ui.theme.NovumType
  * 这里自绘轨道，把按键完全交给外层状态机，进度条只负责画和报告焦点。
  *
  * 交互约定（按键处理在 [PlayerStage] 的 `onPreviewKeyEvent` 里）：
- * - 与播放按钮、当前时间、剩余时间组成 JetStream 风格水平 seeker 行；
- * - 聚焦后左右键 = ±5 秒精细 seek，按住超过 3 次升到 ±10 秒；聚焦时轨道加粗、滑块放大；
+ * - 两端显示当前时间和剩余时间，上下连接工具区和播放控制区；
+ * - 聚焦后左右键 = 按各自设置的步长跳转，按住超过 3 次后步长翻倍；聚焦时轨道加粗、滑块放大；
  * - 命中区高 48dp，保证遥控器焦点落上来时视觉上明确「选中了」。
  *
  * @param position 实时播放位置。
@@ -63,7 +62,8 @@ internal fun PlayerProgressBar(
     requester: FocusRequester,
     onFocusChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    leadingAction: @Composable () -> Unit = {},
+    upRequester: FocusRequester? = null,
+    downRequester: FocusRequester? = null,
 ) {
     val total = duration.value
     val current = (scrubTarget ?: position.value).coerceAtLeast(0L)
@@ -79,7 +79,6 @@ internal fun PlayerProgressBar(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        leadingAction()
         Text(
             text = formatTime(current),
             style = NovumType.Caption,
@@ -92,7 +91,11 @@ internal fun PlayerProgressBar(
                 .weight(1f)
                 .height(HIT_HEIGHT)
                 .focusRequester(requester)
-                .focusProperties { canFocus = interactive }
+                .focusProperties {
+                    canFocus = interactive
+                    upRequester?.let { up = it }
+                    downRequester?.let { down = it }
+                }
                 .onFocusChanged { onFocusChanged(it.isFocused) }
                 .focusable()
                 .semantics {

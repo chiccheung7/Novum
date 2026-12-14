@@ -86,10 +86,9 @@ class MainActivity : ComponentActivity() {
         receiver = next
         next.start { ready ->
             runOnUiThread {
-                if (receiver !== next) return@runOnUiThread
-                if (!ready) setReceiving(false)
-                Toast.makeText(this, if (ready) DesignR.string.cast_receiver_active else DesignR.string.cast_receiver_failed,
-                    Toast.LENGTH_LONG).show()
+                if (receiver !== next || ready) return@runOnUiThread
+                setReceiving(false)
+                Toast.makeText(this, DesignR.string.cast_receiver_failed, Toast.LENGTH_LONG).show()
             }
         }
     }

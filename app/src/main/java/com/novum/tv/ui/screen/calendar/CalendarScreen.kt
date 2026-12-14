@@ -24,7 +24,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -44,6 +43,8 @@ import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumSkeletonPosterGrid
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.PosterGrid
+import com.novum.tv.ui.component.novumListItemBorder
+import com.novum.tv.ui.component.novumListItemColors
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
@@ -127,12 +128,8 @@ internal fun CalendarContent(
                                 trailingContent = if (isSelected) ({ Icon(NovumIcons.CheckFilled, null, Modifier.size(18.dp)) }) else null,
                                 shape = ListItemDefaults.shape(NovumShapes.Card),
                                 scale = ListItemDefaults.scale(focusedScale = 1f),
-                                colors = ListItemDefaults.colors(
-                                    containerColor = Color.Transparent, contentColor = NovumPalette.PaperMuted,
-                                    focusedContainerColor = NovumPalette.Paper, focusedContentColor = NovumPalette.Ink,
-                                    pressedContainerColor = NovumPalette.PaperPressed, pressedContentColor = NovumPalette.Ink,
-                                    selectedContainerColor = NovumPalette.RowSelected, selectedContentColor = NovumPalette.Paper,
-                                ),
+                                colors = novumListItemColors(),
+                                border = novumListItemBorder(),
                             )
                         }
                     }

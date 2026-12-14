@@ -194,7 +194,6 @@ private fun ExitActions(
                 .focusRequester(exitRequester)
                 .focusProperties { end = cancelRequester },
             centerContent = true,
-            primary = true,
         ) {
             Text(
                 text = stringResource(R.string.player_exit_confirm),

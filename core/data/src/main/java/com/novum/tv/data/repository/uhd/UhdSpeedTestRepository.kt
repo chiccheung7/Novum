@@ -57,17 +57,23 @@ class UhdSpeedTestRepository @Inject constructor(
 ) {
     val available: Boolean get() = sessions.capture().serviceKind == ServiceKind.UhdNow
     private val mutex = Mutex()
-    private class Cached(val owner: SessionSnapshot, val at: Long, val result: UhdSpeedTestResult)
+    private class Cached(val owner: SessionSnapshot, val at: Long, val route: String?, val result: UhdSpeedTestResult)
     @Volatile private var cached: Cached? = null
     private class Cooldown(val owner: SessionSnapshot, val until: Long)
     @Volatile private var cooldown: Cooldown? = null
 
-    fun latest(): UhdSpeedTestResult? = cached?.takeIf {
+    private fun currentCache(): Cached? = cached?.takeIf {
         it.owner === sessions.capture() && System.nanoTime() - it.at in 0 until CACHE_NANOS
-    }?.result
+    }
+
+    fun latest(): UhdSpeedTestResult? = currentCache()?.result
+
+    /** A newly opened page follows playback. A measurement on another route belongs to that route only. */
+    fun latestForRoute(baseUrl: String?): UhdSpeedTestResult? = currentCache()?.takeIf { it.route == baseUrl }?.result
 
     suspend fun measure(
         sizeMiB: Int = UhdSpeedTestClient.SIZE_MIB,
+        testLineUrl: String? = null,
         onProgress: (UhdSpeedTestProgress) -> Unit = {},
     ): NovumResult<UhdSpeedTestResult> {
         if (sizeMiB !in UhdSpeedTestClient.SUPPORTED_SIZES_MIB)
@@ -82,8 +88,14 @@ class UhdSpeedTestRepository @Inject constructor(
             val preferences = settings.settings.first()
             checkOwner(owner)
             val pinned = preferences.speedLine(accountKey)
-            // The line picker remains available while the API resolves and creates the session.
+            // A manual test line is scoped to this request. Never grant it the pinned line's HTTP permission.
+            val route = testLineUrl ?: pinned
             suspend fun lineChanged(): Boolean {
+                if (testLineUrl != null) {
+                    currentCoroutineContext().ensureActive()
+                    checkOwner(owner)
+                    return !sessions.isCleartextAllowed(testLineUrl)
+                }
                 val current = settings.settings.first()
                 currentCoroutineContext().ensureActive()
                 checkOwner(owner)
@@ -92,7 +104,7 @@ class UhdSpeedTestRepository @Inject constructor(
             // Refresh latency measurements when the user explicitly requests a speed test.
             lines.invalidate()
             sessions.setPinnedLineCleartextPermission(pinned, accountKey, preferences.pinnedLineCleartextConfirmed)
-            val target = resolveTarget(owner, pinned) { phase, line ->
+            val target = resolveTarget(owner, route) { phase, line ->
                 onProgress(UhdSpeedTestProgress(line, phase = phase, sizeMiB = sizeMiB))
             }
             val identity = client.identity(target.delivery, owner.token).copy(owner = owner)
@@ -123,7 +135,7 @@ class UhdSpeedTestRepository @Inject constructor(
                 .filter { it.isNotBlank() }.joinToString(" · ")
             val local = UhdSpeedTestResult(label, location, measured, reportSubmitted = false, sizeMiB = sizeMiB)
             // A completed, billable download remains usable if the report is cancelled or rejected.
-            cached = Cached(owner, System.nanoTime(), local)
+            cached = Cached(owner, System.nanoTime(), route, local)
             onProgress(UhdSpeedTestProgress(label, UhdSpeedSample(measured.downloadedBytes, measured.elapsedMs,
                 measured.averageMbps, peakMbps = measured.peakMbps), UhdSpeedTestPhase.Report, sizeMiB))
             currentCoroutineContext().ensureActive()
@@ -147,7 +159,7 @@ class UhdSpeedTestRepository @Inject constructor(
             catch (_: Exception) { false }
             checkOwner(owner)
             val result = if (submitted) local.copy(reportSubmitted = true) else local
-            cached = Cached(owner, System.nanoTime(), result)
+            cached = Cached(owner, System.nanoTime(), route, result)
             return NovumResult.Success(result)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: UhdHttpException) {

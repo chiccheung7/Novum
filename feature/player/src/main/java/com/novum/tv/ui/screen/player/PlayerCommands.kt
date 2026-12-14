@@ -9,17 +9,20 @@ import com.novum.tv.core.player.seekStepMs
  * [Progress] 单独放在最前：它不在按钮行里，但同样参与焦点与自动隐藏的判定
  * （焦点停在进度条上时控制条不自动收起，否则用户刚对准就被藏起来）。
  *
- * 按钮依次为快退、播放/暂停、快进、倍速、画面比例和播放设置。
- * 字幕与音轨在设置抽屉中选择，换集通过抽屉选集页或片尾下一集按钮完成。
+ * 播放操作、进度条和顶部工具分别参与焦点导航。倍速与画面比例通过更多菜单进入。
  */
 internal enum class ControlItem {
     Progress,
+    PreviousEpisode,
     SeekBack,
     PlayPause,
     SeekFwd,
-    Speed,
-    Scale,
-    Settings,
+    NextEpisode,
+    Subtitle,
+    Audio,
+    Danmaku,
+    Version,
+    More,
 }
 
 /**
@@ -37,14 +40,6 @@ internal enum class VideoScaleMode {
     Stretch,
     Crop,
 }
-
-/** 循环切换到下一档缩放模式。 */
-internal fun VideoScaleMode.next(): VideoScaleMode =
-    when (this) {
-        VideoScaleMode.Fit -> VideoScaleMode.Stretch
-        VideoScaleMode.Stretch -> VideoScaleMode.Crop
-        VideoScaleMode.Crop -> VideoScaleMode.Fit
-    }
 
 /** 播放页按键解析出的语义动作。 */
 internal sealed interface PlayerCommand {

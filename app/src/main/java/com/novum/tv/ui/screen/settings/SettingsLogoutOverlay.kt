@@ -110,7 +110,6 @@ internal fun SettingsLogoutOverlay(
                             .focusRequester(confirmRequester)
                             .focusProperties { start = cancelRequester },
                         centerContent = true,
-                        primary = true,
                     ) {
                         Text(
                             text = stringResource(R.string.settings_logout_confirm),

@@ -110,9 +110,9 @@ class PlayerControlsClearLogoTest {
         showOverlay(mutableStateOf(validLogo))
 
         composeRule.onNodeWithContentDescription("后退5秒").assertIsDisplayed()
-        composeRule.onNodeWithText("5 秒").assertIsDisplayed()
+        composeRule.onNodeWithText("5").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("快进10秒").assertIsDisplayed()
-        composeRule.onNodeWithText("10 秒").assertIsDisplayed()
+        composeRule.onNodeWithText("10").assertIsDisplayed()
     }
 
     @Test
@@ -120,9 +120,9 @@ class PlayerControlsClearLogoTest {
         showOverlay(mutableStateOf(validLogo), seekBackStepSeconds = 30, seekForwardStepSeconds = 15)
 
         composeRule.onNodeWithContentDescription("后退30秒").assertIsDisplayed()
-        composeRule.onNodeWithText("30 秒").assertIsDisplayed()
+        composeRule.onNodeWithText("30").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("快进15秒").assertIsDisplayed()
-        composeRule.onNodeWithText("15 秒").assertIsDisplayed()
+        composeRule.onNodeWithText("15").assertIsDisplayed()
     }
 
     private fun awaitLogo() {
@@ -156,8 +156,6 @@ class PlayerControlsClearLogoTest {
                         isPlaying = true,
                         interactive = false,
                         focusedItem = ControlItem.PlayPause,
-                        speedText = "1.0x",
-                        scaleText = "默认",
                         seekBackStepSeconds = seekBackStepSeconds,
                         seekForwardStepSeconds = seekForwardStepSeconds,
                         alpha = remember { mutableStateOf(1f) },

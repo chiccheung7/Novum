@@ -26,7 +26,10 @@ async function main() {
     const data = JSON.parse(await frame.locator('#novum-current-data').textContent());
     assert.equal(data.groups.length, 13, 'All 13 page groups are available');
     const states = data.groups.flatMap(group => group.states.map(state => ({ ...state, groupId: group.id })));
-    assert.equal(states.length, 54, 'All 54 current page states are available');
+    assert.equal(states.length, 56, 'All 56 current page states are available');
+    for (const [groupId, id] of [['home', 'home-indicator'], ['settings', 'settings-home-order']]) {
+      assert.ok(states.some(state => state.id === id && state.groupId === groupId), 'Missing preview ' + id);
+    }
     report.groups = data.groups.length;
     report.states = states.length;
     const groupPicker = frame.locator('[data-role="group"]');
@@ -79,6 +82,19 @@ async function main() {
       await spots.getByRole('button', { name, exact: true }).click();
       assert.equal(await currentState(), expected);
     }
+    await select('player');
+    const tools = [
+      ['字幕', 'player-subtitles'], ['音轨', 'player-audio'], ['弹幕', 'player-danmaku'],
+      ['版本', 'player-versions'], ['更多', 'player-playback'],
+    ];
+    assert.equal(await spots.getByRole('button').count(), tools.length, 'Only OSD tools link to captured panels');
+    for (const [label, target] of tools) {
+      await clickSpot(label, target);
+      await frame.locator('[data-role="back"]').click();
+      assert.equal(await currentState(), 'player');
+    }
+    report.interactions.push('All five OSD tools open their captured panel and return to the OSD');
+
     await select('home');
     assert.equal(await spots.getByRole('button', { name: /^推荐第 / }).count(), 0);
     await clickSpot('详情', 'detail');

@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -70,7 +71,7 @@ class DetailActionVisualTest {
 
     @Test
     fun renderEpisodeActions() = render(
-        episode = Episode("offline-episode", "新的旅程", 2, 7, false, 60_000L, 45, null, overview = null),
+        episode = Episode("offline-episode", "新的旅程", 2, 7, true, 60_000L, 45, null, overview = null),
         filename = "detail-episode-actions.png",
     )
 
@@ -121,8 +122,11 @@ class DetailActionVisualTest {
             .assertIsDisplayed()
         if (isFavorite) favoriteNode.assertIsSelected() else favoriteNode.assertIsNotSelected()
         val favorite = favoriteNode.fetchSemanticsNode().boundsInRoot
-        val played = composeRule.onNodeWithContentDescription("标为已看")
-            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val isPlayed = episode?.played ?: previewDetail.played
+        val playedNode = composeRule.onNodeWithContentDescription(if (isPlayed) "标为未看" else "标为已看")
+            .assertIsDisplayed()
+        if (isPlayed) playedNode.assertIsSelected() else playedNode.assertIsNotSelected()
+        val played = playedNode.fetchSemanticsNode().boundsInRoot
         assertTrue("Movie and episode playback actions must be narrower than 280dp", play.width < 280f)
         assertEquals("All secondary actions share the same target size", 48f, replay.width, 1f)
         assertEquals(replay.height, favorite.height, 1f)
@@ -149,11 +153,17 @@ class DetailActionVisualTest {
             view.invalidate()
             view.draw(Canvas(bitmap))
             // Sample inside the pill, away from its outline and centered icon.
-            val idleColor = bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt())
+            val idleColor = bitmap.getPixel(replay.center.x.toInt(), (replay.top + 10f).toInt())
+            val selectedColor = NovumPalette.RowSelected.compositeOver(NovumPalette.Ink).toArgb()
             assertEquals(
-                "Only a saved favorite has the solid selected background",
-                if (isFavorite) NovumPalette.SurfaceHigh.toArgb() else idleColor,
+                "The saved favorite uses the translucent selection background",
+                if (isFavorite) selectedColor else idleColor,
                 bitmap.getPixel(favorite.center.x.toInt(), (favorite.top + 10f).toInt()),
+            )
+            assertEquals(
+                "The watched state uses the same translucent selection background",
+                if (isPlayed) selectedColor else idleColor,
+                bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt()),
             )
             val output = RepoPaths.root.resolve("build/reports/ui-preview/$filename")
             val directory = requireNotNull(output.parentFile)

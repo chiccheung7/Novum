@@ -48,6 +48,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.data.remote.uhd.UhdSpeedMeasurement
@@ -66,6 +67,7 @@ import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.component.NovumTabNavigationState
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -97,6 +99,43 @@ class SettingsCurrentPreviewTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun currentHomeOrderLetsTheRemoteMoveOneItemAndKeepItsFocus() {
+        val fixture = UhdCollectionSettingsTest.LibraryFixture(
+            collections = """[{"id":"a","name":"全库追新"},{"id":"b","name":"电影"},
+                {"id":"c","name":"剧集"},{"id":"d","name":"纪录片"}]""",
+            initialIds = """["a","b","c"]""",
+        )
+        lateinit var model: UhdLibraryViewModel
+        compose.runOnUiThread { model = UhdLibraryViewModel(fixture.repository) }
+        try {
+            show(SettingsSection.Appearance) {
+                SettingsRow(stringResource(R.string.settings_ui_scale), "100%", {}, opensList = true)
+                SettingsRow(stringResource(R.string.settings_home_source), "全库追新", {}, opensList = true)
+                UhdCollectionSettings(model)
+            }
+            compose.onNodeWithContentDescription("首页栏目排序").performSemanticsAction(SemanticsActions.OnClick)
+            compose.waitUntil(5_000) {
+                compose.runOnIdle {
+                    val state = model.state.value
+                    assertNull(state.error)
+                    !state.loading && state.source != null
+                }
+            }
+            compose.waitForIdle()
+            val up = compose.onNodeWithContentDescription("上移剧集")
+            up.performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput { pressKey(Key.DirectionCenter) }
+            compose.waitForIdle()
+            up.assertIsFocused().assertIsDisplayed()
+            assertEquals(listOf("a", "c", "b"), model.state.value.selected)
+            snapshot("current-settings-home-order.png")
+        } finally {
+            compose.runOnUiThread { model.viewModelScope.cancel() }
+            fixture.http.dispatcher.cancelAll()
+            fixture.http.connectionPool.evictAll()
+        }
+    }
+
+    @Test
     fun currentPlaybackPageUsesTheLinePickerAndDlnaOption() {
         show(SettingsSection.Playback) {
             SettingsRow(stringResource(R.string.settings_playback_line),
@@ -104,7 +143,6 @@ class SettingsCurrentPreviewTest {
             SettingsSwitchRow(stringResource(R.string.cast_receiver_option), checked = true, onCheckedChange = {})
         }
         compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsDisplayed()
-        snapshot("current-settings-playback.png")
         // Exercise the same focus path as a remote entering the settings tab.
         compose.onNodeWithContentDescription("设置").performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionDown) }
@@ -139,6 +177,7 @@ class SettingsCurrentPreviewTest {
             .performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNode(hasText("网络与测速") and hasClickAction()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
+        compose.onNodeWithTag("uhd-speed-line").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithTag("uhd-speed-size").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithText(compose.activity.getString(R.string.uhd_speed_hint, 64)).assertIsDisplayed()

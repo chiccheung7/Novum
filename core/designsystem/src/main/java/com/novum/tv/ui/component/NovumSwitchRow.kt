@@ -141,6 +141,7 @@ private fun SwitchControl(
     val stateText = stringResource(if (checked) R.string.settings_state_on else R.string.settings_state_off)
     NovumButton(
         onClick = { if (enabled) onCheckedChange(!checked) },
+        idle = if (checked) NovumPalette.RowSelected else NovumPalette.Glass,
         enabled = enabled,
         centerContent = true,
         scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),

@@ -17,6 +17,7 @@ import com.novum.tv.testing.NoopNovumLogger
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -122,6 +123,35 @@ class UhdSpeedTestRepositoryTest {
         }
     }
 
+    @Test fun explicitTestLineUsesItsOwnDomainWithoutChangingPlaybackOrRestoringItsReadingOnAnotherLine() = runBlocking {
+        val f = Fixture(pinned = "https://access.example", multipleLines = true)
+        val playback = f.settings.settings.first()
+        val result = f.repository.measure(testLineUrl = "https://second.example") as NovumResult.Success
+        assertEquals("Second", result.value.lineName)
+        assertEquals("second.example", f.requests.single { it.url.encodedPath.endsWith("/resolve") }.url.host)
+        assertEquals("second", f.bodies.getValue("session")["parent_domain_id"]!!.jsonPrimitive.content)
+        assertEquals(playback, f.settings.settings.first())
+        assertNull(f.repository.latestForRoute(null))
+        assertNull(f.repository.latestForRoute(playback.pinnedLineUrl))
+        assertSame(result.value, f.repository.latestForRoute("https://second.example"))
+
+        val followed = f.repository.measure() as NovumResult.Success
+        assertEquals("First", followed.value.lineName)
+        assertEquals("first", f.bodies.getValue("session")["parent_domain_id"]!!.jsonPrimitive.content)
+        assertSame(followed.value, f.repository.latestForRoute(playback.pinnedLineUrl))
+    }
+
+    @Test fun missingOrUnapprovedTestLineNeverFallsBackToABillablePlaybackRoute() = runBlocking {
+        val f = Fixture(pinned = "https://access.example", multipleLines = true)
+        for (line in listOf("https://gone.example", "http://unconfirmed.example")) {
+            val failed = f.repository.measure(testLineUrl = line) as NovumResult.Failure
+            assertEquals(404, (failed.error as NovumError.Server).code)
+        }
+        assertFalse(f.requests.any { it.url.encodedPath.endsWith("/resolve") || "/speed-test/" in it.url.encodedPath })
+        assertFalse(f.sessions.isCleartextAllowed("http://unconfirmed.example"))
+        assertNull(f.repository.latest())
+    }
+
     @Test fun missingPinnedLineNeverChargesForATestOnAnotherLine() = runBlocking {
         val f = Fixture(pinned = "https://gone.example")
         val failed = f.repository.measure() as NovumResult.Failure
@@ -204,6 +234,7 @@ class UhdSpeedTestRepositoryTest {
         val resolveFirstMissing: Boolean = false,
         val switchDuringBody: Boolean = false,
         val pinned: String = "",
+        val multipleLines: Boolean = false,
     ) {
         val sessions = SessionHolder().apply {
             update(Session("https://access.example", "fixture-speed-token", "user", "", "", "device", ServiceKind.UhdNow))
@@ -219,7 +250,12 @@ class UhdSpeedTestRepositoryTest {
             request.body?.let { body -> bodies[endpoint] = Json.parseToJsonElement(Buffer().also { body.writeTo(it) }.readUtf8()).jsonObject }
             var status = 200
             val data = when (endpoint) {
-                "domains" -> if (resolveFirstMissing && firstResolved) """[{"id":"second","domain":"https://second.example","name":"Second"}]"""
+                "domains" -> if (multipleLines) """[
+                    {"id":"first","domain":"https://access.example","name":"First"},
+                    {"id":"second","domain":"https://second.example","name":"Second"},
+                    {"id":"http","domain":"http://unconfirmed.example","name":"HTTP"}
+                ]"""
+                    else if (resolveFirstMissing && firstResolved) """[{"id":"second","domain":"https://second.example","name":"Second"}]"""
                     else """[{"id":"first","domain":"https://access.example","name":"First"}]"""
                 "resolve" -> {
                     if (resolveFirstMissing && request.url.pathSegments.contains("first")) { status = 404; firstResolved = true }

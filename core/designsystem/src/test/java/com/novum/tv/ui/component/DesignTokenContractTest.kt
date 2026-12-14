@@ -1,9 +1,11 @@
 package com.novum.tv.ui.component
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.novum.tv.testing.RepoPaths
+import com.novum.tv.ui.theme.NovumPalette
 
 /**
  * 设计令牌契约测试：检查令牌定义位置与调用点的一致性。
@@ -13,7 +15,21 @@ import com.novum.tv.testing.RepoPaths
  */
 class DesignTokenContractTest {
 
-/** 仓库根目录。 */
+    @Test
+    fun customControlsPrioritizeDisabledThenPressedThenFocusedOverSelection() = with(NovumPalette) {
+        assertEquals(0.62f, Glass.alpha, 0.002f)
+        assertEquals(Glass, controlBackground(false, false, false))
+        assertEquals(RowSelected, controlBackground(false, false, true))
+        assertEquals(Paper, controlContent(false, false))
+        assertEquals(Paper, controlBackground(true, false, true))
+        assertEquals(PaperPressed, controlBackground(true, true, true))
+        assertEquals(Ink, controlContent(true, false))
+        assertEquals(Ink, controlContent(false, true))
+        assertEquals(GlassDisabled, controlBackground(true, true, true, enabled = false))
+        assertEquals(PaperFaint, controlContent(true, true, enabled = false))
+    }
+
+    /** 仓库根目录。 */
     private val projectRoot: File = RepoPaths.root
 
     private val sourceRoots: List<File> = RepoPaths.mainSourceDirs()
@@ -24,8 +40,6 @@ class DesignTokenContractTest {
         "PlayerProgressBar.kt",
         // 缓冲圆弧透明度
         "PlayerOverlays.kt",
-        // 空心胶囊细描边
-        "NovumMediaInfoBlock.kt",
     )
 
     private fun kotlinSources(): List<File> = sourceRoots
@@ -76,7 +90,7 @@ class DesignTokenContractTest {
             }
         }
         assertTrue(
-            "白系半透明色只许用语义令牌（Glass/GlassVideo/GlassVideoSoft/GlassDisabled/PanelOverlay/ControlOutline）：\n" +
+            "白系半透明色只许用语义令牌（Glass/GlassDeep/GlassDisabled/PanelOverlay/ControlOutline）：\n" +
                 offenders.joinToString("\n"),
             offenders.isEmpty(),
         )

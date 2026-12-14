@@ -33,7 +33,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -76,6 +75,10 @@ import com.novum.tv.ui.component.NovumSkeletonPosterGrid
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.component.PosterGrid
+import com.novum.tv.ui.component.novumButtonBorder
+import com.novum.tv.ui.component.novumButtonColors
+import com.novum.tv.ui.component.novumListItemBorder
+import com.novum.tv.ui.component.novumListItemColors
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.screen.grid.GridSource
 import com.novum.tv.ui.screen.grid.GridViewModel
@@ -430,10 +433,11 @@ private fun SearchToolbar(
                         up = inputFocus
                     }
                     .testTag("search-category-button").semantics { contentDescription = description },
-                shape = ButtonDefaults.shape(NovumShapes.Card),
+                shape = ButtonDefaults.shape(NovumShapes.Pill),
                 scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.CompactButtonScale),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                colors = searchButtonColors(),
+                colors = novumButtonColors(),
+                border = novumButtonBorder(),
             ) {
                 Text(stringResource(category.labelRes), style = NovumType.Body)
                 Spacer(Modifier.size(16.dp))
@@ -454,10 +458,11 @@ private fun SearchToolbar(
                             up = inputFocus
                         }
                         .testTag("search-voice-button").semantics { contentDescription = description },
-                    shape = ButtonDefaults.shape(NovumShapes.Card),
+                    shape = ButtonDefaults.shape(NovumShapes.Pill),
                     scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.CompactButtonScale),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                    colors = searchButtonColors(),
+                    colors = novumButtonColors(),
+                    border = novumButtonBorder(),
                 ) {
                     Icon(NovumIcons.Microphone, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.size(8.dp))
@@ -488,21 +493,6 @@ private fun SearchToolbar(
 }
 
 @Composable
-private fun searchButtonColors(
-    container: Color = NovumPalette.SurfaceHigh,
-    content: Color = NovumPalette.Paper,
-) = ButtonDefaults.colors(
-    containerColor = container,
-    contentColor = content,
-    focusedContainerColor = NovumPalette.Paper,
-    focusedContentColor = NovumPalette.Ink,
-    pressedContainerColor = NovumPalette.PaperPressed,
-    pressedContentColor = NovumPalette.Ink,
-    disabledContainerColor = NovumPalette.GlassDisabled,
-    disabledContentColor = NovumPalette.PaperFaint,
-)
-
-@Composable
 private fun SearchHistory(
     searches: List<String>,
     onSelect: (String) -> Unit,
@@ -527,9 +517,10 @@ private fun SearchHistory(
             Spacer(Modifier.weight(1f))
             Button(
                 onClick = onClear,
-                shape = ButtonDefaults.shape(NovumShapes.Card),
+                shape = ButtonDefaults.shape(NovumShapes.Pill),
                 scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.CompactButtonScale),
-                colors = searchButtonColors(container = Color.Transparent, content = NovumPalette.PaperMuted),
+                colors = novumButtonColors(),
+                border = novumButtonBorder(),
             ) { Text(stringResource(R.string.search_history_clear), style = NovumType.Caption) }
         }
         Column(Modifier.widthIn(max = 600.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -540,14 +531,8 @@ private fun SearchHistory(
                     modifier = Modifier.fillMaxWidth().semantics { role = Role.Button },
                     shape = ListItemDefaults.shape(NovumShapes.Card),
                     scale = ListItemDefaults.scale(focusedScale = NovumFocusTokens.WideButtonScale),
-                    colors = ListItemDefaults.colors(
-                        containerColor = Color.Transparent,
-                        contentColor = NovumPalette.Paper,
-                        focusedContainerColor = NovumPalette.Paper,
-                        focusedContentColor = NovumPalette.Ink,
-                        pressedContainerColor = NovumPalette.PaperPressed,
-                        pressedContentColor = NovumPalette.Ink,
-                    ),
+                    colors = novumListItemColors(),
+                    border = novumListItemBorder(),
                     leadingContent = { Icon(NovumIcons.Search, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     headlineContent = { Text(term, style = NovumType.Body, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 )

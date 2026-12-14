@@ -86,9 +86,35 @@ class DefaultPlaybackRepositoryTest {
         val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
         val plan = (repository(api, FakeSettingsRepository(AppSettings())).plan("movie") as NovumResult.Success).value
         assertTrue(plan.dolbyVisionWarning)
+        assertEquals("Dolby Vision P5", plan.videoSpec?.hdr)
         assertEquals(1, api.requests.size)
         assertEquals(false, api.requests.single().EnableTranscoding)
         assertTrue(!source.copy(MediaStreams = listOf(MediaStreamDto(Type = "Video", CodecTag = "dvhe.08.06"))).isDolbyVisionProfile5())
+    }
+
+    @Test
+    fun mapsOnlyServerConfirmedDolbyVisionProfilesAndKeepsOrdinaryHdrAndSdr() = runTest(dispatcher) {
+        val video = MediaStreamDto(Type = "Video", Codec = "hevc")
+        val cases = listOf(
+            video.copy(DvProfile = 5) to "Dolby Vision P5",
+            video.copy(DvProfile = 8, CodecTag = "dvhe.05.06") to "Dolby Vision P8",
+            video.copy(CodecTag = "dvh1.08.05") to "Dolby Vision P8",
+            video.copy(Profile = "Dolby Vision Profile 5") to "Dolby Vision P5",
+            video.copy(VideoRangeType = "DOVI", Profile = "5") to "Dolby Vision P5",
+            video.copy(VideoRangeType = "DOVIWithHDR10", Profile = "Main 10") to "Dolby Vision",
+            video.copy(VideoRange = "Dolby Vision") to "Dolby Vision",
+            video.copy(VideoRangeType = "HDR10+", VideoRange = "HDR") to "HDR10+",
+            video.copy(VideoRangeType = "HLG") to "HLG",
+            video.copy(VideoRange = "SDR", Profile = "Profile 5") to null,
+            video.copy(VideoRange = "SDR", DvProfile = 0) to null,
+        )
+        for ((stream, expectedHdr) in cases) {
+            val source = MediaSourceDto(Id = "src", MediaStreams = listOf(stream))
+            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = listOf(source)))
+            val plan = (repository(api).plan("movie") as NovumResult.Success).value
+            assertEquals(stream.toString(), expectedHdr, plan.videoSpec?.hdr)
+            assertEquals(stream.toString(), expectedHdr == "Dolby Vision P5", plan.dolbyVisionWarning)
+        }
     }
 
     @Test

@@ -9,6 +9,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
@@ -30,6 +31,7 @@ class OffloadRenderersFactory(
     private val passthrough: Boolean = true,
     /** One-session retry after a supported SDR hardware video decoder fails. */
     private val preferSoftwareVideo: Boolean = false,
+    private val onVideoCodecConfigured: (String) -> Unit = {},
     /** 音频延迟毫秒，PCM 处理器在每批输入时读取当前值。 */
     private val audioDelayMs: () -> Long = { 0L },
 ) : DefaultRenderersFactory(context) {
@@ -56,6 +58,17 @@ class OffloadRenderersFactory(
                 .setIsSpeedChangeSupportRequired(true)
                 .build())
             .build()
+    }
+
+    // Record the codec that actually opened. A Dolby Vision stream can fall back to HEVC.
+    override fun getCodecAdapterFactory(): MediaCodecAdapter.Factory {
+        val delegate = super.getCodecAdapterFactory()
+        return MediaCodecAdapter.Factory { configuration ->
+            delegate.createAdapter(configuration).also {
+                val mime = configuration.codecInfo.mimeType
+                if (MimeTypes.isVideo(mime)) onVideoCodecConfigured(mime)
+            }
+        }
     }
 
     override fun buildVideoRenderers(

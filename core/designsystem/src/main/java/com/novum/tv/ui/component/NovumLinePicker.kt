@@ -32,8 +32,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +59,7 @@ import com.novum.tv.ui.theme.NovumType
  * @param onSelectLine 选中线路回调。
  * @param loading 是否加载中。
  * @param failed 是否加载失败。
+ * @param followLabel 可选的默认线路入口。选中时回调 null，保留播放线路自身的选择。
  * @param onDismiss 关闭回调。
  */
 @Composable
@@ -72,6 +71,7 @@ fun NovumLinePickerDialog(
     failed: Boolean,
     onRetry: () -> Unit = {},
     currentUrl: String? = null,
+    followLabel: String? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -89,6 +89,7 @@ fun NovumLinePickerDialog(
                 lines = lines,
                 pinnedUrl = pinnedUrl,
                 currentUrl = currentUrl,
+                followLabel = followLabel,
                 onSelectLine = onSelectLine,
                 loading = loading,
                 failed = failed,
@@ -109,6 +110,7 @@ fun NovumLinePickerPanel(
     failed: Boolean,
     onRetry: () -> Unit = {},
     currentUrl: String? = null,
+    followLabel: String? = null,
     onDismiss: () -> Unit = {},
 ) {
     val displayLines = lines?.mapIndexed { index, line ->
@@ -122,8 +124,8 @@ fun NovumLinePickerPanel(
         available.firstOrNull { it.baseUrl == pinnedUrl }?.baseUrl
             ?: available.firstOrNull { it.baseUrl == currentUrl }?.baseUrl
     }
-    val initialFocusUrl = selectedUrl ?: lines?.firstOrNull { !it.cleartextNeedsConfirmation }?.baseUrl
-        ?: lines?.firstOrNull()?.baseUrl
+    val initialFocusUrl = if (followLabel != null) selectedUrl else selectedUrl
+        ?: lines?.firstOrNull { !it.cleartextNeedsConfirmation }?.baseUrl ?: lines?.firstOrNull()?.baseUrl
     val unavailable = failed || (!loading && lines.isNullOrEmpty())
     val lineFocuses = remember(lines) { lines.orEmpty().associate { it.baseUrl to FocusRequester() } }
     var focusedLineUrl by remember(lines) { mutableStateOf(initialFocusUrl) }
@@ -195,9 +197,23 @@ fun NovumLinePickerPanel(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(stringResource(R.string.line_picker_failed), style = NovumType.Body, color = NovumPalette.Paper)
-                        Text(stringResource(R.string.line_picker_failed_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                        if (followLabel == null) {
+                            Text(stringResource(R.string.line_picker_failed_hint), style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                        }
                     }
-                    else -> displayLines.orEmpty().forEach { line ->
+                }
+                if (!loading && followLabel != null) {
+                    LineRow(
+                        title = followLabel,
+                        detail = "",
+                        selected = pinnedUrl == null,
+                        focusRequester = firstRowFocus.takeIf { initialFocusUrl == null && !unavailable },
+                        onFocused = { focusedLineUrl = null },
+                        onClick = { onSelectLine(null) },
+                    )
+                }
+                if (!loading && !unavailable) {
+                    displayLines.orEmpty().forEach { line ->
                         LineRow(
                             title = line.displayName,
                             detail = line.detailText(),
@@ -265,7 +281,7 @@ private fun LineRow(
     }
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val bright = pressed || focused
+    val content = NovumPalette.controlContent(focused, pressed)
     val rowLabel = if (selected) "$title（${stringResource(R.string.line_picker_current)}）" else title
     Row(
         modifier = Modifier
@@ -284,13 +300,7 @@ private fun LineRow(
                     onFocused()
                 }
             }
-            .clip(NovumShapes.Card)
-            .background(when {
-                pressed -> NovumPalette.PaperPressed
-                focused -> NovumPalette.Paper
-                selected -> NovumPalette.RowSelected
-                else -> Color.Transparent
-            })
+            .novumControlSurface(NovumShapes.Card, focused, pressed, selected)
             .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = rowLabel
@@ -300,24 +310,19 @@ private fun LineRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
     ) {
-        if (selected) Icon(NovumIcons.Check, null, Modifier.size(20.dp),
-            tint = if (bright) NovumPalette.Ink else NovumPalette.Paper)
+        if (selected) Icon(NovumIcons.Check, null, Modifier.size(20.dp), tint = content)
         Text(
             text = title,
             style = NovumType.Body,
             modifier = Modifier.weight(1f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            color = when {
-                bright -> NovumPalette.Ink
-                selected -> NovumPalette.Paper
-                else -> NovumPalette.PaperMuted
-            },
+            color = content,
         )
-        Text(
+        if (detail.isNotBlank()) Text(
             text = detail,
             style = NovumType.Caption,
-            color = if (bright) NovumPalette.Ink else NovumPalette.Accent,
+            color = content,
             modifier = Modifier.widthIn(max = 184.dp),
             maxLines = 2,
             textAlign = TextAlign.End,

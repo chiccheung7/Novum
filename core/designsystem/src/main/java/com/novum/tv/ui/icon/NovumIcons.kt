@@ -323,31 +323,24 @@ object NovumIcons {
         }
     }
 
-    /** 快退（双左三角，播放控制条）。 */
+    /** 箭头在顶部收尾，环心留给播放页的实时步进秒数。 */
     val Rewind: ImageVector by lazy {
-        filled("novum_rewind") {
-            moveTo(11.5f, 5f)
-            lineTo(3.5f, 12f)
-            lineTo(11.5f, 19f)
-            close()
-            moveTo(20.5f, 5f)
-            lineTo(12.5f, 12f)
-            lineTo(20.5f, 19f)
-            close()
+        stroked("novum_rewind") {
+            moveTo(5.08f, 7f)
+            arcTo(9f, 9f, 0f, true, false, 12f, 3.75f)
+            moveTo(15f, 1f)
+            lineTo(12f, 3.75f)
+            lineTo(15f, 6.5f)
         }
     }
 
-    /** 快进（双右三角，播放控制条）。 */
     val FastForward: ImageVector by lazy {
-        filled("novum_fast_forward") {
-            moveTo(3.5f, 5f)
-            lineTo(11.5f, 12f)
-            lineTo(3.5f, 19f)
-            close()
-            moveTo(12.5f, 5f)
-            lineTo(20.5f, 12f)
-            lineTo(12.5f, 19f)
-            close()
+        stroked("novum_fast_forward") {
+            moveTo(18.92f, 7f)
+            arcTo(9f, 9f, 0f, true, true, 12f, 3.75f)
+            moveTo(9f, 1f)
+            lineTo(12f, 3.75f)
+            lineTo(9f, 6.5f)
         }
     }
 
@@ -444,21 +437,40 @@ object NovumIcons {
         }
     }
 
-    /**
-     * 胶卷盘（版本选择入口）：外圆 + 中心轴 + 三个片孔。
-     *
-     * 用描边风格（与已看/未看图标的材质一致），图形语义直指「多版本/胶片」。
-     */
-    val FilmReel: ImageVector by lazy {
-        stroked("novum_film_reel") {
-            // 外圆
-            circle(12f, 12f, 9f)
-            // 中心轴
-            circle(12f, 12f, 2f)
-            // 三个片孔（均布 120°）
-            circle(12f, 6.2f, 1.9f)
-            circle(6.9f, 15f, 1.9f)
-            circle(17.1f, 15f, 1.9f)
+    /** 详情页和播放页共用的多版本入口。 */
+    val Versions: ImageVector by lazy {
+        stroked("novum_versions") {
+            moveTo(12f, 3f)
+            lineTo(22f, 8f)
+            lineTo(12f, 13f)
+            lineTo(2f, 8f)
+            close()
+            moveTo(2f, 12f)
+            lineTo(12f, 17f)
+            lineTo(22f, 12f)
+            moveTo(2f, 16f)
+            lineTo(12f, 21f)
+            lineTo(22f, 16f)
+        }
+    }
+
+    /** 弹幕与评论（对话框轮廓 + 三个点）。 */
+    val Comments: ImageVector by lazy {
+        stroked("novum_comments") {
+            moveTo(4f, 4.5f)
+            lineTo(20f, 4.5f)
+            lineTo(20f, 17f)
+            lineTo(10f, 17f)
+            lineTo(5f, 21f)
+            lineTo(5f, 17f)
+            lineTo(4f, 17f)
+            close()
+            moveTo(8f, 9f)
+            lineTo(8.1f, 9f)
+            moveTo(12f, 9f)
+            lineTo(12.1f, 9f)
+            moveTo(16f, 9f)
+            lineTo(16.1f, 9f)
         }
     }
 

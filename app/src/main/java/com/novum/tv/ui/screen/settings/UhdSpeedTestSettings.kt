@@ -14,8 +14,11 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -47,7 +50,11 @@ import com.novum.tv.data.repository.uhd.UhdSpeedTestPhase
 import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestRepository
 import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
+import com.novum.tv.ui.LinePickerState
+import com.novum.tv.ui.LinePickerViewModel
 import com.novum.tv.ui.common.userMessage
+import com.novum.tv.ui.component.LineOption
+import com.novum.tv.ui.component.NovumLinePickerDialog
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -69,11 +76,19 @@ internal data class UhdSpeedTestState(
     val result: UhdSpeedTestResult? = null, val error: NovumError? = null,
     val selectedSizeMiB: Int = UhdSpeedTestClient.SIZE_MIB,
     val cancelled: Boolean = false,
-)
+    val testLine: LineOption? = null,
+) {
+    fun withLine(line: LineOption?): UhdSpeedTestState = when {
+        running || line?.cleartextNeedsConfirmation == true -> this
+        testLine?.baseUrl == line?.baseUrl -> copy(testLine = line)
+        else -> UhdSpeedTestState(selectedSizeMiB = selectedSizeMiB, testLine = line)
+    }
+}
 
 @HiltViewModel
 class UhdSpeedTestViewModel @Inject constructor(private val repository: UhdSpeedTestRepository) : ViewModel() {
-    private val restored = repository.latest()
+    private var playbackLineUrl: String? = null
+    private val restored = repository.latestForRoute(null)
     private val mutable = MutableStateFlow(UhdSpeedTestState(
         result = restored, selectedSizeMiB = restored?.sizeMiB ?: UhdSpeedTestClient.SIZE_MIB,
     ))
@@ -81,22 +96,37 @@ class UhdSpeedTestViewModel @Inject constructor(private val repository: UhdSpeed
     private var job: Job? = null
     private val generation = AtomicInteger()
 
+    internal fun onPlaybackLineChanged(url: String?) {
+        if (playbackLineUrl == url) return
+        playbackLineUrl = url
+        mutable.update { current ->
+            if (current.running || current.testLine != null) current
+            else {
+                val cached = repository.latestForRoute(url)
+                UhdSpeedTestState(result = cached, selectedSizeMiB = cached?.sizeMiB ?: current.selectedSizeMiB)
+            }
+        }
+    }
+
+    internal fun selectLine(line: LineOption?) = mutable.update { it.withLine(line) }
+
     fun selectSize(sizeMiB: Int) {
         if (sizeMiB !in UhdSpeedTestClient.SUPPORTED_SIZES_MIB) return
         mutable.update { current ->
             if (current.running || current.selectedSizeMiB == sizeMiB) current
-            else UhdSpeedTestState(selectedSizeMiB = sizeMiB)
+            else UhdSpeedTestState(selectedSizeMiB = sizeMiB, testLine = current.testLine)
         }
     }
 
     fun toggle() {
         if (mutable.value.running) { cancel(); return }
         val sizeMiB = mutable.value.selectedSizeMiB
+        val line = mutable.value.testLine
         val request = generation.incrementAndGet()
-        mutable.value = UhdSpeedTestState(running = true, selectedSizeMiB = sizeMiB)
+        mutable.value = UhdSpeedTestState(running = true, selectedSizeMiB = sizeMiB, testLine = line)
         job = viewModelScope.launch {
             try {
-                when (val measured = repository.measure(sizeMiB) { progress ->
+                when (val measured = repository.measure(sizeMiB, testLineUrl = line?.baseUrl) { progress ->
                     // Samples arrive on OkHttp's worker. Update atomically so a queued
                     // sample cannot restore the running state after cancel or completion.
                     mutable.update { current ->
@@ -106,12 +136,12 @@ class UhdSpeedTestViewModel @Inject constructor(private val repository: UhdSpeed
                 }) {
                     is NovumResult.Success -> mutable.update { current ->
                         if (generation.get() == request && current.running)
-                            UhdSpeedTestState(result = measured.value, selectedSizeMiB = sizeMiB)
+                            current.copy(running = false, progress = null, result = measured.value)
                         else current
                     }
                     is NovumResult.Failure -> mutable.update { current ->
                         if (generation.get() == request && current.running)
-                            UhdSpeedTestState(error = measured.error, selectedSizeMiB = sizeMiB)
+                            current.copy(running = false, progress = null, error = measured.error)
                         else current
                     }
                 }
@@ -136,15 +166,27 @@ class UhdSpeedTestViewModel @Inject constructor(private val repository: UhdSpeed
 }
 
 @Composable
-internal fun UhdSpeedTestSettings(viewModel: UhdSpeedTestViewModel = hiltViewModel()) {
+internal fun UhdSpeedTestSettings(
+    viewModel: UhdSpeedTestViewModel = hiltViewModel(),
+    linePicker: LinePickerViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val pickerState by linePicker.pickerState.collectAsStateWithLifecycle()
+    val playbackLine by linePicker.pinned.collectAsStateWithLifecycle()
+    LaunchedEffect(playbackLine.url) { viewModel.onPlaybackLineChanged(playbackLine.url.ifBlank { null }) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(viewModel, lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) viewModel.cancel() }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); viewModel.cancel() }
     }
-    UhdSpeedTestContent(state, viewModel::toggle, viewModel::selectSize)
+    UhdSpeedTestContent(
+        state, viewModel::toggle, viewModel::selectSize,
+        pickerState = pickerState,
+        playbackLineName = playbackLine.displayLabel,
+        onLoadLines = linePicker::refresh,
+        onSelectLine = viewModel::selectLine,
+    )
 }
 
 @Composable
@@ -152,10 +194,40 @@ internal fun UhdSpeedTestContent(
     state: UhdSpeedTestState,
     onToggle: () -> Unit,
     onSelectSize: (Int) -> Unit = {},
+    pickerState: LinePickerState = LinePickerState(),
+    playbackLineName: String = "",
+    onLoadLines: () -> Unit = {},
+    onSelectLine: (LineOption?) -> Unit = {},
 ) {
     val footer = remember { BringIntoViewRequester() }
     val sizes = UhdSpeedTestClient.SUPPORTED_SIZES_MIB
+    var linePickerOpen by remember(state.running) { mutableStateOf(false) }
+    val follow = stringResource(R.string.uhd_speed_follow_playback)
+    if (linePickerOpen) {
+        // Only the playback picker can grant permission for a new cleartext origin.
+        NovumLinePickerDialog(
+            lines = pickerState.lines?.filterNot { it.cleartextNeedsConfirmation },
+            pinnedUrl = state.testLine?.baseUrl,
+            followLabel = follow,
+            onSelectLine = { option -> linePickerOpen = false; onSelectLine(option) },
+            loading = pickerState.lines == null && !pickerState.failed,
+            failed = pickerState.failed,
+            onRetry = onLoadLines,
+            onDismiss = { linePickerOpen = false },
+        )
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsRow(
+            label = stringResource(R.string.uhd_speed_line),
+            value = state.testLine?.displayName?.takeIf { it.isNotBlank() }
+                ?: state.progress?.lineName?.takeIf { it.isNotBlank() }
+                ?: state.result?.lineName?.takeIf { it.isNotBlank() }
+                ?: playbackLineName.ifBlank { follow },
+            onAction = { onLoadLines(); linePickerOpen = true },
+            enabled = !state.running,
+            opensList = true,
+            modifier = Modifier.testTag("uhd-speed-line"),
+        )
         SettingsChoiceRow(
             label = stringResource(R.string.uhd_speed_size),
             options = sizes.map { stringResource(R.string.uhd_speed_size_value, it) },
@@ -204,8 +276,6 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
                 color = if (state.error != null) NovumPalette.Danger else NovumPalette.Paper,
                 modifier = Modifier.testTag("uhd-speed-status"))
         }
-        val line = state.progress?.lineName?.takeIf { it.isNotBlank() } ?: result?.lineName?.takeIf { it.isNotBlank() }
-        if (line != null) Text(line, style = NovumType.Caption, color = NovumPalette.PaperMuted)
         if (!state.running && result == null) {
             Text(stringResource(R.string.uhd_speed_hint, state.selectedSizeMiB),
                 modifier = Modifier.bringIntoViewRequester(footer),

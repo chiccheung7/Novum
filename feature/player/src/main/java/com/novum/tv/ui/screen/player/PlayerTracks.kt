@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -304,3 +305,57 @@ private val DUAL_SUBTITLE_TITLE_KEYWORDS = listOf("双语", "中英", "简英")
 
 /** 字幕「关闭」项的稳定 id。 */
 internal const val TEXT_OFF_ID = "text:off"
+
+private val atmosLabel = Regex("""(?i)(?<![a-z])(?:atmos|joc)(?![a-z])|全景声""")
+private val negatedAtmos = Regex("""(?i)(?:\bno|\bnon|\bwithout|无|非|不含)[ _-]*(?:dolby|杜比)?[ _-]*(?:atmos|joc|全景声)""")
+
+/** Identifies the selected track, independent of PCM versus passthrough speaker output. */
+internal fun Format.isAtmosTrack(): Boolean = when (sampleMimeType) {
+    MimeTypes.AUDIO_E_AC3_JOC -> true
+    MimeTypes.AUDIO_TRUEHD, MimeTypes.AUDIO_E_AC3 -> label?.let {
+        atmosLabel.containsMatchIn(it) && !negatedAtmos.containsMatchIn(it)
+    } == true
+    else -> false
+}
+
+/** A decoder may still report the previous format while a new selection is loading. */
+internal fun Tracks.selectedVideoFormat(active: Format?): Format? {
+    var only: Format? = null
+    var count = 0
+    for (group in groups) {
+        if (group.type != C.TRACK_TYPE_VIDEO) continue
+        for (index in 0 until group.length) {
+            if (!group.isTrackSelected(index)) continue
+            val track = group.getTrackFormat(index)
+            if (track == active) return active
+            if (active != null && track.id != null && track.id == active.id &&
+                track.sampleMimeType == active.sampleMimeType &&
+                (track.height <= 0 || active.height <= 0 || track.height == active.height)
+            ) return active
+            only = track
+            count++
+        }
+    }
+    return only.takeIf { count == 1 }
+}
+
+/** An adaptive selection can include multiple tracks. Only the active one identifies its format. */
+internal fun Tracks.hasSelectedAtmos(active: Format?): Boolean {
+    var selected: Format? = null
+    var count = 0
+    for (group in groups) {
+        if (group.type != C.TRACK_TYPE_AUDIO) continue
+        for (index in 0 until group.length) {
+            if (!group.isTrackSelected(index)) continue
+            val track = group.getTrackFormat(index)
+            if (track == active) return track.isAtmosTrack()
+            selected = track
+            count++
+        }
+    }
+    if (count != 1 || selected == null) return false
+    if (active == null) return selected.isAtmosTrack()
+    if (selected.id != null && active.id != null && selected.id != active.id) return false
+    if (selected.sampleMimeType == MimeTypes.AUDIO_E_AC3 && active.sampleMimeType == MimeTypes.AUDIO_E_AC3_JOC) return true
+    return selected.sampleMimeType == active.sampleMimeType && selected.isAtmosTrack()
+}

@@ -61,6 +61,7 @@ import com.novum.tv.core.player.audioLabel
 import com.novum.tv.core.player.audioOutputLabel
 import com.novum.tv.core.player.LibassSession
 import com.novum.tv.feature.player.BuildConfig
+import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.displayLine
@@ -184,6 +185,7 @@ internal fun PlayerStage(
     /** 带宽估计（bps）：信息页中的网络诊断回退值。 */
     bandwidthEstimate: () -> Long = { 0L },
     networkSample: (() -> NetworkTransferSample)? = null,
+    videoOutput: RenderedVideoFormat? = null,
     /** 系统报告的显示模式文本（null = 拿不到 Display）。 */
     displayModeText: () -> String? = { null },
     /** 自动连播固定开启：片尾 10 秒窗口开始后自动切集，用户交互可取消。 */
@@ -227,8 +229,8 @@ internal fun PlayerStage(
         player.setPlaybackSpeed(initialSpeed)
     }
     // 画面缩放模式：按片源重置——切集/换片回到默认「适应」
-    var scaleMode by remember { mutableStateOf(VideoScaleMode.Fit) }
-    var speedPickerVisible by remember { mutableStateOf(false) }
+    var scaleMode by remember(currentEpisodeId) { mutableStateOf(VideoScaleMode.Fit) }
+    var osdMenuState by remember(player, plan) { mutableStateOf<PlayerOsdMenuState?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     val partyControlLocked = stringResource(R.string.party_control_locked)
     val timelineLockedLive by rememberUpdatedState(timelineLocked)
@@ -250,25 +252,21 @@ internal fun PlayerStage(
     val textTrackFallback = stringResource(R.string.player_track_subtitle)
     val seekUnavailableText = stringResource(R.string.error_playback_seek_unavailable)
     val channelsTemplate = stringResource(R.string.player_track_channels)
-    // 画面比例钮的当前档位文案（组合期解析，随 scaleMode 切换重组）
-    val scaleText = when (scaleMode) {
-        VideoScaleMode.Fit -> stringResource(R.string.player_scale_fit)
-        VideoScaleMode.Stretch -> stringResource(R.string.player_scale_stretch)
-        VideoScaleMode.Crop -> stringResource(R.string.player_scale_crop)
-    }
     var drawerVisible by remember { mutableStateOf(false) }
     // 播放设置默认打开「选集」，字幕与音轨通过抽屉 tab 切换。
     var drawerTab by remember { mutableStateOf(DrawerTab.Episodes) }
+    var drawerOrigin by remember { mutableStateOf<ControlItem?>(null) }
     // 抽屉换集待选版本的集（多版本 + 每次询问）
     var versionPickEpisode by remember { mutableStateOf<Episode?>(null) }
-    val modalPlaybackBlockedLive by rememberUpdatedState(confirmExit || speedPickerVisible || versionPickEpisode != null)
-    // 关抽屉的焦点交接 tick（Back 分层用，见下方 LaunchedEffect(backFocusTick)）
-    var backFocusTick by remember { mutableIntStateOf(0) }
+    var versionPickFinished by remember { mutableStateOf(false) }
+    val modalPlaybackBlockedLive by rememberUpdatedState(
+        confirmExit || osdMenuState != null || versionPickEpisode != null,
+    )
     // 抽屉 tab 芯片行是否持有焦点：决定根节点要不要吞左右键（见 onPreviewKeyEvent）
     var drawerTabsFocused by remember { mutableStateOf(false) }
     // 抽屉调节行（延迟/字号/高度）是否获焦：获焦时根节点放行左右键给无级调节
     var drawerAdjusting by remember { mutableStateOf(false) }
-    var audioTracks by remember { mutableStateOf<List<TrackOption>>(emptyList()) }
+    var audioTracks by remember(player) { mutableStateOf<List<TrackOption>>(emptyList()) }
     var textTracks by remember(player) { mutableStateOf<List<TrackOption>>(emptyList()) }
     var activePlan by remember(player, plan) { mutableStateOf(plan) }
     val libassActive = usesLibassSubtitles(libassSession != null, assSelected)
@@ -299,8 +297,17 @@ internal fun PlayerStage(
     val networkSampleLive by rememberUpdatedState(networkSample)
 
     // 播放实时状态：listener 写画面尺寸，轮询读取内核运行状态与显示
-    // 模式/带宽；只在抽屉·画质 tab 在场时被读取（常态零重组成本）
+    // 模式/带宽。OSD 的网速读数单独订阅，详细诊断仅在抽屉中刷新。
     val liveStats = remember(player) { PlayerLiveStats() }
+    var videoBadge by remember(player) { mutableStateOf<VideoBadge?>(null) }
+    var atmosTrack by remember(player) { mutableStateOf(false) }
+    DisposableEffect(player, videoOutput) {
+        val exoPlayer = player as? ExoPlayer
+        if (videoOutput != null) exoPlayer?.setVideoFrameMetadataListener(videoOutput)
+        onDispose {
+            if (videoOutput != null) exoPlayer?.clearVideoFrameMetadataListener(videoOutput)
+        }
+    }
 
     // 临近结束「下一集」浮钮：最后 60 秒且确有下一集时浮出
     // 出现即落焦（OK 直接切集）；Back 收起后本集不再弹出（片尾仍会自动退出）。
@@ -330,13 +337,14 @@ internal fun PlayerStage(
     var nextEpisodeDismissed by remember { mutableStateOf(false) }
     var nextEpisodeFocused by remember { mutableStateOf(false) }
     val nextEpisodeRequester = remember { FocusRequester() }
-    val showNextEpisode by remember(nextEpisodeId) {
+    val nearEpisodeEnd by remember {
         derivedStateOf {
-            nextEpisodeId != null && !nextEpisodeDismissed && duration.longValue > 0 &&
+            duration.longValue > 0 &&
                 duration.longValue - position.longValue in 1..NEXT_EPISODE_WINDOW_MS
         }
     }
-    val nextEpisodeFocusWindow by remember(nextEpisodeId) {
+    val showNextEpisode = nextEpisodeId != null && !nextEpisodeDismissed && nearEpisodeEnd
+    val nextEpisodeFocusWindow by remember(showNextEpisode) {
         derivedStateOf {
             showNextEpisode && duration.longValue - position.longValue in 1..AUTO_NEXT_COUNTDOWN_MS
         }
@@ -347,7 +355,8 @@ internal fun PlayerStage(
     val requesters = remember {
         ControlItem.entries.associateWith { FocusRequester() }
     }
-
+    val currentEpisodeIndex = remember(episodes, currentEpisodeId) { episodes.indexOfFirst { it.id == currentEpisodeId } }
+    val previousEpisodeId = episodes.getOrNull(currentEpisodeIndex - 1)?.id
     // 轨道列表以 Media3 当前 Tracks 为权威，确保切换与实际解码选择一致。
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -364,9 +373,13 @@ internal fun PlayerStage(
                     TrackOption(id = TEXT_OFF_ID, label = subtitleOffLabel, selected = textOffSelected),
                 ) + text
                 audioTracks = audio
+                liveStats.videoFormat = tracks.selectedVideoFormat((player as? ExoPlayer)?.videoFormat)
+                videoBadge = videoOutput?.badgeFor(liveStats.videoFormat)
+                atmosTrack = tracks.hasSelectedAtmos((player as? ExoPlayer)?.audioFormat)
             }
         }
         player.addListener(listener)
+        listener.onTracksChanged(player.currentTracks)
         onDispose { player.removeListener(listener) }
     }
 
@@ -388,7 +401,7 @@ internal fun PlayerStage(
             controlsVisible = false
             drawerVisible = false
             confirmExit = false
-            speedPickerVisible = false
+            osdMenuState = null
             versionPickEpisode = null
         }
         val current = player.activePlaybackPlan() ?: activePlan
@@ -423,6 +436,12 @@ internal fun PlayerStage(
                 (mediaItem?.localConfiguration?.tag as? PlaybackPlan)?.let {
                     activePlan = it
                 }
+                videoOutput?.reset()
+                videoBadge = null
+                atmosTrack = false
+                liveStats.videoWidth = 0
+                liveStats.videoHeight = 0
+                liveStats.videoFormat = null
                 cueScheduler.cancel()
                 subtitleCues = emptyList()
                 assSelected = false
@@ -500,10 +519,8 @@ internal fun PlayerStage(
             // 实时状态的画面尺寸（画质 tab）：与 PlayerScreen 里算显示比例的
             // 监听并存——那边要 SAR/DAR，这边只要原始宽高
             override fun onVideoSizeChanged(videoSize: VideoSize) {
-                cueHandler.post {
-                    liveStats.videoWidth = videoSize.width.coerceAtLeast(0)
-                    liveStats.videoHeight = videoSize.height.coerceAtLeast(0)
-                }
+                liveStats.videoWidth = videoSize.width.coerceAtLeast(0)
+                liveStats.videoHeight = videoSize.height.coerceAtLeast(0)
             }
         }
         cueScheduler.setPlaybackSpeed(player.playbackParameters.speed)
@@ -538,6 +555,11 @@ internal fun PlayerStage(
             buffered.longValue = player.mediaBufferedPositionMs()
             val sample = networkSampleLive?.invoke()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthEstimateLive())
+            val tracks = player.currentTracks
+            val exo = player as? ExoPlayer
+            liveStats.videoFormat = tracks.selectedVideoFormat(exo?.videoFormat)
+            videoBadge = videoOutput?.badgeFor(liveStats.videoFormat)
+            atmosTrack = tracks.hasSelectedAtmos(exo?.audioFormat)
             // Diagnostics are only visible in the drawer. Keep network sampling continuous,
             // but avoid decoder snapshots and Display queries during ordinary playback.
             if (drawerVisible) {
@@ -553,7 +575,7 @@ internal fun PlayerStage(
                 ) }
             }
             if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
-                !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
+                !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
@@ -654,8 +676,9 @@ internal fun PlayerStage(
     )
 
     // 自动隐藏：有交互就重置计时；焦点停在进度条上时不收起（用户正在调进度）
-    LaunchedEffect(controlsVisible, peeked, interactionTick, focusedItem) {
+    LaunchedEffect(controlsVisible, peeked, interactionTick, focusedItem, osdMenuState, versionPickEpisode) {
         if (!controlsVisible && !peeked) return@LaunchedEffect
+        if (osdMenuState != null || versionPickEpisode != null) return@LaunchedEffect
         if (controlsVisible && focusedItem == ControlItem.Progress) return@LaunchedEffect
         delay(if (controlsVisible) CONTROLS_HIDE_MS else CONTROLS_PEEK_MS)
         controlsVisible = false
@@ -668,47 +691,19 @@ internal fun PlayerStage(
         }
     }
 
-    // 焦点跟随显隐：显示时落到当前项，隐藏时把焦点收回根节点（避免停在看不见的按钮上）。
-    // 确认框关闭后也要靠这里把焦点交还给控制条，否则焦点会停在已被移除的按钮上。
-    LaunchedEffect(player, controlsVisible, focusedItem, confirmExit, playbackFailed) {
-        // 抽屉打开期间焦点由抽屉自管（tab 芯片），这里绝不接管——否则自动隐藏
-        // 计时一到就会把焦点从抽屉拽到根节点（「弹出后焦点被抢走」）
-        if (drawerVisible) return@LaunchedEffect
-        if (playbackFailed) return@LaunchedEffect
-        // 确认框打开时不抢焦点：确认框自己的初始焦点机制负责
-        if (confirmExit) return@LaunchedEffect
-        // 等一帧，确保 focusProperties 的 canFocus 已生效
+    // 统一管理弹层关闭后的焦点，避免根节点和片尾浮钮在同一帧争抢焦点。
+    val dialogVisible = playbackFailed || confirmExit || versionPickEpisode != null
+    LaunchedEffect(player, controlsVisible, focusedItem, dialogVisible, drawerVisible, osdMenuState,
+        nextEpisodeFocusWindow, peeked) {
+        if (drawerVisible || osdMenuState != null || dialogVisible) return@LaunchedEffect
         withFrameNanos { }
-        if (controlsVisible) {
-            val requester = if (focusedItem == ControlItem.Progress) {
-                progressRequester
-            } else {
-                requesters[focusedItem] ?: requesters.getValue(ControlItem.PlayPause)
-            }
-            requestPlayerFocus(requester)
-        } else {
-            requestPlayerFocus(rootRequester)
+        val requester = when {
+            controlsVisible && focusedItem == ControlItem.Progress -> progressRequester
+            controlsVisible -> requesters.getValue(focusedItem)
+            nextEpisodeFocusWindow && !peeked -> nextEpisodeRequester
+            else -> rootRequester
         }
-    }
-
-    // 关抽屉的焦点交接（Back 专用）：等一帧后把焦点交还「播放设置」按钮。
-    // 独立于上面的焦点跟随——OK 路径开抽屉时 focusedItem 本就是 Settings，
-    // 那边的状态键不会变化，必须用独立 tick 强制重跑。
-    LaunchedEffect(backFocusTick) {
-        if (backFocusTick == 0) return@LaunchedEffect
-        withFrameNanos { }
-        requestPlayerFocus(requesters.getValue(ControlItem.Settings))
-    }
-
-    // 「下一集」浮钮只在片尾最终 10 秒窗口落焦：出现得较早时不打断正常播放，
-    // 控制条/抽屉/确认框在场时也不接手焦点。自动切集期间不显示倒计时提示。
-    // 必须声明在「焦点跟随显隐」之后：控制条隐藏瞬间两边都要落焦，后声明者
-    // 后恢复执行，浮钮落焦胜出
-    LaunchedEffect(nextEpisodeFocusWindow, controlsVisible, peeked, drawerVisible, confirmExit) {
-        if (!nextEpisodeFocusWindow) return@LaunchedEffect
-        if (controlsVisible || peeked || drawerVisible || confirmExit) return@LaunchedEffect
-        withFrameNanos { }
-        requestPlayerFocus(nextEpisodeRequester)
+        requestPlayerFocus(requester)
     }
 
     /**
@@ -768,10 +763,171 @@ internal fun PlayerStage(
      * 焦点跟随副作用就把焦点从抽屉拽到根节点（表现为「抽屉弹出后焦点被抢走」）。
      * 抽屉自己管理焦点（tab 芯片），控制条收起后 canFocus=false 不可能抢焦。
      */
-    fun openDrawer() {
+    fun openDrawer(tab: DrawerTab = DrawerTab.Episodes, origin: ControlItem? = null) {
+        drawerTab = tab
+        drawerOrigin = origin
+        osdMenuState = null
         drawerVisible = true
         controlsVisible = false
         peeked = false
+    }
+
+    fun openOsdMenu(anchor: ControlItem) {
+        val page = when (anchor) {
+            ControlItem.Subtitle -> PlayerOsdMenuPage.Subtitles
+            ControlItem.Audio -> PlayerOsdMenuPage.Audio
+            ControlItem.Danmaku -> PlayerOsdMenuPage.Danmaku
+            ControlItem.Version -> PlayerOsdMenuPage.Versions
+            ControlItem.More -> PlayerOsdMenuPage.More
+            else -> return
+        }
+        focusedItem = anchor
+        osdMenuState = PlayerOsdMenuState(anchor, page)
+        controlsVisible = true
+        peeked = false
+        interactionTick++
+    }
+
+    fun backOsdMenu() {
+        val state = osdMenuState ?: return
+        osdMenuState = state.parent
+        interactionTick++
+    }
+
+    fun openManualEpisode(id: String, sourceId: String?, finished: Boolean) {
+        // 关掉选集浮层时旧页面仍在退出动画中，不能再让其片尾逻辑覆盖手动选择。
+        if (!watchPartyActiveLive) autoNextFired = true
+        onOpenEpisode(id, sourceId, finished)
+    }
+
+    fun chooseEpisode(id: String, finished: Boolean = false) {
+        if (id == currentEpisodeId) return
+        if (timelineLockedLive) {
+            notice = partyControlLocked
+            return
+        }
+        val target = episodes.firstOrNull { it.id == id }
+        if (target != null && target.versions.size > 1 && versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)) {
+            versionPickFinished = finished
+            versionPickEpisode = target
+        } else {
+            openManualEpisode(id, null, finished)
+        }
+    }
+
+    val osdMenuContent = osdMenuState?.let { state ->
+        fun closeMenu() {
+            osdMenuState = null
+            interactionTick++
+        }
+        fun menu(title: String, rows: List<PlayerOsdMenuOption>) =
+            PlayerOsdMenuContent(state.page, title, rows, state.restoreIndex)
+
+        fun advanced(label: String, tab: DrawerTab) = PlayerOsdMenuOption(label, opensPage = true) {
+            openDrawer(tab, state.anchor)
+        }
+
+        @Composable
+        fun scaleLabel(mode: VideoScaleMode) = stringResource(when (mode) {
+            VideoScaleMode.Fit -> R.string.player_scale_fit
+            VideoScaleMode.Stretch -> R.string.player_scale_stretch
+            VideoScaleMode.Crop -> R.string.player_scale_crop
+        })
+
+        when (state.page) {
+            PlayerOsdMenuPage.More -> {
+                val rows = mutableListOf<PlayerOsdMenuOption>()
+                fun child(label: String, page: PlayerOsdMenuPage, value: String? = null) {
+                    val index = rows.size
+                    rows += PlayerOsdMenuOption(label, value, opensPage = true) {
+                        osdMenuState = state.push(page, index)
+                    }
+                }
+                child(stringResource(R.string.player_osd_speed), PlayerOsdMenuPage.Speed, speedLabel(speed))
+                child(stringResource(R.string.player_control_scale), PlayerOsdMenuPage.Scale, scaleLabel(scaleMode))
+                child(stringResource(R.string.settings_seek_back_step), PlayerOsdMenuPage.SeekBack,
+                    stringResource(R.string.settings_seconds, seekBackStepSeconds))
+                child(stringResource(R.string.settings_seek_forward_step), PlayerOsdMenuPage.SeekForward,
+                    stringResource(R.string.settings_seconds, seekForwardStepSeconds))
+                if (episodes.isNotEmpty()) child(stringResource(R.string.detail_episodes), PlayerOsdMenuPage.Episodes)
+                rows += advanced(stringResource(R.string.player_osd_advanced_settings),
+                    if (playbackSettings != null) DrawerTab.Playback else DrawerTab.Overview)
+                menu(stringResource(R.string.player_control_more), rows)
+            }
+            PlayerOsdMenuPage.Speed -> menu(stringResource(R.string.player_osd_speed), PLAYBACK_SPEEDS.map { candidate ->
+                PlayerOsdMenuOption(speedLabel(candidate), selected = candidate == speed) {
+                    closeMenu()
+                    if (timelineLockedLive) notice = partyControlLocked else {
+                        player.setPlaybackSpeed(candidate)
+                        onSpeedChanged(candidate)
+                    }
+                }
+            })
+            PlayerOsdMenuPage.Scale -> menu(stringResource(R.string.player_control_scale), VideoScaleMode.entries.map { mode ->
+                PlayerOsdMenuOption(scaleLabel(mode), selected = mode == scaleMode) {
+                    scaleMode = mode
+                    closeMenu()
+                }
+            })
+            PlayerOsdMenuPage.SeekBack, PlayerOsdMenuPage.SeekForward -> {
+                val back = state.page == PlayerOsdMenuPage.SeekBack
+                val current = if (back) seekBackStepSeconds else seekForwardStepSeconds
+                menu(stringResource(if (back) R.string.settings_seek_back_step else R.string.settings_seek_forward_step),
+                    SEEK_STEP_STEPS.map { step ->
+                        PlayerOsdMenuOption(stringResource(R.string.settings_seconds, step), selected = step == current) {
+                            if (back) onSeekBackStepSecondsChanged(step) else onSeekForwardStepSecondsChanged(step)
+                            closeMenu()
+                        }
+                    })
+            }
+            PlayerOsdMenuPage.Subtitles, PlayerOsdMenuPage.Audio -> {
+                val text = state.page == PlayerOsdMenuPage.Subtitles
+                val tracks = if (text) textTracks.takeIf { list -> list.any { it.id != TEXT_OFF_ID } }.orEmpty() else audioTracks
+                val rows = tracks.map { option ->
+                    PlayerOsdMenuOption(option.label, option.codec, option.selected, option.supported) {
+                        if (selectManualTrack(player, option, text) { onRememberTrack(option, text) }) closeMenu()
+                    }
+                }.toMutableList()
+                if (tracks.isNotEmpty()) {
+                    rows += if (text) advanced(stringResource(R.string.player_osd_subtitle_settings), DrawerTab.Subtitle)
+                        else advanced(stringResource(R.string.player_osd_audio_settings), DrawerTab.Audio)
+                }
+                menu(stringResource(if (text) R.string.player_drawer_subtitle else R.string.player_drawer_audio), rows)
+            }
+            PlayerOsdMenuPage.Danmaku -> menu(stringResource(R.string.player_drawer_danmaku),
+                if (danmuActions == null) emptyList() else listOf(
+                    PlayerOsdMenuOption(
+                        stringResource(R.string.player_osd_danmu_toggle),
+                        stringResource(if (danmu.config.enabled) R.string.player_osd_danmu_enabled else R.string.player_osd_danmu_disabled),
+                    ) {
+                        danmuActions.setEnabled(!danmu.config.enabled)
+                        closeMenu()
+                    },
+                    advanced(stringResource(R.string.player_osd_danmu_settings), DrawerTab.Danmaku),
+                ),
+            )
+            PlayerOsdMenuPage.Versions -> menu(stringResource(R.string.player_drawer_versions), versions.map { version ->
+                val selected = version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
+                PlayerOsdMenuOption(
+                    version.displayLine(titlePrefix = versionTitlePrefix.ifBlank { title }),
+                    selected = selected, enabled = !versionSwitching,
+                ) {
+                    closeMenu()
+                    if (timelineLockedLive) notice = partyControlLocked
+                    else if (!selected && !versionSwitching) onSelectVersion(version.sourceId)
+                }
+            })
+            PlayerOsdMenuPage.Episodes -> menu(stringResource(R.string.detail_episodes), episodes.map { episode ->
+                PlayerOsdMenuOption(
+                    drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
+                    value = episode.runtimeMinutes?.let { stringResource(R.string.detail_minutes, it) },
+                    selected = episode.id == currentEpisodeId,
+                ) {
+                    closeMenu()
+                    chooseEpisode(episode.id)
+                }
+            })
+        }
     }
 
     /** 激活控制条上的某个控件（按钮行扩展）。 */
@@ -785,17 +941,10 @@ internal fun PlayerStage(
             ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekBackStepSeconds * 1_000L))
             ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekForwardStepSeconds * 1_000L))
 
-            ControlItem.Speed -> if (timelineLockedLive) { notice = partyControlLocked } else { speedPickerVisible = true }
-
-            // 画面比例：OK 循环 适应 → 拉伸 → 裁剪
-            ControlItem.Scale -> {
-                scaleMode = scaleMode.next()
-            }
-
-            ControlItem.Settings -> {
-                drawerTab = DrawerTab.Episodes
-                openDrawer()
-            }
+            ControlItem.PreviousEpisode -> previousEpisodeId?.let { chooseEpisode(it) }
+            ControlItem.NextEpisode -> nextEpisodeId?.let { chooseEpisode(it, finished = nearEpisodeEnd) }
+            ControlItem.Subtitle, ControlItem.Audio, ControlItem.Danmaku, ControlItem.Version, ControlItem.More ->
+                openOsdMenu(item)
 
             // 进度条本身没有「点击动作」，OK 键留给播放暂停会误触，直接忽略
             ControlItem.Progress -> Unit
@@ -805,12 +954,12 @@ internal fun PlayerStage(
 
     // 遥控器按键与系统返回共用一条分层逻辑。按键管线同时消费松键与长按重复，
     // 避免一次返回先收起控制条又被系统处理为退出。
-    // 分层：抽屉开 → 关抽屉 + 焦点回「播放设置」；控制条可见（含暂停/快进提示）→ 收起控制条
-    // 都没有 → 弹退出确认。确认框打开时按键在它自己的窗口里，不经过这里。
-    // 焦点交接不能同步 requestFocus（抽屉打开期间控制条按钮 canFocus 还是旧值
-    // 同步调用会静默失败、焦点落到根节点失去高亮）——只改状态
-    // 由 backFocusTick 副作用等一帧后落焦点（见下方 LaunchedEffect）。
+    // 关闭弹层后由焦点副作用把焦点交还原来的入口。
     fun handleBackKey(): Boolean {
+        if (osdMenuState != null) {
+            backOsdMenu()
+            return true
+        }
         if (playbackFailed) {
             onExit()
             return true
@@ -820,8 +969,7 @@ internal fun PlayerStage(
             drawerVisible -> {
                 drawerVisible = false
                 controlsVisible = true
-                focusedItem = ControlItem.Settings
-                backFocusTick++
+                focusedItem = drawerOrigin ?: ControlItem.More
             }
 
             // 浮钮聚焦时 Back = 收起浮钮（本集不再弹出；片尾仍有自动退出兜底），
@@ -842,7 +990,6 @@ internal fun PlayerStage(
     }
     // Gesture/system Back can bypass Compose's key pipeline. Independent Dialog
     // windows keep their own dismissal behavior and must close before this layer.
-    val dialogVisible = playbackFailed || confirmExit || speedPickerVisible || versionPickEpisode != null
     BackHandler(enabled = !dialogVisible && !drawerVisible) { handleBackKey() }
 
     Box(
@@ -856,6 +1003,7 @@ internal fun PlayerStage(
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) handleBackKey()
                     return@onPreviewKeyEvent true
                 }
+                if (osdMenuState != null || versionPickEpisode != null) return@onPreviewKeyEvent true
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 // The failure dialog owns all input; no playback/menu actions can
                 // be triggered behind it even by an explicitly routed key event.
@@ -958,7 +1106,7 @@ internal fun PlayerStage(
         //   用 graphicsLayer 缩放而非只改 View 尺寸）
         // 裁剪（全屏裁剪）：等比定型后均匀放大铺满，出界部分居中裁掉
         // 比例未知（null）：一律铺满（无比例可依据）。
-        // OK 循环即时改修饰符 = 无缝预览（控制条不收起，画面当场形变）。
+        // 选定比例后只更新显示几何，保留解码会话。
         //
         // 源画幅与屏幕一致时，三种模式的几何结果相同；非 16:9 源才会显示差异。
         BoxWithConstraints(
@@ -1054,10 +1202,9 @@ internal fun PlayerStage(
             logoUrl = logoUrl,
             episodeTitle = episodeTitle,
             isPlaying = playWhenReady,
-            interactive = controlsVisible && !confirmExit,
+            interactive = controlsVisible && !dialogVisible,
+            allowHiddenTransport = !drawerVisible && !dialogVisible && osdMenuState == null,
             focusedItem = focusedItem,
-            speedText = speedLabel(speed),
-            scaleText = scaleText,
             seekForwardStepSeconds = seekForwardStepSeconds,
             seekBackStepSeconds = seekBackStepSeconds,
             alpha = controlsAlpha,
@@ -1069,18 +1216,30 @@ internal fun PlayerStage(
             progressRequester = progressRequester,
             onFocusedItemChange = { focusedItem = it },
             onActivate = ::activate,
+            playbackInfo = remember(activePlan.videoSpec, liveStats.videoFormat, liveStats.videoHeight) {
+                playbackInfoFields(activePlan.videoSpec, liveStats.videoFormat, liveStats.videoHeight)
+            },
+            videoBadge = videoBadge,
+            atmosTrack = atmosTrack,
+            networkSpeedText = { if (controlsVisible || peeked) osdNetworkSpeed(liveStats.network.receivedBitsPerSecond) else null },
+            canSkipPrevious = previousEpisodeId != null,
+            canSkipNext = nextEpisodeId != null,
+            menuAnchor = osdMenuState?.anchor,
+            menuContent = osdMenuContent,
+            onMenuBack = ::backOsdMenu,
+            onMenuDismiss = { osdMenuState = null },
         )
 
         // 临近结束时显示「下一集」浮钮；控制条呼出时浮钮让位。
         AnimatedVisibility(
-            visible = showNextEpisode,
+            visible = showNextEpisode && !controlsVisible && !peeked && !drawerVisible && !dialogVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomEnd),
         ) {
             NovumButton(
                 // 浮钮只在片尾 60 秒内出现：点了就是「看完换下一集」
-                onClick = { nextEpisodeId?.let { onOpenEpisode(it, null, true) } },
+                onClick = { nextEpisodeId?.let { chooseEpisode(it, finished = true) } },
                 modifier = Modifier
                     .padding(
                         end = NovumDimens.SafeHorizontal,
@@ -1106,7 +1265,7 @@ internal fun PlayerStage(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // 播放设置抽屉：右侧滑入，焦点独立成组；起为唯一设置面，tab 化
+        // 遥控器菜单键打开完整抽屉，快捷入口仅显示对应的高级设置。
         // 纵向补滚不吃全局 16dp 死区（「选集列表移到最上/最下
         // 文字显示不全」根治——根因 = 根级死区吞掉极端行的收尾补滚）
         NovumNoScrollDeadZone {
@@ -1120,6 +1279,11 @@ internal fun PlayerStage(
                 onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
                 onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
                 initialTab = drawerTab,
+                availableTabs = when (drawerOrigin) {
+                    null -> DrawerTab.entries // 独立的遥控器菜单键保留完整抽屉。
+                    ControlItem.More -> listOf(DrawerTab.Playback, DrawerTab.Overview, DrawerTab.WatchParty)
+                    else -> listOf(drawerTab)
+                },
                 onTabsFocusChanged = { drawerTabsFocused = it },
                 onAdjustFocusChanged = { drawerAdjusting = it },
                 audioTracks = audioTracks,
@@ -1170,26 +1334,12 @@ internal fun PlayerStage(
                 selectedVersionId = activePlan.mediaSourceId ?: selectedVersionId,
                 onSelectVersion = { sourceId ->
                     drawerVisible = false
-                    onSelectVersion(sourceId)
+                    if (timelineLockedLive) notice = partyControlLocked else onSelectVersion(sourceId)
                 },
                 versionSwitching = versionSwitching,
-                // 选集中的某一集：关抽屉后**直接换集播放**——
-                // 多版本 + 「优先视频质量 = 每次询问」时先弹版本层，选完按该版本起播
-                // 单版本/其他策略档直接换集（不绕回详情页）
                 onSelectEpisode = { episodeId ->
                     drawerVisible = false
-                    // 点当前集本身不换集（避免无谓重载）
-                    if (episodeId != currentEpisodeId) {
-                        val target = episodes.firstOrNull { it.id == episodeId }
-                        if (target != null &&
-                            target.versions.size > 1 &&
-                            versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
-                        ) {
-                            versionPickEpisode = target
-                        } else {
-                            onOpenEpisode(episodeId, null, false)
-                        }
-                    }
+                    chooseEpisode(episodeId)
                 },
                 modifier = Modifier.align(Alignment.CenterEnd),
             )
@@ -1206,26 +1356,10 @@ internal fun PlayerStage(
                 onSelect = { index ->
                     val version = episode.versions.getOrNull(index)
                     versionPickEpisode = null
-                    onOpenEpisode(episode.id, version?.sourceId, false)
+                    if (timelineLockedLive) notice = partyControlLocked
+                    else if (version != null) openManualEpisode(episode.id, version.sourceId, versionPickFinished)
                 },
                 onDismiss = { versionPickEpisode = null },
-            )
-        }
-
-        if (speedPickerVisible) {
-            NovumOptionListDialog(
-                title = stringResource(R.string.player_info_speed),
-                options = PLAYBACK_SPEEDS.map(::speedLabel),
-                selectedIndex = PLAYBACK_SPEEDS.indexOf(speed).takeIf { it >= 0 },
-                awaitKeyRelease = true,
-                onSelect = { index ->
-                    PLAYBACK_SPEEDS.getOrNull(index)?.let { selectedSpeed ->
-                        player.setPlaybackSpeed(selectedSpeed)
-                        onSpeedChanged(selectedSpeed)
-                    }
-                    speedPickerVisible = false
-                },
-                onDismiss = { speedPickerVisible = false },
             )
         }
 

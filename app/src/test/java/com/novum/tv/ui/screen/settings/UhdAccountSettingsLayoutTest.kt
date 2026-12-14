@@ -75,7 +75,7 @@ class UhdAccountSettingsLayoutTest {
         }
         composeRule.onAllNodesWithText("UHDNow 账户").assertCountEquals(0)
         composeRule.onAllNodesWithText("团队管理").assertCountEquals(0)
-        composeRule.onAllNodesWithText("集合显示与排列").assertCountEquals(0)
+        composeRule.onAllNodesWithText("首页栏目排序").assertCountEquals(0)
         composeRule.onNodeWithText("刷新").assertExists()
         composeRule.onNodeWithText("套餐").assertExists()
         composeRule.onNodeWithText("剩余流量").assertExists()

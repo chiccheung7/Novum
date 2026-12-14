@@ -27,7 +27,7 @@ import com.novum.tv.ui.theme.NovumShapes
 
 /**
  * 图标按钮：单一动作的图标形态，供详情页操作与 Hero 收藏使用。
- * 配色与 [NovumButton] 一致：聚焦白底黑图标、未聚焦浅灰玻璃；选中状态使用实底和图标变体。
+ * 配色与 [NovumButton] 一致，选中状态使用半透明浅底和图标变体。
  * 禁用态降低亮度且不进入焦点链。
  *
  * @param icon 图标；选中与未选中使用不同变体。
@@ -35,7 +35,7 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param onClick 点击回调。
  * @param onLongClick 长按 OK 回调。
  * @param enabled 是否可用。
- * @param selected 无障碍选中态；图标变体表达状态，未聚焦时使用石墨色底。
+ * @param selected 无障碍选中态，与图标变体同步。
  * @param size 正方形按钮尺寸。
  */
 @Composable
@@ -82,7 +82,7 @@ fun NovumIconButton(
             focusedDisabledBorder = Border.None,
         ),
         colors = IconButtonDefaults.colors(
-            containerColor = if (selected) NovumPalette.SurfaceHigh else idle,
+            containerColor = if (selected) NovumPalette.RowSelected else idle,
             contentColor = NovumPalette.Paper,
             focusedContainerColor = NovumPalette.Paper,
             focusedContentColor = NovumPalette.Ink,

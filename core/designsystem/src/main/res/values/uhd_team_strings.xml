@@ -31,11 +31,9 @@
     <string name="uhd_team_clear">清除凭证</string>
     <string name="uhd_team_load_overview">查询团队概览</string>
     <string name="uhd_team_occupied_slots">成员数量</string>
-    <string name="uhd_team_unlimited">不限</string>
     <string name="uhd_team_traffic_period">剩余流量</string>
     <string name="uhd_team_member_list">成员列表</string>
     <string name="uhd_team_new_member">新增成员</string>
-    <string name="uhd_team_create_unavailable">团队订阅已到期或成员名额已满，暂时不能新增成员。</string>
     <string name="uhd_team_collection_cover">集合封面</string>
     <string name="uhd_team_refresh_overview">刷新团队概览</string>
     <string name="uhd_team_update_credential">更新管理凭证</string>

@@ -2,11 +2,15 @@ package com.novum.tv.ui.screen.player
 
 import android.content.Context
 import android.view.KeyEvent as NativeKeyEvent
+import androidx.activity.ComponentDialog
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
@@ -16,15 +20,19 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.player.buildMediaItem
+import com.novum.tv.model.Episode
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -32,15 +40,24 @@ import org.robolectric.annotation.Config
 class PlayerModalCompletionTest {
     @get:Rule val compose = createComposeRule()
 
+    private val season = listOf(
+        Episode("current", "启程", 1, 1, false, 0L, 1, null, overview = null),
+        Episode("next", "重逢", 1, 2, false, 0L, 1, null, overview = null, versions = listOf(
+            MediaVersionOption("hd", resolution = "1080p"),
+            MediaVersionOption("uhd", resolution = "4K"),
+        )),
+        Episode("manual", "远航", 1, 3, false, 0L, 1, null, overview = null),
+    )
+
     @Test fun naturalCompletionWaitsUntilTheExitAlertIsDismissed() = withStage { player, completed, advanced ->
         openExitAlert()
         compose.runOnIdle { player.finish() }
         settle()
         assertEquals(0, completed())
-        assertEquals(0, advanced())
+        assertTrue(advanced.isEmpty())
         dismissExitAlert()
         assertEquals(1, completed())
-        assertEquals(0, advanced())
+        assertTrue(advanced.isEmpty())
     }
 
     @Test fun outroMarkerWaitsUntilTheExitAlertIsDismissed() = withStage(outroStartMs = 50_000L) { player, completed, advanced ->
@@ -48,7 +65,7 @@ class PlayerModalCompletionTest {
         compose.runOnIdle { player.positionMs = 51_000L }
         settle()
         assertEquals(0, completed())
-        assertEquals(0, advanced())
+        assertTrue(advanced.isEmpty())
         dismissExitAlert()
         assertEquals(1, completed())
     }
@@ -58,22 +75,125 @@ class PlayerModalCompletionTest {
         compose.runOnIdle { player.positionMs = 56_000L }
         settle()
         assertEquals(0, completed())
-        assertEquals(0, advanced())
+        assertTrue(advanced.isEmpty())
         dismissExitAlert()
-        assertEquals(1, advanced())
+        assertEquals(listOf("next"), advanced)
     }
 
-    @Test fun nextEpisodeButtonRemainsAvailableDuringTheSilentAutoNextWindow() = withStage(nextEpisodeId = "next") { player, _, _ ->
+    @Test fun visibleOsdOffersNextEpisodeInTheCenteredTransportRowDuringSilentAutoNext() = withStage(nextEpisodeId = "next") { player, _, advanced ->
         compose.runOnIdle { player.positionMs = 48_000L }
         settle()
-        compose.onNodeWithText("下一集").assertExists()
-        compose.onNodeWithText("10 秒后自动播放").assertDoesNotExist()
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val progress = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot
+        val pause = compose.onNodeWithContentDescription("暂停").fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithContentDescription("下一集").assertIsDisplayed()
+        val button = next.fetchSemanticsNode().boundsInRoot
+        assertTrue("Play/pause stays near the center of the transport row",
+            kotlin.math.abs(pause.center.x - root.center.x) < root.width * .05f)
+        assertTrue("Next episode stays beside play/pause below the timeline",
+            button.top >= progress.bottom && button.left > pause.right && button.center.y in pause.top..pause.bottom)
+        compose.onNodeWithText("下一集").assertDoesNotExist()
+        compose.onNodeWithText("秒后自动播放", substring = true).assertDoesNotExist()
+        assertTrue(advanced.isEmpty())
+        next.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf("next"), advanced)
+    }
+
+    @Test fun hiddenOsdRetainsTheFloatingNextActionAndAdvancesWithoutACountdown() = withStage(nextEpisodeId = "next") { player, _, advanced ->
+        showFloatingNextButton(player)
+        compose.onNodeWithText("秒后自动播放", substring = true).assertDoesNotExist()
+        assertTrue(advanced.isEmpty())
+        compose.runOnIdle { player.positionMs = 56_000L }
+        settle()
+        assertEquals(listOf("next"), advanced)
+    }
+
+    @Test fun choosingAnotherEpisodeAfterPlaybackEndsSuppressesAutomaticNext() = withStage(
+        nextEpisodeId = "next", episodes = season,
+    ) { player, completed, advanced ->
+        compose.onNodeWithContentDescription("更多").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        // On a 540dp TV the last menu rows are composed only after scrolling to them.
+        for (label in listOf("播放倍速", "画面比例", "快退步长", "快进步长")) {
+            compose.onNodeWithText(label).assertIsFocused().performKeyPress(
+                KeyEvent(NativeKeyEvent(0, 0, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN, 0)),
+            )
+            settle()
+        }
+        compose.onNodeWithText("选集").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        val manual = compose.onNodeWithText("远航", substring = true).assertIsDisplayed()
+        compose.runOnIdle { player.finish() }
+        settle()
+        assertTrue(advanced.isEmpty())
+        assertEquals(0, completed())
+        manual.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        // Keep the old stage mounted through another poll after closing the menu.
+        settle()
+        assertEquals(listOf("manual"), advanced)
+        assertEquals(0, completed())
+    }
+
+    @Test fun cancellingVersionDialogAfterTimeoutRestoresOsdNextButton() = withStage(
+        nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+    ) { player, completed, advanced ->
+        compose.runOnIdle { player.positionMs = 51_000L }
+        settle()
+        val next = compose.onNodeWithContentDescription("下一集")
+        next.performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        next.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        cancelVersionDialogAfterTimeout()
+        next.assertIsDisplayed().assertIsFocused()
+        compose.onNodeWithText("下一集").assertDoesNotExist()
+        assertTrue(advanced.isEmpty())
+        assertEquals(0, completed())
+    }
+
+    @Test fun cancellingVersionDialogAfterTimeoutRestoresFloatingNextButton() = withStage(
+        nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+    ) { player, completed, advanced ->
+        showFloatingNextButton(player)
+        compose.onNodeWithText("下一集").performSemanticsAction(SemanticsActions.OnClick)
+        cancelVersionDialogAfterTimeout()
+        compose.onNodeWithText("下一集").assertIsDisplayed().assertIsFocused()
+        assertTrue(advanced.isEmpty())
+        assertEquals(0, completed())
+    }
+
+    private fun cancelVersionDialogAfterTimeout() {
+        settle()
+        val firstVersion = compose.onNodeWithText("Modal completion · 1080p")
+        firstVersion.assertIsDisplayed().assertIsFocused()
+        compose.mainClock.advanceTimeBy(6_000L)
+        compose.waitForIdle()
+        firstVersion.assertIsFocused()
+        compose.runOnIdle {
+            // Compose DialogWrapper.cancel() is a no-op. Dispatch Back to the dialog window.
+            val dialog = checkNotNull(ShadowDialog.getLatestDialog() as? ComponentDialog)
+            dialog.onBackPressedDispatcher.onBackPressed()
+        }
+        settle()
+        firstVersion.assertDoesNotExist()
+    }
+
+    private fun showFloatingNextButton(player: ClockPlayer) {
+        // Hide before the auto-next window so the Back key does not cancel auto-play.
+        compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0)))
+        settle()
+        compose.runOnIdle { player.positionMs = 51_000L }
+        settle()
+        compose.onNodeWithText("下一集").assertIsDisplayed().assertIsFocused().assertHasClickAction()
     }
 
     private fun withStage(
         outroStartMs: Long? = null,
         nextEpisodeId: String? = null,
-        test: (ClockPlayer, () -> Int, () -> Int) -> Unit,
+        episodes: List<Episode> = emptyList(),
+        versionStrategy: String = "",
+        test: (ClockPlayer, () -> Int, List<String>) -> Unit,
     ) {
         val base = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val plan = PlaybackPlan("https://fixture.example/video", PlayMethod.DirectPlay,
@@ -82,7 +202,7 @@ class PlayerModalCompletionTest {
         val player = ClockPlayer(base)
         val mounted = mutableStateOf(true)
         var completions = 0
-        var advances = 0
+        val advances = mutableListOf<String>()
         compose.mainClock.autoAdvance = false
         try {
             compose.setContent {
@@ -94,14 +214,16 @@ class PlayerModalCompletionTest {
                         plan = plan, videoAspectRatio = null, title = "Modal completion", logoUrl = null,
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
                         outroStartMs = outroStartMs, nextEpisodeId = nextEpisodeId,
-                        onOpenEpisode = { _, _, _ -> advances++ }, onExit = {},
+                        episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id,
+                        versionStrategy = versionStrategy,
+                        onOpenEpisode = { id, _, _ -> advances += id }, onExit = {},
                         onPlaybackCompleted = { completions++ },
                         audioPassthrough = false, onSetPassthrough = {},
                     )
                 }
             }
             settle()
-            test(player, { completions }, { advances })
+            test(player, { completions }, advances)
         } finally {
             compose.runOnIdle { mounted.value = false }
             settle()

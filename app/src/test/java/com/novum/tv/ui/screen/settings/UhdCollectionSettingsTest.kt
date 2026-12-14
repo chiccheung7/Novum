@@ -5,13 +5,20 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.lifecycle.viewModelScope
 import com.novum.tv.data.remote.emby.SessionHolder
@@ -47,34 +54,67 @@ class UhdCollectionSettingsTest {
 
     @Test
     fun collectionControlsPrecedeRefreshWithoutRedundantSyncHint() = withSettings { _, _, _, _ ->
-        compose.onNodeWithContentDescription("集合显示与排列")
+        compose.onNodeWithContentDescription("首页栏目排序")
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
 
         val collectionTop = compose.onNodeWithText("Collection A")
             .fetchSemanticsNode().boundsInRoot.top
-        val refreshBottom = compose.onNodeWithText("刷新集合")
+        val refreshBottom = compose.onNodeWithText("刷新栏目")
             .fetchSemanticsNode().boundsInRoot.bottom
         assertTrue("Collection controls should come before refresh", collectionTop < refreshBottom)
         compose.onNodeWithText("保存会同步此账号在其他设备上的集合显示与顺序。").assertDoesNotExist()
     }
 
     @Test
-    fun collectionPositionPickerCanReorderHideAndRestoreAnItemWithoutSaving() = withSettings { model, _, _, fixture ->
-        compose.onNodeWithContentDescription("集合显示与排列").performSemanticsAction(SemanticsActions.OnClick)
-        fun choose(value: String) {
-            compose.onNodeWithContentDescription("Collection B").performSemanticsAction(SemanticsActions.OnClick)
-            compose.onNode(hasText(value) and hasAnyAncestor(isDialog())).performSemanticsAction(SemanticsActions.OnClick)
-        }
-        choose("第 1 位")
+    fun movesFollowTheSameCollectionAcrossEndpointsAndVisibilityChanges() = withSettings { model, _, _, fixture ->
+        compose.onNodeWithContentDescription("首页栏目排序").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("上移Collection A").assertIsNotEnabled()
+        val toggle = compose.onNodeWithContentDescription("Collection B")
+        val up = compose.onNodeWithContentDescription("上移Collection B")
+        val down = compose.onNodeWithContentDescription("下移Collection B")
+        down.assertIsNotEnabled()
+        toggle.assertIsOn().performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionLeft) }
+        up.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitForIdle()
+        up.assertIsNotEnabled()
+        down.assertIsFocused()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf("b", "a"), model.state.value.selected) }
-        choose("隐藏")
+        down.performKeyInput { pressKey(Key.DirectionRight) }
+        toggle.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitForIdle()
+        toggle.assertIsOff().assertIsFocused()
+        up.assertIsNotEnabled()
+        down.assertIsNotEnabled()
+        compose.onNodeWithContentDescription("下移Collection A").assertIsNotEnabled()
         compose.runOnIdle { assertEquals(listOf("a"), model.state.value.selected) }
-        choose("第 2 位")
+        toggle.performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.waitForIdle()
+        toggle.assertIsOn().assertIsFocused()
         compose.runOnIdle {
             assertEquals(listOf("a", "b"), model.state.value.selected)
             assertEquals(0, fixture.saves.get())
         }
+    }
+
+    @Test
+    fun downButtonReordersAndSavePersistsTheConfirmedOrder() = withSettings { model, _, notifications, fixture ->
+        compose.onNodeWithContentDescription("首页栏目排序").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("下移Collection A").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("上移Collection A").assertIsFocused()
+        compose.onNodeWithText("保存到 UHDNow 账户").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(hasText("保存") and hasAnyAncestor(isDialog())).performSemanticsAction(SemanticsActions.OnClick)
+        awaitSaved(model)
+        compose.runOnIdle {
+            assertEquals(1, notifications.get())
+            assertEquals(1, fixture.saves.get())
+            model.load()
+        }
+        awaitLoaded(model)
+        compose.runOnIdle { assertEquals(listOf("b", "a"), model.state.value.selected) }
     }
 
     @Test
@@ -186,14 +226,17 @@ class UhdCollectionSettingsTest {
     }
 
     /** Real session, client, parser and repository; only HTTP responses are intercepted. */
-    private class LibraryFixture {
+    internal class LibraryFixture(
+        private val collections: String = """[{"id":"a","name":"Collection A"},{"id":"b","name":"Collection B"}]""",
+        initialIds: String = """["a","b"]""",
+    ) {
         val saves = AtomicInteger()
-        @Volatile private var displayedIds = "[\"a\",\"b\"]"
+        @Volatile private var displayedIds = initialIds
         val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             check(request.url.encodedPath.endsWith("/me/library"))
             val preferences = when (request.method) {
-                "GET" -> """{"collections":[{"id":"a","name":"Collection A"},{"id":"b","name":"Collection B"}],"preferences":${preferences()}}"""
+                "GET" -> """{"collections":$collections,"preferences":${preferences()}}"""
                 "PUT" -> {
                     val buffer = Buffer()
                     requireNotNull(request.body).writeTo(buffer)

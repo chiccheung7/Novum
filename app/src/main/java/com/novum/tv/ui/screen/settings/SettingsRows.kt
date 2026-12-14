@@ -81,7 +81,7 @@ internal fun Modifier.revealHeaderOnUp(scroll: ScrollState): Modifier {
 internal val LocalSettingsFocus = staticCompositionLocalOf<MutableState<FocusRequester?>?> { null }
 
 @Composable
-private fun Modifier.rememberSettingFocus(enabled: Boolean): Modifier {
+internal fun Modifier.rememberSettingFocus(enabled: Boolean): Modifier {
     val last = LocalSettingsFocus.current ?: return this
     if (!enabled) return this
     val target = remember { FocusRequester() }
@@ -100,6 +100,7 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     opensList: Boolean = false,
+    selected: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -112,6 +113,7 @@ internal fun SettingsRow(
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             NovumButton(
                 onClick = onAction,
+                idle = if (selected) NovumPalette.RowSelected else NovumPalette.Glass,
                 enabled = enabled,
                 centerContent = true,
                 modifier = modifier.widthIn(min = 120.dp).width(IntrinsicSize.Max)
@@ -158,6 +160,7 @@ internal fun SettingsSwitchRow(
         label = text,
         value = stringResource(if (checked) R.string.settings_state_on else R.string.settings_state_off),
         onAction = { onCheckedChange(!checked) },
+        selected = checked,
         modifier = modifier.semantics {
             role = Role.Switch
             toggleableState = if (checked) ToggleableState.On else ToggleableState.Off

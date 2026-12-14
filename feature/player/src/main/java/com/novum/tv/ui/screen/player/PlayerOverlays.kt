@@ -105,7 +105,7 @@ internal fun SubtitleLayer(
         else -> idleBottom
     }
     val bottom = animateDpAsState(
-        targetValue = (baseBottom + lift).coerceAtLeast(SUBTITLE_BOTTOM_MIN),
+        targetValue = (baseBottom + lift).coerceAtLeast(if (controlsShown) SUBTITLE_BOTTOM_WITH_CONTROLS else SUBTITLE_BOTTOM_MIN),
         animationSpec = tween(SUBTITLE_SHIFT_MS),
         label = "subtitleBottom",
     )
@@ -330,9 +330,9 @@ internal fun NoticeBanner(notice: String?, modifier: Modifier = Modifier) {
 private const val SUBTITLE_SHIFT_MS = 200
 
 /** 控制条可见时字幕底部留白：抬到进度条/按钮行上方（含大字号余量）。 */
-private val SUBTITLE_BOTTOM_WITH_CONTROLS = 152.dp
+internal val SUBTITLE_BOTTOM_WITH_CONTROLS = 196.dp
 
-private val SUBTITLE_BOTTOM_IDLE = 40.dp
+internal val SUBTITLE_BOTTOM_IDLE = 40.dp
 
 /**
  * 下黑边达到该高度即启用「放入黑边」自适应。

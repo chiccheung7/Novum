@@ -55,7 +55,7 @@ fun NovumChip(
         shape = FilterChipDefaults.shape(shape = NovumShapes.Pill),
         colors = FilterChipDefaults.colors(
             containerColor = NovumPalette.Glass,
-            contentColor = NovumPalette.PaperMuted,
+            contentColor = NovumPalette.Paper,
             selectedContainerColor = NovumPalette.RowSelected,
             selectedContentColor = NovumPalette.Paper,
             focusedContainerColor = NovumPalette.Paper,

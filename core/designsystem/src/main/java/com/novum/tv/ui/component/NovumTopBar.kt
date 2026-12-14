@@ -34,14 +34,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.runtime.produceState
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.isActive
-import java.util.Date
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -101,24 +93,6 @@ private val HeaderShade = Brush.verticalGradient(
     0.48f to NovumPalette.Ink.copy(alpha = 0.42f),
     1f to Color.Transparent,
 )
-
-/** Only the clock recomposes at a minute boundary. Pause while the app is in the background. */
-@Composable
-private fun HeaderClock() {
-    val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
-    fun localTime() = android.text.format.DateFormat.getTimeFormat(context).format(Date())
-    val time by produceState(initialValue = localTime(), context, owner) {
-        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (isActive) {
-                value = localTime()
-                delay(60_000L - System.currentTimeMillis() % 60_000L)
-            }
-        }
-    }
-    Text(time, style = NovumType.CardTitle, color = NovumPalette.Paper, maxLines = 1,
-        modifier = Modifier.testTag("novum-header-clock"))
-}
 
 /** Shared TV tab row. Left/Right opens the focused page; Down/OK enters its content. */
 @Composable
@@ -248,7 +222,7 @@ fun NovumTopBar(
                             currentTabPosition = position,
                             doesTabRowHaveFocus = hasFocus,
                             activeColor = NovumPalette.Paper,
-                            inactiveColor = NovumPalette.SurfaceHigh,
+                            inactiveColor = NovumPalette.RowSelected,
                         )
                     }
                 }
@@ -360,8 +334,6 @@ fun NovumTopBar(
                 }
             }
         }
-        Spacer(Modifier.width(12.dp))
-        HeaderClock()
     }
 }
 

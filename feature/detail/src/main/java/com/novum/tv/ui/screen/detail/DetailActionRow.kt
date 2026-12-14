@@ -229,6 +229,7 @@ internal fun ActionRow(
                 size = actionHeight,
                 onLongClick = if (data.isSeries) ({ onMarkSeasonMenuOpen(true) }) else null,
                 enabled = playable,
+                selected = playedState,
                 tintOverride = if (playedState) NovumPalette.Success else null,
                 modifier = Modifier
                     .graphicsLayer { alpha = selectionFade.value }
@@ -257,7 +258,7 @@ internal fun ActionRow(
         if (onChooseVersion != null) {
             key("version") {
                 NovumIconButton(
-                    icon = NovumIcons.FilmReel,
+                    icon = NovumIcons.Versions,
                     contentDescription = stringResource(R.string.detail_select_version),
                     onClick = onChooseVersion,
                     size = actionHeight,
