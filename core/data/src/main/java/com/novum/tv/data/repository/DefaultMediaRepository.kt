@@ -452,7 +452,7 @@ class DefaultMediaRepository @Inject constructor(
                     } else {
                         HomeLatestRow(
                             libraryId = library.id,
-                            libraryName = if (library.id == recentLibraryId) strings.recentBroadcastsTitle() else library.name,
+                            libraryName = library.name,
                             items = entries,
                         )
                     }

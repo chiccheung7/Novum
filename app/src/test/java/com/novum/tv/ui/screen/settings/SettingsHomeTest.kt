@@ -9,13 +9,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -58,12 +61,12 @@ class SettingsHomeTest {
         composeRule.runOnIdle { assertEquals(1, libraryRequests) }
         openSourcePicker()
         composeRule.runOnIdle { assertEquals(1, libraryRequests) }
-        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog()))
+        libraryOption("电影")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { homeVisible = false }
         composeRule.runOnIdle { homeVisible = true }
-        composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
+        composeRule.onNodeWithText("电影").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(1, libraryRequests) }
     }
 
@@ -71,10 +74,12 @@ class SettingsHomeTest {
     fun automaticChoiceNamesTheFirstLibraryAndKeepsBothLibrariesExplicitlySelectable() {
         val settings = showHomeSettings()
 
-        composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
-        openSourcePicker()
-        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog())).assertIsSelected()
         composeRule.onNodeWithText("电影").assertIsDisplayed()
+        openSourcePicker()
+        libraryOption("电影").assertIsSelected().assertIsFocused()
+        composeRule.onAllNodes(hasAnyAncestor(isDialog()) and hasClickAction()).assertCountEquals(2)
+        composeRule.onNodeWithText("默认", substring = true).assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals("", runBlocking { settings.settings.first() }.homeHeroSourceId) }
         composeRule.onNodeWithText("全库追新").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
@@ -86,20 +91,22 @@ class SettingsHomeTest {
     }
 
     @Test
-    fun resettingToAutomaticRetainsBlankPreferenceInsteadOfPinningTheFirstId() {
+    fun explicitChoiceIsSelectedAndTheFirstLibraryCanBePinnedById() {
         val settings = showHomeSettings(sourceId = "recent")
 
+        composeRule.onNodeWithText("全库追新").assertIsDisplayed()
         openSourcePicker()
-        composeRule.onNode(hasText("默认（首个库：电影）") and hasClickAction() and hasAnyAncestor(isDialog()))
+        libraryOption("全库追新").assertIsSelected().assertIsFocused()
+        libraryOption("电影")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
 
         composeRule.runOnIdle {
             val saved = runBlocking { settings.settings.first() }
-            assertEquals("", saved.homeHeroSourceId)
-            assertEquals("", saved.homeHeroSourceAccountKey)
+            assertEquals("movies", saved.homeHeroSourceId)
+            org.junit.Assert.assertTrue(saved.homeHeroSourceAccountKey.isNotBlank())
         }
-        composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
+        composeRule.onNodeWithText("电影").assertIsDisplayed()
     }
 
     @Test
@@ -116,7 +123,7 @@ class SettingsHomeTest {
     fun nativeAccountLibraryChoicePersistsItsNamespacedCollectionId() {
         val settings = showHomeSettings(serviceKind = ServiceKind.UhdNow)
 
-        composeRule.onNodeWithText("默认（首个库：电影）").assertIsDisplayed()
+        composeRule.onNodeWithText("电影").assertIsDisplayed()
         openSourcePicker()
         composeRule.onNodeWithText("全库追新")
             .performSemanticsAction(SemanticsActions.RequestFocus)
@@ -129,9 +136,11 @@ class SettingsHomeTest {
         }
     }
 
+    private fun libraryOption(name: String) =
+        composeRule.onNode(hasText(name) and hasClickAction() and hasAnyAncestor(isDialog()))
+
     private fun openSourcePicker() {
-        // TV Material ListItem activates from D-pad Enter, rather than a touch tap.
-        composeRule.onNode(hasText("推荐来源") and hasClickAction())
+        composeRule.onNodeWithContentDescription("推荐来源")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
     }

@@ -231,7 +231,9 @@ class DefaultAuthRepository @Inject constructor(
                     }
 
                     val serverName = info.ServerName.orEmpty()
-                    val userName = user.Name ?: username
+                    // Some servers leave Name blank or repeat Id. Keep the sign-in name for display and prefill.
+                    val userName = user.Name?.takeUnless { it.isBlank() || it.trim().equals(userId, ignoreCase = true) }
+                        ?: username
                     val session = Session(
                         server = baseUrl,
                         token = token,

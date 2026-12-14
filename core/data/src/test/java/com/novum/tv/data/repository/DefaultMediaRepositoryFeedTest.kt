@@ -69,7 +69,7 @@ class DefaultMediaRepositoryFeedTest {
 
         // 名称允许装饰 emoji，混合库不必具有 movies/tvshows CollectionType。
         assertEquals(listOf(SOURCE_LIBRARY_ID, MOVIE_LIBRARY_ID, TV_LIBRARY_ID), feed.latest.map { it.libraryId })
-        assertEquals(listOf("近期热播", "电影库", "剧集库"), feed.latest.map { it.libraryName })
+        assertEquals(listOf("🔥 全库追新 🎬", "电影库", "剧集库"), feed.latest.map { it.libraryName })
         assertTrue(feed.libraries.any { it.id == SOURCE_LIBRARY_ID && it.kind == null })
         assertFalse(feed.libraries.any { it.id == MUSIC_LIBRARY_ID })
         assertEquals(listOf("source-one", "source-two"), feed.latest.first().items.map { it.id })
@@ -483,7 +483,7 @@ class DefaultMediaRepositoryFeedTest {
 
         assertTrue(feed.hero.isEmpty())
         assertEquals(SOURCE_LIBRARY_ID, feed.latest.first().libraryId)
-        assertEquals("近期热播", feed.latest.first().libraryName)
+        assertEquals("🔥 全库追新 🎬", feed.latest.first().libraryName)
         assertTrue(api.itemsCalls.isEmpty())
     }
 

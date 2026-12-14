@@ -2,6 +2,11 @@ package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.size
+import androidx.tv.material3.Icon
+import com.novum.tv.ui.icon.NovumIcons
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -29,10 +34,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -262,6 +263,9 @@ private fun LineRow(
             bringIntoView.bringIntoView()
         }
     }
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val bright = pressed || focused
     val rowLabel = if (selected) "$title（${stringResource(R.string.line_picker_current)}）" else title
     Row(
         modifier = Modifier
@@ -282,23 +286,12 @@ private fun LineRow(
             }
             .clip(NovumShapes.Card)
             .background(when {
+                pressed -> NovumPalette.PaperPressed
                 focused -> NovumPalette.Paper
                 selected -> NovumPalette.RowSelected
                 else -> Color.Transparent
             })
-            .drawBehind {
-                if (selected && !focused) {
-                    val barWidth = 4.dp.toPx()
-                    val inset = 12.dp.toPx()
-                    drawRoundRect(
-                        NovumPalette.Paper,
-                        Offset(0f, inset),
-                        Size(barWidth, size.height - inset * 2),
-                        CornerRadius(barWidth / 2f),
-                    )
-                }
-            }
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interactions, indication = null, role = Role.Button, onClick = onClick)
             .semantics {
                 contentDescription = rowLabel
                 this[SemanticsProperties.Selected] = selected
@@ -307,6 +300,8 @@ private fun LineRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
     ) {
+        if (selected) Icon(NovumIcons.Check, null, Modifier.size(20.dp),
+            tint = if (bright) NovumPalette.Ink else NovumPalette.Paper)
         Text(
             text = title,
             style = NovumType.Body,
@@ -314,7 +309,7 @@ private fun LineRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             color = when {
-                focused -> NovumPalette.Ink
+                bright -> NovumPalette.Ink
                 selected -> NovumPalette.Paper
                 else -> NovumPalette.PaperMuted
             },
@@ -322,7 +317,7 @@ private fun LineRow(
         Text(
             text = detail,
             style = NovumType.Caption,
-            color = if (focused) NovumPalette.Ink else NovumPalette.Accent,
+            color = if (bright) NovumPalette.Ink else NovumPalette.Accent,
             modifier = Modifier.widthIn(max = 184.dp),
             maxLines = 2,
             textAlign = TextAlign.End,

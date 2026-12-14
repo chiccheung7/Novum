@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
@@ -93,7 +94,7 @@ fun NovumTextField(
                 .semantics { contentDescription = label }
                 .clip(NovumShapes.Card)
                 .background(NovumPalette.Surface)
-                .border(width = if (focused) 2.dp else 1.dp, color = borderColor, shape = NovumShapes.Card)
+                .border(width = if (focused) NovumFocusTokens.OutlineWidth else 1.dp, color = borderColor, shape = NovumShapes.Card)
                 .padding(horizontal = 20.dp, vertical = 16.dp)
                 .onFocusChanged { state -> focused = state.isFocused }
                 // TV 上不在获得焦点时自动弹键盘；按确定键后才显示软键盘，避免遮挡页面内容。

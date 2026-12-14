@@ -16,6 +16,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -61,6 +63,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.abs
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -77,8 +80,9 @@ class LoginScreenLayoutTest {
     fun providerPageHasOnlyAvailableProvidersAndRestoresTheSelectedCardOnBack() {
         showLogin(LoginViewModel(NoopAuthRepository))
         composeRule.onNode(hasText("选择媒体服务")).assertIsDisplayed()
+        composeRule.onNode(hasText("开启手机投屏")).assertDoesNotExist()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(0)
-        action("Emby").assertIsFocused()
+        action("Emby").assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         action("Jellyfin").assertIsDisplayed()
         listOf("连接已有的 Emby 或 UHDNow 服务", "连接自己的媒体库", "使用 UHDNow 账号登录", "首次登录需设置服务器",
             "方向键选择　　OK 确认　　遥控器返回上一步").forEach { text ->
@@ -93,6 +97,11 @@ class LoginScreenLayoutTest {
         action("UHDNow").assertIsFocused()
         composeRule.mainClock.advanceTimeBy(300)
         assertFocusedChoiceHasVisibleEdges("UHDNow")
+        val label = mutableListOf<TextLayoutResult>()
+        composeRule.onNode(hasText("UHDNow"), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(label) }
+        assertEquals("Keep the service name on one line", 1, label.single().lineCount)
+        assertFalse(label.single().hasVisualOverflow)
         savePreview("login-provider-uhd-focused.png")
         action("UHDNow").performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNode(hasText("选择登录方式")).assertIsDisplayed()
@@ -147,6 +156,13 @@ class LoginScreenLayoutTest {
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(2)
         input("用户名").performTextInput("viewer")
         input("密码").performTextInput("private-password")
+        val passwordBounds = input("密码").fetchSemanticsNode().boundsInRoot
+        val serverBounds = action("更换服务器").fetchSemanticsNode().boundsInRoot
+        val rememberBounds = rememberSwitch().fetchSemanticsNode().boundsInRoot
+        val loginBounds = action("登录").fetchSemanticsNode().boundsInRoot
+        assertTrue("Move the configured server below the password row", serverBounds.top >= passwordBounds.bottom)
+        assertTrue("Keep remember and login aligned as one TV control row", abs(rememberBounds.top - loginBounds.top) <= 8f)
+        assertTrue("Leave room for the login action in the row", loginBounds.left > rememberBounds.right - 8f)
         composeRule.onNode(hasContentDescription("8 位登录码")).assertDoesNotExist()
         savePreview("login-password.png")
 
@@ -291,7 +307,8 @@ class LoginScreenLayoutTest {
         configureServer("https://emby.example")
         input("用户名").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         input("密码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         action("登录").assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
         input("用户名").assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(LoginUiState.LoginField.Username, viewModel.state.value.missingField) }
@@ -320,6 +337,13 @@ class LoginScreenLayoutTest {
     @Config(qualifiers = "w800dp-h450dp-land-mdpi")
     fun narrowDoubleFontRetainsSinglePurposeSetupAndReachableAccountActions() {
         showLogin(LoginViewModel(NoopAuthRepository), width = 800, height = 450, fontScale = 2f)
+        listOf("Emby", "Jellyfin", "UHDNow").forEach { name ->
+            val label = mutableListOf<TextLayoutResult>()
+            composeRule.onNode(hasText(name), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(label) }
+            assertEquals(1, label.single().lineCount)
+            assertFalse("$name must fit at 2x font", label.single().hasVisualOverflow)
+        }
         action("Emby").performScrollTo().assertIsDisplayed()
         click("Emby")
         input("服务器地址").performScrollTo().assertIsDisplayed().performTextInput("https://emby.example")
@@ -346,8 +370,10 @@ class LoginScreenLayoutTest {
         input("服务器地址").assertIsFocused()
         input("端口").assertTextEquals("443")
         input("服务器地址").performKeyInput { pressKey(Key.DirectionUp) }
-        action("HTTPS").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
-        protocolOption("HTTPS").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        assertFocusedChoiceHasVisibleEdges("HTTPS")
+        action("HTTPS").performKeyInput { pressKey(Key.DirectionCenter) }
+        protocolOption("HTTPS").assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .performKeyInput { pressKey(Key.DirectionDown) }
         protocolOption("HTTP").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         action("HTTP").assertIsFocused()
         input("端口").assertTextEquals("80")
@@ -373,7 +399,8 @@ class LoginScreenLayoutTest {
         address.performImeAction()
         input("端口").assertIsFocused().performTextReplacement("70000")
         input("端口").performKeyInput { pressKey(Key.DirectionDown) }
-        action("保存并继续").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertFocusedChoiceHasVisibleEdges("保存并继续")
+        action("保存并继续").performKeyInput { pressKey(Key.DirectionCenter) }
         input("端口").assertIsFocused()
         composeRule.onNode(hasText("端口须为 1–65535")).assertIsDisplayed()
         composeRule.runOnIdle {
@@ -401,7 +428,7 @@ class LoginScreenLayoutTest {
     }
 
     @Test
-    fun codePageHasNoPhoneHelperAndDownMovesDirectlyToRemember() {
+    fun codePageHasNoPhoneHelperAndDownMovesThroughServerToRemember() {
         val repository = RecordingLoginRepository()
         val viewModel = LoginViewModel(repository)
         showLogin(viewModel)
@@ -413,7 +440,10 @@ class LoginScreenLayoutTest {
         composeRule.onNode(hasContentDescription("UHDNow 登录网页二维码")).assertDoesNotExist()
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
         input("8 位登录码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        rememberSwitch().assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         input("8 位登录码").assertIsFocused()
         composeRule.runOnIdle {
             assertEquals(LoginStep.Authenticate, viewModel.state.value.step)
@@ -424,38 +454,40 @@ class LoginScreenLayoutTest {
     }
 
     @Test
-    fun authenticationMethodsShareCenteredSubmitAndUniformServerSpacing() {
+    fun authenticationMethodsShareServerAndSideBySideActions() {
         val viewModel = LoginViewModel(NoopAuthRepository)
         showLogin(viewModel)
         chooseUhdMethod("登录码")
         configureServer("https://api.example")
-
-        val codeSubmit = action("登录").fetchSemanticsNode().boundsInRoot
-        val codeServer = action("更换服务器").fetchSemanticsNode().boundsInRoot
-        assertEquals("登录码按钮保持紧凑宽度", 216f, codeSubmit.width, 0.5f)
-        assertEquals("按钮与服务器入口居中对齐", codeServer.center.x, codeSubmit.center.x, 0.5f)
-        assertEquals("登录与更换服务器间距固定", 12f, codeServer.top - codeSubmit.bottom, 0.5f)
-
-        input("8 位登录码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        action("更换服务器").assertIsFocused()
+        fun checkActions(editor: String) {
+            val submit = action("登录").fetchSemanticsNode().boundsInRoot
+            val server = action("更换服务器").fetchSemanticsNode().boundsInRoot
+            val remember = rememberSwitch().fetchSemanticsNode().boundsInRoot
+            assertTrue(server.top >= input(editor).fetchSemanticsNode().boundsInRoot.bottom)
+            assertEquals(server.right, submit.right, 1f)
+            assertEquals(server.left, remember.left, 1f)
+            assertEquals(remember.center.y, submit.center.y, 1f)
+            assertTrue(remember.right < submit.left && server.bottom < submit.top)
+            val checked = viewModel.state.value.remember
+            input(editor).assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            assertFocusedChoiceHasVisibleEdges("更换服务器")
+            action("更换服务器").performKeyInput { pressKey(Key.DirectionDown) }
+            rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+            rememberSwitch().assertIsFocused()
+            composeRule.runOnIdle { assertEquals(checked, viewModel.state.value.remember) }
+            rememberSwitch().performKeyInput { pressKey(Key.DirectionCenter) }
+            composeRule.runOnIdle { assertEquals(!checked, viewModel.state.value.remember) }
+            rememberSwitch().performKeyInput { pressKey(Key.DirectionRight) }
+            action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            input(editor).assertIsFocused()
+        }
+        checkActions("8 位登录码")
         pressBack()
         click("账号密码")
-
-        val passwordSubmit = action("登录").fetchSemanticsNode().boundsInRoot
-        val passwordServer = action("更换服务器").fetchSemanticsNode().boundsInRoot
-        assertEquals("账号密码按钮保持与登录码按钮相同的宽度", codeSubmit.width, passwordSubmit.width, 0.5f)
-        assertEquals("切换登录方式时按钮保持原位", codeSubmit.top, passwordSubmit.top, 0.5f)
-        assertEquals("账号密码按钮与服务器入口居中对齐", passwordServer.center.x, passwordSubmit.center.x, 0.5f)
-        assertEquals("账号密码登录与更换服务器间距一致", 12f, passwordServer.top - passwordSubmit.bottom, 0.5f)
-
         input("用户名").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        input("密码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        rememberSwitch().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        action("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
-        action("登录").assertIsFocused()
+        checkActions("密码")
     }
 
     private fun assertNoBackAction() {
@@ -471,7 +503,10 @@ class LoginScreenLayoutTest {
                 .hide(WindowInsetsCompat.Type.systemBars())
         }
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, fontScale = fontScale),
+                com.novum.tv.cast.LocalCastReceiver provides com.novum.tv.cast.CastReceiverOption(false) {},
+            ) {
                 val inputMode = LocalInputModeManager.current
                 LaunchedEffect(Unit) { inputMode.requestInputMode(InputMode.Keyboard) }
                 val imeBottomPx = WindowInsets.ime.getBottom(LocalDensity.current)
@@ -515,7 +550,8 @@ class LoginScreenLayoutTest {
 
     private fun assertFocusedChoiceHasVisibleEdges(text: String) {
         composeRule.waitForIdle()
-        val viewport = composeRule.onNode(hasScrollAction()).fetchSemanticsNode().boundsInRoot
+        val viewport = composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasText(text) and hasClickAction()))
+            .fetchSemanticsNode().boundsInRoot
         val card = action(text).assertIsFocused().fetchSemanticsNode().boundsInRoot
         assertTrue("$text 的左边框必须在滚动视口内", card.left > viewport.left + 1f)
         assertTrue("$text 的右边框必须在滚动视口内", card.right < viewport.right - 1f)

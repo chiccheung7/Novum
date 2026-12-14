@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.detail
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.scrollBy
@@ -54,10 +53,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import androidx.tv.material3.Icon
-import androidx.tv.material3.Border
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ClassicCard
-import androidx.tv.material3.Glow
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
@@ -68,6 +65,9 @@ import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumSkeletonCard
+import com.novum.tv.ui.component.legacyCardGlow
+import com.novum.tv.ui.component.novumCardBorder
+import com.novum.tv.ui.component.novumCardGlow
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumDimens
@@ -189,7 +189,7 @@ internal fun EpisodeStrip(
                     text = stringResource(R.string.detail_episodes),
                     style = NovumType.Section,
                     color = NovumPalette.Paper,
-                    modifier = Modifier.padding(end = NovumDimens.Gutter).testTag("episode-strip-heading"),
+                    modifier = Modifier.testTag("episode-strip-heading"),
                 )
                 if (selectedSeason != null) {
                     NovumButton(
@@ -254,7 +254,7 @@ internal fun EpisodeStrip(
             }
         }
         if (episodes.isEmpty()) return@Column
-        // 选集行使用全宽视口；按卡片最大边计算出血，1.1 倍放大不被 LazyRow 裁切。
+        // 选集行按卡片最大边计算出血，给焦点轮廓留出空间。
         // 滚动规格将该对齐线作为边距下限，使首尾卡聚焦后仍与标题对齐。
         val stripPadding = PaddingValues(
             start = NovumDimens.SafeHorizontal,
@@ -411,11 +411,12 @@ private fun EpisodeCard(
     }
     NovumCard(
         // 集号 + 集标题（卡文行 1）；元信息（时长/状态）改由角标与进度表达
-        title = "S%02dE%02d".format(episode.seasonIndex, episode.index) + " · " + episode.title,
+        title = episodeDisplayTitle(episode),
         // 分集简介（卡文行 2，两行省略）
         subtitle = episode.overview,
         showSubtitle = showOverview,
         titleMaxLines = 2,
+        alignTextStart = true,
         width = width,
         // 未看眼睛、已看绿勾：形状和颜色均区分状态。
         badge = null,
@@ -426,7 +427,7 @@ private fun EpisodeCard(
         ),
         // 优先使用分集自己的 Primary 图（每集不同的剧照/截图，便于区分选集）；
         // 缺失时回落到剧集级 16:9 主视觉。
-        imageUrl = episode.imageUrl ?: episode.seriesWideUrl,
+        imageUrl = episode.imageUrl?.takeIf(String::isNotBlank) ?: episode.seriesWideUrl,
         logoUrl = logoUrl,
         // 未看完的集在卡底画进度条（与首页继续观看行同款 3dp 白条）
         progress = progress,
@@ -434,10 +435,8 @@ private fun EpisodeCard(
         subtitleMaxLines = EPISODE_OVERVIEW_LINES,
         // 简介保持可读字号，但亮度低于集标题；已看仅压暗剧照，不压暗文字。
         subtitleStyle = NovumType.Caption,
-        subtitleColor = NovumPalette.PaperFaint,
+        subtitleColor = NovumPalette.PaperMuted,
         imageAlpha = if (episode.played) 0.55f else 1f,
-        // 焦点由标准卡片描边表达；选中集不再额外叠加白色竖条。
-        glowing = false,
         onClick = onClick,
         modifier = modifier,
     )
@@ -504,36 +503,29 @@ internal fun CastRow(
             style = NovumType.Section,
             color = NovumPalette.Paper,
             // 详情页是整屏背景铺底的页面，没有外层 SafeArea，横向安全区由各区块自己负责
-            modifier = Modifier.padding(start = NovumDimens.SafeHorizontal + CAST_CONTENT_INSET)
+            modifier = Modifier.padding(start = NovumDimens.SafeHorizontal)
                 .testTag("detail-cast-heading"),
         )
         Spacer(modifier = Modifier.height(CAST_TITLE_TO_ROW - NovumDimens.FocusBleed))
-        NovumFocusScrollScope {
+        val castPadding = PaddingValues(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.FocusBleed)
+        NovumFocusScrollScope(contentPadding = castPadding) {
             LazyRow(
                 state = listState,
-                // Match JetStream's extra 8dp child inset while preserving the
-                // focus-scroll margin at both ends of the clipped viewport.
-                modifier = Modifier.padding(
-                    horizontal = NovumDimens.SafeHorizontal + CAST_CONTENT_INSET - NovumDimens.FocusBleed,
-                )
+                // 姓名卡和分集卡共用标题左侧对齐线，保留边缘聚焦空间。
+                modifier = Modifier.fillMaxWidth()
                     .testTag("detail-cast-row")
                     .onFocusChanged { onFocusChanged(it.hasFocus) }
                     .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
                     .focusRestorer()
                     .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(0.dp),
-                contentPadding = PaddingValues(
-                    start = NovumDimens.FocusBleed,
-                    end = NovumDimens.FocusBleed,
-                    top = NovumDimens.FocusBleed,
-                    bottom = NovumDimens.FocusBleed,
-                ),
+                horizontalArrangement = Arrangement.spacedBy(CAST_CARD_GAP),
+                contentPadding = castPadding,
             ) {
                 // A person may have several credits (actor/director), and some
                 // servers repeat credits without an id. Keep every credit while
                 // giving LazyRow a unique, saveable key within this cast list.
                 itemsIndexed(items = cast, key = { index, _ -> creditKeys[index] }) { index, member ->
-                    Box(Modifier.width(cardWidth + CAST_CARD_GAP).padding(bottom = CAST_CARD_BOTTOM_GAP)) {
+                    Box(Modifier.padding(bottom = CAST_CARD_BOTTOM_GAP)) {
                         CastAvatar(
                             member = member,
                             onOpenPerson = { id, name ->
@@ -568,16 +560,12 @@ private fun CastAvatar(
         var imageLoaded by remember { mutableStateOf(false) }
         ClassicCard(
             onClick = { member.id?.let { id -> onOpenPerson(id, member.name) } },
-            modifier = modifier.focusProperties { canFocus = member.id != null },
+            modifier = modifier.focusProperties { canFocus = member.id != null }
+                .legacyCardGlow(NovumShapes.PosterCard),
             shape = CardDefaults.shape(shape = NovumShapes.PosterCard),
-            scale = CardDefaults.scale(focusedScale = 1f),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = BorderStroke(3.dp, NovumPalette.Paper),
-                    shape = NovumShapes.PosterCard,
-                ),
-            ),
-            glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
+            scale = CardDefaults.scale(focusedScale = NovumFocusTokens.CardScale),
+            border = novumCardBorder(),
+            glow = novumCardGlow,
             colors = CardDefaults.colors(
                 containerColor = NovumPalette.InkElevated,
                 contentColor = NovumPalette.Paper,
@@ -621,7 +609,7 @@ private fun CastAvatar(
                         text = role,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         style = NovumType.Caption,
-                        color = NovumPalette.PaperMuted,
+                        color = NovumPalette.PaperFaint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -640,5 +628,4 @@ private val CAST_CARD_GAP = 20.dp
 private val CAST_CARD_BOTTOM_GAP = 16.dp
 private val CAST_CARD_ASPECT = 1f / 1.8f
 private const val CAST_IMAGE_FRACTION = .725f
-private val CAST_CONTENT_INSET = 8.dp
 private val CAST_TITLE_TO_ROW = 16.dp

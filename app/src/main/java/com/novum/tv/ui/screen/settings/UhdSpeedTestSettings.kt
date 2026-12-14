@@ -14,11 +14,8 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -51,7 +48,6 @@ import com.novum.tv.data.repository.uhd.UhdSpeedTestProgress
 import com.novum.tv.data.repository.uhd.UhdSpeedTestRepository
 import com.novum.tv.data.repository.uhd.UhdSpeedTestResult
 import com.novum.tv.ui.common.userMessage
-import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -157,38 +153,29 @@ internal fun UhdSpeedTestContent(
     onToggle: () -> Unit,
     onSelectSize: (Int) -> Unit = {},
 ) {
-    var sizeDialog by remember { mutableStateOf(false) }
     val footer = remember { BringIntoViewRequester() }
-    LaunchedEffect(state.running) { if (state.running) sizeDialog = false }
-
+    val sizes = UhdSpeedTestClient.SUPPORTED_SIZES_MIB
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsRow(
+        SettingsChoiceRow(
             label = stringResource(R.string.uhd_speed_size),
-            value = stringResource(R.string.uhd_speed_size_value, state.selectedSizeMiB),
-            onAction = { if (!state.running) sizeDialog = true }, enabled = !state.running,
+            options = sizes.map { stringResource(R.string.uhd_speed_size_value, it) },
+            selectedIndex = sizes.indexOf(state.selectedSizeMiB),
+            onSelect = { onSelectSize(sizes[it]) },
+            enabled = !state.running,
             modifier = Modifier.testTag("uhd-speed-size"),
         )
-        // The same focusable node survives every label change, including cancellation.
-        SettingsRow(onAction = onToggle, value = "",
-            modifier = Modifier.testTag("uhd-speed-action").revealFooterOnDown(footer),
-            label = stringResource(when {
+        // Keep one button mounted while the test starts, stops or finishes.
+        SettingsRow(
+            label = stringResource(R.string.settings_speed_test),
+            value = stringResource(when {
                 state.running -> R.string.uhd_speed_cancel
                 state.result != null || state.error != null || state.cancelled -> R.string.uhd_speed_retest
                 else -> R.string.uhd_speed_start
-            }))
-        SpeedTestReadings(state, footer)
-    }
-    if (sizeDialog && !state.running) {
-        NovumOptionListDialog(
-            title = stringResource(R.string.uhd_speed_size),
-            options = UhdSpeedTestClient.SUPPORTED_SIZES_MIB.map { stringResource(R.string.uhd_speed_size_value, it) },
-            selectedIndex = UhdSpeedTestClient.SUPPORTED_SIZES_MIB.indexOf(state.selectedSizeMiB),
-            onSelect = { index ->
-                UhdSpeedTestClient.SUPPORTED_SIZES_MIB.getOrNull(index)?.let(onSelectSize)
-                sizeDialog = false
-            },
-            onDismiss = { sizeDialog = false },
+            }),
+            onAction = onToggle,
+            modifier = Modifier.testTag("uhd-speed-action").revealFooterOnDown(footer),
         )
+        SpeedTestReadings(state, footer)
     }
 }
 
@@ -212,12 +199,19 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(speedStatus(state), style = NovumType.BodyStrong,
-            color = if (state.error != null) NovumPalette.Danger else NovumPalette.Paper,
-            modifier = Modifier.testTag("uhd-speed-status"))
+        speedStatus(state)?.let { status ->
+            Text(status, style = NovumType.BodyStrong,
+                color = if (state.error != null) NovumPalette.Danger else NovumPalette.Paper,
+                modifier = Modifier.testTag("uhd-speed-status"))
+        }
         val line = state.progress?.lineName?.takeIf { it.isNotBlank() } ?: result?.lineName?.takeIf { it.isNotBlank() }
-        val detail = listOfNotNull(line, result?.location?.takeIf { it.isNotBlank() }).joinToString(" · ")
-        if (detail.isNotBlank()) Text(detail, style = NovumType.Caption, color = NovumPalette.PaperMuted)
+        if (line != null) Text(line, style = NovumType.Caption, color = NovumPalette.PaperMuted)
+        if (!state.running && result == null) {
+            Text(stringResource(R.string.uhd_speed_hint, state.selectedSizeMiB),
+                modifier = Modifier.bringIntoViewRequester(footer),
+                style = NovumType.Caption, color = NovumPalette.PaperMuted)
+            return@Column
+        }
 
         SpeedGauge(speed, peak, averaged = averaged,
             modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -243,7 +237,7 @@ private fun SpeedTestReadings(state: UhdSpeedTestState, footer: BringIntoViewReq
 }
 
 @Composable
-private fun speedStatus(state: UhdSpeedTestState): String = when {
+private fun speedStatus(state: UhdSpeedTestState): String? = when {
     state.running -> stringResource(when (state.progress?.phase ?: UhdSpeedTestPhase.Route) {
         UhdSpeedTestPhase.Route -> R.string.uhd_speed_selecting_line
         UhdSpeedTestPhase.Resolve -> R.string.uhd_speed_preparing
@@ -254,7 +248,7 @@ private fun speedStatus(state: UhdSpeedTestState): String = when {
     state.error != null -> speedError(state.error)
     state.result != null -> stringResource(if (state.result.reportSubmitted) R.string.uhd_speed_complete else R.string.uhd_speed_report_failed)
     state.cancelled -> stringResource(R.string.uhd_speed_cancelled)
-    else -> stringResource(R.string.uhd_speed_ready)
+    else -> null
 }
 
 @Composable

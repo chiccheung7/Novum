@@ -95,7 +95,7 @@ class SettingsTabNavigationTest {
         composeRule.onNode(hasText("播放设置") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNode(hasText("优先视频质量") and hasClickAction()).assertIsFocused()
+        composeRule.onNodeWithContentDescription("优先视频质量").assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.onNode(hasText("播放设置") and hasClickAction()).assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { assertTrue(backCount == 0) }
@@ -112,7 +112,7 @@ class SettingsTabNavigationTest {
         composeRule.onNode(hasText("播放设置") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .assertIsFocused().assertIsSelected()
-        composeRule.onNode(hasText("优先视频质量") and hasClickAction()).assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("优先视频质量").assertIsDisplayed()
     }
 
     @Test

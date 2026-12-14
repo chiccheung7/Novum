@@ -283,13 +283,17 @@ fun HomeContent(
     var heroRotateIndex by remember { mutableIntStateOf(0) }
     var settledBackdropUrl by remember { mutableStateOf<String?>(null) }
     var heroActionsHaveFocus by remember { mutableStateOf(false) }
-    val currentBackdropUrl = displayEntry?.heroImageUrl
+    var choosingHeroPage by remember { mutableStateOf(false) }
+    // Read the title and page index from one snapshot. The lazy row can otherwise
+    // recompose with the new title and the previous page captured by its parent.
+    val presented = displayEntry
+    val currentBackdropUrl = presented?.heroImageUrl
     // A focused item removed by a refresh owns a temporary first slot until the next move.
-    val pages = remember(feed.hero, displayEntry) {
-        val held = displayEntry
+    val pages = remember(feed.hero, presented) {
+        val held = presented
         if (held != null && feed.hero.none { it.id == held.id }) listOf(held) + feed.hero else feed.hero
     }
-    val activePage = pages.indexOfFirst { it.id == displayEntry?.id }.coerceAtLeast(0)
+    val activePage = pages.indexOfFirst { it.id == presented?.id }.coerceAtLeast(0)
     SideEffect {
         onHeroAvailabilityChanged?.invoke(displayEntry != null)
     }
@@ -380,8 +384,8 @@ fun HomeContent(
     val heroVisible = isPageVisible && !backdropGone && displayEntry != null
     if (heroVisible) {
         PrefetchHeroBackdrops(pages, activePage)
-        LaunchedEffect(pages, activePage, heroActionsHaveFocus, heroRotateIdleMs) {
-            if (pages.size < 2) return@LaunchedEffect
+        LaunchedEffect(pages, activePage, heroActionsHaveFocus, choosingHeroPage, heroRotateIdleMs) {
+            if (pages.size < 2 || choosingHeroPage) return@LaunchedEffect
             snapshotFlow { interactionTick }.collectLatest {
                 awaitHeroRotationInterval(
                     settledBackdropUrl = snapshotFlow { settledBackdropUrl },
@@ -412,9 +416,9 @@ fun HomeContent(
     ) {
         // ---- 背景层：Hero 存在即常驻，自管理视差/变暗/溶解；滚深处整组
         //      alpha=0 时停止渲染（回顶自动恢复）----
-        if (!backdropGone && displayEntry != null) {
+        if (!backdropGone && presented != null) {
             FullScreenBackdrop(
-                entry = displayEntry,
+                entry = presented,
                 progress = backdropProgressState,
                 driftPx = backdropDriftPx,
                 onBackdropSettled = { url -> settledBackdropUrl = url },
@@ -442,17 +446,18 @@ fun HomeContent(
             enter = true,
             backgroundColor = Color.Transparent,
         ) {
-            if (displayEntry != null) {
+            if (presented != null) {
                 row(key = HERO_ROW_KEY) {
                     // Hero 是首屏内容；顶部安全线由宿主固定导航层统一保留。
                     Box {
                         HeroSection(
-                            entry = displayEntry,
+                            entry = presented,
                             onPlay = onPlay,
                             onDetail = onOpenDetail,
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
                             onActionFocusChanged = { heroActionsHaveFocus = it },
+                            onIndicatorFocusChanged = { choosingHeroPage = it },
                             onFavorite = { selected ->
                                 onFavorite(selected) { confirmed ->
                                     // The current title may no longer be a member of the refreshed feed.

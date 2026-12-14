@@ -47,8 +47,7 @@ GROUPS = [
                                                      ("playback", "播放设置"), ("subtitles", "字幕"),
                                                      ("danmaku", "弹幕"), ("network", "网络与测速"),
                                                      ("network-readings", "测速结果"),
-                                                     ("about", "关于"), ("uhd-account", "UHD 账户"),
-                                                     ("uhd-account-permissions", "UHD 权限")]]),
+                                                     ("about", "关于"), ("uhd-account", "UHD 账户")]]),
     ("team", "团队管理", [("team" if key == "overview" else "team-" + key, label, APP + "current-team-" + key + ".png")
                                     for key, label in [("overview", "团队概览"), ("actions", "团队操作"),
                                                        ("credentials", "独立连接"),
@@ -67,7 +66,6 @@ GROUPS = [
 # These pairs show different scroll positions of the same screen. Keep scrolling
 # in the gallery toolbar so read-only labels never become fake app controls.
 SCROLL_PAIRS = [("settings-network", "settings-network-readings"),
-                ("settings-uhd-account", "settings-uhd-account-permissions"),
                 ("team", "team-actions"), ("team-members-filters", "team-members")]
 
 NAV = {"首页": "home", "媒体库": "libraries", "收藏": "favorites", "日历": "calendar",
@@ -124,10 +122,11 @@ def target_for(state: str, label: str, previous: str | None, navigation: bool = 
         return "detail"
     if state.startswith("detail"):
         if "播放" in label: return "player"
-        if state == "detail" and ("演员" in label or "演职" in label): return "detail-cast"
-        if state != "detail" and label: return "person"
+        if any(role in label for role in (" · 饰 ", " · 导演", " · 编剧")):
+            return "detail-cast" if state == "detail" else "person"
     if state in ("home", "home-nav"):
         if "播放" in label: return "player"
+        if label.startswith("推荐第 "): return None
         if label not in ("加入收藏", "取消收藏"): return "detail"
     if state.startswith("watchparty"):
         if "进入同播播放" in label: return "player"

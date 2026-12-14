@@ -90,7 +90,7 @@ class HomeActionVisualTest {
         composeRule.onNodeWithText("立即播放", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(textLayouts) }
         assertTrue("Playback CTA should fit its icon and four characters", play.width in 130f..190f)
-        assertEquals("Hero actions should keep equal height", detail.height, play.height, 1f)
+        assertEquals("Buttons keep the same layout height during focus animation", detail.height, play.height, 1f)
         assertTrue("Focused playback action should retain a gap to details", play.right < detail.left)
         assertTrue(textLayouts.isNotEmpty())
         assertFalse("Hero playback text should remain complete", textLayouts.any { it.hasVisualOverflow })
@@ -106,6 +106,11 @@ class HomeActionVisualTest {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.invalidate()
             view.draw(Canvas(bitmap))
+            // Semantics bounds measure layout. The focus ring and scale are drawn outside it.
+            val centerY = play.center.y.toInt()
+            val edge = (1..15).map { android.graphics.Color.red(bitmap.getPixel(play.left.toInt() - it, centerY)) }
+            assertTrue("Focused primary should expand with a separated thin ring $edge",
+                edge.take(5).all { it > 190 } && edge.drop(7).count { it >= 100 } in 1..2)
             val output = RepoPaths.root.resolve("build/reports/ui-preview/hero-play-actions.png")
             val directory = requireNotNull(output.parentFile)
             assertTrue(directory.isDirectory || directory.mkdirs())

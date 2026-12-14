@@ -1,13 +1,11 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -33,16 +31,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.Glow
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
-import androidx.compose.foundation.shape.RoundedCornerShape
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
@@ -74,9 +69,9 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  *
  * 结构与职责：
  * - **图区（官方 `Card` 承载）**：形状/描边/光晕全部经官方参数承载；
- *   常态描边透明、焦点态 2dp 白描边、光晕三态 None；
+ *   聚焦时显示独立的白色轮廓与柔光，按下时减弱光晕；
  * - **整卡浮起**：`tvFocusScale` 挂在包住图+文字的 Column 上，
- *   聚焦时海报与片名一起放大 [NovumFocusTokens.CardScale]（1.06）——官方 Card 的
+ *   聚焦时海报与片名一起放大 [NovumFocusTokens.CardScale]，官方 Card 的
  *   focusedScale 设为 1f，避免两套动画叠加；
  * - **文字区（卡外）**：标题 [NovumType.BodyStrong] + 元数据 [NovumType.Caption]
  *   居中单行省略，间距 [NovumDimens.CardImageToTextGap]（8dp）；
@@ -107,8 +102,6 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  * @param showSubtitle 是否渲染副标题（16:9 卡只显示作品名，传 false）。
  * @param titleMaxLines 标题预留行数；分集卡使用两行以容纳集号和标题。
  * @param subtitleMaxLines 副标题行数；详情页选集卡的简介为 2 行。
- * @param glowing 是否为"当前选中"（如当前季/当前集）：图区左侧画 4dp 竖条，
- *   白描边专供焦点使用，两者不会互相抢占。
  * @param onClick 点击回调；null 时卡不可点击（仍可聚焦）。
  */
 @Composable
@@ -134,7 +127,6 @@ fun NovumCard(
     subtitleStyle: TextStyle = NovumType.Label,
     subtitleColor: Color = NovumPalette.PaperMuted,
     imageAlpha: Float = 1f,
-    glowing: Boolean = false,
     onClick: (() -> Unit)? = null,
     /** 图标角标的无障碍状态描述，不显示为文字。 */
     badgeIconContentDescription: String? = null,
@@ -153,19 +145,6 @@ fun NovumCard(
         scale = 1f,
         focusedScale = 1f,
         pressedScale = 1f,
-    )
-    // 焦点 = 白描边 + 整卡缩放：仅靠缩放在暗色海报上不够明确，
-    // 官方也要求焦点态"一眼可见"。
-    val cardBorder = CardDefaults.border(
-        border = Border(BorderStroke(0.dp, Color.Transparent)),
-        focusedBorder = Border(BorderStroke(FOCUS_FRAME_WIDTH, NovumPalette.Paper)),
-        pressedBorder = Border(BorderStroke(FOCUS_FRAME_WIDTH, NovumPalette.Paper)),
-    )
-    // 显式关闭三态光晕，不依赖 tv-material 默认值。
-    val cardGlow = CardDefaults.glow(
-        glow = Glow.None,
-        focusedGlow = Glow.None,
-        pressedGlow = Glow.None,
     )
     val cardColors = CardDefaults.colors(
         containerColor = NovumPalette.InkElevated,
@@ -191,12 +170,13 @@ fun NovumCard(
                 onClick = onClick ?: {},
                 modifier = Modifier
                     .fillMaxWidth()
+                    .legacyCardGlow(NovumShapes.Card)
                     .semantics(mergeDescendants = true) { contentDescription = title },
                 shape = cardShape,
                 colors = cardColors,
                 scale = noOfficialScale,
-                border = cardBorder,
-                glow = cardGlow,
+                border = novumCardBorder(),
+                glow = novumCardGlow,
             ) {
                 CardImageLayer(
                     aspectRatio = aspectRatio,
@@ -209,7 +189,6 @@ fun NovumCard(
                     progress = progress,
                     progressText = progressText,
                     requestSize = imageRequestSize,
-                    selected = glowing,
                     imageAlpha = imageAlpha,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -242,14 +221,15 @@ fun NovumCard(
         Card(
             onClick = onClick ?: {},
             modifier = modifier.then(sizeModifier)
+                .legacyCardGlow(NovumShapes.Card)
                 .semantics(mergeDescendants = true) {
                     contentDescription = title
                 },
             shape = cardShape,
             colors = cardColors,
             scale = imageOnlyScale,
-            border = cardBorder,
-            glow = cardGlow,
+            border = novumCardBorder(),
+            glow = novumCardGlow,
         ) {
             Box(
                 modifier = Modifier
@@ -267,7 +247,6 @@ fun NovumCard(
                     progress = progress,
                     progressText = progressText,
                     requestSize = imageRequestSize,
-                    selected = glowing,
                     imageAlpha = imageAlpha,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -307,7 +286,6 @@ private fun CardImageLayer(
     progressText: String?,
     modifier: Modifier = Modifier,
     requestSize: IntSize? = null,
-    selected: Boolean = false,
     imageAlpha: Float = 1f,
     badgeIconContentDescription: String? = null,
 ) {
@@ -321,18 +299,6 @@ private fun CardImageLayer(
                 alignment = Alignment.TopCenter,
                 requestSize = requestSize,
                 modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)),
-            )
-        }
-        // 选中标记：左侧 4dp 竖条（与列表行同一种"形状语言"）。
-        // 白色 2dp 描边留给焦点——否则"没聚焦的已选卡"比"聚焦卡"还显眼。
-        if (selected) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 12.dp, top = 14.dp, bottom = 14.dp)
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(NovumPalette.Paper, RoundedCornerShape(2.dp)),
             )
         }
         // 有叠加内容时在上下缘增加黑色渐变，保证 logo、角标和进度文案可读。
@@ -360,6 +326,7 @@ private fun CardImageLayer(
                 url = logoUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
+                alignment = Alignment.TopStart,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(CARD_LOGO_PADDING)
@@ -390,6 +357,8 @@ private fun CardImageLayer(
         if (progressText != null) {
             Text(
                 text = progressText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(horizontal = 8.dp)
@@ -434,9 +403,6 @@ private fun CardImageLayer(
 
 /** 图标角标尺寸（与文案角标胶囊等高）。 */
 private val BADGE_ICON_SIZE = 16.dp
-
-/** 聚焦描边宽度（选中态改用左侧竖条，不再占用描边）。 */
-private val FOCUS_FRAME_WIDTH = 2.dp
 
 /** 卡图左上角 clearlogo 高度（小图位，与角标同量级、不喧宾夺主）。 */
 private val CARD_LOGO_HEIGHT = 28.dp

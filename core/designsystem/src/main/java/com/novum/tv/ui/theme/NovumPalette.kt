@@ -45,6 +45,8 @@ object NovumPalette {
      * 按压态底 #D9D9D9：白底聚焦的按钮按下时略压暗，文字仍用 [Ink]。
      */
     val PaperPressed: Color = Color(0xFFD9D9D9)
+    val CardGlow: Color = Paper.copy(alpha = .42f)
+    val CardGlowPressed: Color = PaperPressed.copy(alpha = .30f)
 
     /** 次要文字 White@.81（10ft 观看下 72% 在白字边缘会发灰，提亮一档保证可读）。 */
     val PaperMuted: Color = Color(0xCFFFFFFF)
@@ -65,11 +67,11 @@ object NovumPalette {
      *
      * 抽屉/设置面板的底色本身就是玻璃黑，原先复用的 [Glass] 叠上去几乎不可见，
      * 远看只剩文字亮度差。改用一层淡白底把选中行从面板上"抬"出来，
-     * 再配合左侧竖条与行尾对勾（形状差异），三米外也能一眼分辨。
+     * 配合勾选图标区分当前选项与遥控器焦点。
      */
     val RowSelected: Color = Color(0x1FFFFFFF)
 
-    /** 强调色 #FFFFFF：进度条已播段、输入光标、选中竖条等实底元素。 */
+    /** 强调色 #FFFFFF：进度条已播段、输入光标等实底元素。 */
     val Accent: Color = Color(0xFFFFFFFF)
 
     /** 分隔线与非焦点描边 #3A3A3C。 */

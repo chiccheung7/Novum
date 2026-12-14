@@ -66,36 +66,33 @@ class SettingsViewModelTest {
         }
         val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder)
 
-        assertEquals("Current user", viewModel.sessionLabel.value)
+        assertEquals("Current user", viewModel.sessionLabel)
     }
 
     @Test
     fun loggedOutSessionHasNoAccountLabel() = runTest {
         val (viewModel, _) = viewModel(FakeSettingsRepository())
-        assertEquals("", viewModel.sessionLabel.value)
-        assertFalse(viewModel.loggedIn)
-        assertFalse(viewModel.sessionLabelIsId)
+        assertEquals("", viewModel.sessionLabel)
     }
 
     @Test
-    fun codeLoginUsesTheAccountIdWithoutClaimingTheSessionIsLoggedOut() = runTest {
+    fun codeLoginNeverDisplaysAnAccountIdAsTheName() = runTest {
         val holder = SessionHolder().apply {
             update(Session("https://media.example", "test-token", "account-123", "", "UHDNow", "device-1", ServiceKind.UhdNow))
         }
         val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder)
-        assertEquals("account-123", viewModel.sessionLabel.value)
-        assertTrue(viewModel.sessionLabelIsId)
-        assertTrue(viewModel.loggedIn)
+        assertEquals("", viewModel.sessionLabel)
+        assertTrue(holder.token.isNotBlank())
     }
 
     @Test
-    fun aTemporaryAccountLookupFailureDoesNotMakeAnAuthenticatedSessionLoggedOut() = runTest {
+    fun aMissingAccountNameHidesTheLabel() = runTest {
         val holder = SessionHolder().apply {
-            update(Session("https://media.example", "test-token", "", "", "UHDNow", "device-1", ServiceKind.UhdNow))
+            update(Session("https://media.example", "test-token", "stored-id", "stored-id", "UHDNow", "device-1", ServiceKind.UhdNow))
         }
         val (viewModel, _) = viewModel(FakeSettingsRepository(), holder = holder)
-        assertTrue(viewModel.loggedIn)
-        assertFalse(viewModel.sessionLabelIsId)
+        assertTrue(holder.token.isNotBlank())
+        assertEquals("", viewModel.sessionLabel)
     }
 
     @Test

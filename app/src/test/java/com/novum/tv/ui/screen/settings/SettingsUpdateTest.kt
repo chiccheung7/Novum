@@ -16,6 +16,7 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
@@ -169,8 +170,7 @@ class SettingsUpdateTest {
         AppRelease("9.8.7", notes, "https://example.com/novum.apk", 12L * 1024 * 1024, null)
 
     private fun openUpdateDialog() {
-        // Exercise the official TV ListItem's key-up activation path used by a remote.
-        composeRule.onNode(hasText("检查更新") and hasClickAction())
+        composeRule.onNodeWithContentDescription("应用更新")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
     }

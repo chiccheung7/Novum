@@ -21,7 +21,12 @@ button:active {transform:scale(.98)}
 button svg { width:1.85cqw; height:1.85cqw; flex-shrink:0 }
 nav button { padding:.5cqw .65cqw; opacity:.79; font-weight:500 }
 nav .current,nav button:focus { opacity:1; font-weight:700 }
-nav .current::after {content:""; position:absolute; inset:auto 16% -.15cqw; height:.24cqw; background:var(--accent); border-radius:1cqw}
+[data-variant=a] { --dp:calc(100cqw / 960) }
+[data-variant=a] nav { gap:.42cqw }
+[data-variant=a] nav button { padding:.8cqw 1.46cqw; border-radius:3cqw }
+[data-variant=a] nav:not(:focus-within) .current { background:var(--surface) }
+[data-variant=a] nav button:focus { outline:none; background:var(--text); color:var(--ink) }
+:is([data-variant=b],[data-variant=c]) header nav .current::after {content:""; position:absolute; inset:auto 16% -.15cqw; height:.24cqw; background:var(--accent); border-radius:1cqw}
 .tools { margin-left:auto; gap:1.9cqw; font-variant-numeric:tabular-nums }
 canvas { display:block; position:absolute; inset:0; width:100%; height:100%; pointer-events:none }
 .backdrop { position:absolute; inset:0; z-index:-1; animation:reveal .22s ease-out }
@@ -39,17 +44,30 @@ h2 { font-size:1.93cqw; font-weight:600; margin:0 0 1.18cqw }
 .actions button, .back { font-size:1.55cqw; font-weight:600; padding:0 2.05cqw; height:3.98cqw; background:var(--surface); border-radius:3cqw }
 .actions button:focus,.back:focus { background:var(--text); color:var(--ink); transform:scale(1.04) }
 .actions .round { width:3.98cqw; padding:0 }
+.immersive .hero { width:89cqw }
+.immersive .actions { gap:1.46cqw }
+.immersive .actions [data-action=play] { background:var(--text); color:var(--ink) }
+.immersive .actions [data-action=play]:focus { transform:scale(1.1); outline:var(--dp) solid var(--accent); outline-offset:calc(3 * var(--dp)) }
+.actions .pager { margin-left:auto; padding:0 1.04cqw; height:2.5cqw; background:#141418c2; color:var(--text) }
+.pager span { width:.73cqw; height:.73cqw; border-radius:50%; background:currentColor; opacity:.4 }
+.pager .active { opacity:1 }
 .back {padding:0 1.2cqw}
 .shelf { position:absolute; inset:34.6cqw 5.5cqw auto }
 .row { gap:1.25cqw; align-items:start }
 .movie {display:block; text-align:left; width:21.31cqw; min-width:0; border-radius:.75cqw }
 .art { display:block; position:relative; overflow:hidden; border-radius:inherit; aspect-ratio:16/9; background:#141418; transition:transform 145ms ease-out }
 .movie:focus {outline:none}
-.movie:focus .art { outline:.24cqw solid var(--text); outline-offset:.15cqw; transform:scale(1.06) }
+:is([data-variant=b],[data-variant=c]) .movie:focus .art { outline:.24cqw solid var(--text); outline-offset:.15cqw; transform:scale(1.06) }
+[data-variant=a] .movie:focus { transform:scale(1.05) }
+[data-variant=a] .movie:focus .art { outline:calc(2 * var(--dp)) solid var(--text); outline-offset:calc(3 * var(--dp)); box-shadow:0 0 calc(12 * var(--dp)) #f5f5f76b }
 .movie strong {display:block; font-size:1.42cqw; margin:.7cqw 0 .18cqw; font-weight:600 }
 .movie small { color:var(--muted); display:block; font-size:1.16cqw }
 .art i { position:absolute; left:.85cqw; bottom:.73cqw; right:.85cqw; background:#141418c2; height:.32cqw; border-radius:.4cqw; overflow:hidden }
 .art i::after {content:"";display:block; width:var(--done);height:100%;background:var(--accent)}
+.immersive .art::after { content:""; position:absolute; inset:0; background:linear-gradient(#000a,transparent 42%,transparent 58%,#000b) }
+.immersive .art i,.clearlogo,.remaining { position:absolute; z-index:1 }
+.clearlogo { top:.83cqw; left:.83cqw; font:800 2cqw "Songti SC",STSong,SimSun,serif; letter-spacing:.08em; text-shadow:0 .1cqw .5cqw #0009 }
+.remaining { bottom:1.35cqw; right:.83cqw; background:#141418c2; font-size:1.15cqw; padding:.21cqw .63cqw; border-radius:2cqw }
 .catalog { position:absolute; inset:11cqw 5.5cqw auto }
 .catalog .row {margin-top:2.1cqw}
 .catalog .movie {width:16.8cqw}
@@ -75,7 +93,6 @@ input::-webkit-slider-thumb {appearance:none; border-radius:50%;width:1.35cqw;he
 .rail button {width:4cqw;height:4cqw;border-radius:1cqw}
 .rail button svg {width:2.1cqw;height:2.1cqw}
 .rail .current {background:var(--surface);color:var(--accent)}
-.rail .current:after {display:none}
 .rail button:focus:before {content:attr(aria-label);position:absolute;left:5cqw;color:#fff;white-space:nowrap; background:var(--surface);padding:.6cqw 1.3cqw;border-radius:.5cqw}
 .compact .hero {top:3.6cqw;left:10.6cqw}
 .compact .hero h1 {font-size:4.5cqw}
@@ -223,6 +240,10 @@ function tile(i,mode){
   const caption=chapter?movies[id][5][i]:name;
   const subtitle=chapter?time(Math.floor(seconds(id)*i/4)):p===duration?'已看完':'剩余 '+Math.ceil((duration-p)/60)+' 分钟';
   const bar=chapter?'':'<i style="--done:'+pct+'%"></i>';
+  if(mode==='resume'&&variant==='a'){
+    const artLabel='<span class="clearlogo" aria-hidden="true">'+name+'</span><span class="remaining">'+subtitle+'</span>';
+    return button('detail-'+i,name+'，'+subtitle,'<span class="art">'+image(i)+artLabel+bar+'</span><strong>'+name+'</strong><small>'+movies[i][2]+' · '+movies[i][3]+' 分钟</small>','movie');
+  }
   return button((chapter?'jump-':'detail-')+i,caption+'，'+subtitle,'<span class="art">'+image(chapter?id:i,chapter?i+1:0)+bar+'</span><strong>'+caption+'</strong><small>'+subtitle+'</small>','movie');
 }
 let variant,railTarget;
@@ -242,13 +263,20 @@ function resume(){
   return '<header>'+logo+'<div class="tools"><time>'+clock()+'</time></div></header><div data-row class="desk">'+big+'<section class="quick"><h2>快速访问</h2>'+links+'</section></div>'+
     '<section class="shelf"><h2>我的片单</h2><div class="row" data-row>'+[2,3,4,0].map(i=>tile(i,'resume')).join('')+'</div></section>';
 }
+function pager(){
+  if(movies.length<2)return '';
+  const dots=movies.map((_,i)=>'<span class="'+(i===id?'active':'')+'"></span>').join('');
+  return button('pager','推荐第 '+(id+1)+' 页，共 '+movies.length+' 页，左右切换，确认回到立即播放',dots,'pager');
+}
 function browse(navigation=header(), shelf){
   const [name,genre,year,minutes,desc]=movies[id];
-  const detail=page==='detail', isSaved=saved.has(id);
-  const start=progress[id]&&progress[id]<seconds(id)?'继续播放':'播放';
+  const detail=page==='detail', isSaved=saved.has(id), immersive=!detail&&variant==='a';
+  const start=immersive?'立即播放':progress[id]&&progress[id]<seconds(id)?'继续播放':'播放';
+  const info=immersive?'详情':'作品详情';
   const actions=button('play',start,icon('play')+start)+
-    (detail?(start==='继续播放'?button('restart','从头播放','从头播放'):''):button('detail-'+id,'作品详情',icon('info')+'作品详情'))+
-    button('save',isSaved?'取消收藏':'加入收藏',icon(isSaved?'check':'plus')+(detail?(isSaved?'已收藏':'收藏'):''),detail?'':'round');
+    (detail?(start==='继续播放'?button('restart','从头播放','从头播放'):''):button('info',info,icon('info')+info))+
+    button('save',isSaved?'取消收藏':'加入收藏',icon(isSaved?'check':'plus')+(detail?(isSaved?'已收藏':'收藏'):''),detail?'':'round')+
+    (immersive?pager():'');
   const ids=detail?[0,1,2,3]:[1,2,3,4];
   return '<div class="backdrop">'+image(id)+'</div>'+(detail?'<header data-row>'+goBack()+'<span class="hint">作品详情</span></header>':navigation)+
     '<section class="hero"><h1>'+name+'</h1><div class="meta"><span>'+year+'</span><span>'+genre+'</span><span>'+minutes+' 分钟</span><b>4K</b><b>HDR</b></div><p>'+desc+'</p><div class="actions" data-row>'+actions+'</div></section>'+
@@ -282,7 +310,7 @@ function seek(to){
 function render(focus){
   playing=page==='player';
   const hero=['home','detail'].includes(page);
-  screen.className=page==='home'?({a:'',b:'compact',c:'resume'})[variant]:'';
+  screen.className=page==='home'?({a:'immersive',b:'compact',c:'resume'})[variant]:'';
   screen.innerHTML=playing?player():screen.className==='compact'?compact():screen.className==='resume'?resume():hero?browse():catalog();
   if(hero||playing)screen.querySelectorAll('canvas').forEach(art);
   else updateResults();
@@ -292,7 +320,7 @@ function render(focus){
 }
 function back(){
   const prev=stack.pop();
-  if(!prev){page='home';id=0;render();return}
+  if(!prev){page='home';render();return}
   page=prev.page;id=prev.id;render(prev.focus);
 }
 screen.addEventListener('input',e=>{
@@ -303,7 +331,8 @@ screen.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   const action=b.dataset.action;
   if(action==='back'){back();return}
-  if(action in pages){stack.length=0;if(action!=='home')stack.push({page:'home',id:0,focus:action});page=action;id=0;render();return}
+  if(action==='pager'){$('[data-action=play]').focus();return}
+  if(action in pages){stack.length=0;if(action!=='home')stack.push({page:'home',id,focus:action});page=action;render();return}
   if(action==='save'){
     if(saved.has(id))saved.delete(id);else saved.add(id);
     b.innerHTML=icon(saved.has(id)?'check':'plus')+(page==='detail'?(saved.has(id)?'已收藏':'收藏'):'');
@@ -314,7 +343,8 @@ screen.addEventListener('click',e=>{
     seek(progress[id]+(action==='rewind'?-10:10));return;
   }
   stack.push({page,id,focus:action});
-  if(action.startsWith('detail-')){id=Number(action.split('-')[1]);page='detail'}
+  if(action==='info')page='detail';
+  else if(action.startsWith('detail-')){id=Number(action.split('-')[1]);page='detail'}
   else {
     if(action==='resume')id=1;
     page='player';
@@ -329,11 +359,19 @@ document.addEventListener('keydown',e=>{
   if(k==='Escape'||(k==='Backspace'&&current.type!=='search')){e.preventDefault();if(!e.repeat)back();return}
   const text=current.type==='search',side=k==='ArrowLeft'||k==='ArrowRight';
   if(!text&&['1','2','3'].includes(k)){switchTo('abc'[+k-1]);return}
+  if(k==='Enter'&&e.repeat&&screen.className==='immersive'){e.preventDefault();return}
   if(k==='Enter'&&text){e.preventDefault();$('.row button')?.focus();return}
   if((k===' '||k==='Enter')&&current.type==='range'){e.preventDefault();$('[data-action=toggle]').click();return}
   if(!k.startsWith('Arrow')||(text&&side))return;
   e.preventDefault();
   if(current.type==='range'&&side){seek(progress[id]+(k==='ArrowLeft'?-10:10));return}
+  if(current.dataset.action==='pager'&&side){
+    if(!e.repeat){
+      id=(id+(k==='ArrowLeft'?-1:1)+movies.length)%movies.length;
+      render('pager');
+    }
+    return;
+  }
   const rows=Array.from(screen.querySelectorAll('[data-row]'),r=>[...r.querySelectorAll('button,input')]).filter(r=>r.length);
   const y=rows.findIndex(r=>r.includes(current)); if(y<0){rows[0][0].focus();return}
   const x=rows[y].indexOf(current),dir=k==='ArrowRight'||k==='ArrowDown'?1:-1;
@@ -362,7 +400,7 @@ document.addEventListener('keydown',e=>{
 setInterval(()=>{if(playing)seek(progress[id]+1);if($('time'))$('time').textContent=clock()},1000);
 function switchTo(key){
   if((location.hash||'#a')!=='#'+key){location.hash=key;return}
-  variant=key;stack.length=0;id=0;page='home';
+  variant=key;screen.dataset.variant=key;stack.length=0;id=0;page='home';
   document.title='Novum · '+key.toUpperCase()+' · '+['沉浸首页','海报墙','直接续播']['abc'.indexOf(key)];
   render();
 }

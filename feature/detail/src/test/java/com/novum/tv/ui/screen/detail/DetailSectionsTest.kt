@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.detail
 
-import android.graphics.Bitmap
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -18,7 +16,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -29,7 +26,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
@@ -38,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import com.novum.tv.model.Episode
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Season
-import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumPalette
 import org.junit.Rule
@@ -133,11 +128,6 @@ class DetailSectionsTest {
         assertEquals("Name and role share the 12dp text inset", image.left.value + 12f, name.left.value, 1f)
         assertEquals(name.left.value, role.left.value, 1f)
         assertTrue("Name and role remain below the portrait", name.top > image.bottom && role.top >= name.bottom)
-        val preview = RepoPaths.root.resolve("feature/detail/build/reports/ui-preview/detail-cast-template.png")
-        preview.parentFile!!.mkdirs()
-        preview.outputStream().use {
-            composeRule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
     }
 
     @Test

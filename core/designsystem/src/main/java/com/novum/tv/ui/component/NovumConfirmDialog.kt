@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,12 +37,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
-import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.launch
@@ -57,6 +57,8 @@ import kotlinx.coroutines.launch
  * @param cancelText 取消按钮文案。
  * @param onConfirm 确认回调。
  * @param onCancel 取消回调。
+ * @param confirmFirst 播放页沿用左侧退出、右侧取消的遥控器顺序。
+ * @param artwork 可选的顶部图片，空间不足时优先保留文字和操作。
  */
 @Composable
 fun NovumConfirmDialog(
@@ -68,49 +70,60 @@ fun NovumConfirmDialog(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     scrimAlpha: Float = SCRIM_ALPHA,
+    confirmFirst: Boolean = false,
+    artwork: (@Composable () -> Unit)? = null,
 ) {
-    val cancelRequester = remember { FocusRequester() }
+    val firstRequester = remember { FocusRequester() }
+    val secondRequester = remember { FocusRequester() }
+    val cancelRequester = if (confirmFirst) secondRequester else firstRequester
     val messageRequester = remember { FocusRequester() }
     val messageScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     var messageFocused by remember { mutableStateOf(false) }
     val scrollableMessage = messageScroll.maxValue > 0
-    val actionWidth = 132.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val fontScale = LocalDensity.current.fontScale
+    val actionWidth = 172.dp * fontScale.coerceIn(1f, 1.35f)
 
     Dialog(
         onDismissRequest = onCancel,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         NovumInitialFocus(cancelRequester)
-        Box(
+        BoxWithConstraints(
             modifier = modifier
                 .fillMaxSize()
                 .background(NovumPalette.Scrim.copy(alpha = scrimAlpha))
                 .padding(horizontal = 24.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center,
         ) {
+            val compact = maxHeight < 360.dp
+            val narrow = maxWidth < 440.dp
             Column(
                 modifier = Modifier
                     .widthIn(max = DIALOG_WIDTH)
                     .fillMaxWidth()
                     .heightIn(max = DIALOG_MAX_HEIGHT)
                     .novumGlassPanel(RoundedCornerShape(20.dp))
-                    .padding(horizontal = 32.dp, vertical = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(NovumDimens.TextBlockGap),
+                    .padding(horizontal = if (narrow) 30.dp else 36.dp, vertical = if (compact) 12.dp else 30.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp),
             ) {
+                if (!compact && (fontScale <= 1.3f || (!narrow && this@BoxWithConstraints.maxHeight >= 480.dp))) {
+                    artwork?.invoke()
+                }
                 Text(
                     text = title,
-                    // 弹窗尺寸受限：标题用 BodyStrong（22）而不是页级 Section（28），
-                    // 否则 560dp 面板里一行字就占满，整块显得"糊脸"
-                    style = NovumType.BodyStrong,
+                    style = NovumType.DialogTitle,
                     color = NovumPalette.Paper,
+                    textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = message,
-                    style = NovumType.Caption,
+                    style = NovumType.Body,
                     color = NovumPalette.PaperMuted,
+                    textAlign = if ('\n' in message) TextAlign.Start else TextAlign.Center,
                     // Measure the title/actions first. Only the body may shrink or scroll,
                     // so long notes and large text never push the actions off screen.
                     modifier = Modifier
@@ -158,39 +171,44 @@ fun NovumConfirmDialog(
                         }
                         .focusable(enabled = scrollableMessage)
                         .verticalScroll(messageScroll)
-                        .padding(end = 12.dp),
+                        .padding(horizontal = 12.dp),
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    // 操作按钮排列在右下角。
-                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.End),
+                        .padding(top = if (compact) 0.dp else 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     NovumButton(
-                        onClick = onCancel,
+                        onClick = if (confirmFirst) onConfirm else onCancel,
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .widthIn(max = actionWidth)
+                            .heightIn(min = 52.dp)
+                            .focusRequester(firstRequester)
                             .focusProperties {
-                                up = if (scrollableMessage) messageRequester else FocusRequester.Default
-                            }
-                            .focusRequester(cancelRequester),
-                        centerContent = true,
-                    ) {
-                        Text(text = cancelText, style = NovumType.Button)
-                    }
-                    NovumButton(
-                        onClick = onConfirm,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .widthIn(max = actionWidth)
-                            .focusProperties {
+                                end = secondRequester
                                 up = if (scrollableMessage) messageRequester else FocusRequester.Default
                             },
                         centerContent = true,
                     ) {
-                        Text(text = confirmText, style = NovumType.Button)
+                        Text(if (confirmFirst) confirmText else cancelText, style = NovumType.ButtonLg, textAlign = TextAlign.Center)
+                    }
+                    NovumButton(
+                        onClick = if (confirmFirst) onCancel else onConfirm,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .widthIn(max = actionWidth)
+                            .heightIn(min = 52.dp)
+                            .focusRequester(secondRequester)
+                            .focusProperties {
+                                start = firstRequester
+                                up = if (scrollableMessage) messageRequester else FocusRequester.Default
+                            },
+                        centerContent = true,
+                    ) {
+                        Text(if (confirmFirst) cancelText else confirmText, style = NovumType.ButtonLg, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -202,7 +220,7 @@ fun NovumConfirmDialog(
 private const val SCRIM_ALPHA = 0.78f
 
 /** 对话框宽度（dp）。 */
-private val DIALOG_WIDTH = 520.dp
+private val DIALOG_WIDTH = 660.dp
 
 /** Includes the fixed title/actions; the parent still clamps this on shorter windows. */
 private val DIALOG_MAX_HEIGHT = 560.dp

@@ -20,14 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.res.stringResource
@@ -43,16 +40,14 @@ import androidx.tv.material3.LocalContentColor
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /**
  * 统一的选择列表行，供全站列表选择使用。
  *
- * 三种语义分开表达，不再靠"文字亮一点"区分：
- * - **可选行**（音轨/字幕/集）：选中未聚焦 = 淡白底 + 左侧 4dp 竖条，
- *   靠形状而不只是明度，三米外可辨（不再叠加对勾：竖条已足够，
- *   两个形状标记只会互相削弱）；
+ * - 选中项在焦点移开后保留底色，行尾勾选标识当前值。
  * - **调节行**（延迟/字号/高度，传 [adjustable]）：**不显示选中态**——它不是"选项"，
  *   而是"当前值"；传 [adjustmentFraction] 时显示统一控制条，未传时保留档位条或箭头。
  * - **普通行**：无选中态。
@@ -121,7 +116,7 @@ fun NovumOptionRow(
             .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
             .clip(NovumShapes.Card)
             .border(
-                width = 2.dp,
+                width = NovumFocusTokens.OutlineWidth,
                 color = if (focused) NovumPalette.Paper else Color.Transparent,
                 shape = NovumShapes.Card,
             )
@@ -208,7 +203,6 @@ private fun NovumSelectableOptionRow(
     played: Boolean,
     textMaxLines: Int,
 ) {
-    var focused by remember { mutableStateOf(false) }
     ListItem(
         selected = selected,
         onClick = onClick,
@@ -217,20 +211,7 @@ private fun NovumSelectableOptionRow(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             // Unavailable tracks stay outside the remote's focus chain.
             .focusProperties { canFocus = enabled }
-            .onFocusChanged { focused = it.isFocused; onFocused?.invoke(it.isFocused) }
-            .drawWithContent {
-                drawContent()
-                if (selected && !focused) {
-                    val barWidth = 4.dp.toPx()
-                    val inset = 12.dp.toPx()
-                    drawRoundRect(
-                        color = NovumPalette.Paper,
-                        topLeft = Offset(0f, inset),
-                        size = Size(barWidth, (size.height - inset * 2).coerceAtLeast(0f)),
-                        cornerRadius = CornerRadius(barWidth / 2f),
-                    )
-                }
-            },
+            .onFocusChanged { onFocused?.invoke(it.isFocused) },
         shape = ListItemDefaults.shape(NovumShapes.Card),
         // Drawer rows fill their panel; scaling would overlap the neighboring rows.
         scale = ListItemDefaults.scale(focusedScale = 1f),
@@ -257,11 +238,15 @@ private fun NovumSelectableOptionRow(
                 modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp),
             )
         },
-        trailingContent = if (value != null || played) ({
+        trailingContent = if (value != null || played || selected) ({
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (value != null) {
                     Text(value, style = NovumType.Caption, color = LocalContentColor.current,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (selected && !played) {
+                    if (value != null) Spacer(Modifier.width(12.dp))
+                    Icon(NovumIcons.Check, null, Modifier.size(20.dp))
                 }
                 if (played) {
                     if (value != null) Spacer(Modifier.width(12.dp))

@@ -65,6 +65,9 @@ class UhdSpeedTestContentTest {
                 }
             }
         }
+        composeRule.onNodeWithTag("uhd-speed-readout").assertDoesNotExist()
+        composeRule.onNodeWithTag("uhd-speed-status").assertDoesNotExist()
+        composeRule.onNodeWithText("计入账户流量", substring = true).assertExists()
         composeRule.onNodeWithTag("uhd-speed-size").performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithText("64 MiB").performSemanticsAction(SemanticsActions.OnClick)

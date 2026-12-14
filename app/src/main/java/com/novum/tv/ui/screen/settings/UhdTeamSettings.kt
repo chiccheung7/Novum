@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -36,6 +38,7 @@ import com.novum.tv.data.repository.team.teamText
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumTextField
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -60,10 +63,14 @@ internal fun UhdTeamSettings(
     var contentFocused by remember { mutableStateOf(false) }
     val visiblePage = if (page == TeamPage.Overview && !state.authorization.connected) TeamPage.Credentials else page
     val pageFocus = remember { FocusRequester() }
+    val backFocus = remember { FocusRequester() }
     // Internal destinations replace the focused node. Hand focus to their first
     // control; normal loading and feedback updates must keep the user's position.
     if (allowInitialFocus) {
-        NovumInitialFocus(pageFocus, key = visiblePage to (visiblePage == TeamPage.Overview && state.team != null))
+        NovumInitialFocus(
+            if (page == TeamPage.Overview) pageFocus else backFocus,
+            key = visiblePage to (visiblePage == TeamPage.Overview && state.team != null),
+        )
     }
     var afterSuccess by remember { mutableStateOf<TeamPage?>(null) }
     var confirmation by remember { mutableStateOf<TeamConfirmation?>(null) }
@@ -99,35 +106,38 @@ internal fun UhdTeamSettings(
         }
     }
     Column(
-        Modifier.fillMaxWidth().focusRequester(pageFocus).focusGroup()
-            .onFocusChanged { contentFocused = it.hasFocus },
+        Modifier.fillMaxWidth().focusRequester(pageFocus)
+            .onFocusChanged { contentFocused = it.hasFocus }.focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (page != TeamPage.Overview) {
-            TeamHeading(when (visiblePage) {
+            Text(when (visiblePage) {
                 TeamPage.Credentials -> resources.getString(R.string.uhd_team_connect_title)
                 TeamPage.Members -> resources.getString(R.string.uhd_team_members)
                 TeamPage.Member -> resources.getString(R.string.uhd_team_member_detail)
                 TeamPage.Create -> resources.getString(R.string.uhd_team_create_member_title)
                 TeamPage.Edit -> resources.getString(R.string.uhd_team_edit_member_title)
                 TeamPage.Password -> resources.getString(R.string.uhd_team_set_password_title)
-                TeamPage.Traffic -> resources.getString(R.string.uhd_team_correct_traffic)
+                TeamPage.Traffic -> resources.getString(R.string.uhd_team_traffic_section)
                 TeamPage.Settings -> resources.getString(R.string.uhd_team_unified_settings)
                 TeamPage.Covers -> resources.getString(R.string.uhd_team_covers)
                 else -> resources.getString(R.string.uhd_team_title)
-            })
+            }, style = NovumType.BodyStrong, color = NovumPalette.Paper,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         }
         if (state.loading) TeamNote(resources.getString(R.string.uhd_team_processing))
         state.error?.let { Text(it, style = NovumType.Caption, color = NovumPalette.Danger) }
         state.notice?.let { TeamNote(it) }
-        if (visiblePage == TeamPage.Overview) TeamPageInfo(visiblePage, state)
         if (page != TeamPage.Overview) {
-            SettingRow(resources.getString(R.string.uhd_team_back), resources.getString(R.string.uhd_team_parent_page), { back() })
+            SettingsAction(resources.getString(R.string.uhd_team_back), { back() }, Modifier.focusRequester(backFocus))
         }
         val team = state.team
         val member = state.member
+        if (visiblePage in listOf(TeamPage.Member, TeamPage.Edit, TeamPage.Password, TeamPage.Traffic) && member != null) {
+            InfoRow(resources.getString(R.string.uhd_team_username), member.displayName(resources))
+        }
         when (visiblePage) {
-            TeamPage.Credentials -> TeamSection(resources.getString(R.string.uhd_team_credential_section)) {
+            TeamPage.Credentials -> TeamActions {
                 TeamCredentialForm(state, onConnect = { base, key ->
                     afterSuccess = TeamPage.Overview; viewModel.connect(base, key)
                 }, onClear = {
@@ -137,43 +147,49 @@ internal fun UhdTeamSettings(
                 })
             }
             TeamPage.Overview -> {
+                if (team != null) TeamSummary(team)
                 if (team == null) TeamButton(resources.getString(R.string.uhd_team_load_overview), !state.loading, viewModel::refresh)
                 else {
-                    TeamSection(resources.getString(R.string.uhd_team_member_permission_section)) {
-                        SettingRow(resources.getString(R.string.uhd_team_member_list), resources.getString(R.string.uhd_team_member_list_hint), { navigate(TeamPage.Members) })
-                        if (teamMayCreate(team)) SettingRow(resources.getString(R.string.uhd_team_new_member), resources.getString(R.string.uhd_team_new_member_hint), { navigate(TeamPage.Create) })
-                        SettingRow(resources.getString(R.string.uhd_team_unified_settings), resources.getString(R.string.uhd_team_unified_settings_hint), { navigate(TeamPage.Settings) })
-                        SettingRow(resources.getString(R.string.uhd_team_collection_cover), resources.getString(R.string.uhd_team_cover_actions_hint), { navigate(TeamPage.Covers); viewModel.covers() })
-                        SettingRow(resources.getString(R.string.uhd_team_refresh_overview), resources.getString(R.string.uhd_team_query_again), viewModel::refresh)
+                    TeamActions {
+                        SettingsAction(resources.getString(R.string.uhd_team_member_list), { navigate(TeamPage.Members) })
+                        if (teamMayCreate(team)) SettingsAction(resources.getString(R.string.uhd_team_new_member), { navigate(TeamPage.Create) })
+                        SettingsAction(resources.getString(R.string.uhd_team_unified_settings), { navigate(TeamPage.Settings) })
+                        SettingsAction(resources.getString(R.string.uhd_team_collection_cover), { navigate(TeamPage.Covers); viewModel.covers() })
+                        SettingsAction(resources.getString(R.string.uhd_team_refresh_overview), viewModel::refresh)
                     }
                 }
-                TeamSection(resources.getString(R.string.uhd_team_connection_section)) {
-                    SettingRow(resources.getString(R.string.uhd_team_update_credential), resources.getString(R.string.uhd_team_replace_verified), { navigate(TeamPage.Credentials) })
-                    SettingRow(resources.getString(R.string.uhd_team_disconnect), resources.getString(R.string.uhd_team_keep_credential), { afterSuccess = TeamPage.Overview; viewModel.disconnect() })
+                TeamActions {
+                    SettingsAction(resources.getString(R.string.uhd_team_update_credential), { navigate(TeamPage.Credentials) })
+                    SettingsAction(resources.getString(R.string.uhd_team_disconnect), { afterSuccess = TeamPage.Overview; viewModel.disconnect() })
                 }
             }
-            TeamPage.Members -> TeamSection(resources.getString(R.string.uhd_team_member_filter_section)) {
+            TeamPage.Members -> TeamActions {
                 TeamMemberList(state, onQuery = viewModel::members,
                     onMore = { viewModel.members(append = true) }, onOpen = { row -> navigate(TeamPage.Member); viewModel.member(row) })
+                if (state.members.isEmpty() && !state.loading && !state.membersNeedRefresh) {
+                    TeamNote(resources.getString(R.string.uhd_team_members_empty))
+                }
             }
             TeamPage.Member -> if (member != null) {
-                TeamSection(resources.getString(R.string.uhd_team_member_actions)) {
-                    SettingRow(resources.getString(R.string.uhd_team_edit_member), resources.getString(R.string.uhd_team_changed_fields_only), { navigate(TeamPage.Edit) })
-                    SettingRow(resources.getString(R.string.uhd_team_set_password), resources.getString(R.string.uhd_team_revoke_sessions_hint), { navigate(TeamPage.Password) })
-                    SettingRow(resources.getString(R.string.uhd_team_correct_traffic), resources.getString(R.string.uhd_team_overwrite_traffic), { navigate(TeamPage.Traffic) })
-                    SettingRow(resources.getString(R.string.uhd_team_delete_account), member.teamText("username"), {
-                        if (!state.loading) confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_delete_title, member.teamText("username")),
+                val memberDetails = remember { BringIntoViewRequester() }
+                TeamActions {
+                    SettingsAction(resources.getString(R.string.uhd_team_edit_member), { navigate(TeamPage.Edit) })
+                    SettingsAction(resources.getString(R.string.uhd_team_set_password), { navigate(TeamPage.Password) })
+                    SettingsAction(resources.getString(R.string.uhd_team_correct_traffic), { navigate(TeamPage.Traffic) })
+                    SettingsAction(resources.getString(R.string.uhd_team_delete_account), {
+                        if (!state.loading) confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_delete_title, member.displayName(resources)),
                             resources.getString(R.string.uhd_team_delete_message), resources.getString(R.string.uhd_team_delete_account)) {
                             afterSuccess = TeamPage.Members; viewModel.delete(member)
                         }
-                    })
+                    }, modifier = Modifier.revealFooterOnDown(memberDetails))
                 }
-            }
-            TeamPage.Create, TeamPage.Edit -> TeamSection(if (page == TeamPage.Create) resources.getString(R.string.uhd_team_new_member_section) else resources.getString(R.string.uhd_team_member_settings)) {
+                Column(Modifier.fillMaxWidth().bringIntoViewRequester(memberDetails)) { TeamMemberInfo(member) }
+            } else if (!state.loading) TeamNote(resources.getString(R.string.uhd_team_select_member_hint))
+            TeamPage.Create, TeamPage.Edit -> TeamActions {
                 TeamMemberForm(if (page == TeamPage.Edit) member else null,
                     enabled = !state.loading, onUnchanged = viewModel::unchanged) { draft, changes ->
                     val creating = page == TeamPage.Create
-                    val name = if (creating) draft.username.trim() else member?.teamText("username").orEmpty()
+                    val name = if (creating) draft.username.trim() else member?.displayName(resources).orEmpty()
                     confirmation = TeamConfirmation(if (creating) resources.getString(R.string.uhd_team_create_title, name) else resources.getString(R.string.uhd_team_save_title, name),
                         if (creating) resources.getString(R.string.uhd_team_create_message, name, draft.expiresAt, draft.trafficGiB)
                         else resources.getString(R.string.uhd_team_save_message, changes.joinToString(resources.getString(R.string.uhd_team_list_separator)) { teamFieldLabel(resources, it) }), if (creating) resources.getString(R.string.uhd_team_create) else resources.getString(R.string.uhd_team_save_changes)) {
@@ -182,22 +198,22 @@ internal fun UhdTeamSettings(
                     }
                 }
             }
-            TeamPage.Password -> if (member != null) TeamSection(resources.getString(R.string.uhd_team_password_section)) {
+            TeamPage.Password -> if (member != null) TeamActions {
                 TeamPasswordForm(!state.loading) { password ->
-                    confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_password_title, member.teamText("username")), resources.getString(R.string.uhd_team_password_message), resources.getString(R.string.uhd_team_set_revoke)) {
+                    confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_password_title, member.displayName(resources)), resources.getString(R.string.uhd_team_password_message), resources.getString(R.string.uhd_team_set_revoke)) {
                         afterSuccess = TeamPage.Member; viewModel.password(member, password)
                     }
                 }
             }
-            TeamPage.Traffic -> if (member != null) TeamSection(resources.getString(R.string.uhd_team_traffic_section)) {
-                TeamTrafficForm(member, !state.loading, viewModel::unchanged) { value, bytes ->
-                    confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_traffic_title, member.teamText("username")),
-                        resources.getString(R.string.uhd_team_traffic_message, value, bytes), resources.getString(R.string.uhd_team_overwrite_traffic)) {
+            TeamPage.Traffic -> if (member != null) TeamActions {
+                TeamTrafficForm(member, !state.loading, viewModel::unchanged) { value ->
+                    confirmation = TeamConfirmation(resources.getString(R.string.uhd_team_traffic_title, member.displayName(resources)),
+                        resources.getString(R.string.uhd_team_traffic_message, value), resources.getString(R.string.uhd_team_overwrite_traffic)) {
                         afterSuccess = TeamPage.Member; viewModel.traffic(member, value)
                     }
                 }
             }
-            TeamPage.Settings -> (team?.get("settings") as? JsonObject)?.let { original -> TeamSection(resources.getString(R.string.uhd_team_unified_section)) {
+            TeamPage.Settings -> (team?.get("settings") as? JsonObject)?.let { original -> TeamActions {
                 TeamUnifiedForm(original, !state.loading, viewModel::unchanged) { limit, download, changes ->
                     val scope = buildList {
                         if ("active_video_delivery_limit" in changes) add(resources.getString(R.string.uhd_team_delivery_scope))
@@ -209,7 +225,7 @@ internal fun UhdTeamSettings(
                 }
             } }
             TeamPage.Covers -> {
-                TeamSection(resources.getString(R.string.uhd_team_cover_actions_hint)) {
+                TeamActions {
                     state.covers.forEach { cover ->
                         val name = cover.teamText("name")
                         val custom = cover.teamBoolean("has_custom_cover")
@@ -228,16 +244,16 @@ internal fun UhdTeamSettings(
                             enabled = !state.loading,
                         )
                     }
+                    if (state.covers.isEmpty() && !state.loading) TeamNote(resources.getString(R.string.uhd_team_covers_empty))
                     TeamButton(resources.getString(R.string.uhd_team_refresh_covers), !state.loading, viewModel::covers)
                 }
-                if (state.previews.isNotEmpty()) TeamSection(resources.getString(R.string.uhd_team_covers), readOnly = true, showHeading = false) {
+                if (state.previews.isNotEmpty()) TeamSection(resources.getString(R.string.uhd_team_covers)) {
                     state.covers.forEach { cover -> state.previews[cover.teamText("id")]?.let { bitmap ->
                         Image(bitmap.asImageBitmap(), contentDescription = resources.getString(R.string.uhd_team_cover_description, cover.teamText("name")), modifier = Modifier.heightIn(max = 220.dp).fillMaxWidth())
                     } }
                 }
             }
         }
-        if (visiblePage != TeamPage.Overview) TeamPageInfo(visiblePage, state)
     }
     confirmation?.let { current -> NovumConfirmDialog(current.title, current.message, current.confirm, resources.getString(R.string.uhd_team_cancel),
         onConfirm = { confirmation = null; if (!state.loading) current.action() }, onCancel = { confirmation = null }) }
@@ -262,13 +278,28 @@ internal fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery,
     var keyword by remember(state.query.keyword) { mutableStateOf(state.query.keyword) }
     NovumTextField(keyword, { keyword = it.take(128) }, resources.getString(R.string.uhd_team_search_username), placeholder = resources.getString(R.string.uhd_team_search_placeholder))
     TeamButton(resources.getString(R.string.uhd_team_search), !state.loading) { onQuery(state.query.copy(keyword = keyword), false) }
-    SettingRow(resources.getString(R.string.uhd_team_expiry_filter), when (state.query.expired) { true -> resources.getString(R.string.uhd_team_expired); false -> resources.getString(R.string.uhd_team_not_expired); null -> resources.getString(R.string.uhd_team_all) }, {
-        if (!state.loading) onQuery(state.query.copy(expired = when (state.query.expired) { null -> false; false -> true; true -> null }), false)
-    })
-    SettingRow(resources.getString(R.string.uhd_team_sort_field), when (state.query.sortBy) { "expires_at" -> resources.getString(R.string.uhd_team_expiry); "traffic_used_bytes" -> resources.getString(R.string.uhd_team_traffic_used); else -> resources.getString(R.string.uhd_team_member_id) }, {
-        if (!state.loading) onQuery(state.query.copy(sortBy = when (state.query.sortBy) { "id" -> "expires_at"; "expires_at" -> "traffic_used_bytes"; else -> "id" }), false)
-    })
-    SettingRow(resources.getString(R.string.uhd_team_sort_direction), if (state.query.ascending) resources.getString(R.string.uhd_team_ascending) else resources.getString(R.string.uhd_team_descending), { if (!state.loading) onQuery(state.query.copy(ascending = !state.query.ascending), false) })
+    val expiryFilters = listOf(null, false, true)
+    SettingsChoiceRow(
+        label = resources.getString(R.string.uhd_team_expiry_filter),
+        options = listOf(R.string.uhd_team_all, R.string.uhd_team_not_expired, R.string.uhd_team_expired)
+            .map { resources.getString(it) },
+        selectedIndex = expiryFilters.indexOf(state.query.expired),
+        onSelect = { if (!state.loading) onQuery(state.query.copy(expired = expiryFilters[it]), false) },
+    )
+    val fields = listOf("id", "expires_at", "traffic_used_bytes")
+    SettingsChoiceRow(
+        label = resources.getString(R.string.uhd_team_sort_field),
+        options = listOf(R.string.settings_option_default, R.string.uhd_team_expiry, R.string.uhd_team_traffic_used)
+            .map { resources.getString(it) },
+        selectedIndex = fields.indexOf(state.query.sortBy),
+        onSelect = { if (!state.loading) onQuery(state.query.copy(sortBy = fields[it]), false) },
+    )
+    SettingsChoiceRow(
+        label = resources.getString(R.string.uhd_team_sort_direction),
+        options = listOf(resources.getString(R.string.uhd_team_ascending), resources.getString(R.string.uhd_team_descending)),
+        selectedIndex = if (state.query.ascending) 0 else 1,
+        onSelect = { if (!state.loading) onQuery(state.query.copy(ascending = it == 0), false) },
+    )
     if (state.membersNeedRefresh) return
     val membersScroll = rememberLazyListState()
     LaunchedEffect(state.query) { membersScroll.scrollToItem(0) }
@@ -280,7 +311,7 @@ internal fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(state.members, key = { it.teamText("id") }) { member ->
-            SettingRow(member.teamText("username"),
+            SettingsRow(member.displayName(resources),
                 resources.getString(R.string.uhd_team_member_summary, formatAccountDateTime(member.teamText("expires_at")), gib(member.teamLong("traffic_used_bytes"))), { if (!state.loading) onOpen(member) })
         }
         if (state.nextCursor != null) item(key = "more") {
@@ -291,73 +322,24 @@ internal fun TeamMemberList(state: TeamSettingsState, onQuery: (TeamMemberQuery,
 
 @Composable private fun TeamMemberInfo(member: JsonObject) {
     val resources = LocalResources.current
-    TeamInfo(resources.getString(R.string.uhd_team_username), member.teamText("username"))
-    TeamInfo(resources.getString(R.string.uhd_team_expiry), formatAccountDateTime(member.teamText("expires_at")))
-    TeamInfo(resources.getString(R.string.uhd_team_current_traffic), "${gib(member.teamLong("traffic_used_bytes"))} / ${gib(member.teamLong("traffic_limit_bytes"))}")
-    TeamInfo(resources.getString(R.string.uhd_team_renew_day), member.teamLong("renew_day").toString())
-    TeamInfo(resources.getString(R.string.uhd_team_simultaneous_playback), member.teamLong("active_video_delivery_limit").let { if (it == 0L) resources.getString(R.string.uhd_team_unlimited) else it.toString() })
-    TeamInfo(resources.getString(R.string.uhd_team_download_permission), if (member.teamBoolean("allow_download")) resources.getString(R.string.uhd_team_allow) else resources.getString(R.string.uhd_team_deny))
-    TeamInfo(resources.getString(R.string.uhd_team_session_count), member.teamLong("session_count").toString())
-    TeamNote(resources.getString(R.string.uhd_team_session_count_hint))
+    InfoRow(resources.getString(R.string.uhd_team_expiry), formatAccountDateTime(member.teamText("expires_at")))
+    InfoRow(resources.getString(R.string.uhd_team_current_traffic), "${gib(member.teamLong("traffic_used_bytes"))} / ${gib(member.teamLong("traffic_limit_bytes"))}")
 }
 
+private fun JsonObject.displayName(resources: Resources): String = teamText("username").trim()
+    .takeUnless { it.isEmpty() || it == teamText("id") || it == "—" }
+    ?: resources.getString(R.string.uhd_team_unnamed_member)
+
 @Composable
-private fun TeamPageInfo(page: TeamPage, state: TeamSettingsState) {
+private fun TeamSummary(team: JsonObject) {
     val resources = LocalResources.current
-    val team = state.team
-    val member = state.member
-    when (page) {
-        TeamPage.Credentials -> TeamSection(resources.getString(R.string.uhd_team_credential_section), readOnly = true, showHeading = false) {
-            TeamNote(resources.getString(R.string.uhd_team_credential_hint))
-        }
-        TeamPage.Overview -> {
-            team?.let {
-                TeamSection(resources.getString(R.string.uhd_team_overview), readOnly = true) {
-                    TeamInfo(resources.getString(R.string.uhd_team_owner_expiry), formatAccountDateTime(it.teamText("expires_at")))
-                    TeamInfo(resources.getString(R.string.uhd_team_occupied_slots), "${it.teamLong("member_count")} / ${if (it.teamLong("member_limit") == 0L) resources.getString(R.string.uhd_team_unlimited) else it.teamLong("member_limit")}")
-                    TeamInfo(resources.getString(R.string.uhd_team_traffic_period), "${gib(it.teamLong("traffic_used_bytes"))} / ${gib(it.teamLong("traffic_limit_bytes"))}")
-                    TeamInfo(resources.getString(R.string.uhd_team_renew_day), it.teamLong("renew_day").toString())
-                    TeamNote(resources.getString(R.string.uhd_team_overview_hint))
-                    if (!teamMayCreate(it)) TeamNote(resources.getString(R.string.uhd_team_create_unavailable))
-                }
-            }
-            TeamSection(resources.getString(R.string.uhd_team_connection_section), readOnly = true, showHeading = false) {
-                TeamInfo(resources.getString(R.string.uhd_team_api_address), state.authorization.baseUrl)
-                TeamInfo(resources.getString(R.string.uhd_team_credential), resources.getString(R.string.uhd_team_credential_mask))
-            }
-        }
-        TeamPage.Members -> if (!state.membersNeedRefresh) TeamSection(resources.getString(R.string.uhd_team_member_filter_section), readOnly = true, showHeading = false) {
-            TeamNote(resources.getString(R.string.uhd_team_members_loaded, state.members.size))
-            if (state.members.isEmpty() && !state.loading) TeamNote(resources.getString(R.string.uhd_team_members_empty))
-        }
-        TeamPage.Member -> if (member != null) {
-            TeamSection(resources.getString(R.string.uhd_team_member_overview), readOnly = true) { TeamMemberInfo(member) }
-        } else TeamNote(resources.getString(R.string.uhd_team_select_member_hint))
-        TeamPage.Create, TeamPage.Edit -> TeamSection(
-            resources.getString(if (page == TeamPage.Create) R.string.uhd_team_new_member_section else R.string.uhd_team_member_settings),
-            readOnly = true,
-            showHeading = false,
-        ) {
-            if (page == TeamPage.Edit) member?.let { TeamInfo(resources.getString(R.string.uhd_team_target_member), it.teamText("username")) }
-            TeamNote(resources.getString(R.string.uhd_team_member_form_hint))
-        }
-        TeamPage.Password -> if (member != null) TeamSection(resources.getString(R.string.uhd_team_password_section), readOnly = true, showHeading = false) {
-            TeamInfo(resources.getString(R.string.uhd_team_target_member), member.teamText("username"))
-            TeamNote(resources.getString(R.string.uhd_team_password_hint))
-        }
-        TeamPage.Traffic -> if (member != null) TeamSection(resources.getString(R.string.uhd_team_traffic_section), readOnly = true, showHeading = false) {
-            TeamInfo(resources.getString(R.string.uhd_team_target_member), member.teamText("username"))
-            TeamInfo(resources.getString(R.string.uhd_team_current_used_traffic), gib(member.teamLong("traffic_used_bytes")))
-            TeamNote(resources.getString(R.string.uhd_team_traffic_hint))
-        }
-        TeamPage.Settings -> TeamSection(resources.getString(R.string.uhd_team_unified_section), readOnly = true, showHeading = false) {
-            TeamNote(resources.getString(R.string.uhd_team_unified_delivery_hint))
-            TeamNote(resources.getString(R.string.uhd_team_unified_download_hint))
-        }
-        TeamPage.Covers -> TeamSection(resources.getString(R.string.uhd_team_covers), readOnly = true, showHeading = false) {
-            TeamNote(resources.getString(R.string.uhd_team_covers_hint))
-            if (state.covers.isEmpty() && !state.loading) TeamNote(resources.getString(R.string.uhd_team_covers_empty))
-        }
+    val limit = team.teamLong("member_limit").takeUnless { it == 0L }?.toString()
+        ?: resources.getString(R.string.uhd_team_unlimited)
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        InfoRow(resources.getString(R.string.uhd_team_occupied_slots), team.teamLong("member_count").toString() + " / " + limit)
+        InfoRow(resources.getString(R.string.uhd_team_traffic_period),
+            gib(team.teamLong("traffic_used_bytes")) + " / " + gib(team.teamLong("traffic_limit_bytes")))
+        if (!teamMayCreate(team)) TeamNote(resources.getString(R.string.uhd_team_create_unavailable))
     }
 }
 
@@ -375,9 +357,22 @@ private fun TeamMemberForm(original: JsonObject?, enabled: Boolean, onUnchanged:
     NovumTextField(draft.trafficGiB, { draft = draft.copy(trafficGiB = it) }, resources.getString(R.string.uhd_team_quota_label), keyboardType = KeyboardType.Decimal)
     NovumTextField(draft.renewDay, { draft = draft.copy(renewDay = it) }, resources.getString(R.string.uhd_team_renew_day_label), placeholder = if (original == null) resources.getString(R.string.uhd_team_renew_day_default) else null, keyboardType = KeyboardType.Number)
     NovumTextField(draft.deliveryLimit, { draft = draft.copy(deliveryLimit = it) }, resources.getString(R.string.uhd_team_delivery_label), placeholder = if (original == null) resources.getString(R.string.uhd_team_plan_default) else null, keyboardType = KeyboardType.Number)
-    if (original == null) SettingRow(resources.getString(R.string.uhd_team_download_permission), when (draft.allowDownload) { null -> resources.getString(R.string.uhd_team_copy_plan); true -> resources.getString(R.string.uhd_team_allow); false -> resources.getString(R.string.uhd_team_deny) }, {
-        draft = draft.copy(allowDownload = when (draft.allowDownload) { null -> true; true -> false; false -> null })
-    }) else SettingsSwitchRow(text = resources.getString(R.string.uhd_team_allow_download), checked = draft.allowDownload == true, onCheckedChange = { draft = draft.copy(allowDownload = it) })
+    if (original == null) {
+        val permissions = listOf(null, true, false)
+        SettingsChoiceRow(
+            label = resources.getString(R.string.uhd_team_download_permission),
+            options = listOf(R.string.uhd_team_copy_plan, R.string.uhd_team_allow, R.string.uhd_team_deny)
+                .map { resources.getString(it) },
+            selectedIndex = permissions.indexOf(draft.allowDownload),
+            onSelect = { draft = draft.copy(allowDownload = permissions[it]) },
+        )
+    } else {
+        SettingsSwitchRow(
+            text = resources.getString(R.string.uhd_team_allow_download),
+            checked = draft.allowDownload == true,
+            onCheckedChange = { draft = draft.copy(allowDownload = it) },
+        )
+    }
     error?.let { Text(it, style = NovumType.Caption, color = NovumPalette.Danger) }
     TeamButton(if (original == null) resources.getString(R.string.uhd_team_create) else resources.getString(R.string.uhd_team_save_changes), enabled) {
         try {
@@ -399,7 +394,7 @@ private fun TeamPasswordForm(enabled: Boolean, onSubmit: (String) -> Unit) {
 }
 
 @Composable
-private fun TeamTrafficForm(member: JsonObject, enabled: Boolean, onUnchanged: () -> Unit, onSubmit: (String, Long) -> Unit) {
+private fun TeamTrafficForm(member: JsonObject, enabled: Boolean, onUnchanged: () -> Unit, onSubmit: (String) -> Unit) {
     val resources = LocalResources.current
     var value by remember(member.teamText("id")) { mutableStateOf(TeamValidation.bytesToGiB(member.teamLong("traffic_used_bytes"))) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -409,7 +404,7 @@ private fun TeamTrafficForm(member: JsonObject, enabled: Boolean, onUnchanged: (
         try {
             val bytes = TeamValidation.gibToBytes(value, 0, 4_294_967_296_000L)
             error = null
-            if (bytes == member.teamLong("traffic_used_bytes")) onUnchanged() else onSubmit(value, bytes)
+            if (bytes == member.teamLong("traffic_used_bytes")) onUnchanged() else onSubmit(value)
         } catch (exception: IllegalArgumentException) { error = exception.message }
     }
 }
@@ -433,33 +428,26 @@ private fun TeamUnifiedForm(original: JsonObject, enabled: Boolean, onUnchanged:
     }
 }
 
-@Composable private fun TeamHeading(value: String) = SettingsGroupHeading(value)
 @Composable private fun TeamNote(value: String) = Text(value, style = NovumType.Caption,
     color = NovumPalette.PaperMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
 @Composable
-private fun TeamSection(
-    title: String,
-    readOnly: Boolean = false,
-    showHeading: Boolean = true,
-    content: @Composable ColumnScope.() -> Unit,
-) {
+private fun TeamActions(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+}
+
+@Composable
+private fun TeamSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.fillMaxWidth()
-            .then(if (readOnly) Modifier.onFocusChanged { focused = it.isFocused }
-                .semantics { contentDescription = title }.focusable() else Modifier)
-            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = title }.focusable()
+            .border(NovumFocusTokens.OutlineWidth, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card),
         verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (showHeading) SettingsGroupHeading(title)
-        content()
-    }
-}
-@Composable private fun TeamInfo(label: String, value: String) {
-    InfoRow(label, value)
+        content = content,
+    )
 }
 @Composable private fun TeamButton(label: String, enabled: Boolean, action: () -> Unit) {
-    SettingsRow(label = label, value = "", onAction = action, enabled = enabled)
+    SettingsAction(text = label, onAction = action, enabled = enabled)
 }
 private fun teamMayCreate(team: JsonObject): Boolean = runCatching {
     OffsetDateTime.parse(team.teamText("expires_at")).toInstant().isAfter(Instant.now()) &&

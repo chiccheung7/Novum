@@ -4,6 +4,7 @@ import com.novum.tv.core.dispatcher.DispatcherProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.remote.uhd.UhdHttpException
 import com.novum.tv.data.remote.uhd.UhdIdentity
@@ -15,7 +16,6 @@ import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.homeHeroSourceIdFor
-import com.novum.tv.data.text.MediaStrings
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HOME_ROW_RESUME
@@ -239,15 +239,23 @@ class UhdMediaRepository @Inject constructor(
                         val entries = result.rows("items").map { it.homeEntry(identity.server) }.distinctBy { it.id }
                         entries.takeIf { it.isNotEmpty() }?.let {
                             val id = UhdMediaId.encode("collection", library.requiredText("id"))
-                            HomeLatestRow(id, if (id == heroSourceId) strings.hotRecommendationsTitle() else library.requiredText("name"), it)
+                            HomeLatestRow(id, library.requiredText("name"), it)
                         }
                     }
                 }
             } }.awaitAll().filterNotNull()
             (rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId }) to playback.await()
         }
+        // Reuse collection artwork for playback states that only identify the film or series.
+        val logos = buildMap {
+            latest.forEach { row -> row.items.forEach { item -> item.logoUrl?.let { put(item.id, it) } } }
+        }
         val resume = (states.rows("resume").map { it.playbackEntry(identity.server, false) } +
             states.rows("next_up").map { it.playbackEntry(identity.server, true) }).distinctBy { it.seriesId ?: it.id }
+            .map { entry ->
+                val logo = logos[entry.seriesId ?: entry.id]
+                if (entry.logoUrl == null && logo != null) entry.copy(logoUrl = logo) else entry
+            }
         val source = latest.firstOrNull { it.libraryId == heroSourceId }
         val hero = source?.items?.filter {
             it.backdropUrl != null && (preferences.homeHeroIncludeWatched || !it.isPlayed)

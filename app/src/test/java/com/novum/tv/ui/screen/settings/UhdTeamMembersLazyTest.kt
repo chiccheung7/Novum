@@ -13,6 +13,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performKeyInput
@@ -54,18 +55,18 @@ class UhdTeamMembersLazyTest {
         }
         composeRule.onNodeWithText("已加载 1000 名成员。名额占用数见团队概览，成员列表不提供总数。")
             .assertDoesNotExist()
-        composeRule.onNodeWithText("user-0").assertExists()
-        composeRule.onNodeWithText("user-999").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("user-0").assertExists()
+        composeRule.onNodeWithContentDescription("user-999").assertDoesNotExist()
         composeRule.onNodeWithTag("team-members").performScrollTo()
-        composeRule.onNodeWithText("user-0").performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithContentDescription("user-0").performSemanticsAction(SemanticsActions.RequestFocus)
             .assertIsFocused()
         for (index in 0 until 15) {
-            composeRule.onNodeWithText("user-$index").performKeyInput { pressKey(Key.DirectionDown) }
+            composeRule.onNodeWithContentDescription("user-$index").performKeyInput { pressKey(Key.DirectionDown) }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("user-${index + 1}").assertIsFocused()
+            composeRule.onNodeWithContentDescription("user-${index + 1}").assertIsFocused()
         }
         composeRule.onNodeWithTag("team-members").performScrollToIndex(999)
-        composeRule.onNodeWithText("user-999").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("user-999").performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle { assertEquals("member-999", opened) }
     }
 }

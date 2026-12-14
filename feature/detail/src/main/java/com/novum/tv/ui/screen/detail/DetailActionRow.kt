@@ -171,6 +171,7 @@ internal fun ActionRow(
             NovumButton(
                 onClick = { onPlay(null) },
                 onLongClick = onPlayLongClick,
+                primary = true,
                 enabled = playable,
                 modifier = Modifier
                     .height(actionHeight)

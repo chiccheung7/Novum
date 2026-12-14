@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -41,9 +42,9 @@ class NovumConfirmDialogTest {
         composeRule.setContent {
             NovumTheme {
                 NovumConfirmDialog(
-                    title = "退出播放？",
-                    message = "确认后将停止播放。",
-                    confirmText = "退出",
+                    title = "退出登录？",
+                    message = "退出后需要重新登录，确定继续吗？",
+                    confirmText = "确认退出",
                     cancelText = "取消",
                     onConfirm = { confirmations++ },
                     onCancel = { cancellations++ },
@@ -51,16 +52,22 @@ class NovumConfirmDialogTest {
             }
         }
         composeRule.mainClock.advanceTimeBy(500L)
-        composeRule.onNodeWithText("退出").assertWidthIsEqualTo(132.dp)
+        composeRule.onNodeWithText("确认退出").assertWidthIsEqualTo(172.dp).assertHeightIsEqualTo(52.dp)
         val cancelBounds = composeRule.onNodeWithText("取消").fetchSemanticsNode().boundsInRoot
-        val confirmBounds = composeRule.onNodeWithText("退出").fetchSemanticsNode().boundsInRoot
+        val confirmBounds = composeRule.onNodeWithText("确认退出").fetchSemanticsNode().boundsInRoot
         assertTrue("Focused actions must retain a visible gap", confirmBounds.left - cancelBounds.right >= 16f)
-        val layouts = mutableListOf<TextLayoutResult>()
-        composeRule.onNodeWithText("退出", useUnmergedTree = true)
-            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        composeRule.runOnIdle {
-            assertEquals(NovumType.Button.fontSize, layouts.single().layoutInput.style.fontSize)
-            assertTrue("Compact dialog label must fit", !layouts.single().hasVisualOverflow)
+        val titleBounds = composeRule.onNodeWithText("退出登录？").fetchSemanticsNode().boundsInRoot
+        assertEquals(titleBounds.center.x, (cancelBounds.left + confirmBounds.right) / 2f, 1f)
+        for ((text, typography) in listOf(
+            "退出登录？" to NovumType.DialogTitle,
+            "退出后需要重新登录，确定继续吗？" to NovumType.Body,
+            "确认退出" to NovumType.ButtonLg,
+        )) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(text, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(typography.fontSize, layouts.single().layoutInput.style.fontSize)
+            assertTrue("$text must fit", !layouts.single().hasVisualOverflow)
         }
         composeRule.onNodeWithText("取消").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
@@ -86,9 +93,15 @@ class NovumConfirmDialogTest {
             }
         }
         composeRule.mainClock.advanceTimeBy(500L)
-        // 312dp panel minus 64dp padding and a 24dp action gap.
+        // 312dp panel minus 60dp padding and a 28dp action gap.
         composeRule.onNodeWithText("退出").assertWidthIsEqualTo(112.dp)
         composeRule.onNodeWithText("取消").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-mdpi")
+    fun narrowWindowAtDoubleFontScaleAllowsWrappingAndRemoteScrolling() {
+        checkLongMessage(fontScale = 2f)
     }
 
     @Test

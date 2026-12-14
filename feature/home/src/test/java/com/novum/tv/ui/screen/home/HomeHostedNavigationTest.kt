@@ -85,17 +85,29 @@ class HomeHostedNavigationTest {
     fun fourResumeCardsFitUnderTheHeroAndUpReachesTheHeader() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val original = SingletonImageLoader.get(context)
+        val titles = listOf("末班列车", "风的边界", "山林之声", "远星计划")
         val art = (0..4).associate { index ->
             "fixture://art$index" to requireNotNull(javaClass.getResourceAsStream("/art/art$index.jpg")).use {
                 BitmapFactory.decodeStream(it).asImage()
             }
         }
+        val logos = titles.mapIndexed { index, title ->
+            val image = Bitmap.createBitmap(320, 100, Bitmap.Config.ARGB_8888)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = 68f
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                textSkewX = -.12f
+            }
+            android.graphics.Canvas(image).drawText(title, 6f, 74f, paint)
+            "fixture://clearlogo$index" to image.asImage()
+        }.toMap()
         val loaded = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         val loader = ImageLoader.Builder(context).components {
             add(object : Interceptor {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                     val key = chain.request.data.toString()
-                    val image = art.getValue(key)
+                    val image = logos[key] ?: art.getValue(key)
                     loaded.add(key)
                     return SuccessResult(image, chain.request, DataSource.MEMORY)
                 }
@@ -103,10 +115,9 @@ class HomeHostedNavigationTest {
         }.build()
         SingletonImageLoader.setUnsafe(loader)
         try {
-            val titles = listOf("末班列车", "风的边界", "山林之声", "远星计划")
             val resume = titles.mapIndexed { i, title ->
                 HomeEntry("movie$i", title, type = "Movie", imageUrl = "fixture://art${i + 1}",
-                    progress = listOf(0.33f, 0.74f, 0.15f, 0.35f)[i], remainingMinutes = listOf(70, 34, 76, 92)[i])
+                    logoUrl = "fixture://clearlogo$i", progress = listOf(0.33f, 0.74f, 0.15f, 0.35f)[i], remainingMinutes = listOf(70, 34, 76, 92)[i])
             }
             val feed = fixture("雾海来信").let { home ->
                 home.copy(hero = listOf(home.hero.first().copy(
@@ -126,11 +137,14 @@ class HomeHostedNavigationTest {
             }
             val play = composeRule.onNodeWithText("立即播放")
             play.assertIsFocused()
-            composeRule.waitUntil(5_000) { loaded.size == 5 }
+            composeRule.waitUntil(5_000) { loaded.containsAll(art.keys) && loaded.containsAll(logos.keys) }
             composeRule.mainClock.advanceTimeBy(800L)
             titles.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
-            val last = composeRule.onNodeWithText("剩余 92 分钟").assertIsDisplayed().getUnclippedBoundsInRoot()
-            assertTrue("The last caption must fit without scrolling", last.right <= 904.dp && last.bottom <= 524.dp)
+            val last = composeRule.onNodeWithText("剩余 92 分钟", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val image = composeRule.onNodeWithContentDescription(titles.last()).getUnclippedBoundsInRoot()
+            assertTrue("Time must sit inside the image above the progress bar", last.left >= image.left &&
+                last.top >= image.top && last.right <= image.right && last.bottom <= image.bottom - 9.dp)
+            assertTrue("The title must fit without scrolling", composeRule.onNodeWithText(titles.last()).getUnclippedBoundsInRoot().bottom <= 524.dp)
             savePreview("home-feature.png")
             play.performKeyInput { pressKey(Key.DirectionUp) }
             composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()
@@ -143,7 +157,12 @@ class HomeHostedNavigationTest {
                 .performSemanticsAction(SemanticsActions.OnClick)
             composeRule.runOnIdle { assertEquals("hero", favoriteId) }
             composeRule.onNodeWithContentDescription("加入收藏").performKeyInput { pressKey(Key.DirectionRight) }
+            composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionRight) }
             composeRule.onNodeWithText("下一部推荐").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("推荐第 2 页，共 2 页").assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionCenter) }
+            play.assertIsFocused()
         } finally {
             SingletonImageLoader.setUnsafe(original)
             loader.shutdown()

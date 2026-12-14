@@ -45,7 +45,7 @@ internal fun SettingsUpdate(
         (state.downloadedBytes.toDouble() / state.release!!.size).toFloat().coerceIn(0f, 1f)
     } else 0f
     val value = when (state.phase) {
-        UpdatePhase.Idle -> stringResource(R.string.update_check_action)
+        UpdatePhase.Idle -> stringResource(R.string.update_check)
         UpdatePhase.Checking -> stringResource(R.string.update_checking)
         UpdatePhase.Current -> stringResource(R.string.update_current)
         UpdatePhase.Available -> stringResource(R.string.update_available, state.release?.version.orEmpty())
@@ -67,8 +67,8 @@ internal fun SettingsUpdate(
             color = NovumPalette.PaperMuted,
         )
     }
-    SettingRow(
-        label = stringResource(R.string.update_check),
+    SettingsRow(
+        label = stringResource(R.string.settings_update),
         value = value,
         modifier = Modifier.semantics {
             if (state.phase == UpdatePhase.Downloading) progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)

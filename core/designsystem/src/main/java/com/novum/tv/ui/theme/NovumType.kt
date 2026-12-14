@@ -37,6 +37,8 @@ object NovumType {
         letterSpacing = 0.sp,
     )
 
+    val DialogTitle = Title.copy(fontSize = 28.sp, lineHeight = 36.sp)
+
     val Section: TextStyle = TextStyle(
         fontFamily = NovumFontFamily,
         fontSize = 22.sp,

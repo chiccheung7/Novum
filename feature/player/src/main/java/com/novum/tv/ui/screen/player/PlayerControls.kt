@@ -8,13 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -39,18 +37,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
-import androidx.tv.material3.Surface
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
-import androidx.tv.material3.Border
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumImage
+import com.novum.tv.ui.component.NovumButton
+import com.novum.tv.ui.component.NovumIconButton
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumDimens
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /**
@@ -276,7 +275,7 @@ private fun ActionRow(
     }
 }
 
-/** 主播放操作使用 TV Material Surface；常驻节点保留隐藏/呼出时的焦点交接。 */
+/** 主播放操作沿用共享图标按钮；常驻节点保留隐藏/呼出时的焦点交接。 */
 @Composable
 private fun PlayPauseButton(
     isPlaying: Boolean,
@@ -286,22 +285,18 @@ private fun PlayPauseButton(
     onFocused: () -> Unit,
     onActivate: () -> Unit,
 ) {
-    PlayerControlSurface(
+    PlayerControlIconButton(
+        icon = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
         label = stringResource(if (isPlaying) R.string.player_control_pause else R.string.player_control_play),
         interactive = interactive,
         allowWhenHidden = allowWhenHidden,
         requester = requester,
         onFocused = onFocused,
         onActivate = onActivate,
-        primary = true,
-    ) {
-        Icon(
-            imageVector = if (isPlaying) NovumIcons.Pause else NovumIcons.Play,
-            contentDescription = null,
-            tint = LocalContentColor.current,
-            modifier = Modifier.size(26.dp),
-        )
-    }
+        buttonSize = 56.dp,
+        iconSize = 26.dp,
+        idle = NovumPalette.RowSelected,
+    )
 }
 
 /** 紧凑次级操作；当前倍速与比例直接可见，焦点反馈交给 TV Material。 */
@@ -316,79 +311,100 @@ private fun ControlChip(
     allowWhenHidden: Boolean = false,
     valueText: String? = null,
 ) {
-    PlayerControlSurface(
-        label = label,
-        valueText = valueText,
-        interactive = interactive,
-        allowWhenHidden = allowWhenHidden,
-        requester = requester,
-        onFocused = onFocused,
-        onActivate = onActivate,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(22.dp))
-            valueText?.let { Text(it, style = NovumType.Caption, maxLines = 1) }
-        }
+    if (valueText == null) {
+        PlayerControlIconButton(
+            icon = icon,
+            label = label,
+            interactive = interactive,
+            allowWhenHidden = allowWhenHidden,
+            requester = requester,
+            onFocused = onFocused,
+            onActivate = onActivate,
+        )
+    } else {
+        PlayerControlValueButton(
+            icon = icon,
+            label = label,
+            valueText = valueText,
+            interactive = interactive,
+            allowWhenHidden = allowWhenHidden,
+            requester = requester,
+            onFocused = onFocused,
+            onActivate = onActivate,
+        )
     }
 }
 
 /**
- * Mirrors JetStream's clickable TV Surface, with a stronger primary play action.
  * The parent handles hidden-state media keys; only visible controls enter the focus chain.
  */
 @Composable
-private fun PlayerControlSurface(
+private fun PlayerControlIconButton(
+    icon: ImageVector,
     label: String,
     interactive: Boolean,
     allowWhenHidden: Boolean,
     requester: FocusRequester,
     onFocused: () -> Unit,
     onActivate: () -> Unit,
-    valueText: String? = null,
-    primary: Boolean = false,
-    content: @Composable () -> Unit,
+    buttonSize: Dp = 48.dp,
+    iconSize: Dp = 22.dp,
+    idle: Color = NovumPalette.GlassVideoSoft,
 ) {
-    Surface(
+    NovumIconButton(
+        icon = icon,
+        contentDescription = label,
+        onClick = onActivate,
+        modifier = Modifier
+            .focusRequester(requester)
+            .focusProperties { canFocus = interactive }
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(if (interactive || allowWhenHidden) Modifier else Modifier.clearAndSetSemantics { }),
+        enabled = interactive || allowWhenHidden,
+        size = buttonSize,
+        iconSize = iconSize,
+        idle = idle,
+        shape = NovumShapes.Pill,
+    )
+}
+
+/** Labelled transport settings share the global button treatment while keeping player glass tint. */
+@Composable
+private fun PlayerControlValueButton(
+    icon: ImageVector,
+    label: String,
+    valueText: String,
+    interactive: Boolean,
+    allowWhenHidden: Boolean,
+    requester: FocusRequester,
+    onFocused: () -> Unit,
+    onActivate: () -> Unit,
+) {
+    NovumButton(
         onClick = onActivate,
         enabled = interactive || allowWhenHidden,
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .focusRequester(requester)
             .focusProperties { canFocus = interactive }
             .onFocusChanged { if (it.isFocused) onFocused() }
             .then(
                 if (interactive || allowWhenHidden) Modifier.semantics(mergeDescendants = true) {
                     contentDescription = label
-                    valueText?.let { stateDescription = it }
+                    stateDescription = valueText
                 } else Modifier.clearAndSetSemantics { },
             ),
-        shape = ClickableSurfaceDefaults.shape(CircleShape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f, pressedScale = 1f),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = CircleShape),
-        ),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (primary) NovumPalette.RowSelected else NovumPalette.GlassVideoSoft,
-            contentColor = NovumPalette.Paper,
-            focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            pressedContainerColor = NovumPalette.PaperPressed,
-            pressedContentColor = NovumPalette.Ink,
-            disabledContainerColor = Color.Transparent,
-            disabledContentColor = NovumPalette.Paper,
-        ),
+        idle = NovumPalette.GlassVideoSoft,
+        shape = NovumShapes.Pill,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
     ) {
-        Box(
-            modifier = when {
-                primary -> Modifier.size(56.dp)
-                valueText == null -> Modifier.size(48.dp)
-                else -> Modifier.heightIn(min = 48.dp)
-                    .padding(PaddingValues(horizontal = 14.dp, vertical = 12.dp))
-            },
-            contentAlignment = Alignment.Center,
-        ) { content() }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = LocalContentColor.current, modifier = Modifier.size(22.dp))
+            Text(valueText, style = NovumType.Caption, maxLines = 1)
+        }
     }
 }
 

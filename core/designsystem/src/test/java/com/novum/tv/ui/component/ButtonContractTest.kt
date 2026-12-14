@@ -136,7 +136,6 @@ class ButtonContractTest {
             "NovumButton.kt",
             "NovumIconButton.kt",
             "NovumChip.kt",
-            "PlayerControls.kt",
         )
         val offenders = mutableListOf<String>()
         kotlinSources().forEach { file ->
@@ -147,6 +146,8 @@ class ButtonContractTest {
                 }
             }
         }
+        val controls = kotlinSources().single { it.name == "PlayerControls.kt" }.readText()
+        assertTrue("OSD 使用共享按钮和图标按钮", "NovumButton(" in controls && "NovumIconButton(" in controls)
         assertTrue(
             "按钮未聚焦时需使用统一的细白描边：\n" +
                 offenders.joinToString("\n"),

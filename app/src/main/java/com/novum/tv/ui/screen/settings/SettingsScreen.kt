@@ -1,17 +1,13 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.activity.compose.BackHandler
-import android.os.Build
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -40,7 +36,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -64,10 +59,8 @@ import com.novum.tv.ui.currentLine
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.LineOption
 import com.novum.tv.ui.component.NovumLinePickerDialog
-import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
-import com.novum.tv.update.installedAppArchitecture
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -94,7 +87,7 @@ fun SettingsScreen(
     linePickerViewModel: LinePickerViewModel = hiltViewModel(),
 ) {
     val state: UiState<AppSettings> by viewModel.uiState.collectAsStateWithLifecycle()
-    val sessionLabel by viewModel.sessionLabel.collectAsStateWithLifecycle()
+    val sessionLabel = viewModel.sessionLabel
     val loggingOut by viewModel.loggingOut.collectAsStateWithLifecycle()
     val toast = LocalNovumToast.current
     val lineSaveError = stringResource(R.string.error_unknown)
@@ -111,6 +104,7 @@ fun SettingsScreen(
         ?: SettingsSection.Account
     val sectionFocusers = remember { SettingsSection.entries.associateWith { FocusRequester() } }
     val detailFocus = remember { FocusRequester() }
+    val lastControl = remember(selectedSection) { mutableStateOf<FocusRequester?>(null) }
     var contentHasFocus by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     LaunchedEffect(selectedSection) {
@@ -191,25 +185,21 @@ fun SettingsScreen(
                         selectedSection = selectedSection,
                         sectionFocusers = sectionFocusers,
                         onSectionFocused = { selected = it.name },
-                        contentFocus = detailFocus,
+                        contentFocus = lastControl.value ?: detailFocus,
                         modifier = Modifier.fillMaxWidth(0.32f),
                     )
                     Box(
                         Modifier.weight(1f).fillMaxHeight().focusRequester(detailFocus)
                             .onFocusChanged { contentHasFocus = it.hasFocus }
                             .onKeyEvent { event ->
-                                // Let the focused preference handle Left first
-                                // (steppers and text cursors), then leave the
-                                // right pane for its selected category. A focus
-                                // exit hook would also override explicit focus
-                                // requests to a different sidebar category.
+                                // Text fields can use Left for the cursor. Preference controls leave it to this pane.
                                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
                                     runCatching { sectionFocusers.getValue(selectedSection).requestFocus() }
                                         .getOrDefault(false)
                                 } else false
                             }.focusGroup(),
                     ) {
-                        CompositionLocalProvider(LocalNovumTabNavigation provides null) {
+                        CompositionLocalProvider(LocalNovumTabNavigation provides null, LocalSettingsFocus provides lastControl) {
                         key(selectedSection) {
                             SectionContent(
                                 section = selectedSection, settings = current.data, viewModel = viewModel,
@@ -226,9 +216,6 @@ fun SettingsScreen(
         }
     }
 }
-
-/** 偏好浮层种类（字幕/音轨共用浮层结构；画质独立选项）。 */
-private enum class LangPrefKind { Subtitle, Audio, Quality }
 
 /** 偏好选项：资源标签与持久化值。 */
 private data class PrefOption(val value: String, val labelRes: Int)
@@ -271,38 +258,19 @@ private val QUALITY_OPTIONS = listOf(
     PrefOption("ask", R.string.settings_option_quality_ask),
 )
 
-/** 字幕语言偏好展示名：命中选项用其标签，未设置显示「默认」。 */
 @Composable
-private fun langLabel(language: String): String =
-    SUBTITLE_LANG_OPTIONS.firstOrNull { it.value == language }?.let { stringResource(it.labelRes) }
-        ?: stringResource(R.string.settings_lang_default)
-
-/** 画质策略展示名：命中选项用其标签，未设置显示「默认」。 */
-@Composable
-private fun strategyLabel(strategy: String): String =
-    QUALITY_OPTIONS.firstOrNull { it.value == strategy }?.let { stringResource(it.labelRes) }
-        ?: stringResource(R.string.settings_lang_default)
-
-/** 通用选项偏好浮层（NovumOptionRow 统一语义；初始焦点落当前生效项）。 */
-@Composable
-private fun OptionPrefDialog(
-    title: String,
-    options: List<PrefOption>,
-    current: String,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    // 复用通用单选浮层：标题/行距/选中标记/初始焦点只有一处实现，
-    // 各页浮层不会再各自长成不同样子
-    val labels = options.map { stringResource(it.labelRes) }
-    NovumOptionListDialog(
-        title = title,
-        options = labels,
-        selectedIndex = options.indexOfFirst { it.value == current }.takeIf { it >= 0 },
-        onSelect = { index -> onSelect(options[index].value) },
-        onDismiss = onDismiss,
+private fun PreferenceRow(label: String, options: List<PrefOption>, current: String, onSelect: (String) -> Unit) {
+    SettingsChoiceRow(
+        label = label,
+        options = options.map { stringResource(it.labelRes) },
+        selectedIndex = options.indexOfFirst { it.value == current },
+        onSelect = { onSelect(options[it].value) },
     )
 }
+
+private fun Float.asPercentage(): String = "${(this * 100).roundToInt()}%"
+
+private val percentageOptions = (1..10).map { "${it * 10}%" }
 
 /**
  * 分类详情：按分区归位既有设置项。
@@ -323,41 +291,6 @@ private fun SectionContent(
     contentHasFocus: Boolean,
 ) {
     val scrollState = rememberScrollState()
-    val firstFocus = remember(section) { FocusRequester() }
-
-    // 语言与画质偏好浮层。
-    var langPrefDialog by remember { mutableStateOf<LangPrefKind?>(null) }
-    langPrefDialog?.let { kind ->
-        val prefTitle: String = when (kind) {
-            LangPrefKind.Subtitle -> stringResource(R.string.settings_pref_subtitle)
-            LangPrefKind.Audio -> stringResource(R.string.settings_pref_audio)
-            LangPrefKind.Quality -> stringResource(R.string.settings_pref_quality)
-        }
-        val prefOptions: List<PrefOption> = when (kind) {
-            LangPrefKind.Subtitle -> SUBTITLE_LANG_OPTIONS
-            LangPrefKind.Audio -> AUDIO_LANG_OPTIONS
-            LangPrefKind.Quality -> QUALITY_OPTIONS
-        }
-        val prefCurrent: String = when (kind) {
-            LangPrefKind.Subtitle -> settings.subtitleLanguage
-            LangPrefKind.Audio -> settings.audioLanguage
-            LangPrefKind.Quality -> settings.versionStrategy
-        }
-        OptionPrefDialog(
-            title = prefTitle,
-            options = prefOptions,
-            current = prefCurrent,
-            onSelect = { value ->
-                when (kind) {
-                    LangPrefKind.Subtitle -> viewModel.setSubtitleLanguage(value)
-                    LangPrefKind.Audio -> viewModel.setAudioLanguage(value)
-                    LangPrefKind.Quality -> viewModel.setVersionStrategy(value)
-                }
-                langPrefDialog = null
-            },
-            onDismiss = { langPrefDialog = null },
-        )
-    }
     var confirmLogout by remember { mutableStateOf(false) }
     if (confirmLogout) {
         NovumConfirmDialog(
@@ -382,30 +315,24 @@ private fun SectionContent(
     // 设置页没有缩放卡片，死区只会吞掉"把最后一行滚完整"的小修正：
     // 作用域内关闭死区，顶/底行不再停在半截
     NovumNoScrollDeadZone {
-        SettingsDetailLayout(section) { contentModifier ->
+        SettingsDetailLayout { contentModifier ->
             Column(
                 modifier = contentModifier
                     .focusRestorer().focusGroup()
                     .verticalScroll(scrollState)
-                    .padding(top = 4.dp, bottom = 24.dp),
+                    .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (section) {
                     SettingsSection.Account -> {
-                        InfoRow(
-                            label = stringResource(if (viewModel.sessionLabelIsId) R.string.settings_account_id else R.string.settings_connection),
-                            value = sessionLabel.ifBlank {
-                                stringResource(if (viewModel.loggedIn) R.string.settings_connection_signed_in else R.string.settings_connection_unknown)
-                            },
-                        )
-                        if (viewModel.nativeFeaturesAvailable) UhdAccountSettings()
-                        SettingRow(
-                            label = stringResource(R.string.settings_logout),
-                            value = if (loggingOut) {
-                                stringResource(R.string.settings_logging_out)
-                            } else {
-                                stringResource(R.string.settings_logout_action)
-                            },
+                        if (viewModel.nativeFeaturesAvailable) {
+                            UhdAccountSettings(userName = sessionLabel, modifier = Modifier.revealHeaderOnUp(scrollState))
+                        } else if (sessionLabel.isNotBlank()) {
+                            InfoRow(stringResource(R.string.settings_connection), sessionLabel)
+                        }
+                        SettingsRow(
+                            label = stringResource(R.string.settings_sign_in),
+                            value = stringResource(if (loggingOut) R.string.settings_logging_out else R.string.settings_logout),
                             onAction = { if (!loggingOut) confirmLogout = true },
                         )
                     }
@@ -423,16 +350,13 @@ private fun SectionContent(
                         // 整体缩放置换（视口层订阅同一设置流，改完整屏立即重算）：
                         // 不同电视上报的画布差异极大，归一化只保证"不比设计画布更局促"，
                         // 最终疏密仍由观看距离决定，所以留一档给用户。
-                        SettingsStepperRow(
+                        SettingsChoiceRow(
                             label = stringResource(R.string.settings_ui_scale),
-                            focusRequester = firstFocus,
-                            value = "${(settings.uiScale * 100).roundToInt()}%",
-                            level = UI_SCALE_STEPS.indexOfFirst { it >= settings.uiScale - 0.001f }
-                                .coerceAtLeast(0),
-                            levelCount = UI_SCALE_STEPS.size,
-                            onLevelChange = viewModel::setUiScaleLevel,
+                            options = UI_SCALE_STEPS.map { it.asPercentage() },
+                            selectedIndex = UI_SCALE_STEPS.indexOf(settings.uiScale),
+                            fallbackValue = settings.uiScale.asPercentage(),
+                            onSelect = viewModel::setUiScaleLevel,
                         )
-                        SettingsGroupHeading(stringResource(R.string.settings_home_recommendations))
                         HomeRecommendationSettings(settings, viewModel)
                         if (viewModel.nativeFeaturesAvailable) UhdCollectionSettings(
                             onCollectionsChanged = { viewModel.loadHomeHeroSources(retry = true) },
@@ -441,12 +365,13 @@ private fun SectionContent(
 
                     SettingsSection.Network -> {
                         // 播放线路置顶；锁定时展示线路名，未锁定时自动选取延迟最低的线路。
-                        if (viewModel.supportsLinePicker) SettingRow(
+                        if (viewModel.supportsLinePicker) SettingsRow(
                             label = stringResource(R.string.settings_playback_line),
                             value = pinnedLineLabel.ifBlank {
                                 stringResource(R.string.settings_playback_line_auto)
                             },
                             onAction = onOpenLinePicker,
+                            opensList = true,
                         )
                         com.novum.tv.cast.LocalCastReceiver.current?.let { receiver ->
                             SettingsSwitchRow(
@@ -459,10 +384,9 @@ private fun SectionContent(
                     }
 
                     SettingsSection.Playback -> {
-                        SettingRow(
-                            label = stringResource(R.string.settings_pref_quality),
-                            value = strategyLabel(settings.versionStrategy),
-                            onAction = { langPrefDialog = LangPrefKind.Quality },
+                        PreferenceRow(
+                            stringResource(R.string.settings_pref_quality), QUALITY_OPTIONS,
+                            settings.versionStrategy, viewModel::setVersionStrategy,
                         )
                         SettingsSwitchRow(
                             text = stringResource(R.string.settings_parallel_buffering),
@@ -475,18 +399,17 @@ private fun SectionContent(
                             checked = settings.audioPassthrough,
                             onCheckedChange = viewModel::setAudioPassthrough,
                         )
-                        SettingsGroupHeading(stringResource(R.string.settings_playback_controls))
                         SettingsSwitchRow(
                             text = stringResource(R.string.settings_auto_skip_markers),
                             checked = settings.autoSkipMarkers,
                             onCheckedChange = viewModel::setAutoSkipMarkers,
                         )
-                        SettingsStepperRow(
+                        SettingsChoiceRow(
                             label = stringResource(R.string.settings_seek_step),
-                            value = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
-                            level = SEEK_STEP_STEPS.indexOf(settings.seekStepSeconds).coerceAtLeast(0),
-                            levelCount = SEEK_STEP_STEPS.size,
-                            onLevelChange = viewModel::setSeekStepSecondsLevel,
+                            options = SEEK_STEP_STEPS.map { stringResource(R.string.settings_seconds, it) },
+                            selectedIndex = SEEK_STEP_STEPS.indexOf(settings.seekStepSeconds),
+                            fallbackValue = stringResource(R.string.settings_seconds, settings.seekStepSeconds),
+                            onSelect = viewModel::setSeekStepSecondsLevel,
                         )
                         // 自动连播默认开启，片尾倒计时 10 秒，任意键取消。
                         // 季末 nextEpisodeId 为 null，播放结束返回详情页。
@@ -498,117 +421,90 @@ private fun SectionContent(
                     }
 
                     SettingsSection.Subtitle -> {
-                        SettingsGroupHeading(stringResource(R.string.settings_subtitle_tab))
-                        SettingRow(
-                            label = stringResource(R.string.settings_pref_subtitle),
-                            value = langLabel(settings.subtitleLanguage),
-                            onAction = { langPrefDialog = LangPrefKind.Subtitle },
+                        PreferenceRow(
+                            stringResource(R.string.settings_pref_subtitle), SUBTITLE_LANG_OPTIONS,
+                            settings.subtitleLanguage, viewModel::setSubtitleLanguage,
                         )
-                        SettingRow(
-                            label = stringResource(R.string.settings_pref_audio),
-                            value = langLabel(settings.audioLanguage),
-                            onAction = { langPrefDialog = LangPrefKind.Audio },
+                        PreferenceRow(
+                            stringResource(R.string.settings_pref_audio), AUDIO_LANG_OPTIONS,
+                            settings.audioLanguage, viewModel::setAudioLanguage,
                         )
                         SettingsSwitchRow(
                             text = stringResource(R.string.settings_subtitle_default),
                             checked = settings.subtitleEnabledByDefault,
                             onCheckedChange = viewModel::setSubtitleEnabled,
                         )
-                        SettingsStepperRow(
+                        SettingsChoiceRow(
                             label = stringResource(R.string.settings_subtitle_size),
-                            value = stringResource(settings.subtitleSize.labelRes()),
-                            level = settings.subtitleSize - 1,
-                            levelCount = 4,
-                            onLevelChange = viewModel::setSubtitleSizeLevel,
+                            options = (1..4).map { stringResource(it.labelRes()) },
+                            selectedIndex = settings.subtitleSize - 1,
+                            onSelect = viewModel::setSubtitleSizeLevel,
                         )
-                        SettingsStepperRow(
+                        SettingsChoiceRow(
                             label = stringResource(R.string.settings_subtitle_weight),
-                            value = stringResource(
-                                when (settings.subtitleWeight) {
-                                    0 -> R.string.subtitle_weight_thin
-                                    2 -> R.string.subtitle_weight_bold
-                                    else -> R.string.subtitle_weight_normal
-                                },
+                            options = listOf(
+                                stringResource(R.string.subtitle_weight_thin),
+                                stringResource(R.string.subtitle_weight_normal),
+                                stringResource(R.string.subtitle_weight_bold),
                             ),
-                            level = settings.subtitleWeight,
-                            levelCount = 3,
-                            onLevelChange = viewModel::setSubtitleWeightLevel,
+                            selectedIndex = settings.subtitleWeight,
+                            onSelect = viewModel::setSubtitleWeightLevel,
                         )
-                        SettingsGroupHeading(stringResource(R.string.settings_danmu_tab))
                         SettingsSwitchRow(
                             text = stringResource(R.string.danmu_enabled),
                             checked = settings.danmuEnabled,
                             onCheckedChange = viewModel::setDanmuEnabled,
                         )
                         if (settings.danmuEnabled) {
-                            SettingsStepperRow(
+                            SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_area),
-                                value = stringResource(
-                                    when (settings.danmuArea) {
+                                options = DanmuArea.entries.map { area ->
+                                    stringResource(when (area) {
                                         DanmuArea.Top -> R.string.danmu_area_top
                                         DanmuArea.Half -> R.string.danmu_area_half
                                         DanmuArea.Full -> R.string.danmu_area_full
-                                    },
-                                ),
-                                level = settings.danmuArea.ordinal,
-                                levelCount = DanmuArea.entries.size,
-                                onLevelChange = viewModel::setDanmuAreaLevel,
+                                    })
+                                },
+                                selectedIndex = settings.danmuArea.ordinal,
+                                onSelect = viewModel::setDanmuAreaLevel,
                             )
-                            SettingsStepperRow(
+                            SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_size),
-                                value = stringResource(
-                                    when (settings.danmuSize) {
-                                        1 -> R.string.subtitle_size_small
-                                        3 -> R.string.subtitle_size_large
-                                        else -> R.string.subtitle_size_medium
-                                    },
-                                ),
-                                level = settings.danmuSize - 1,
-                                levelCount = 3,
-                                onLevelChange = viewModel::setDanmuSizeLevel,
+                                options = (1..3).map { stringResource(it.labelRes()) },
+                                selectedIndex = settings.danmuSize - 1,
+                                onSelect = viewModel::setDanmuSizeLevel,
                             )
-                            SettingsStepperRow(
+                            SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_speed),
-                                value = stringResource(
-                                    when (settings.danmuSpeed) {
-                                        1 -> R.string.danmu_speed_slow
-                                        3 -> R.string.danmu_speed_fast
-                                        else -> R.string.danmu_speed_normal
-                                    },
+                                options = listOf(
+                                    stringResource(R.string.danmu_speed_slow),
+                                    stringResource(R.string.danmu_speed_normal),
+                                    stringResource(R.string.danmu_speed_fast),
                                 ),
-                                level = settings.danmuSpeed - 1,
-                                levelCount = 3,
-                                onLevelChange = viewModel::setDanmuSpeedLevel,
+                                selectedIndex = settings.danmuSpeed - 1,
+                                onSelect = viewModel::setDanmuSpeedLevel,
                             )
-                            SettingsStepperRow(
+                            SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_opacity),
-                                value = "${(settings.danmuOpacity * 100).roundToInt()}%",
-                                level = (settings.danmuOpacity * 10).roundToInt() - 1,
-                                levelCount = 10,
-                                onLevelChange = viewModel::setDanmuOpacityLevel,
+                                options = percentageOptions,
+                                selectedIndex = percentageOptions.indexOf(settings.danmuOpacity.asPercentage()),
+                                fallbackValue = settings.danmuOpacity.asPercentage(),
+                                onSelect = viewModel::setDanmuOpacityLevel,
                             )
-                            SettingsStepperRow(
+                            SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_density),
-                                value = "${(settings.danmuDensity * 100).roundToInt()}%",
-                                level = (settings.danmuDensity * 10).roundToInt() - 1,
-                                levelCount = 10,
-                                onLevelChange = viewModel::setDanmuDensityLevel,
+                                options = percentageOptions,
+                                selectedIndex = percentageOptions.indexOf(settings.danmuDensity.asPercentage()),
+                                fallbackValue = settings.danmuDensity.asPercentage(),
+                                onSelect = viewModel::setDanmuDensityLevel,
                             )
                         }
                     }
 
                     SettingsSection.About -> {
                         InfoRow(
-                            label = stringResource(R.string.settings_app_name),
-                            value = stringResource(R.string.app_name),
-                        )
-                        InfoRow(
                             label = stringResource(R.string.settings_version),
                             value = BuildConfig.VERSION_NAME,
-                        )
-                        InfoRow(
-                            label = stringResource(R.string.settings_architecture),
-                            value = installedAppArchitecture(context.applicationInfo.nativeLibraryDir, Build.SUPPORTED_ABIS.toList()),
                         )
                         val updateState by viewModel.updateState.collectAsStateWithLifecycle()
                         SettingsUpdate(
@@ -619,9 +515,9 @@ private fun SectionContent(
                         )
                         // 文案在组合期解析，配置变化会自动重读；回调里只做展示
                         val clearCacheToast = stringResource(R.string.toast_cache_cleared)
-                        SettingRow(
-                            label = stringResource(R.string.settings_clear_cache),
-                            value = "",
+                        SettingsRow(
+                            label = stringResource(R.string.settings_image_cache),
+                            value = stringResource(R.string.settings_clear_cache),
                             onAction = {
                                 scope.launch {
                                     withContext(Dispatchers.IO) {
@@ -639,31 +535,6 @@ private fun SectionContent(
             }
         }
     }
-}
-
-@Composable
-internal fun SettingsGroupHeading(text: String) {
-    Text(
-        text = text,
-        style = NovumType.BodyStrong,
-        color = NovumPalette.PaperMuted,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp),
-    )
-}
-
-/**
- * 单行设置（动作/枚举类）：左侧文案，右侧显示当前值，点击进入下一态或打开选择层。
- *
- * 动作、布尔和档位行共用同一个官方 TV ListItem 焦点目标。
- */
-@Composable
-internal fun SettingRow(
-    label: String,
-    value: String,
-    onAction: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SettingsRow(label = label, value = value, onAction = onAction, modifier = modifier)
 }
 
 /** 只读信息行：标签与尾值均沿用设置行的 20dp 水平内边距。 */

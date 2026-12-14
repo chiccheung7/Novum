@@ -6,7 +6,7 @@ Novum 自有代码采用 [Apache-2.0](../LICENSE)。第三方组件、字体和�
 
 - 演职员、设置和播放控制参考 Google 的 [JetStreamCompose](https://github.com/android/tv-samples/tree/c2987fd91dc64e4e9249bf421bef1860840f3898/JetStreamCompose)，Copyright 2023–2024 Google LLC，Apache License 2.0。Novum 调整了数据连接、品牌主题、功能入口、大字体和[遥控器焦点](android-tv-components.md)。未导入示例影视图或 Figma 社区素材。
 - [Inter](https://github.com/rsms/inter) 的 Regular、Medium 与 SemiBold 字体位于 `core/designsystem/src/main/res/font/`，采用 [SIL Open Font License 1.1](../core/designsystem/INTER-OFL.txt)。
-- 登录服务标识的来源与用途见[品牌资源](brand.md)。
+- [Jellyfin 服务图标](https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/SVG/icon-transparent.svg) 版权归 Jellyfin 贡献者，SVG 转 PNG，沿用 [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt)。其他服务标识见[品牌资源](brand.md)。
 
 ## 原生媒体组件
 

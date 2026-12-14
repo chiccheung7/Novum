@@ -11,6 +11,7 @@
     <string name="party_host_controls">你是房主，可控制播放、暂停、进度和视频版本。新成员加入时会暂停对齐，确认后恢复播放。</string>
     <string name="party_member_controls">正在跟随房主。音量、音轨、字幕和线路可独立调整。</string>
     <string name="party_open_player">进入同播播放</string>
+    <string name="party_member_fallback">成员 %1$d</string>
     <string name="party_member_online">%1$s · 在线</string>
     <string name="party_member_offline">%1$s · 离线</string>
     <string name="party_leave">退出同播房间</string>

@@ -3,10 +3,8 @@ package com.novum.tv.ui.screen.player
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -34,20 +32,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
-import androidx.tv.material3.ListItem
-import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.data.repository.uhd.WatchPartyMember
 import com.novum.tv.data.repository.uhd.WatchPartyRoom
 import com.novum.tv.data.repository.uhd.WatchPartyState
+import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumInitialFocus
+import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.icon.NovumIcons
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -150,26 +148,13 @@ private fun WatchPartyJoinForm(
                 imeAction = ImeAction.Done,
                 keyboardActions = KeyboardActions(onDone = { if (canJoin) onJoin() }),
             )
-            Button(
+            NovumButton(
                 onClick = onJoin,
                 enabled = canJoin,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).focusProperties { canFocus = canJoin },
-                shape = ButtonDefaults.shape(NovumShapes.Card),
-                scale = ButtonDefaults.scale(focusedScale = 1.03f),
-                contentPadding = PaddingValues(0.dp),
-                colors = ButtonDefaults.colors(
-                    containerColor = NovumPalette.SurfaceHigh,
-                    contentColor = NovumPalette.Paper,
-                    focusedContainerColor = NovumPalette.Paper,
-                    focusedContentColor = NovumPalette.Ink,
-                    disabledContainerColor = NovumPalette.Surface,
-                    disabledContentColor = NovumPalette.PaperFaint,
-                ),
+                centerContent = true,
             ) {
-                Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.Center) {
-                    Text(stringResource(if (busy) R.string.party_connecting else R.string.party_join), style = NovumType.ButtonLg)
-                }
+                Text(stringResource(if (busy) R.string.party_connecting else R.string.party_join), style = NovumType.ButtonLg)
             }
         }
     }
@@ -202,24 +187,16 @@ private fun WatchPartyRoomControls(
         }
         room.members.forEachIndexed { index, member ->
             key(member.userId) {
-                // A member is readable information; it must not advertise an empty click action.
-                var focused by remember(member.userId) { mutableStateOf(false) }
-                Surface(
-                    modifier = Modifier.fillMaxWidth()
-                        .then(if (!state.connected && state.busy && index == 0) Modifier.focusRequester(initialFocus) else Modifier)
-                        .onFocusChanged { focused = it.isFocused }
-                        .semantics(mergeDescendants = true) {}.focusable(),
-                    shape = NovumShapes.Card,
-                    border = if (focused) Border(BorderStroke(2.dp, NovumPalette.Paper), shape = NovumShapes.Card) else Border.None,
-                    colors = SurfaceDefaults.colors(containerColor = Color.Transparent, contentColor = NovumPalette.Paper),
-                ) {
-                    Text(stringResource(if (member.online) R.string.party_member_online else R.string.party_member_offline,
-                        member.name.ifBlank { member.userId }), style = NovumType.Body, modifier = Modifier.padding(16.dp))
-                }
+                val label = member.displayLabel(index)
+                WatchPartyMemberRow(
+                    name = label,
+                    online = member.online,
+                    focusRequester = initialFocus.takeIf { !state.connected && state.busy && index == 0 },
+                )
                 if (state.isHost && member.userId != room.hostId) {
-                    if (member.online) WatchPartyAction(stringResource(R.string.party_transfer, member.name),
+                    if (member.online) WatchPartyAction(stringResource(R.string.party_transfer, label),
                         enabled = !state.busy, onClick = { onTransfer(member.userId) })
-                    WatchPartyAction(stringResource(R.string.party_kick, member.name),
+                    WatchPartyAction(stringResource(R.string.party_kick, label),
                         enabled = !state.busy, onClick = { onKick(member.userId) })
                 }
             }
@@ -242,24 +219,45 @@ private fun WatchPartyAction(
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
 ) {
-    ListItem(
+    NovumOptionRow(
+        text = label,
         selected = false,
         enabled = enabled,
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .focusProperties { canFocus = enabled },
-        shape = ListItemDefaults.shape(NovumShapes.Card),
-        scale = ListItemDefaults.scale(focusedScale = 1.02f),
-        colors = ListItemDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = NovumPalette.Paper,
-            focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            disabledContentColor = NovumPalette.PaperFaint,
-        ),
-        headlineContent = { Text(label, style = NovumType.Body) },
+        modifier = Modifier.heightIn(min = 48.dp),
+        focusRequester = focusRequester,
+        alwaysOpaque = true,
+        textMaxLines = Int.MAX_VALUE,
     )
+}
+
+@Composable
+internal fun WatchPartyMember.displayLabel(index: Int): String =
+    name.trim().takeUnless { it.isBlank() || it.equals(userId, ignoreCase = true) }
+        ?: stringResource(R.string.party_member_fallback, index + 1)
+
+/** Read-only members stay reachable by remote, without advertising a click action. */
+@Composable
+internal fun WatchPartyMemberRow(
+    name: String,
+    online: Boolean,
+    focusRequester: FocusRequester? = null,
+    compact: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Surface(
+        modifier = Modifier.fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .semantics(mergeDescendants = true) {}.focusable(),
+        shape = NovumShapes.Card,
+        border = if (focused) Border(BorderStroke(NovumFocusTokens.OutlineWidth, NovumPalette.Paper),
+            shape = NovumShapes.Card) else Border.None,
+        colors = SurfaceDefaults.colors(containerColor = Color.Transparent, contentColor = NovumPalette.Paper),
+    ) {
+        Text(stringResource(if (online) R.string.party_member_online else R.string.party_member_offline, name),
+            style = NovumType.Body, modifier = Modifier.padding(if (compact) 8.dp else 16.dp))
+    }
 }
 
 private fun partyErrorResource(error: String): Int = when (error) {

@@ -6,12 +6,17 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -26,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -141,7 +147,7 @@ fun LoginScreen(
             LoginStep.ChooseMethod -> 126.dp
             LoginStep.ConfigureServer -> 88.dp
             // Align both methods' remember, submit and server controls on the TV canvas.
-            LoginStep.Authenticate -> if (codeLogin) 140.dp else 64.dp
+            LoginStep.Authenticate -> if (codeLogin) 144.dp else 64.dp
         }.coerceAtMost(maxHeight * .27f)
         Box(Modifier.fillMaxWidth().padding(horizontal = 58.dp).padding(top = 28.dp)) {
             NovumBrandLockup(height = 28.dp)
@@ -156,8 +162,15 @@ fun LoginScreen(
             LaunchedEffect(initial) { restoreEditFocus = false }
             Box(Modifier.fillMaxSize().padding(top = panelTop, bottom = 32.dp, start = 58.dp, end = 58.dp),
                 contentAlignment = Alignment.TopCenter) {
-                Column(Modifier.widthIn(max = if (choosing) 630.dp else 430.dp).fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                // 留出整行按钮放大时的绘制空间，表单本身仍为 430dp。
+                val focusInset = if (choosing) 0.dp else 8.dp
+                Column(Modifier.widthIn(max = when (state.step) {
+                    LoginStep.ChooseProvider -> 800.dp
+                    LoginStep.ChooseMethod -> 630.dp
+                    else -> 430.dp + focusInset * 2
+                }).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = focusInset, end = focusInset, bottom = 4.dp),
                     horizontalAlignment = if (choosing) Alignment.CenterHorizontally else Alignment.Start) {
                     Text(stringResource(when (state.step) {
                         LoginStep.ChooseProvider -> R.string.login_flow_provider_title
@@ -183,20 +196,10 @@ fun LoginScreen(
                                         onClick = { viewModel.selectProvider(provider.kind) },
                                         logo = when (provider.kind) {
                                             ServiceKind.Emby -> com.novum.tv.R.drawable.emby_service_logo
-                                            ServiceKind.Jellyfin -> null
+                                            ServiceKind.Jellyfin -> com.novum.tv.R.drawable.jellyfin_service_logo
                                             ServiceKind.UhdNow -> com.novum.tv.R.drawable.uhdnow_service_logo
                                         },
-                                        icon = if (provider.kind == ServiceKind.Jellyfin) NovumIcons.Server else null,
                                         modifier = Modifier.weight(1f).then(if (state.serviceKind == provider.kind) Modifier.focusRequester(first) else Modifier))
-                                }
-                            }
-                            com.novum.tv.cast.LocalCastReceiver.current?.let { receiver ->
-                                Spacer(Modifier.height(12.dp))
-                                Button(
-                                    onClick = { receiver.onChange(!receiver.enabled) },
-                                    colors = loginSecondaryButtonColors(),
-                                ) {
-                                    Text(stringResource(if (receiver.enabled) R.string.cast_disable else R.string.cast_enable))
                                 }
                             }
                         }
@@ -231,12 +234,13 @@ fun LoginScreen(
                             LoginError(errorText)
                             Spacer(Modifier.height(8.dp))
                             LoginPrimaryButton(stringResource(if (state.loading) R.string.login_flow_saving else R.string.login_flow_save_server),
-                                { keyboard?.hide(); viewModel.saveServer() }, Modifier.fillMaxWidth().focusRequester(submitFocus).fieldNavigation(up = portFocus), !state.loading)
+                                { keyboard?.hide(); viewModel.saveServer() }, Modifier.fillMaxWidth().focusRequester(submitFocus).fieldNavigation(up = portFocus),
+                                enabled = !state.loading, focusedScale = NovumFocusTokens.WideButtonScale)
                         }
                         LoginStep.Authenticate -> {
                             if (state.loginMethod == LoginMethod.Code) {
                                 UhdLoginCodeField(state.loginCode, viewModel::onLoginCodeChange, submit, enabled = !state.loading,
-                                    modifier = Modifier.focusRequester(first).fieldNavigation(down = rememberFocus))
+                                    modifier = Modifier.focusRequester(first).fieldNavigation(down = editFocus))
                             } else {
                                 LoginTextField(state.username, viewModel::onUsernameChange, stringResource(R.string.login_username), enabled = !state.loading,
                                     modifier = Modifier.focusRequester(first).fieldNavigation(down = passwordFocus),
@@ -244,22 +248,27 @@ fun LoginScreen(
                                 Spacer(Modifier.height(8.dp))
                                 LoginTextField(state.password, viewModel::onPasswordChange, stringResource(R.string.login_password), enabled = !state.loading,
                                     isPassword = true, keyboardType = KeyboardType.Password, imeAction = ImeAction.Done,
-                                    modifier = Modifier.focusRequester(passwordFocus).fieldNavigation(up = first, down = rememberFocus),
+                                    modifier = Modifier.focusRequester(passwordFocus).fieldNavigation(up = first, down = editFocus),
                                     keyboardActions = KeyboardActions(onDone = { submit() }))
                             }
                             LoginError(errorText)
-                            if (codeLogin) Spacer(Modifier.height(8.dp))
-                            LoginRemember(stringResource(R.string.login_remember_state), state.remember, viewModel::onRememberChange,
-                                enabled = !state.loading, modifier = Modifier.focusRequester(rememberFocus)
-                                    .fieldNavigation(up = if (state.loginMethod == LoginMethod.Code) first else passwordFocus, down = submitFocus))
-                            Spacer(Modifier.height(12.dp))
-                            LoginPrimaryButton(stringResource(if (state.loading) R.string.login_action_loading else R.string.login_action), submit,
-                                Modifier.width(216.dp)
-                                    .align(Alignment.CenterHorizontally).focusRequester(submitFocus)
-                                    .fieldNavigation(up = rememberFocus, down = editFocus), !state.loading)
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(8.dp))
                             LoginServerSummary(state.server, { keyboard?.hide(); viewModel.editServer() },
-                                Modifier.focusRequester(editFocus).fieldNavigation(up = submitFocus), !state.loading)
+                                Modifier.focusRequester(editFocus).fieldNavigation(
+                                    up = if (state.loginMethod == LoginMethod.Code) first else passwordFocus,
+                                    down = rememberFocus,
+                                ), !state.loading)
+                            Spacer(Modifier.height(8.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                LoginRemember(stringResource(R.string.login_remember_state), state.remember, viewModel::onRememberChange,
+                                    enabled = !state.loading, modifier = Modifier.weight(1f).focusRequester(rememberFocus)
+                                        .fieldNavigation(up = editFocus)
+                                        .focusProperties { right = submitFocus })
+                                LoginPrimaryButton(stringResource(if (state.loading) R.string.login_action_loading else R.string.login_action), submit,
+                                    Modifier.width(216.dp).heightIn(min = 48.dp).focusRequester(submitFocus)
+                                        .fieldNavigation(up = editFocus).focusProperties { left = rememberFocus }, !state.loading)
+                            }
                         }
                     }
                 }
@@ -312,7 +321,7 @@ private fun LoginChoiceGrid(content: @Composable RowScope.() -> Unit) {
         // verticalScroll clips the cross axis too. Keep the scaled cards and
         // their border inside its viewport, including the first and last card.
         val focusPadding = NovumFocusTokens.bleed(
-            maxOf(maxWidth / 2, cardHeight), scale = LOGIN_CHOICE_FOCUS_SCALE,
+            maxOf(maxWidth / 2, cardHeight),
         )
         Row(
             Modifier.fillMaxWidth().padding(focusPadding)
@@ -324,35 +333,39 @@ private fun LoginChoiceGrid(content: @Composable RowScope.() -> Unit) {
     }
 }
 
-private const val LOGIN_CHOICE_FOCUS_SCALE = 1.04f
-
 @Composable
 private fun LoginChoiceCard(title: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, logo: Int? = null, icon: ImageVector? = null) {
     val shape = RoundedCornerShape(12.dp)
     Card(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.legacyCardGlow(shape).semantics { role = Role.Button },
         shape = CardDefaults.shape(shape),
-        scale = CardDefaults.scale(focusedScale = LOGIN_CHOICE_FOCUS_SCALE),
+        scale = CardDefaults.scale(focusedScale = NovumFocusTokens.CardScale),
         colors = CardDefaults.colors(
             containerColor = NovumPalette.LoginSurface,
             contentColor = NovumPalette.LoginForeground,
-            focusedContainerColor = NovumPalette.LoginFocus,
-            focusedContentColor = NovumPalette.LoginBackground,
-            pressedContainerColor = NovumPalette.LoginFocus,
-            pressedContentColor = NovumPalette.LoginBackground,
+            focusedContainerColor = NovumPalette.Paper,
+            focusedContentColor = NovumPalette.Ink,
+            pressedContainerColor = NovumPalette.PaperPressed,
+            pressedContentColor = NovumPalette.Ink,
         ),
-        border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, NovumPalette.LoginOutline)),
-            focusedBorder = Border(BorderStroke(2.dp, NovumPalette.LoginForeground)),
-        ),
+        border = novumCardBorder(idle = Border(BorderStroke(1.dp, NovumPalette.LoginOutline))),
+        glow = novumCardGlow,
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(24.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            logo?.let { Image(painterResource(it), null, Modifier.size(48.dp)) }
-            icon?.let { Icon(it, null, Modifier.size(32.dp)) }
-            Text(title, style = NovumType.LoginChoice, color = LocalContentColor.current)
+        Row(Modifier.fillMaxWidth().heightIn(min = 132.dp).padding(horizontal = 8.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            logo?.let { Image(painterResource(it), null, Modifier.size(32.dp)) }
+            icon?.let { Icon(it, null, Modifier.size(28.dp)) }
+            BasicText(
+                title, maxLines = 1, softWrap = false,
+                style = NovumType.Section.copy(color = LocalContentColor.current),
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = NovumType.Caption.fontSize / LocalDensity.current.fontScale.coerceAtLeast(1f),
+                    maxFontSize = NovumType.Section.fontSize,
+                ),
+            )
         }
     }
 }
@@ -364,10 +377,10 @@ private fun LoginServerSummary(server: String, onEdit: () -> Unit, modifier: Mod
     Button(
         onClick = onEdit,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 44.dp).focusProperties { canFocus = enabled },
         shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1f),
-        colors = loginSecondaryButtonColors(),
+        scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.WideButtonScale),
+        colors = novumButtonColors(idle = NovumPalette.LoginSurface),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -389,13 +402,15 @@ private fun LoginProtocolField(protocol: String, onClick: () -> Unit, modifier: 
         Button(
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.fillMaxWidth().heightIn(min = 44.dp),
+            modifier = modifier.fillMaxWidth().heightIn(min = 44.dp).focusProperties { canFocus = enabled },
             shape = ButtonDefaults.shape(shape),
-            scale = ButtonDefaults.scale(focusedScale = 1.02f),
-            colors = loginSecondaryButtonColors(),
+            scale = ButtonDefaults.scale(focusedScale = NovumFocusTokens.WideButtonScale),
+            colors = novumButtonColors(idle = NovumPalette.LoginSurface),
             border = ButtonDefaults.border(
                 border = Border(BorderStroke(1.dp, NovumPalette.LoginOutline)),
-                focusedBorder = Border(BorderStroke(2.dp, NovumPalette.LoginForeground)),
+                focusedBorder = Border.None,
+                disabledBorder = Border.None,
+                focusedDisabledBorder = Border.None,
             ),
             contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
         ) {
@@ -406,18 +421,6 @@ private fun LoginProtocolField(protocol: String, onClick: () -> Unit, modifier: 
         }
     }
 }
-
-@Composable
-private fun loginSecondaryButtonColors() = ButtonDefaults.colors(
-    containerColor = NovumPalette.LoginSurface,
-    contentColor = NovumPalette.LoginForeground,
-    focusedContainerColor = NovumPalette.LoginFocus,
-    focusedContentColor = NovumPalette.LoginBackground,
-    pressedContainerColor = NovumPalette.LoginFocus,
-    pressedContentColor = NovumPalette.LoginBackground,
-    disabledContainerColor = NovumPalette.LoginSurface,
-    disabledContentColor = NovumPalette.LoginMuted,
-)
 
 @Composable
 private fun LoginProtocolDialog(protocol: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
@@ -431,16 +434,26 @@ private fun LoginProtocolDialog(protocol: String, onSelect: (String) -> Unit, on
                 Text(stringResource(R.string.login_flow_protocol), Modifier.padding(bottom = 8.dp),
                     style = NovumType.LoginChoice, color = NovumPalette.LoginForeground)
                 listOf("https", "http").forEach { item ->
-                    var focused by remember { mutableStateOf(false) }
+                    val selected = item == protocol
+                    val interactions = remember { MutableInteractionSource() }
+                    val focused by interactions.collectIsFocusedAsState()
+                    val pressed by interactions.collectIsPressedAsState()
+                    val content = if (pressed || focused) NovumPalette.LoginBackground else NovumPalette.LoginForeground
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .then(if (item == protocol) Modifier.focusRequester(first) else Modifier)
-                        .clip(RoundedCornerShape(8.dp)).background(if (focused) NovumPalette.LoginFocus else Color.Transparent)
-                        .onFocusChanged { focused = it.isFocused }
-                        .selectable(item == protocol, role = Role.RadioButton, onClick = { onSelect(item) })
+                        .then(if (selected) Modifier.focusRequester(first) else Modifier)
+                        .tvFocusScale(NovumFocusTokens.WideButtonScale)
+                        .clip(RoundedCornerShape(8.dp)).background(when {
+                            pressed -> NovumPalette.PaperPressed
+                            focused -> NovumPalette.LoginFocus
+                            selected -> NovumPalette.RowSelected
+                            else -> Color.Transparent
+                        })
+                        .selectable(selected, interactionSource = interactions, indication = null,
+                            role = Role.RadioButton, onClick = { onSelect(item) })
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.uppercase(), style = NovumType.LoginBody, color = if (focused) NovumPalette.LoginBackground else NovumPalette.LoginForeground)
-                        if (item == protocol) Icon(NovumIcons.Check, null, Modifier.size(20.dp), tint = if (focused) NovumPalette.LoginBackground else NovumPalette.LoginFocus)
+                        Text(item.uppercase(), style = NovumType.LoginBody, color = content)
+                        if (selected) Icon(NovumIcons.Check, null, Modifier.size(20.dp), tint = content)
                     }
                 }
             }
@@ -454,58 +467,50 @@ private fun LoginPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    focusedScale: Float = NovumFocusTokens.CompactButtonScale,
 ) {
-    val shape = RoundedCornerShape(26.dp)
-    Button(
+    NovumButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.fillMaxWidth().focusProperties { canFocus = enabled },
         enabled = enabled,
-        shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1f),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        colors = ButtonDefaults.colors(
-            containerColor = NovumPalette.LoginMuted,
-            contentColor = NovumPalette.LoginBackground,
-            focusedContainerColor = NovumPalette.LoginFocus,
-            focusedContentColor = NovumPalette.LoginBackground,
-            pressedContainerColor = NovumPalette.LoginFocus,
-            pressedContentColor = NovumPalette.LoginBackground,
-            disabledContainerColor = NovumPalette.LoginSurface,
-            disabledContentColor = NovumPalette.LoginMuted,
-        ),
-        border = ButtonDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, NovumPalette.LoginForeground)),
-        ),
+        centerContent = true,
+        scale = ButtonDefaults.scale(focusedScale = focusedScale, pressedScale = 1f),
+        idle = NovumPalette.LoginSurface,
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            Text(text, style = NovumType.LoginBody, color = LocalContentColor.current)
-        }
+        Text(text, style = NovumType.ButtonLg)
     }
 }
 
 @Composable
 private fun LoginRemember(text: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    var focused by remember { mutableStateOf(false) }
+    val interactions = remember { MutableInteractionSource() }
+    val focused by interactions.collectIsFocusedAsState()
+    val pressed by interactions.collectIsPressedAsState()
+    val content = when {
+        !enabled -> NovumPalette.PaperFaint
+        focused || pressed -> NovumPalette.LoginBackground
+        else -> NovumPalette.LoginForeground
+    }
     val shape = RoundedCornerShape(4.dp)
-    Row(modifier.heightIn(min = 28.dp).clip(shape)
-        .background(if (focused) NovumPalette.LoginSurface else Color.Transparent)
-        .border(if (focused) 1.dp else 0.dp, if (focused) NovumPalette.LoginFocus else Color.Transparent, shape)
-        .onFocusChanged { focused = it.isFocused }.semantics { contentDescription = text }
-        .onPreviewKeyEvent {
-            when {
-                !enabled || it.type != KeyEventType.KeyDown -> false
-                it.key == Key.DirectionLeft -> { if (checked) onCheckedChange(false); true }
-                it.key == Key.DirectionRight -> { if (!checked) onCheckedChange(true); true }
-                else -> false
-            }
-        }.toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
-        .padding(horizontal = 6.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.heightIn(min = 48.dp)
+        .tvFocusScale(NovumFocusTokens.WideButtonScale)
+        .clip(com.novum.tv.ui.theme.NovumShapes.Pill).background(when {
+            !enabled -> NovumPalette.GlassDisabled
+            pressed -> NovumPalette.PaperPressed
+            focused -> NovumPalette.LoginFocus
+            else -> Color.Transparent
+        })
+        .semantics { contentDescription = text }
+        .toggleable(checked, interactionSource = interactions, indication = null,
+            enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+        .padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(19.dp).clip(shape)
-            .background(if (checked) NovumPalette.LoginFocus else Color.Transparent)
-            .border(1.dp, NovumPalette.LoginMuted, shape), contentAlignment = Alignment.Center) {
-            if (checked) Icon(NovumIcons.Check, null, Modifier.size(15.dp), tint = NovumPalette.LoginBackground)
+            .background(if (checked) content else Color.Transparent)
+            .border(1.dp, content, shape), contentAlignment = Alignment.Center) {
+            if (checked) Icon(NovumIcons.Check, null, Modifier.size(15.dp),
+                tint = if (enabled && (focused || pressed)) NovumPalette.LoginForeground else NovumPalette.LoginBackground)
         }
-        Text(text, style = NovumType.LoginCaption, color = NovumPalette.LoginForeground)
+        Text(text, style = NovumType.LoginCaption, color = content)
     }
 }
 

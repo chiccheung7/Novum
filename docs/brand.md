@@ -16,4 +16,4 @@ node tools/brand/generate.cjs
 
 ## 服务标识
 
-登录页保留 Emby 与 UHDNow 官方图标，Jellyfin 使用应用内服务器图形。Emby 图标来自 [Emby 官网](https://emby.media/android-chrome-192x192.png)，UHDNow 图标来自 [UHDNow 官网](https://uhdnow.com/pwa/v1/icon-512.png)。这些商标只用于说明连接目标，不属于 Novum 许可，也不表示服务方背书。
+登录页使用三个服务的官方标识。[Jellyfin 图标](https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/SVG/icon-transparent.svg) 由 Jellyfin 贡献者创作，按 [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt) 分发，仅将 SVG 等比例导出为透明 PNG，保留原色。Emby 图标来自 [Emby 官网](https://emby.media/android-chrome-192x192.png)，UHDNow 图标来自 [UHDNow 官网](https://uhdnow.com/pwa/v1/icon-512.png)。这些商标只用于说明连接目标，不属于 Novum 许可，也不表示服务方背书。

@@ -64,6 +64,40 @@ class WatchPartyPanelFocusTest {
     }
 
     @Test
+    fun drawerBusyWhileReconnectingFocusesTheFirstMemberInsteadOfDisabledActions() {
+        val state = mutableStateOf(WatchPartyState(room = ROOM, reconnecting = true, busy = true))
+        show(state)
+        composeRule.onNodeWithText("进入同播播放").assertIsNotEnabled()
+        composeRule.onNodeWithText("退出同播房间").assertIsNotEnabled()
+        composeRule.onNodeWithText("fixture-host · 在线").assertIsFocused()
+        composeRule.runOnIdle { state.value = state.value.copy(busy = false) }
+        press("fixture-host · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("退出同播房间").assertIsFocused()
+    }
+
+    @Test
+    fun missingMemberNamesUseTheSameNumberOnTheRowAndHostActions() {
+        val room = ROOM.copy(members = listOf(
+            WatchPartyMember("host", "host", online = true, status = "ready"),
+            WatchPartyMember("internal-guest-id", " ", online = true, status = "ready"),
+        ))
+        var target = ""
+        show(mutableStateOf(WatchPartyState(room = room, connected = true, isHost = true)),
+            onTransfer = { target = it })
+        composeRule.onNodeWithText("internal-guest-id", substring = true).assertDoesNotExist()
+        press("进入同播播放", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("成员 1 · 在线").assertIsFocused()
+        press("成员 1 · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("成员 2 · 在线").assertIsFocused()
+        press("成员 2 · 在线", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("移交房主给 成员 2").assertIsFocused()
+        press("移交房主给 成员 2", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        composeRule.runOnIdle { assertEquals("internal-guest-id", target) }
+        press("移交房主给 成员 2", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithText("移出 成员 2").assertIsFocused()
+    }
+
+    @Test
     fun joiningAReconnectingRoomHasAnEnabledFocusTargetAndReconnectPreservesMemberFocus() {
         val state = mutableStateOf(WatchPartyState())
         show(state)

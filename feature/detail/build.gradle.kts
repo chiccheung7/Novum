@@ -40,7 +40,6 @@ kotlin {
 dependencies {
     testImplementation(project(":core:testing"))
     testImplementation(libs.androidx.compose.ui.test.junit4)
-    testImplementation(libs.coil.compose)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)
@@ -49,6 +48,7 @@ dependencies {
     implementation(project(":core:designsystem"))
     implementation(libs.androidx.tv.material)
     implementation(libs.androidx.compose.foundation)
+    implementation(libs.coil.compose)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

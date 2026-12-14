@@ -40,7 +40,9 @@ import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.model.Episode
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.VideoSpec
@@ -62,6 +64,54 @@ import org.robolectric.annotation.GraphicsMode
 class PlayerSettingsDrawerFocusTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun tabStripKeepsHorizontalFocusNavigationWithoutOverflowGlyphs() {
+        composeRule.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerSettingsDrawer(
+                        visible = true,
+                        initialTab = DrawerTab.Episodes,
+                        onTabsFocusChanged = {},
+                        watchPartyAvailable = true,
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        audioTracks = emptyList(),
+                        textTracks = emptyList(),
+                        passthrough = false,
+                        plan = PlaybackPlan(
+                            url = "https://example.test/video",
+                            method = PlayMethod.DirectPlay,
+                            audioTracks = emptyList(),
+                            subtitleTracks = emptyList(),
+                            subtitles = emptyList(),
+                            durationMs = null,
+                            startPositionMs = 0,
+                        ),
+                        title = "Playback drawer test",
+                        subtitle = "",
+                        audioLabel = "",
+                        subtitleLabel = "",
+                        onSelectAudio = {},
+                        onSelectText = {},
+                        onTogglePassthrough = {},
+                        versions = listOf(MediaVersionOption("v1", label = "Version 1"), MediaVersionOption("v2", label = "Version 2")),
+                        playbackSettings = AppSettings(),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("选集").assertIsFocused()
+        composeRule.onNodeWithText("‹").assertDoesNotExist()
+        composeRule.onNodeWithText("›").assertDoesNotExist()
+
+        listOf("选集" to "版本", "版本" to "简介", "简介" to "字幕", "字幕" to "弹幕",
+            "弹幕" to "同播", "同播" to "音轨", "音轨" to "信息", "信息" to "播放").forEach { (from, to) ->
+            press(from, NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+            composeRule.onNodeWithText(to).assertIsFocused()
+        }
+    }
 
     @Test
     fun drawerKeepsFocusInsideUntilClosedAndAllowsTabToContentNavigation() {

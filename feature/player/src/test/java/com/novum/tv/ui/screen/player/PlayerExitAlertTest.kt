@@ -108,6 +108,9 @@ class PlayerExitAlertTest {
         assertEquals(540f, alert.height, 1f)
         assertEquals(alert.center.x, title.center.x, 1f)
         assertTrue(title.bottom < message.top && message.bottom < exitBounds.top)
+        assertEquals(172f, exitBounds.width, 1f)
+        assertEquals(52f, exitBounds.height, 1f)
+        assertTrue("Focused controls remain separated", cancelBounds.left - exitBounds.right >= 16f)
         assertEquals(alert.center.x, (exitBounds.left + cancelBounds.right) / 2f, 1f)
         cancel.assertIsFocused()
         val initialPreview = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/player-current-exit-cancel.png")
@@ -117,6 +120,8 @@ class PlayerExitAlertTest {
                 .compress(Bitmap.CompressFormat.PNG, 100, it)
         }
         saveHotspots(initialPreview)
+        cancel.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        exit.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
         cancel.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
         exit.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals(1, exits) }
@@ -162,7 +167,8 @@ class PlayerExitAlertTest {
             }
         }
         compose.mainClock.advanceTimeBy(500)
-        compose.onNodeWithText("取消").assertIsFocused().performKeyInput { pressKey(Key.Back) }
+        compose.onNodeWithText("取消").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        compose.onNodeWithText("退出").assertIsFocused().performKeyInput { pressKey(Key.Back) }
         compose.onNodeWithTag("player-exit-alert").assertDoesNotExist()
         assertEquals(0, exits)
     }

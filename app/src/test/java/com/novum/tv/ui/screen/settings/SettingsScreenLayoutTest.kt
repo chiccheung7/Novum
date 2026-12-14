@@ -21,7 +21,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -41,7 +45,11 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.line.LineProbe
+import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.model.MediaLibrary
+import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.BuildConfig
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
@@ -82,15 +90,15 @@ class SettingsScreenLayoutTest {
 
     @Test
     fun currentFullSettingsPagesRenderWithProductionNavigation() {
-        showSettings(includeNavigation = true)
+        showSettings(includeNavigation = true, session = previewSession())
         savePreview("current-settings-account.png")
         selectSection("首页与外观")
+        composeRule.onNodeWithText("电影").assertIsDisplayed()
         savePreview("current-settings-appearance.png")
         selectSection("播放设置")
         savePreview("current-settings-playback.png")
         selectSection("字幕与弹幕")
         savePreview("current-settings-subtitles.png")
-        composeRule.onNodeWithText("弹幕").performScrollTo()
         composeRule.onNodeWithContentDescription("弹幕开关").performScrollTo()
             .performSemanticsAction(SemanticsActions.RequestFocus)
         savePreview("current-settings-danmaku.png")
@@ -129,8 +137,8 @@ class SettingsScreenLayoutTest {
         selectSection("字幕与弹幕")
         composeRule.onNodeWithContentDescription("默认开启字幕").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("弹幕开关").assertExists()
-        composeRule.onNodeWithText("字幕与音轨").assertIsDisplayed()
-        composeRule.onNodeWithText("弹幕").assertExists()
+        composeRule.onNodeWithText("字幕与音轨").assertDoesNotExist()
+        composeRule.onNodeWithText("弹幕").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("默认开启字幕")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput {
@@ -142,7 +150,7 @@ class SettingsScreenLayoutTest {
         }
         composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
         // The page identity remains visible at the end of a long settings list.
-        composeRule.onNode(hasText("字幕与弹幕") and !hasClickAction()).assertIsDisplayed()
+        composeRule.onNodeWithText("字幕与弹幕").assertIsSelected()
         savePreview("settings-subtitles-danmaku.png")
         composeRule.onNodeWithText("首选字幕语言").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("弹幕大小").performScrollTo().assertIsDisplayed()
@@ -204,7 +212,7 @@ class SettingsScreenLayoutTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 NovumTheme {
-                    Box(Modifier.width(600.dp)) { SettingRow(label, value, {}) }
+                    Box(Modifier.width(600.dp)) { SettingsRow(label, value, {}) }
                 }
             }
         }
@@ -243,7 +251,7 @@ class SettingsScreenLayoutTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                 NovumTheme {
-                    Box(Modifier.width(432.dp)) { SettingRow("播放线路", value, {}) }
+                    Box(Modifier.width(432.dp)) { SettingsRow("播放线路", value, {}) }
                 }
             }
         }
@@ -299,14 +307,30 @@ class SettingsScreenLayoutTest {
         composeRule.onAllNodesWithText("line.example", substring = true).assertCountEquals(0)
     }
 
-    @Test
-    fun accountInfoAndActionShareLabelAndValueEdges() {
-        showSettings()
+    private object PreviewLibraries : MediaRepository by NoopMediaRepository {
+        override suspend fun libraries() = NovumResult.Success(listOf(
+            MediaLibrary("movies", "电影", "movies", null, null),
+            MediaLibrary("recent", "全库追新", null, null, null),
+        ))
+    }
 
-        val label = textBounds("退出登录")
+    private fun previewSession() = SessionHolder().apply {
+        update(Session("https://preview.example", "demo", "account-123", "小满", "", "device"))
+    }
+
+    @Test
+    fun accountShowsANameAndNoDuplicateLabelsOrUserId() {
+        showSettings(session = previewSession())
+
+        val label = textBounds("当前登录")
         assertTrue("分类标识位于设置列表左侧", sidebarBounds("账户信息").right < label.left)
         assertEquals("只读行与动作行标签同列", label.left, textBounds("用户名").left, 0.5f)
-        assertEquals("只读行与动作行尾值同列", textBounds("退出").right, textBounds("未登录").right, 0.5f)
+        composeRule.onNodeWithText("小满").assertIsDisplayed()
+        composeRule.onNodeWithText("account-123").assertDoesNotExist()
+        composeRule.onNodeWithText("退出").assertDoesNotExist()
+        assertTrue(label.right < composeRule.onNodeWithText("退出登录").fetchSemanticsNode().boundsInRoot.left)
+        composeRule.onAllNodesWithText("账户信息").assertCountEquals(1)
+        composeRule.onNodeWithText("用户名、订阅与使用情况").assertDoesNotExist()
 
         savePreview("settings-account.png")
     }
@@ -317,7 +341,9 @@ class SettingsScreenLayoutTest {
         selectSection("关于")
 
         composeRule.onAllNodesWithContentDescription("Novum").assertCountEquals(0)
-        composeRule.onNodeWithText("Novum").assertIsDisplayed()
+        composeRule.onNodeWithText("Novum").assertDoesNotExist()
+        composeRule.onNodeWithText("架构版本").assertDoesNotExist()
+        composeRule.onNodeWithText("检查 GitHub 稳定版").assertDoesNotExist()
         composeRule.onNodeWithText("版本号").assertIsDisplayed()
         composeRule.onNodeWithText(BuildConfig.VERSION_NAME).assertIsDisplayed()
         composeRule.onNodeWithText("检查更新").assertIsDisplayed()
@@ -365,11 +391,12 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun homeRecommendationsExposeTheDefaultSourceAndPersistentRewatchSwitch() {
+    fun emptyLibrariesKeepTheRewatchSettingUsable() {
         showSettings()
         selectSection("首页与外观")
         composeRule.onNodeWithText("推荐来源").assertIsDisplayed()
-        composeRule.onNodeWithText("默认（首个媒体库）").assertIsDisplayed()
+        composeRule.onNodeWithText("暂无可用媒体库").assertIsDisplayed()
+        composeRule.onNodeWithText("推荐来源").assertHasNoClickAction()
         val rewatch = composeRule.onNodeWithContentDescription("包含已看作品")
         assertEquals("关", rewatch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         rewatch.performSemanticsAction(SemanticsActions.OnClick)
@@ -406,7 +433,7 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun playbackActionsSwitchesSteppersAndGroupsShareTheSameColumns() {
+    fun playbackLabelsRemainStaticAndOnlyTheAlignedValuesAreClickable() {
         showSettings()
         selectSection("播放设置")
 
@@ -414,19 +441,20 @@ class SettingsScreenLayoutTest {
         assertTrue("分类标识位于设置列表左侧", sidebarBounds("播放设置").right < actionLabel.left)
         composeRule.onAllNodesWithText("播放内核").assertCountEquals(0)
         composeRule.onAllNodesWithText("播放模式").assertCountEquals(0)
-        val valueRight = textBounds("默认").right
-        val actionRow = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
+        val actionRow = composeRule.onNodeWithContentDescription("优先视频质量")
             .fetchSemanticsNode().boundsInRoot
         composeRule.onAllNodesWithText("匹配视频刷新率").assertCountEquals(0)
         composeRule.onNodeWithContentDescription("多线程缓冲").performScrollTo()
         val switchRow = composeRule.onNodeWithContentDescription("多线程缓冲")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals("动作与开关采用同一整行焦点宽度", actionRow.left, switchRow.left, 0.5f)
-        assertEquals("动作与开关采用同一整行焦点宽度", actionRow.right, switchRow.right, 0.5f)
-        assertEquals("行尾值保留20dp内边距", actionRow.right - 20f, valueRight, 0.5f)
-        composeRule.onNodeWithContentDescription("快进 / 快退步长").performScrollTo()
+        assertTrue("Only the value is inside the focus target", actionLabel.right < actionRow.left)
+        composeRule.onNodeWithText("优先视频质量").assertHasNoClickAction()
+        composeRule.onNodeWithText("多线程缓冲").assertHasNoClickAction()
+        assertEquals("开关和选项的右侧对齐", actionRow.right, switchRow.right, 0.5f)
+        val seek = composeRule.onNodeWithContentDescription("快进 / 快退步长").performScrollTo()
         assertEquals("快进 / 快退步长 应与动作行标签同列", actionLabel.left, textBounds("快进 / 快退步长").left, 0.5f)
-        assertEquals("调节行与动作行尾值同列", valueRight, textBounds("10 秒").right, 0.5f)
+        assertEquals(actionRow.right, seek.fetchSemanticsNode().boundsInRoot.right, 0.5f)
+        assertEquals("10 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
         assertHintAbsent("播放行为")
         assertHintAbsent("弹幕显示")
         assertHintAbsent("这些选项影响后续播放；音频直通还取决于电视和音响支持。")
@@ -436,29 +464,33 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun fullPreferenceRowsKeepDpadFocusAndFixedPageHeadingWhileAdjusting() {
+    fun dpadMovesBetweenValuesAndLeftReturnsToTheSectionWithoutEditing() {
         showSettings()
         selectSection("播放设置")
-        val headingTop = textBounds("播放设置").top
-        val action = composeRule.onNode(hasText("优先视频质量") and hasClickAction())
-        action.performSemanticsAction(SemanticsActions.RequestFocus).performKeyInput {
-            keyDown(Key.DirectionDown); keyUp(Key.DirectionDown)
-        }
+        val category = composeRule.onNode(hasText("播放设置") and hasClickAction())
+        val action = composeRule.onNodeWithContentDescription("优先视频质量")
+        action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         val switch = composeRule.onNodeWithContentDescription("多线程缓冲")
-        switch.assertIsFocused().performKeyInput {
-            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
-        }
+        switch.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals("关", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        switch.performKeyInput { pressKey(Key.DirectionRight) }
         switch.assertIsFocused()
-        assertEquals("开", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        switch.performKeyInput { repeat(3) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) } }
-        val stepper = composeRule.onNodeWithContentDescription("快进 / 快退步长")
-        stepper.assertIsFocused().assertIsDisplayed().performKeyInput {
-            keyDown(Key.DirectionRight); keyUp(Key.DirectionRight)
-        }
-        stepper.assertIsFocused()
-        assertEquals("15 秒", stepper.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
-        composeRule.onNode(hasText("播放设置") and !hasClickAction()).assertIsDisplayed()
-        assertEquals(headingTop, textBounds("播放设置").top, 0.5f)
+        assertEquals("关", switch.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        switch.performKeyInput { pressKey(Key.DirectionLeft) }
+        category.assertIsFocused().assertIsSelected().performKeyInput { pressKey(Key.DirectionRight) }
+        switch.assertIsFocused().performKeyInput { repeat(3) { pressKey(Key.DirectionDown) } }
+        val seek = composeRule.onNodeWithContentDescription("快进 / 快退步长")
+        seek.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNode(hasText("10 秒") and hasAnyAncestor(isDialog())).assertIsFocused().assertIsSelected()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        assertEquals("10 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        composeRule.onNode(hasText("15 秒") and hasAnyAncestor(isDialog())).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        seek.assertIsFocused()
+        assertEquals("15 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        seek.performKeyInput { pressKey(Key.DirectionLeft) }
+        category.assertIsFocused().assertIsSelected()
+        assertEquals("15 秒", seek.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
     }
 
     @Test
@@ -494,27 +526,31 @@ class SettingsScreenLayoutTest {
     }
 
     @Test
-    fun rightPaneActionLabelsAndValuesStayBrightAcrossFocusChanges() {
+    fun rightPaneActionsMaintainContrastAcrossFocusChanges() {
         composeRule.setContent {
             NovumTheme {
                 Column {
-                    SettingRow("画质", "当前画质", {})
-                    SettingRow("播放线路", "当前线路", {})
+                    SettingsRow("画质", "当前画质", {})
+                    SettingsRow("播放线路", "当前线路", {})
                 }
             }
         }
-        fun assertBright(text: String) {
+        fun assertColor(text: String, focused: Boolean) {
             val results = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(text, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            assertEquals(NovumPalette.Paper, results.single().layoutInput.style.color)
+            assertEquals(if (focused) NovumPalette.Ink else NovumPalette.Paper, results.single().layoutInput.style.color)
         }
-        composeRule.onNode(hasText("画质") and hasClickAction())
+        composeRule.onNodeWithContentDescription("画质")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        listOf("画质", "当前画质", "播放线路", "当前线路").forEach(::assertBright)
-        composeRule.onNode(hasText("播放线路") and hasClickAction())
+        assertColor("画质", focused = false)
+        assertColor("当前画质", focused = true)
+        listOf("播放线路", "当前线路").forEach { assertColor(it, focused = false) }
+        composeRule.onNodeWithContentDescription("播放线路")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        listOf("画质", "当前画质", "播放线路", "当前线路").forEach(::assertBright)
+        listOf("画质", "当前画质").forEach { assertColor(it, focused = false) }
+        assertColor("播放线路", focused = false)
+        assertColor("当前线路", focused = true)
     }
 
     private fun showSettings(
@@ -536,6 +572,7 @@ class SettingsScreenLayoutTest {
             toast = RecordingToastSink(),
             logger = NoopNovumLogger,
             appContext = context,
+            mediaRepository = if (includeNavigation) PreviewLibraries else null,
         )
         val lines = LinePickerViewModel(
             sessionHolder = session,

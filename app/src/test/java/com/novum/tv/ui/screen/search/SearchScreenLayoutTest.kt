@@ -12,6 +12,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasSetTextAction
@@ -105,7 +109,8 @@ class SearchScreenLayoutTest {
     fun recentSearchesUseReadableListRowsInsteadOfAnotherChipStrip() {
         showSearch(listOf("云初令", "钢铁侠2", "喜人奇妙夜"))
         composeRule.onNodeWithText("最近搜索").assertIsDisplayed()
-        val first = composeRule.onNodeWithText("云初令").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val first = composeRule.onNodeWithText("云初令").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)).fetchSemanticsNode().boundsInRoot
         val second = composeRule.onNodeWithText("钢铁侠2").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals(first.left, second.left, 1f)
         assertTrue("搜索记录以列表纵向排列", second.top >= first.bottom)
@@ -124,6 +129,8 @@ class SearchScreenLayoutTest {
         assertTrue("语音按钮与输入、分类互不遮挡", input.right < voice.left && voice.right < scope.left)
         assertTrue("输入框仍有足够空间编辑片名", input.width >= 300f)
         composeRule.onNode(hasSetTextAction()).performKeyInput { pressKey(Key.DirectionDown) }
+        val focusedVoice = composeRule.onNodeWithTag("search-voice-button").assertIsFocused().fetchSemanticsNode().boundsInRoot
+        assertTrue("聚焦语音按钮后仍不遮挡邻接控件", input.right < focusedVoice.left && focusedVoice.right < scope.left)
         composeRule.onNodeWithTag("search-voice-button").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.onNodeWithTag("search-category-button").assertIsFocused()

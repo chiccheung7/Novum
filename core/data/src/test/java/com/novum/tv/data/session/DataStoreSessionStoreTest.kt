@@ -53,12 +53,18 @@ class DataStoreSessionStoreTest {
     fun nativeCodeSessionRestoresWithoutInventingAnEmbyUserIdOrSavingTheCode() = runTest {
         val dataStore = createDataStore()
         val store = DataStoreSessionStore(dataStore, cipher)
+        val named = Session("https://access.example", "password-session", "101", "观影者", "UHDNow", "fixture-device",
+            ServiceKind.UhdNow)
+        store.saveSession(named, "previous-password")
+        assertEquals("观影者", DataStoreSessionStore(dataStore, cipher).load()?.userName)
         val native = Session("https://access.example", "fixture-native-token", "", "", "UHDNow", "fixture-device",
             ServiceKind.UhdNow, "2027-01-01T00:00:00Z")
         store.saveSession(native)
         val restored = store.load()!!
         assertEquals(ServiceKind.UhdNow, restored.serviceKind)
         assertEquals("", restored.userId)
+        assertEquals("", restored.userName)
+        assertEquals("", store.lastUsername())
         assertEquals(native.token, restored.token)
         assertEquals(native.expiresAt, restored.expiresAt)
         assertTrue(store.shouldRememberCredentials())

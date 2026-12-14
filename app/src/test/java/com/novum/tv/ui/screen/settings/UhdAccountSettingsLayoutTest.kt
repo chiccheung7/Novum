@@ -5,6 +5,7 @@ import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.rememberScrollState
@@ -47,9 +48,9 @@ class UhdAccountSettingsLayoutTest {
             scroll = rememberScrollState()
             CompositionLocalProvider(LocalDensity provides Density(1f, 1f)) {
                 NovumTheme {
-                    Box(Modifier.requiredSize(800.dp, 450.dp)) {
-                        Box(Modifier.fillMaxSize().verticalScroll(scroll)) {
-                            UhdAccountContent(accountState(), onRefresh = {})
+                    Box(Modifier.requiredSize(800.dp, 210.dp)) {
+                        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                            UhdAccountContent(accountState(), userName = "小满", modifier = Modifier.revealHeaderOnUp(scroll), onRefresh = {})
                         }
                     }
                 }
@@ -57,20 +58,13 @@ class UhdAccountSettingsLayoutTest {
         }
 
         val usage = composeRule.onNodeWithContentDescription("订阅与用量")
-        val device = composeRule.onNodeWithContentDescription("设备与权限")
-        val status = composeRule.onNodeWithContentDescription("数据状态")
+        val refresh = composeRule.onNodeWithText("刷新")
         usage.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
-        usage.performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)))
-        device.assertIsFocused()
-        device.performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)))
-        status.assertIsFocused().assertIsDisplayed()
-        composeRule.runOnIdle { assertTrue("DPAD must bring the lower read-only block into view", scroll.value > 0) }
-
-        status.performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
-        device.assertIsFocused()
-        device.performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
-        usage.assertIsFocused().assertIsDisplayed()
-        composeRule.onNodeWithText("套餐").assertIsDisplayed()
+        refresh.assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { assertTrue("DPAD must bring refresh into view", scroll.value > 0) }
+        refresh.performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
+        refresh.assertIsFocused()
+        composeRule.onNodeWithText("用户名").assertIsDisplayed()
         composeRule.runOnIdle { assertTrue("DPAD Up must return to the top information block", scroll.value <= 14) }
     }
 
@@ -82,7 +76,12 @@ class UhdAccountSettingsLayoutTest {
         composeRule.onAllNodesWithText("UHDNow 账户").assertCountEquals(0)
         composeRule.onAllNodesWithText("团队管理").assertCountEquals(0)
         composeRule.onAllNodesWithText("集合显示与排列").assertCountEquals(0)
-        composeRule.onNodeWithText("账户信息").assertExists()
+        composeRule.onNodeWithText("刷新").assertExists()
+        composeRule.onNodeWithText("套餐").assertExists()
+        composeRule.onNodeWithText("流量").assertExists()
+        for (text in listOf("账户信息", "账户 ID", "用户名", "流量更新时间", "数据状态", "下载权限", "自动续订", "登录设备上限")) {
+            composeRule.onAllNodesWithText(text).assertCountEquals(0)
+        }
     }
 
     private fun accountState() = NativeAccountState(
@@ -98,6 +97,5 @@ class UhdAccountSettingsLayoutTest {
             put("limit_bytes", 1_073_741_824_000L)
             put("updated_at", "2026-12-07T12:34:56Z")
         },
-        checkedAt = "2026-12-07T12:35:00Z",
     )
 }

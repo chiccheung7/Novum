@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -61,7 +62,7 @@ class DetailActionVisualTest {
     fun renderMovieActions() = render(episode = null, filename = "detail-movie-actions.png")
 
     @Test
-    fun favoritedMovieKeepsTheSameBackgroundAsItsSiblingActions() = render(
+    fun favoritedMovieUsesTheSelectedBackground() = render(
         episode = null,
         filename = "detail-favorited-movie-actions.png",
         isFavorite = true,
@@ -148,11 +149,10 @@ class DetailActionVisualTest {
             view.invalidate()
             view.draw(Canvas(bitmap))
             // Sample inside the pill, away from its outline and centered icon.
-            // A selected heart must use the same glass as an ordinary action;
-            // only its glyph/tint and selected semantics express the saved state.
+            val idleColor = bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt())
             assertEquals(
-                "Favorite and watched actions share the same idle background",
-                bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt()),
+                "Only a saved favorite has the solid selected background",
+                if (isFavorite) NovumPalette.SurfaceHigh.toArgb() else idleColor,
                 bitmap.getPixel(favorite.center.x.toInt(), (favorite.top + 10f).toInt()),
             )
             val output = RepoPaths.root.resolve("build/reports/ui-preview/$filename")

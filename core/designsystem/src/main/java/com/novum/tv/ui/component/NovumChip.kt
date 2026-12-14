@@ -19,8 +19,7 @@ import com.novum.tv.ui.theme.NovumType
 /**
  * 单选芯片：供筛选/排序条与播放器设置抽屉 tab 共用。
  *
- * 未选中 = 玻璃黑底 + 灰字；选中未聚焦 = **淡白底 + Paper 字**（不再画底部短线：
- * 短线和底色叠在一起反而显脏，底色本身已经足够区分）；聚焦时白底黑字。
+ * 选中用浅底，聚焦用白底黑字，按下用浅灰。
  * 由官方 TV FilterChip 提供聚焦、点击和选中语义；Pill 形状与配色由主题参数提供。
  * 不缩放，焦点反馈由底色表达。
  *
@@ -63,9 +62,9 @@ fun NovumChip(
             focusedContentColor = NovumPalette.Ink,
             focusedSelectedContainerColor = NovumPalette.Paper,
             focusedSelectedContentColor = NovumPalette.Ink,
-            pressedContainerColor = NovumPalette.Paper,
+            pressedContainerColor = NovumPalette.PaperPressed,
             pressedContentColor = NovumPalette.Ink,
-            pressedSelectedContainerColor = NovumPalette.Paper,
+            pressedSelectedContainerColor = NovumPalette.PaperPressed,
             pressedSelectedContentColor = NovumPalette.Ink,
         ),
         scale = FilterChipDefaults.scale(focusedScale = 1f),

@@ -104,7 +104,7 @@ class UhdTeamNavigationTest {
                 }
             }
             composeRule.onNodeWithText("返回").assertIsFocused()
-            composeRule.onNodeWithText("fixture-member").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            composeRule.onNodeWithContentDescription("fixture-member").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(5_000) {
                 composeRule.runOnIdle {
                     assertNull(model.state.value.error)
@@ -114,8 +114,10 @@ class UhdTeamNavigationTest {
             composeRule.onNodeWithText("返回").assertIsFocused()
             composeRule.onNodeWithText("返回").performKeyInput { pressKey(Key.DirectionDown) }
             composeRule.onNodeWithText("编辑成员").assertIsFocused()
-            composeRule.onNodeWithContentDescription("成员概览").performScrollTo()
-                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.onNodeWithText("永久删除账号").performScrollTo()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .performKeyInput { pressKey(Key.DirectionDown) }.assertIsFocused()
+            composeRule.onNodeWithText("当期流量").assertIsDisplayed()
             composeRule.onNodeWithText("返回").performScrollTo()
                 .performSemanticsAction(SemanticsActions.RequestFocus)
             composeRule.onNodeWithText("设置密码").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)

@@ -90,6 +90,24 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
+    fun resumeUsesPlaybackLogoOrTheMatchingSeriesArtworkWithoutExtraRequests() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/collection/items") ->
+                """{"items":[{"id":"show","type":"tv","title":"Show","logo_url":"/show.png"}]}"""
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"ep","item_type":"episode","media_id":"show","title":"Episode","position_ms":30000,"duration":120},
+                    {"item_id":"movie","item_type":"movie","title":"Movie","logo_url":"/film.png"}],"next_up":[]}"""
+            else -> homeResponse(request)
+        } }
+        val feed = (fixture.repository().feed() as NovumResult.Success).value
+        val entries = feed.resume!!.items
+        assertTrue(entries.first().logoUrl!!.endsWith("/show.png"))
+        assertEquals(.25f, entries.first().progress!!, .001f)
+        assertTrue(entries.last().logoUrl!!.endsWith("/film.png"))
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/tv/show") })
+    }
+
+    @Test
     fun unavailableLibraryDoesNotHideOtherRowsOrContinueWatching() = runBlocking {
         val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/broken/items")) 503 else 200 }) { request ->
             when {
@@ -147,7 +165,7 @@ class UhdHeroOverviewsTest {
         val feed = (fixture.repository().feed() as NovumResult.Success).value
 
         assertEquals(listOf("Other"), feed.hero.map { it.title })
-        assertEquals(listOf("热播推荐", "★ 全库追新 ★"), feed.latest.map { it.libraryName })
+        assertEquals(listOf("电影", "★ 全库追新 ★"), feed.latest.map { it.libraryName })
         assertEquals("Watching", feed.resume!!.items.single().title)
         assertTrue(fixture.requests.any { it.url.encodedPath.endsWith("/movies/unrelated") })
         assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/movies/movie") || it.url.encodedPath.endsWith("/tv/series") })
@@ -164,7 +182,7 @@ class UhdHeroOverviewsTest {
         val feed = (fixture.repository().feed() as NovumResult.Success).value
 
         assertEquals(listOf("Movie", "Series"), feed.hero.map { it.title })
-        assertEquals("热播推荐", feed.latest.single().libraryName)
+        assertEquals("电影", feed.latest.single().libraryName)
     }
 
     @Test

@@ -1,17 +1,28 @@
 package com.novum.tv.ui.component
 
+import android.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -19,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * 卡片组件测试：标题渲染、点击回调、可聚焦性。
@@ -76,6 +88,38 @@ class NovumCardTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("焦点测试").assertIsFocused()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
+    fun glowAndOutlineMoveFromCaptionedToImageOnlyCard() {
+        composeRule.setContent {
+            NovumTheme {
+                Row(
+                    Modifier.testTag("cards").background(NovumPalette.Ink).padding(28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(72.dp),
+                ) {
+                    NovumCard("图文", width = 160.dp)
+                    NovumCard("纯图", width = 160.dp, showText = false)
+                }
+            }
+        }
+        for ((title, left) in listOf("图文" to 28, "纯图" to 260)) {
+            composeRule.onNodeWithContentDescription(title)
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+            val image = composeRule.onNodeWithTag("cards").captureToImage().asAndroidBitmap()
+            // At mdpi, a focused 160dp card expands by 4px per side. Sample beyond
+            // the outer stroke too, so a plain outline cannot pass the glow check.
+            fun edge(x: Int) = (1..24).map { Color.red(image.getPixel(x - it, 70)) }
+            val active = edge(left)
+            assertTrue("$title outline $active", active.count { it > 150 } in 1..3)
+            assertTrue("$title glow $active", active[10] > active.last() + 2)
+            // Keep the 24px idle probe clear of the neighboring card’s outer shadow.
+            val idle = edge(if (left == 28) 260 else 28)
+            assertTrue("idle card should lose its glow $idle", idle.all { it < 4 })
+        }
     }
 
     @Test

@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 
@@ -136,7 +137,7 @@ internal fun PlayerProgressBar(
                     color = NovumPalette.Paper.copy(alpha = KNOB_RING_ALPHA),
                     radius = knobRadius + KNOB_RING_GAP.toPx(),
                     center = Offset(playedX, centerY),
-                    style = Stroke(width = KNOB_RING_WIDTH.toPx()),
+                    style = Stroke(width = NovumFocusTokens.OutlineWidth.toPx()),
                 )
             }
             drawCircle(
@@ -171,9 +172,6 @@ private val FOCUSED_KNOB_RADIUS = 7.dp
 
 /** 聚焦滑块外圈间距。 */
 private val KNOB_RING_GAP = 3.dp
-
-/** 聚焦滑块外圈宽度。 */
-private val KNOB_RING_WIDTH = 2.dp
 
 /** 底轨透明度。 */
 private const val TRACK_ALPHA = 0.22f

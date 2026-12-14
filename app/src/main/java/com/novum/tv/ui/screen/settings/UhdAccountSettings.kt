@@ -1,15 +1,9 @@
 package com.novum.tv.ui.screen.settings
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -22,10 +16,8 @@ import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.UhdFeaturesRepository
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.Instant
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,7 +27,7 @@ import kotlinx.serialization.json.*
 
 data class NativeAccountState(
     val subscription: JsonObject? = null, val traffic: JsonObject? = null,
-    val checkedAt: String? = null, val loading: Boolean = false, val error: NovumError? = null,
+    val loading: Boolean = false, val error: NovumError? = null,
 )
 
 @HiltViewModel
@@ -49,7 +41,7 @@ class UhdAccountViewModel @Inject constructor(private val repository: UhdFeature
         mutable.value = mutable.value.copy(loading = true, error = null)
         viewModelScope.launch {
             mutable.value = when (val result = repository.account()) {
-                is NovumResult.Success -> NativeAccountState(result.value.first, result.value.second, Instant.now().toString())
+                is NovumResult.Success -> NativeAccountState(result.value.first, result.value.second)
                 is NovumResult.Failure -> mutable.value.copy(loading = false, error = result.error)
             }
         }
@@ -57,75 +49,50 @@ class UhdAccountViewModel @Inject constructor(private val repository: UhdFeature
 }
 
 @Composable
-internal fun UhdAccountSettings(viewModel: UhdAccountViewModel = hiltViewModel()) {
+internal fun UhdAccountSettings(userName: String, modifier: Modifier = Modifier, viewModel: UhdAccountViewModel = hiltViewModel()) {
     if (!viewModel.available) return
     val state by viewModel.state.collectAsStateWithLifecycle()
-    UhdAccountContent(state, onRefresh = viewModel::refresh)
+    UhdAccountContent(state, modifier, userName, onRefresh = viewModel::refresh)
 }
 
 @Composable
-internal fun UhdAccountContent(state: NativeAccountState, onRefresh: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        val subscription = state.subscription
-        val traffic = state.traffic
-        val plan = subscription?.get("plan") as? JsonObject
-        AccountSection(stringResource(R.string.uhd_account_usage_section)) {
-            AccountInfo(stringResource(R.string.uhd_account_plan), plan?.value("name") ?: if (state.loading) stringResource(R.string.uhd_loading) else "—")
-            AccountInfo(stringResource(R.string.uhd_account_expires), formatAccountDateTime(subscription?.value("expires_at")))
-            val used = traffic?.long("used_bytes")
-            val limit = traffic?.long("limit_bytes")
-            AccountInfo(stringResource(R.string.uhd_account_traffic), when {
-                traffic?.bool("display_unlimited_traffic") == true -> stringResource(R.string.uhd_account_traffic_unlimited, gib(used))
-                traffic != null -> "${gib(used)} / ${gib(limit)}"
-                else -> "—"
+internal fun UhdAccountContent(
+    state: NativeAccountState,
+    modifier: Modifier = Modifier,
+    userName: String = "",
+    onRefresh: () -> Unit,
+) {
+    val plan = state.subscription?.get("plan") as? JsonObject
+    val planName = plan?.value("name")?.takeIf(String::isNotBlank)
+    val expires = formatAccountDateTime(state.subscription?.value("expires_at")).takeUnless { it == "—" }
+    val traffic = state.traffic
+    val used = traffic?.long("used_bytes")
+    val limit = traffic?.long("limit_bytes")
+    if (userName.isNotBlank() || planName != null || expires != null || used != null) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (userName.isNotBlank()) InfoRow(stringResource(R.string.settings_connection), userName)
+            if (planName != null) InfoRow(stringResource(R.string.uhd_account_plan), planName)
+            if (expires != null) InfoRow(stringResource(R.string.uhd_account_expires), expires)
+            if (used != null) InfoRow(stringResource(R.string.uhd_account_traffic), when {
+                traffic.bool("display_unlimited_traffic") == true -> stringResource(R.string.uhd_account_traffic_unlimited, gib(used))
+                limit != null -> gib(used) + " / " + gib(limit)
+                else -> gib(used)
             })
-            AccountInfo(stringResource(R.string.uhd_account_traffic_updated), formatAccountDateTime(traffic?.value("updated_at")))
         }
-        AccountSection(stringResource(R.string.uhd_account_device_section)) {
-            AccountInfo(stringResource(R.string.uhd_account_video_limit), subscription?.value("active_video_delivery_limit") ?: "—")
-            AccountInfo(stringResource(R.string.uhd_account_device_limit), plan?.value("login_device_limit") ?: "—")
-            AccountInfo(stringResource(R.string.uhd_account_download), yesNo(subscription?.bool("allow_download")))
-            AccountInfo(stringResource(R.string.uhd_account_auto_renew), yesNo(subscription?.bool("auto_renew")))
-        }
-        AccountSection(stringResource(R.string.uhd_account_status_section)) {
-            AccountInfo(stringResource(R.string.uhd_account_checked), formatAccountDateTime(state.checkedAt))
-            state.error?.let {
-                Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger,
-                    modifier = Modifier.padding(horizontal = 20.dp))
-            }
-        }
-        SettingRow(label = stringResource(R.string.uhd_account_refresh_label), value = if (state.loading) stringResource(R.string.uhd_updating) else stringResource(R.string.uhd_refresh), onAction = onRefresh)
     }
-}
-
-@Composable
-private fun AccountSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Column(
-        // Read-only blocks also need focus targets on TV: otherwise DPAD jumps over the
-        // subscription information to the actions below and cannot scroll back through it.
-        modifier = Modifier.fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .semantics { contentDescription = title }
-            .focusable()
-            .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card)
-            .padding(top = 12.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(title, style = NovumType.BodyStrong, color = NovumPalette.PaperMuted,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        content()
+    state.error?.let {
+        Text(it.userMessage(), style = NovumType.Caption, color = NovumPalette.Danger,
+            modifier = Modifier.padding(horizontal = 20.dp))
     }
-}
-
-@Composable
-private fun AccountInfo(label: String, value: String) {
-    InfoRow(label, value)
+    SettingsRow(
+        label = stringResource(R.string.uhd_account_usage_section),
+        value = stringResource(if (state.loading) R.string.uhd_updating else R.string.uhd_refresh),
+        onAction = onRefresh,
+        modifier = modifier,
+    )
 }
 
 private fun JsonObject.value(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
 private fun JsonObject.long(key: String): Long? = (this[key] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
 private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
-@Composable
-private fun yesNo(value: Boolean?): String = when (value) { true -> stringResource(R.string.uhd_yes); false -> stringResource(R.string.uhd_no); null -> "—" }
 internal fun gib(bytes: Long?): String = bytes?.let { String.format(Locale.ROOT, "%.2f GiB", it.toDouble() / 1_073_741_824) } ?: "—"

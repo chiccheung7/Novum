@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,8 +16,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertFalse
@@ -63,7 +65,9 @@ class NovumSwitchInlineTest {
         val labelBounds = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
         assertTrue("Focus target stays on the switch, beside its label", switchBounds.left >= labelBounds.right)
 
-        switch.performClick()
-        composeRule.runOnIdle { assertTrue("Switch toggles from its own target", checked) }
+        switch.performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertTrue("D-pad OK toggles the focused control", checked) }
+        switch.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertFalse("Accessibility activation toggles it back", checked) }
     }
 }

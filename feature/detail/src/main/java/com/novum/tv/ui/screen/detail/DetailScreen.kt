@@ -1,8 +1,6 @@
 package com.novum.tv.ui.screen.detail
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
@@ -15,13 +13,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,8 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -54,7 +48,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +68,6 @@ import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumScrollableInfoDialog
 import com.novum.tv.ui.component.NovumSkeletonDetail
 import com.novum.tv.ui.component.NovumStateView
-import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -118,7 +110,7 @@ fun DetailScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(NovumPalette.Ink),
+            .background(DETAIL_BACKGROUND),
     ) {
         when (val detailState = state.detail) {
             UiState.Loading -> NovumSkeletonDetail()
@@ -219,7 +211,6 @@ private fun DetailBody(
     val previewEpisode = currentEpisode.takeIf { episodePreviewActive }
     var informationHasFocus by remember { mutableStateOf(false) }
     var episodeSectionHasFocus by remember { mutableStateOf(false) }
-    var failedBackdrops by remember(data.id) { mutableStateOf(emptySet<String>()) }
 
     // 从继续观看入口直达当前集时，将首焦交给播放按钮；等待一帧让按钮进入焦点树。
     // 用户在页面内选集时 fromEntry=false，焦点保持在选集卡上。
@@ -436,65 +427,19 @@ private fun DetailBody(
                 }
             },
     ) {
-        val fontScale = LocalDensity.current.fontScale
-        val heroWidthFraction = if (maxWidth < 720.dp || fontScale > 1.3f) 1f else .62f
-        val heroTopInset = if (maxHeight < 400.dp || fontScale > 1.3f) 32.dp else maxHeight * .18f
-        val heroHeight = maxHeight * .82f
+        val compact = maxWidth < 720.dp || maxHeight < 400.dp || LocalDensity.current.fontScale > 1.3f
+        val hasRows = data.isSeries || cast.isNotEmpty()
+        // 首屏露出下一行卡片。长片名、换行操作和放大字体可以自然撑高信息区。
+        val heroHeight = if (hasRows) maxHeight * .60f else maxHeight - NovumDimens.SafeVertical
+        val textWidth = if (compact) maxWidth else minOf(maxWidth * .5f, 560.dp)
         val detailViewportHeight = maxHeight
-        val episodeHeightBudget = maxHeight - 32.dp
-        // 背景：全出血一层渲染 + 双向遮罩——左侧压暗保证信息区可读。
-        // 选集获得焦点时优先显示该集截图/主视觉，并用短交叉淡化避免 D-pad
-        // 左右移动时整张背景突然闪切；缺图时稳定回退到季/剧级主视觉。
-        val backdrop = detailBackdropUrl(data, previewEpisode, failedBackdrops)
-        Crossfade(
-            targetState = backdrop,
-            animationSpec = tween(BACKDROP_CROSSFADE_MS),
-            label = "detail-backdrop",
-            modifier = Modifier.fillMaxSize(),
-        ) { url ->
-            if (url != null) {
-                NovumImage(
-                    url = url,
-                    contentDescription = null,
-                    requestSize = backdropRequestSize(
-                        windowSize = LocalWindowInfo.current.containerSize,
-                        density = LocalDensity.current,
-                    ),
-                    onLoadState = { success -> if (!success) failedBackdrops = failedBackdrops + url },
-                    modifier = Modifier.fillMaxSize().testTag("detail-backdrop:" + url),
-                )
-            } else {
-                Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink))
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0f to NovumPalette.Ink.copy(alpha = 0.96f),
-                        0.42f to NovumPalette.Ink.copy(alpha = 0.78f),
-                        0.72f to NovumPalette.Ink.copy(alpha = 0.18f),
-                        1f to NovumPalette.Ink.copy(alpha = 0.08f),
-                    ),
-                ),
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to NovumPalette.Ink.copy(alpha = 0.32f),
-                        0.58f to NovumPalette.Ink.copy(alpha = 0.1f),
-                        1f to NovumPalette.Ink,
-                    ),
-                ),
-        )
+        val episodeHeightBudget = maxHeight - NovumDimens.RowGap
+        DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact)
 
         val information: @Composable (Modifier) -> Unit = { infoModifier ->
             Column(
                 modifier = infoModifier
-                    .fillMaxWidth(heroWidthFraction)
+                    .fillMaxWidth()
                     .onFocusChanged {
                         informationHasFocus = it.hasFocus
                         if (it.hasFocus) {
@@ -506,8 +451,8 @@ private fun DetailBody(
                     .padding(
                         start = NovumDimens.SafeHorizontal,
                         end = NovumDimens.SafeHorizontal,
-                        top = heroTopInset,
-                        bottom = 32.dp,
+                        top = NovumDimens.SafeVertical,
+                        bottom = NovumDimens.FocusBleed,
                     ),
             ) {
                 val infoOverview = previewEpisode?.overview?.takeIf(String::isNotBlank) ?: data.overview
@@ -516,12 +461,14 @@ private fun DetailBody(
                     state = state,
                     episode = previewEpisode,
                     overview = infoOverview,
+                    compact = compact,
+                    modifier = Modifier.widthIn(max = textWidth),
                     onOverviewOverflowChanged = {
                         overviewOverflows = it
                         if (previewEpisode != null) previewOverviewOverflows = it
                     },
                 )
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(if (compact) 16.dp else 24.dp))
                 Box {
                     // 单一操作行：播放/已看目标 = 当前集
                     // （选中集或默认目标集），电影 = 条目自身
@@ -572,7 +519,6 @@ private fun DetailBody(
                         onConsumePlayedFailure()
                     }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
             }
         }
         if (!enteredWithCastTarget) NovumInitialFocus(playFocus, key = data.id)
@@ -584,13 +530,15 @@ private fun DetailBody(
                 contentPadding = PaddingValues(bottom = NovumDimens.SafeVertical),
             ) {
                 item(key = "hero") {
-                    Box(Modifier.fillMaxWidth().heightIn(min = heroHeight)
-                        .testTag("detail-content-hero")) {
+                    Box(
+                        Modifier.fillMaxWidth().heightIn(min = heroHeight).testTag("detail-content-hero"),
+                        contentAlignment = if (hasRows) Alignment.BottomStart else Alignment.CenterStart,
+                    ) {
                         information(Modifier)
                     }
                 }
                 if (data.isSeries) item(key = "episodes") {
-                    Box(Modifier.background(NovumPalette.Ink)
+                    Box(Modifier
                         .onFocusChanged {
                             episodeSectionHasFocus = it.hasFocus
                             if (it.hasFocus && !castReturn.pendingReturn && !restoringCast && !restoreCastOnResume) castReturn.creditKey = null
@@ -632,22 +580,20 @@ private fun DetailBody(
                     }
                 }
                 if (cast.isNotEmpty()) item(key = "cast") {
-                    Box(Modifier.fillMaxWidth().background(NovumPalette.Ink)) {
-                        CastRow(
-                            cast = cast,
-                            onOpenPerson = onOpenPerson,
-                            firstFocus = castFocus,
-                            onFocusChanged = { castHasFocus = it },
-                            availableHeight = detailViewportHeight,
-                            listState = castListState,
-                            restoredCreditKey = restoredCreditKey,
-                            restoredFocus = returnedCastFocus,
-                            onOpenCredit = { index, key, member ->
-                                castReturn.capture(index, key, member, listState, castListState)
-                                onOpenPerson(checkNotNull(member.id), member.name)
-                            },
-                        )
-                    }
+                    CastRow(
+                        cast = cast,
+                        onOpenPerson = onOpenPerson,
+                        firstFocus = castFocus,
+                        onFocusChanged = { castHasFocus = it },
+                        availableHeight = detailViewportHeight,
+                        listState = castListState,
+                        restoredCreditKey = restoredCreditKey,
+                        restoredFocus = returnedCastFocus,
+                        onOpenCredit = { index, key, member ->
+                            castReturn.capture(index, key, member, listState, castListState)
+                            onOpenPerson(checkNotNull(member.id), member.name)
+                        },
+                    )
                 }
             }
         }
@@ -742,9 +688,6 @@ private const val FAVORITE_FAILED_NOTICE_MS = 3_000L
 /** 「优先视频质量」策略值：每次询问（多版本时播放前弹版本选择层）。 */
 private const val ASK_STRATEGY = "ask"
 
-/** 分集预览背景切换时长；足够表达焦点移动，又不会拖慢连续浏览。 */
-private const val BACKDROP_CROSSFADE_MS = 220
-
 /** 详情页翻页步长：约半屏，保证每按一次都能看到新的整段内容。 */
 private val DETAIL_SCROLL_STEP = 340.dp
 
@@ -756,11 +699,13 @@ private fun ContentDetailsInfo(
     state: DetailUiState,
     episode: Episode?,
     overview: String?,
+    compact: Boolean,
+    modifier: Modifier,
     onOverviewOverflowChanged: (Boolean) -> Unit,
 ) {
     var logoFailed by remember(data.logoUrl) { mutableStateOf(false) }
     val showLogo = !data.logoUrl.isNullOrBlank() && !logoFailed
-    Column(Modifier.fillMaxWidth().testTag("detail-preview")) {
+    Column(modifier.fillMaxWidth().testTag("detail-preview")) {
         if (showLogo) {
             NovumImage(
                 url = data.logoUrl,
@@ -768,56 +713,58 @@ private fun ContentDetailsInfo(
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.CenterStart,
                 modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth()
-                    .height(64.dp).testTag("detail-preview-logo"),
+                    .height(if (compact) 52.dp else 72.dp).testTag("detail-preview-logo"),
                 onLoadState = { if (!it) logoFailed = true },
             )
         } else {
             Text(
                 text = data.title,
-                style = NovumType.Title,
+                style = if (compact) NovumType.Title else NovumType.Display,
                 color = NovumPalette.Paper,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("detail-content-title"),
             )
         }
-        Spacer(Modifier.height(12.dp))
-        val metadata = detailMetaParts(
+        val metadata = episode?.let(::episodeDisplayTitle) ?: detailMetaParts(
             data,
             seasonCount = state.seasons.size,
             watchedEpisodeCount = state.watchedEpisodeCount,
             totalEpisodeCount = state.totalEpisodeCount,
-        )
-        Text(
-            text = episode?.let(::episodeDisplayTitle) ?: metadata.joinToString(" · "),
-            style = NovumType.BodyStrong,
-            color = NovumPalette.Paper,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("detail-preview-title"),
-        )
+        ).filter(String::isNotBlank).joinToString(" · ")
+        if (metadata.isNotBlank()) {
+            Spacer(Modifier.height(if (compact) 8.dp else NovumDimens.TextBlockGap))
+            Text(
+                text = metadata,
+                style = if (episode == null) NovumType.CardTitle else NovumType.BodyStrong,
+                color = if (episode == null) NovumPalette.PaperMuted else NovumPalette.Paper,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("detail-preview-title"),
+            )
+        }
         val secondaryMeta = episode?.let { episodeMetaParts(it) } ?: buildList {
             addAll(data.genres.take(GENRE_TAGS_COUNT))
             addAll(data.videoFormats)
             data.audioProfile?.let(::add)
             data.audioFormat?.let(::audioBadgeLabel)?.let(::add)
-        }
+        }.filter(String::isNotBlank).distinct()
         if (secondaryMeta.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = secondaryMeta.joinToString(" · "),
                 style = NovumType.Caption,
-                color = NovumPalette.PaperMuted,
+                color = NovumPalette.PaperFaint,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("detail-preview-meta"),
             )
         }
         if (!overview.isNullOrBlank()) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(if (compact) NovumDimens.TextBlockGap else 16.dp))
             Text(
                 text = overview,
-                style = NovumType.Synopsis,
+                style = if (compact) NovumType.Synopsis else NovumType.Body,
                 color = NovumPalette.PaperMuted,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -827,14 +774,6 @@ private fun ContentDetailsInfo(
         }
     }
 }
-
-/** 分集截图优先；图片缺失时回落到分集所属剧集主视觉，再到详情图片。 */
-internal fun detailBackdropUrl(
-    data: MediaDetail,
-    episode: Episode?,
-    failedUrls: Set<String> = emptySet(),
-): String? = listOf(episode?.imageUrl, episode?.seriesWideUrl, data.backdropUrl, data.posterUrl)
-    .firstOrNull { !it.isNullOrBlank() && it !in failedUrls }
 
 /** 信息块中显示的分集标题。 */
 internal fun episodeDisplayTitle(episode: Episode): String =

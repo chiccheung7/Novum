@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
@@ -102,7 +103,7 @@ fun NovumStepperRow(
                 .onFocusChanged { focused = it.isFocused }
                 .clip(NovumShapes.Card)
                 .border(
-                    width = 2.dp,
+                    width = NovumFocusTokens.OutlineWidth,
                     color = if (focused) NovumPalette.Paper else Color.Transparent,
                     shape = NovumShapes.Card,
                 )

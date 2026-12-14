@@ -148,13 +148,10 @@ class SettingsViewModel @Inject constructor(
             initialValue = UiState.Loading,
         )
 
-    // A login-code exchange has no username field. The authenticated subscription
-    // supplies its account ID; an empty display name does not mean logged out.
-    val sessionLabelIsId: Boolean
-        get() = sessionHolder.userName.isBlank() && sessionHolder.userId.isNotBlank()
-    val loggedIn: Boolean get() = sessionHolder.token.isNotBlank()
-    private val _sessionLabel = MutableStateFlow(sessionHolder.userName.ifBlank { sessionHolder.userId })
-    val sessionLabel: StateFlow<String> = _sessionLabel.asStateFlow()
+    // Login-code sessions may have no display name. Never display the API ID.
+    val sessionLabel: String get() = sessionHolder.capture().run {
+        userName.trim().takeUnless { it == userId.trim() || token.isBlank() }.orEmpty()
+    }
 
     private val _loggingOut = MutableStateFlow(false)
     val loggingOut: StateFlow<Boolean> = _loggingOut.asStateFlow()

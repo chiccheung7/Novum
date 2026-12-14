@@ -50,12 +50,14 @@ class NovumSwitchRowTest {
             }
         }
         val control = composeRule.onNodeWithContentDescription("自动连播")
-        control.assertIsFocused().assertIsOff().assertWidthIsEqualTo(72.dp)
+        control.assertIsFocused().assertIsOff().assertWidthIsEqualTo(120.dp)
         val label = composeRule.onNodeWithText("自动连播").fetchSemanticsNode()
         assertFalse(label.config.contains(SemanticsActions.RequestFocus))
         assertFalse(label.config.contains(SemanticsActions.OnClick))
         assertTrue(control.fetchSemanticsNode().boundsInRoot.left >= label.boundsInRoot.right)
         control.performSemanticsAction(SemanticsActions.OnClick).assertIsOn()
+        control.performKeyInput { pressKey(Key.DirectionCenter) }
+        control.assertIsOff().assertIsFocused()
     }
 
     @Test

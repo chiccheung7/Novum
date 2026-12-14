@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,7 +18,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -33,14 +32,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.ui.component.NovumButton
 import kotlin.math.max
 import kotlin.math.min
 
@@ -77,7 +74,7 @@ internal fun PlayerDrawerAdjustmentRow(
             )
         }
         val controlContent: @Composable () -> Unit = {
-            Surface(
+            NovumButton(
                 onClick = onClick,
                 enabled = enabled,
                 modifier = Modifier
@@ -99,21 +96,10 @@ internal fun PlayerDrawerAdjustmentRow(
                             progressBarRangeInfo = ProgressBarRangeInfo(it, 0f..1f, (stepCount - 2).coerceAtLeast(0))
                         }
                     },
-                shape = ClickableSurfaceDefaults.shape(NovumShapes.Card),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-                border = ClickableSurfaceDefaults.border(
-                    focusedBorder = Border(BorderStroke(2.dp, NovumPalette.Paper), shape = NovumShapes.Card),
-                ),
-                colors = ClickableSurfaceDefaults.colors(
-                    containerColor = Color.Transparent,
-                    contentColor = NovumPalette.Paper,
-                    focusedContainerColor = NovumPalette.GlassVideo,
-                    focusedContentColor = NovumPalette.Paper,
-                    pressedContainerColor = NovumPalette.RowSelected,
-                    pressedContentColor = NovumPalette.Paper,
-                    disabledContainerColor = Color.Transparent,
-                    disabledContentColor = NovumPalette.PaperFaint,
-                ),
+                idle = NovumPalette.GlassVideo,
+                outlined = false,
+                shape = NovumShapes.Card,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             ) {
                 Column(
                     modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -122,24 +108,25 @@ internal fun PlayerDrawerAdjustmentRow(
                 ) {
                     Text(value, style = NovumType.Caption, maxLines = 1)
                     if (normalized != null) {
-                        val color = LocalContentColor.current
+                        val foreground = LocalContentColor.current
+                        val activeTick = if (foreground.luminance() < .5f) NovumPalette.Paper else NovumPalette.Ink
                         Canvas(Modifier.size(width = 96.dp, height = 12.dp)) {
                             val start = 4.dp.toPx()
                             val end = max(start, size.width - start)
                             val anchor = centerFraction?.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
                             fun xAt(value: Float) = start + (end - start) * value
                             val y = size.height / 2f
-                            drawLine(color.copy(alpha = .24f), Offset(start, y), Offset(end, y), 4.dp.toPx(), StrokeCap.Round)
-                            drawLine(color, Offset(xAt(anchor), y), Offset(xAt(normalized), y), 4.dp.toPx(), StrokeCap.Round)
+                            drawLine(foreground.copy(alpha = .24f), Offset(start, y), Offset(end, y), 4.dp.toPx(), StrokeCap.Round)
+                            drawLine(foreground, Offset(xAt(anchor), y), Offset(xAt(normalized), y), 4.dp.toPx(), StrokeCap.Round)
                             if (stepCount in 2..10) repeat(stepCount) { index ->
                                 val tick = index.toFloat() / (stepCount - 1)
                                 val active = tick in min(anchor, normalized)..max(anchor, normalized)
-                                drawCircle(if (active) NovumPalette.Ink else color.copy(alpha = .4f), 1.dp.toPx(), Offset(xAt(tick), y))
+                                drawCircle(if (active) activeTick else foreground.copy(alpha = .4f), 1.dp.toPx(), Offset(xAt(tick), y))
                             }
                             centerFraction?.let {
-                                drawLine(color.copy(alpha = .6f), Offset(xAt(anchor), 0f), Offset(xAt(anchor), size.height), 1.dp.toPx())
+                                drawLine(foreground.copy(alpha = .6f), Offset(xAt(anchor), 0f), Offset(xAt(anchor), size.height), 1.dp.toPx())
                             }
-                            drawCircle(color, 4.dp.toPx(), Offset(xAt(normalized), y))
+                            drawCircle(foreground, 4.dp.toPx(), Offset(xAt(normalized), y))
                         }
                     }
                 }

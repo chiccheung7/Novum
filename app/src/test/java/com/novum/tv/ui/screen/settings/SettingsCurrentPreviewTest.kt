@@ -99,8 +99,8 @@ class SettingsCurrentPreviewTest {
     @Test
     fun currentNetworkPageUsesTheRealLineAndSpeedTestControls() {
         show(SettingsSection.Network) {
-            SettingRow(stringResource(R.string.settings_playback_line),
-                stringResource(R.string.settings_playback_line_auto), {})
+            SettingsRow(stringResource(R.string.settings_playback_line),
+                stringResource(R.string.settings_playback_line_auto), {}, opensList = true)
             SettingsSwitchRow(stringResource(R.string.cast_receiver_option), checked = false, onCheckedChange = {})
             UhdSpeedTestContent(
                 UhdSpeedTestState(selectedSizeMiB = 64, result = UhdSpeedTestResult(
@@ -119,9 +119,9 @@ class SettingsCurrentPreviewTest {
             .performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNode(hasText("网络与测速") and hasClickAction()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
-        compose.onNode(hasText("播放线路") and hasClickAction()).assertIsFocused()
+        compose.onNodeWithContentDescription("播放线路").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
-        compose.onNodeWithText(compose.activity.getString(R.string.cast_receiver_option)).assertIsFocused()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.cast_receiver_option)).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNodeWithTag("uhd-speed-size").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         action.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
@@ -133,9 +133,8 @@ class SettingsCurrentPreviewTest {
     }
 
     @Test
-    fun currentNativeAccountPageIncludesSubscriptionAndDevicePermissions() {
+    fun currentNativeAccountShowsOnlySubscriptionUsageAndName() {
         show(SettingsSection.Account) {
-            InfoRow(stringResource(R.string.settings_account_id), "preview-account")
             UhdAccountContent(NativeAccountState(
                 subscription = buildJsonObject {
                     put("plan", buildJsonObject { put("name", "家庭年度套餐"); put("login_device_limit", 8) })
@@ -149,23 +148,21 @@ class SettingsCurrentPreviewTest {
                     put("limit_bytes", 1_073_741_824_000L)
                     put("updated_at", "2026-12-13T00:00:00Z")
                 },
-                checkedAt = "2026-12-13T00:01:00Z",
-            ), onRefresh = {})
-            SettingRow(stringResource(R.string.settings_logout), stringResource(R.string.settings_logout_action), {})
+            ), userName = "小满", onRefresh = {})
+            SettingsRow(stringResource(R.string.settings_sign_in), stringResource(R.string.settings_logout), {})
         }
         compose.onNodeWithContentDescription("订阅与用量")
             .performSemanticsAction(SemanticsActions.RequestFocus)
         snapshot("current-settings-uhd-account.png")
-        compose.onNodeWithContentDescription("设备与权限").performScrollTo()
-            .performSemanticsAction(SemanticsActions.RequestFocus)
-        snapshot("current-settings-uhd-account-permissions.png")
+        compose.onNodeWithText("小满").assertIsDisplayed()
+        compose.onAllNodesWithText("设备与权限").assertCountEquals(0)
     }
 
     @Test
     fun currentTeamCredentialPageShowsTheRealIndependentConnectionForm() {
         withTeam(connected = false) { model ->
             mountTeam(model)
-            compose.onAllNodesWithText("独立管理凭证").assertCountEquals(1)
+            compose.onAllNodesWithText("独立管理凭证").assertCountEquals(0)
             compose.onNodeWithContentDescription("团队 API 地址").assertIsDisplayed()
             snapshot("current-team-credentials.png")
         }
@@ -176,7 +173,7 @@ class SettingsCurrentPreviewTest {
         withTeam(connected = true) { model ->
             mountTeam(model)
             awaitTeam(model) { it.team != null }
-            compose.onAllNodesWithText("管理连接").assertCountEquals(1)
+            compose.onAllNodesWithText("管理连接").assertCountEquals(0)
             snapshot("current-team-overview.png")
             compose.onNode(hasText("断开团队管理") and hasClickAction()).performScrollTo()
             compose.onNode(hasText("新增成员") and hasClickAction()).assertIsDisplayed()
@@ -184,26 +181,28 @@ class SettingsCurrentPreviewTest {
 
             click("成员列表")
             awaitTeam(model) { it.members.isNotEmpty() && !it.membersNeedRefresh }
-            compose.onAllNodesWithText("筛选与成员列表").assertCountEquals(1)
+            compose.onAllNodesWithText("筛选与成员列表").assertCountEquals(0)
             compose.onNode(hasText("返回") and hasClickAction()).performScrollTo()
             snapshot("current-team-members-filters.png")
             // Reveal the inner lazy viewport through the outer settings form first.
             compose.onNodeWithTag("team-members").performScrollTo()
             compose.onNodeWithText("preview-member").performScrollTo()
             snapshot("current-team-members.png")
-            click("preview-member")
+            compose.onNodeWithContentDescription("preview-member").performScrollTo()
+                .performSemanticsAction(SemanticsActions.OnClick)
             awaitTeam(model) { it.member != null }
-            compose.onAllNodesWithText("成员概览").assertCountEquals(1)
+            compose.onAllNodesWithText("成员概览").assertCountEquals(0)
+            compose.onAllNodesWithText("01JABCDEF0123456789ABCDEFG", substring = true).assertCountEquals(0)
             snapshot("current-team-member.png")
 
             click("编辑成员")
             compose.onNodeWithText("编辑成员设置").assertExists()
-            compose.onAllNodesWithText("成员设置").assertCountEquals(1)
+            compose.onAllNodesWithText("成员设置").assertCountEquals(0)
             snapshot("current-team-edit.png")
             back()
             click("设置密码")
             compose.onNodeWithText("设置成员密码").assertExists()
-            compose.onAllNodesWithText("密码与会话").assertCountEquals(1)
+            compose.onAllNodesWithText("密码与会话").assertCountEquals(0)
             snapshot("current-team-password.png")
             back()
             click("校正已用流量")
@@ -216,13 +215,13 @@ class SettingsCurrentPreviewTest {
 
             click("新增成员")
             compose.onNodeWithText("新增团队成员").assertExists()
-            compose.onAllNodesWithText("新成员信息").assertCountEquals(1)
+            compose.onAllNodesWithText("新成员信息").assertCountEquals(0)
             snapshot("current-team-create.png")
             back() // Members
             back() // Overview
 
             click("团队统一设置")
-            compose.onAllNodesWithText("团队统一策略").assertCountEquals(1)
+            compose.onAllNodesWithText("团队统一策略").assertCountEquals(0)
             compose.onNodeWithContentDescription("统一同时播放数（0–64，0 不限）").assertExists()
             snapshot("current-team-settings.png")
             back()
@@ -277,9 +276,9 @@ class SettingsCurrentPreviewTest {
                         Box(Modifier.weight(1f).fillMaxHeight().focusRequester(detailFocus).focusGroup()) {
                             CompositionLocalProvider(LocalNovumTabNavigation provides null) {
                                 NovumNoScrollDeadZone {
-                                    SettingsDetailLayout(section) { contentModifier ->
+                                    SettingsDetailLayout { contentModifier ->
                                         Column(contentModifier.verticalScroll(scroll)
-                                            .padding(top = 4.dp, bottom = 24.dp),
+                                            .padding(bottom = 24.dp),
                                             verticalArrangement = Arrangement.spacedBy(8.dp)) { content(scroll) }
                                     }
                                 }

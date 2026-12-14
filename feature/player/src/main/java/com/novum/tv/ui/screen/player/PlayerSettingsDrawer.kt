@@ -5,8 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -21,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -30,12 +27,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +39,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -52,9 +46,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -69,7 +60,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
@@ -92,7 +82,6 @@ import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -281,13 +270,6 @@ internal fun PlayerSettingsDrawer(
         }
         val tabFocus = remember { FocusRequester() }
         val tabRowScroll = rememberScrollState()
-        // 滚动每个像素都更新 value，只有越过首尾边界时才需要重组方向提示。
-        val showPreviousTabs by remember(tabRowScroll) {
-            derivedStateOf { hasMoreTabsBefore(tabRowScroll.value, tabRowScroll.maxValue) }
-        }
-        val showNextTabs by remember(tabRowScroll) {
-            derivedStateOf { hasMoreTabsAfter(tabRowScroll.value, tabRowScroll.maxValue) }
-        }
         // 内容区独立滚动：标题与 tab 固定在上方，翻到列表底部也能直接切 tab
         val contentScroll = rememberScrollState()
         val contentList = rememberLazyListState()
@@ -385,8 +367,7 @@ internal fun PlayerSettingsDrawer(
                     color = NovumPalette.Paper,
                 )
 
-                // 抽屉内侧宽度不足以容纳全部 tab。两侧预留固定的方向提示位，
-                // 不压住标签和焦点框；左右键移焦时 horizontalScroll 会跟随焦点滚动。
+                // 标签栏保留滚动与遥控器焦点路径，不加遮挡标签的方向符号。
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -394,16 +375,10 @@ internal fun PlayerSettingsDrawer(
                         .onFocusChanged { onTabsFocusChanged(it.hasFocus) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TabOverflowHint(
-                        visible = showPreviousTabs,
-                        text = "‹",
-                        description = stringResource(R.string.player_drawer_tabs_more_left),
-                        modifier = Modifier.width(TAB_OVERFLOW_HINT_WIDTH),
-                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .horizontalScroll(tabRowScroll),
                     ) {
                         DrawerTab.entries
@@ -419,23 +394,10 @@ internal fun PlayerSettingsDrawer(
                             )
                         }
                     }
-                    TabOverflowHint(
-                        visible = showNextTabs,
-                        text = "›",
-                        description = stringResource(R.string.player_drawer_tabs_more_right),
-                        modifier = Modifier.width(TAB_OVERFLOW_HINT_WIDTH),
-                    )
                 }
             }
 
-            // 固定头与滚动内容之间的分隔线（内缩，避开面板圆角）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .height(1.dp)
-                    .background(NovumPalette.Border.copy(alpha = 0.6f)),
-            )
+            Spacer(Modifier.height(16.dp))
 
             // ---- 滚动内容区 ----
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -578,11 +540,6 @@ internal fun PlayerSettingsDrawer(
                     )
                 }
 
-                if (lazyContent) {
-                    DrawerScrollIndicator(contentList, Modifier.align(Alignment.CenterEnd))
-                } else {
-                    DrawerScrollIndicator(contentScroll, Modifier.align(Alignment.CenterEnd))
-                }
             }
         }
     }
@@ -1408,66 +1365,6 @@ private fun QualityTab(
     }
 }
 
-/**
- * 右侧滚动指示条：只读页（画质/简介）没有焦点行，用户需要一个"还有多长"的参照。
- *
- * 轨道高 = 内容区高，滑块高按「视口 / 内容」比例，位置按滚动进度。
- * 内容装得下（maxValue == 0）时整条不渲染。
- */
-@Composable
-private fun DrawerScrollIndicator(
-    state: ScrollState,
-    modifier: Modifier = Modifier,
-) {
-    val viewport = state.viewportSize
-    val max = state.maxValue
-    if (viewport <= 0 || max <= 0) return
-    val thumbFraction = (viewport.toFloat() / (viewport + max)).coerceIn(0.08f, 1f)
-    val travel = viewport * (1f - thumbFraction)
-    Box(
-        modifier = modifier
-            .padding(end = 6.dp)
-            .width(3.dp)
-            .fillMaxHeight()
-            .clip(NovumShapes.Pill)
-            .background(NovumPalette.ScrollbarTrack),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(thumbFraction)
-                // 滚动值在布局阶段读取：不参与重组（@FrequentlyChangingValue）
-                .offset {
-                    val latestMax = state.maxValue
-                    val fraction = if (latestMax > 0) state.value.toFloat() / latestMax else 0f
-                    IntOffset(0, (fraction * travel).roundToInt())
-                }
-                .clip(NovumShapes.Pill)
-                .background(NovumPalette.ScrollbarThumb),
-        )
-    }
-}
-
-/** Read lazy item geometry during drawing so scrolling does not recompose the drawer. */
-@Composable
-private fun DrawerScrollIndicator(state: LazyListState, modifier: Modifier = Modifier) {
-    Canvas(modifier.padding(end = 6.dp).width(3.dp).fillMaxHeight()) {
-        if (!state.canScrollBackward && !state.canScrollForward) return@Canvas
-        val info = state.layoutInfo
-        val first = info.visibleItemsInfo.firstOrNull() ?: return@Canvas
-        val last = info.visibleItemsInfo.lastOrNull() ?: return@Canvas
-        val hiddenStart = ((info.viewportStartOffset - first.offset).toFloat() / first.size.coerceAtLeast(1)).coerceIn(0f, 1f)
-        val visibleEnd = ((info.viewportEndOffset - last.offset).toFloat() / last.size.coerceAtLeast(1)).coerceIn(0f, 1f)
-        val visibleItems = last.index - first.index + visibleEnd - hiddenStart
-        val thumb = (visibleItems / info.totalItemsCount.coerceAtLeast(1)).coerceIn(0.08f, 1f)
-        val fraction = ((first.index + hiddenStart) / (info.totalItemsCount - visibleItems).coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val radius = CornerRadius(size.width / 2)
-        drawRoundRect(NovumPalette.ScrollbarTrack, cornerRadius = radius)
-        drawRoundRect(NovumPalette.ScrollbarThumb, topLeft = Offset(0f, fraction * size.height * (1 - thumb)),
-            size = Size(size.width, size.height * thumb), cornerRadius = radius)
-    }
-}
-
 /** 只读规格行：标签在上，完整规格在下，长轨道名与大字号不挤占彼此。 */
 @Composable
 private fun InfoLine(labelRes: Int, value: String?) {
@@ -1564,12 +1461,7 @@ private fun DrawerRow(
     )
 }
 
-/**
- * 分区小标题（26sp Medium）。
- *
- * 与首页 Section（32sp SemiBold）区分：面板内分区比页面级区块小一档，
- * 但仍明显大于 24sp 正文，滚起来能一眼看出分组。
- */
+/** 抽屉内轻量分组标题复用 BodyStrong 字阶，保持层级清楚且不挤占调节空间。 */
 @Composable
 private fun SectionLabel(text: String) {
     Text(
@@ -1591,35 +1483,6 @@ private fun HintRow(text: String) {
     )
 }
 
-/** 头部横向标签的纯滚动边界判断，单测覆盖初始/中段/末端。 */
-internal fun hasMoreTabsBefore(scrollValue: Int, maxValue: Int): Boolean = maxValue > 0 && scrollValue > 0
-
-internal fun hasMoreTabsAfter(scrollValue: Int, maxValue: Int): Boolean =
-    maxValue > 0 && scrollValue < maxValue
-
-/** 固定宽度的滚动方向提示；不参与焦点链，也不覆盖标签可视区域。 */
-@Composable
-private fun TabOverflowHint(
-    visible: Boolean,
-    text: String,
-    description: String,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier.height(52.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (visible) {
-            Text(
-                text = text,
-                style = NovumType.Title,
-                color = NovumPalette.PaperMuted,
-                modifier = Modifier.semantics { contentDescription = description },
-            )
-        }
-    }
-}
-
 /** 延迟毫秒转为展示文案，零延迟同样显示数值。 */
 private fun formatDelay(ms: Long): String = if (ms == 0L) {
     "0ms"
@@ -1636,9 +1499,6 @@ private val DRAWER_EDGE_INSET = 24.dp
 
 /** 内容区上下边缘渐隐高度。 */
 private val DRAWER_EDGE_FADE = 18.dp
-
-/** 标签栏两侧提示位；给芯片留出独立可见区域。 */
-private val TAB_OVERFLOW_HINT_WIDTH = 16.dp
 
 /** 只读页整页翻的比例：一屏 85%，留 15% 上下文。 */
 private const val DRAWER_SCROLL_PAGE_RATIO = 0.85f

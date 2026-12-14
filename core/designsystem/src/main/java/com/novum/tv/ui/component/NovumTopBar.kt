@@ -34,9 +34,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.produceState
@@ -241,8 +238,8 @@ fun NovumTopBar(
             contentColor = NovumPalette.Paper,
             separator = { Spacer(Modifier.width(4.dp)) },
             indicator = { positions, hasFocus ->
-                // Inside the tabs, a solid focus pill replaces the resting underline.
-                if (hasFocus) positions.getOrNull(tabs.indexOf(latestRequestedTab))?.let { position ->
+                val indicatedTab = if (hasFocus) latestRequestedTab else current
+                positions.getOrNull(tabs.indexOf(indicatedTab))?.let { position ->
                     // The stock spring follows ordinary presses. During a held
                     // key the capsule follows actual focus in the same frame,
                     // instead of leaving a white trail across intermediate tabs.
@@ -251,7 +248,7 @@ fun NovumTopBar(
                             currentTabPosition = position,
                             doesTabRowHaveFocus = hasFocus,
                             activeColor = NovumPalette.Paper,
-                            inactiveColor = Color.Transparent,
+                            inactiveColor = NovumPalette.SurfaceHigh,
                         )
                     }
                 }
@@ -357,13 +354,6 @@ fun NovumTopBar(
                                 text = label,
                                 style = NovumType.Button,
                                 maxLines = 1,
-                                modifier = Modifier.drawBehind {
-                                    if (target == current && navigation?.headerFocused != true) {
-                                        val y = size.height + 3.dp.toPx()
-                                        drawLine(NovumPalette.Accent, Offset(0f, y), Offset(size.width, y),
-                                            strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
-                                    }
-                                },
                             )
                         }
                     }

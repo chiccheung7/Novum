@@ -205,11 +205,7 @@ private fun EntryCard(
     val remaining = entry.remainingMinutes?.takeIf { showProgress }?.let {
         stringResource(R.string.home_remaining_minutes, it)
     }
-    val subtitle = when {
-        remaining == null -> subtitleOverride ?: entry.subtitle
-        entry.seriesId != null -> listOfNotNull(remaining, entry.subtitle).joinToString(" · ")
-        else -> remaining
-    }
+    val subtitle = if (showProgress && entry.seriesId == null && remaining != null) null else subtitleOverride ?: entry.subtitle
     NovumCard(
         title = entry.title,
         alignTextStart = true,
@@ -227,10 +223,10 @@ private fun EntryCard(
         // 分库行海报卡不挂（只针对继续观看行）
         logoUrl = if (usePoster) null else entry.logoUrl,
         progress = entry.progress.takeIf { showProgress },
+        progressText = remaining,
         width = width,
         aspectRatio = if (usePoster) POSTER_ASPECT else LANDSCAPE_ASPECT,
-        // 继续观看行（16:9）要两行文字；分库行第二行走 subtitleOverride
-        showSubtitle = true,
+        showSubtitle = !subtitle.isNullOrBlank(),
         onClick = onClick,
         modifier = modifier,
     )

@@ -5,7 +5,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
@@ -42,8 +46,8 @@ class UhdCollectionSettingsTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun collectionActionsPrecedeReadOnlyStatusAndSyncHint() = withSettings { _, _, _, _ ->
-        compose.onNodeWithText("集合显示与排列")
+    fun collectionControlsPrecedeRefreshWithoutRedundantSyncHint() = withSettings { _, _, _, _ ->
+        compose.onNodeWithContentDescription("集合显示与排列")
             .performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
 
@@ -51,10 +55,26 @@ class UhdCollectionSettingsTest {
             .fetchSemanticsNode().boundsInRoot.top
         val refreshBottom = compose.onNodeWithText("刷新集合")
             .fetchSemanticsNode().boundsInRoot.bottom
-        val hintTop = compose.onNodeWithText("保存会同步此账号在其他设备上的集合显示与顺序。")
-            .fetchSemanticsNode().boundsInRoot.top
         assertTrue("Collection controls should come before refresh", collectionTop < refreshBottom)
-        assertTrue("Read-only sync guidance should follow the actions", refreshBottom <= hintTop)
+        compose.onNodeWithText("保存会同步此账号在其他设备上的集合显示与顺序。").assertDoesNotExist()
+    }
+
+    @Test
+    fun collectionPositionPickerCanReorderHideAndRestoreAnItemWithoutSaving() = withSettings { model, _, _, fixture ->
+        compose.onNodeWithContentDescription("集合显示与排列").performSemanticsAction(SemanticsActions.OnClick)
+        fun choose(value: String) {
+            compose.onNodeWithContentDescription("Collection B").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNode(hasText(value) and hasAnyAncestor(isDialog())).performSemanticsAction(SemanticsActions.OnClick)
+        }
+        choose("第 1 位")
+        compose.runOnIdle { assertEquals(listOf("b", "a"), model.state.value.selected) }
+        choose("隐藏")
+        compose.runOnIdle { assertEquals(listOf("a"), model.state.value.selected) }
+        choose("第 2 位")
+        compose.runOnIdle {
+            assertEquals(listOf("a", "b"), model.state.value.selected)
+            assertEquals(0, fixture.saves.get())
+        }
     }
 
     @Test
@@ -70,7 +90,7 @@ class UhdCollectionSettingsTest {
         compose.runOnIdle { assertEquals("A saved notice must not replay as a new change", 1, notifications.get()) }
 
         compose.runOnIdle {
-            model.toggle("b", true)
+            model.setPosition("b", 1)
             model.save()
         }
         awaitSaved(model)
@@ -87,7 +107,7 @@ class UhdCollectionSettingsTest {
         saveWithoutSecondCollection(model)
         compose.runOnIdle {
             assertEquals(0, notifications.get())
-            model.toggle("a", false)
+            model.setPosition("a", null)
         }
         showSection(mounted, true)
         compose.runOnIdle {
@@ -111,7 +131,7 @@ class UhdCollectionSettingsTest {
 
     private fun saveWithoutSecondCollection(model: UhdLibraryViewModel) {
         compose.runOnIdle {
-            model.toggle("b", false)
+            model.setPosition("b", null)
             model.save()
         }
         awaitSaved(model)

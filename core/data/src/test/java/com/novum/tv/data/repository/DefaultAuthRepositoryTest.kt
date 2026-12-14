@@ -63,7 +63,7 @@ class DefaultAuthRepositoryTest {
     }
 
     @Test
-    fun codeLoginDoesNotBorrowARememberedUsernameFromAnotherAccount() = runTest(dispatcher) {
+    fun passwordLoginKeepsEnteredNameAndSubsequentCodeLoginClearsIt() = runTest(dispatcher) {
         val holder = SessionHolder()
         val store = FakeSessionStore()
         val requests = CopyOnWriteArrayList<String>()
@@ -71,6 +71,8 @@ class DefaultAuthRepositoryTest {
             val request = chain.request()
             requests += request.url.encodedPath
             val data = when {
+                request.url.encodedPath.endsWith("/login") ->
+                    """{"token":"password-session","expires_at":"2027-01-01T00:00:00Z"}"""
                 request.url.encodedPath.endsWith("/login/code") ->
                     """{"token":"new-code-session","expires_at":"2027-01-01T00:00:00Z"}"""
                 request.url.encodedPath.endsWith("/subscriptions/me") -> """{"user_id":"actual-account"}"""
@@ -81,12 +83,21 @@ class DefaultAuthRepositoryTest {
         }.build())
         val repository = DefaultAuthRepository(FixedProvider(FakeEmbyApi()), store, holder, dispatchers, FakeMediaStrings, client)
 
+        val passwordLogin = repository.loginUhd("https://media.example", "previous-user", "old-password", remember = true)
+        assertTrue(passwordLogin is NovumResult.Success)
+        assertEquals("previous-user", holder.userName)
+        holder.update(null)
+        assertEquals("previous-user", repository.restore()?.userName)
+        requests.clear()
+
         val result = repository.loginUhd("https://media.example", "previous-user", "old-password", "04281753", remember = true)
 
         assertTrue(result is NovumResult.Success)
         assertEquals("actual-account", holder.userId)
         assertEquals("", holder.userName)
         assertEquals("", store.saved?.userName)
+        assertEquals("", repository.lastUsername())
+        assertEquals("", repository.restore()?.userName)
         assertEquals(null, store.rememberedPassword)
         assertEquals(listOf("/api/v1/stream/login/code", "/api/v1/stream/subscriptions/me"), requests.toList())
     }
@@ -209,8 +220,30 @@ class DefaultAuthRepositoryTest {
     }
 
     @Test
+    fun missingBlankAndIdOnlyNamesFallBackToTheCurrentSignInName() = runTest(dispatcher) {
+        val store = FakeSessionStore()
+        val holder = SessionHolder()
+        for (kind in listOf(ServiceKind.Emby, ServiceKind.Jellyfin)) {
+            for ((index, name) in listOf(null, "  ", " UID-1 ").withIndex()) {
+                val api = FakeEmbyApi(returnedName = { name })
+                val repository = DefaultAuthRepository(FixedProvider(api), store, holder, dispatchers, FakeMediaStrings)
+                val entered = "家庭影院-$kind-$index"
+                val result = repository.loginProviderForIntent(
+                    repository.beginLoginIntent(), "https://tv.local", entered, "pw", kind, remember = true,
+                )
+                assertTrue(result is NovumResult.Success)
+                assertEquals(entered, holder.userName)
+                assertEquals(entered, repository.lastUsername())
+                holder.update(null)
+                assertEquals(entered, repository.restore()?.userName)
+                assertEquals("uid-1", holder.userId)
+            }
+        }
+    }
+
+    @Test
     fun rememberDisabledStoresIdentityOnly() = runTest(dispatcher) {
-        val api = FakeEmbyApi()
+        val api = FakeEmbyApi(returnedName = { "" })
         val store = FakeSessionStore()
         val holder = SessionHolder()
         val repository = DefaultAuthRepository(
@@ -228,7 +261,8 @@ class DefaultAuthRepositoryTest {
         assertEquals(null, store.saved)
         // 但仍记住服务器+用户名供预填
         assertEquals("http://192.0.2.26:8096", store.identityServer)
-        assertTrue(store.identityUsername.isNotBlank())
+        assertEquals("kid", store.identityUsername)
+        assertEquals("kid", holder.userName)
         assertEquals(null, store.rememberedPassword)
         // 本次内存会话照常建立，播放立即可用
         assertEquals("token-1", holder.token)
@@ -635,6 +669,7 @@ private class FakeEmbyApi(
     private val unauthorized: Boolean = false,
     private val beforeAuthenticate: suspend (AuthRequestDto) -> Unit = {},
     private val beforePublicInfo: suspend () -> Unit = {},
+    private val returnedName: (AuthRequestDto) -> String? = { it.Username },
 ) : EmbyApiStub() {
 
     /** 当前被探测的地址，由 [FixedProvider] 写入。 */
@@ -653,7 +688,7 @@ private class FakeEmbyApi(
                 Response.error<Any>(401, "{}".toResponseBody("application/json".toMediaType())),
             )
         }
-        return AuthResultDto(AccessToken = "token-1", User = UserDto(Id = "uid-1", Name = body.Username))
+        return AuthResultDto(AccessToken = "token-1", User = UserDto(Id = "uid-1", Name = returnedName(body)))
     }
 
     override suspend fun persons(

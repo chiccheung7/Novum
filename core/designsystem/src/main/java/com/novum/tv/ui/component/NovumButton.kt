@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ButtonScale
@@ -38,6 +40,7 @@ import com.novum.tv.ui.theme.NovumShapes
  * @param enabled 是否可用。
  * @param centerContent 是否水平居中。
  * @param scale 聚焦/按压缩放。
+ * @param primary 可用时保持白底的播放主操作。
  * @param content 按钮内容。
  */
 @Composable
@@ -52,6 +55,11 @@ fun NovumButton(
         pressedScale = 1f,
         disabledScale = 1f,
     ),
+    primary: Boolean = false,
+    idle: Color = NovumPalette.Glass,
+    outlined: Boolean = true,
+    shape: Shape = NovumShapes.Pill,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     content: @Composable RowScope.() -> Unit,
 ) {
     Button(
@@ -59,36 +67,44 @@ fun NovumButton(
         modifier = modifier
             .heightIn(min = BUTTON_MIN_HEIGHT)
             // Surface 不向内部 Row 传递最小高度；先按内容确定按钮实际高度，
-            // 再由 InnerContent 填满可用高度，使 60dp 下限和外部定高都真正居中。
+            // 再由 InnerContent 填满可用高度，使最小高度和外部定高都真正居中。
             .height(IntrinsicSize.Min),
         onLongClick = onLongClick,
         enabled = enabled,
         scale = scale,
         // 首页双 CTA 与详情页播放/选季统一使用胶囊形。
-        shape = ButtonDefaults.shape(NovumShapes.Pill),
-        border = ButtonDefaults.border(
-            border = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Pill),
-        ),
-        // Keep the 40dp TV control target compact at the 960dp design baseline.
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        colors = ButtonDefaults.colors(
-            // 按钮常态底使用浅灰玻璃；聚焦时反转为白底黑字。
-            containerColor = NovumPalette.Glass,
-            contentColor = NovumPalette.Paper,
-            // 聚焦态使用全站一致的白底黑字语义。
-            focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            pressedContainerColor = NovumPalette.PaperPressed,
-            pressedContentColor = NovumPalette.Ink,
-            disabledContainerColor = NovumPalette.GlassDisabled,
-            disabledContentColor = NovumPalette.PaperMuted,
-        ),
+        shape = ButtonDefaults.shape(shape),
+        border = novumButtonBorder(primary, outlined, shape),
+        contentPadding = contentPadding,
+        colors = novumButtonColors(primary, idle),
     ) {
         // TV Material resolves the container and LocalContentColor from the same
         // interaction state, including focus changes while an error screen opens.
         InnerContent(centerContent = centerContent, content = content)
     }
 }
+
+/** 常白的播放操作通过细圈和缩放表示焦点，按下时保持底色。 */
+@Composable
+fun novumButtonBorder(primary: Boolean = false, outlined: Boolean = true, shape: Shape = NovumShapes.Pill) = ButtonDefaults.border(
+    border = if (!primary && outlined) Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = shape) else Border.None,
+    focusedBorder = if (primary) Border(BorderStroke(1.dp, NovumPalette.Paper),
+        inset = NovumFocusTokens.OutlineInset, shape = shape) else Border.None,
+    disabledBorder = Border.None,
+    focusedDisabledBorder = Border.None,
+)
+
+@Composable
+fun novumButtonColors(primary: Boolean = false, idle: Color = NovumPalette.Glass) = ButtonDefaults.colors(
+    containerColor = if (primary) NovumPalette.Paper else idle,
+    contentColor = if (primary) NovumPalette.Ink else NovumPalette.Paper,
+    focusedContainerColor = NovumPalette.Paper,
+    focusedContentColor = NovumPalette.Ink,
+    pressedContainerColor = if (primary) NovumPalette.Paper else NovumPalette.PaperPressed,
+    pressedContentColor = NovumPalette.Ink,
+    disabledContainerColor = NovumPalette.GlassDisabled,
+    disabledContentColor = NovumPalette.PaperFaint,
+)
 
 /**
  * 按钮内容容器：定宽时水平居中（不定宽时不能 fillMaxWidth，否则按钮会被撑满整行）。

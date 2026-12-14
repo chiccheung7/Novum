@@ -74,6 +74,6 @@ class NovumButtonContrastTest {
                 }
             }
         }
-        composeRule.runOnIdle { assertEquals(NovumPalette.PaperMuted, labelColor) }
+        composeRule.runOnIdle { assertEquals(NovumPalette.PaperFaint, labelColor) }
     }
 }

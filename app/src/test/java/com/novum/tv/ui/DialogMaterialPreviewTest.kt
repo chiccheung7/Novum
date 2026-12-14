@@ -45,10 +45,10 @@ import org.robolectric.shadows.ShadowDialog
 class DialogMaterialPreviewTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun exitConfirmation() = render("exit-glass.png", "退出播放") {
+    @Test fun exitConfirmation() = render("exit-glass.png", "退出登录？") {
         NovumConfirmDialog(
-            title = "退出播放", message = "确定要退出当前播放吗？",
-            confirmText = "退出播放", cancelText = "取消",
+            title = "退出登录？", message = "退出后需要重新登录，确定继续吗？",
+            confirmText = "确认退出", cancelText = "取消",
             onConfirm = {}, onCancel = {}, scrimAlpha = 0.45f,
         )
     }

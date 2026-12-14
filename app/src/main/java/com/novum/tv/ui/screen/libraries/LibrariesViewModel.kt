@@ -45,7 +45,7 @@ class LibrariesViewModel @Inject constructor(
                                 it.kind == "movies" || it.kind == "tvshows"
                             }
                             // 聚合源的封面标记可能存在但图片返回 404，不能据此保留空卡。
-                            // 它继续供首页的近期热播和 Hero 使用，不作为独立分库入口。
+                            // 它继续供首页的内容行和 Hero 使用，不作为独立分库入口。
                             .filterNot { it.isRecentUpdatesSource }
                         if (libraries.isEmpty()) {
                             UiState.Empty()

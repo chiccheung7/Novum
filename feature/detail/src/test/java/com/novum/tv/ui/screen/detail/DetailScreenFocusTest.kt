@@ -2,11 +2,16 @@ package com.novum.tv.ui.screen.detail
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
@@ -50,8 +55,10 @@ import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
+import coil3.asImage
 import coil3.decode.DataSource
 import coil3.intercept.Interceptor
+import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.novum.tv.core.result.NovumResult
@@ -67,6 +74,7 @@ import com.novum.tv.testing.NoopNovumLogger
 import com.novum.tv.testing.RecordingToastSink
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
+import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
@@ -113,9 +121,20 @@ class DetailScreenFocusTest {
                         pendingLogoStarted.complete(Unit)
                         pendingLogoGate.await()
                     }
+                    if (requestData == "fixture://failed") {
+                        return ErrorResult(null, chain.request, IllegalStateException("missing image"))
+                    }
                     return if (requestData.startsWith("fixture://")) {
                         SuccessResult(
-                            image = ColorImage(android.graphics.Color.DKGRAY, 960, 540),
+                            image = when (requestData) {
+                                "fixture://lighthouse" -> BitmapFactory.decodeFile(
+                                    RepoPaths.resolve("feature/home/src/test/resources/art/art0.jpg").path,
+                                ).asImage()
+                                "fixture://first" -> ColorImage(Color.RED, 960, 540)
+                                "fixture://second" -> ColorImage(Color.GREEN, 960, 540)
+                                "fixture://series", "fixture://pending-series-logo" -> ColorImage(Color.BLUE, 960, 540)
+                                else -> ColorImage(Color.DKGRAY, 960, 540)
+                            },
                             request = chain.request,
                             dataSource = DataSource.MEMORY,
                         )
@@ -161,8 +180,24 @@ class DetailScreenFocusTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
     fun contentDetailsHeroKeepsTitleMetadataSynopsisAndQuickActionsInOrder() {
-        mountMovieOverview("简短剧情介绍。")
+        val movie = series().copy(
+            type = "Movie", title = "雾海来信", year = 2025, runtimeMinutes = 117, rating = 8.6f,
+            genres = listOf("剧情", "悬疑"), videoFormats = listOf("HDR"), resolution = "4K",
+            backdropUrl = "fixture://lighthouse",
+            overview = "停航七年后，灯塔又亮了。回岛的邮差带着最后一封信，去寻找一个早已消失的村庄。",
+            cast = listOf(
+                CastMember("沈岚", "饰 林晴", null, "1"), CastMember("周屿", "饰 许远", null, "2"),
+                CastMember("林溪", "饰 何静", null, "3"), CastMember("陈澈", "饰 方诚", null, "4"),
+                CastMember("夏桐", "导演", null, "5"), CastMember("陆青", "编剧", null, "6"),
+            ),
+        )
+        mountMovie(movie)
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodes(hasTestTag("detail-backdrop")).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.mainClock.advanceTimeBy(500)
         val hero = composeRule.onNodeWithTag("detail-content-hero").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
         val title = composeRule.onNodeWithTag("detail-content-title").assertIsDisplayed()
@@ -177,7 +212,37 @@ class DetailScreenFocusTest {
         assertTrue("Quick actions follow the short description", overview.bottom <= play.top)
         assertTrue("The left content column keeps the right-side artwork open", title.right < hero.left + hero.width * .7f)
         assertTrue("The complete primary action stays within the hero", play.bottom <= hero.bottom)
-        val preview = RepoPaths.root.resolve("feature/detail/build/reports/ui-preview/detail-content-template.png")
+        val cast = composeRule.onNodeWithTag("detail-cast-heading").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals("标题、正文和演职员使用相同安全边距", title.left, cast.left, 1f)
+        assertEquals(title.left, overview.left, 1f)
+        val styles = mapOf(
+            "detail-content-title" to NovumType.Display,
+            "detail-preview-title" to NovumType.CardTitle,
+            "detail-preview-meta" to NovumType.Caption,
+            "detail-preview-overview" to NovumType.Body,
+            "detail-cast-heading" to NovumType.Section,
+        )
+        styles.forEach { (tag, style) ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals(tag, style.fontSize, layouts.single().layoutInput.style.fontSize)
+        }
+        val bitmap = savePreview("detail-content-template")
+        val rowY = cast.center.y.toInt()
+        val rightEdge = bitmap.width - 16
+        assertTrue("背景应延伸至演职员行", Color.blue(bitmap.getPixel(rightEdge, rowY)) > 0)
+        assertTrue("右侧主视觉应亮于左侧阅读区", Color.red(bitmap.getPixel(rightEdge, 210)) >
+            Color.red(bitmap.getPixel(16, 210)))
+        composeRule.onNodeWithText("立即播放").performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag("detail-cast:0").assertIsFocused().assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(500)
+        val scrolled = savePreview("detail-cast-template")
+        assertTrue("演职员聚焦时右侧主视觉平滑压暗", Color.red(scrolled.getPixel(rightEdge, 210)) in
+            1 until Color.red(bitmap.getPixel(rightEdge, 210)))
+    }
+
+    private fun savePreview(name: String): Bitmap {
+        val preview = RepoPaths.root.resolve("feature/detail/build/reports/ui-preview/$name.png")
         preview.parentFile!!.mkdirs()
         val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
         preview.outputStream().use {
@@ -203,6 +268,44 @@ class DetailScreenFocusTest {
         }
         preview.resolveSibling(preview.nameWithoutExtension + ".hotspots.json").writeText(
             JSONObject().put("width", bitmap.width).put("height", bitmap.height).put("hotspots", hotspots).toString())
+        return bitmap
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun pendingEpisodePreservesTheLastImageAndExhaustedFallbacksClearIt() {
+        val artwork = mutableStateOf<String?>("fixture://first")
+        composeRule.setContent {
+            Box(Modifier.requiredSize(960.dp, 540.dp).background(DETAIL_BACKGROUND)) {
+                DetailBackdrop(
+                    data = series(),
+                    episode = Episode("1", "第一集", 1, 1, false, 0L, 45, artwork.value, overview = null),
+                    listState = rememberLazyListState(),
+                    fullWidthText = false,
+                )
+            }
+        }
+        fun pixel(): Int = composeRule.onRoot().captureToImage().asAndroidBitmap().getPixel(830, 180)
+        composeRule.onNodeWithTag("detail-backdrop").assertExists()
+        composeRule.mainClock.advanceTimeBy(500)
+        val before = pixel()
+        composeRule.runOnIdle { artwork.value = "fixture://pending-series-logo" }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals("加载中保持旧图", before, pixel())
+        pendingLogoGate.complete(Unit)
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(500)
+        assertTrue("新图就绪后替换旧图", Color.blue(pixel()) > Color.blue(before))
+        composeRule.runOnIdle { artwork.value = "fixture://failed" }
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(500)
+        val fallback = pixel()
+        assertTrue("所有候选失败后使用非黑的中性渐变", Color.red(fallback) > 0 &&
+            kotlin.math.abs(Color.red(fallback) - Color.blue(fallback)) < 8)
     }
 
     @Test
@@ -521,6 +624,7 @@ class DetailScreenFocusTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun episodeBrowseScrollsPastTheContentDetailsHeroAndRestoresTheSelectedCardOnReentry() {
         val episodes = listOf(
             Episode("first", "第一集", 1, 1, false, 0L, 45, "fixture://first", overview = "第一集简介"),
@@ -559,14 +663,21 @@ class DetailScreenFocusTest {
         composeRule.onNode(hasText("第一集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("episode-strip-heading").assertIsDisplayed()
-        composeRule.onNodeWithTag("detail-backdrop:fixture://first").assertExists()
+        fun backdropPixel(): Int {
+            composeRule.mainClock.advanceTimeBy(500)
+            val bitmap = composeRule.onNodeWithTag("detail-test-host").captureToImage().asAndroidBitmap()
+            return bitmap.getPixel(bitmap.width - 18, bitmap.height / 3)
+        }
+        val firstPixel = backdropPixel()
+        assertTrue("第一集的红色剧照应贯穿页面", Color.red(firstPixel) > Color.green(firstPixel))
 
         composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused().assertIsDisplayed()
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("detail-backdrop:fixture://second").assertExists()
+        val secondPixel = backdropPixel()
+        assertTrue("切换到第二集显示绿色剧照", Color.green(secondPixel) > Color.red(secondPixel))
         val card = composeRule.onNodeWithContentDescription("S01E02 · 第二集").fetchSemanticsNode().boundsInRoot
         val host = composeRule.onNodeWithTag("detail-test-host").fetchSemanticsNode().boundsInRoot
         val heading = composeRule.onNodeWithTag("episode-strip-heading").fetchSemanticsNode().boundsInRoot
@@ -577,7 +688,8 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("剧集简介")
-        composeRule.onNodeWithTag("detail-backdrop:fixture://series").assertExists()
+        val seriesPixel = backdropPixel()
+        assertTrue("回到播放按钮后恢复蓝色剧集主视觉", Color.blue(seriesPixel) > Color.green(seriesPixel))
         composeRule.onNodeWithText("播放 S01E02").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
@@ -639,9 +751,11 @@ class DetailScreenFocusTest {
         }
     }
 
-    private fun mountMovieOverview(overview: String) {
+    private fun mountMovieOverview(overview: String) = mountMovie(series().copy(type = "Movie", overview = overview))
+
+    private fun mountMovie(movie: MediaDetail) {
         val repository = object : MediaRepository by NoopMediaRepository {
-            override suspend fun detail(itemId: String) = NovumResult.Success(series().copy(type = "Movie", overview = overview))
+            override suspend fun detail(itemId: String) = NovumResult.Success(movie)
         }
         val viewModel = DetailViewModel(
             repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),

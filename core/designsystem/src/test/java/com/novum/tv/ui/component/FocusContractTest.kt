@@ -138,63 +138,21 @@ class FocusContractTest {
 
     @Test
     fun cardFocusMaterialContract() {
-        // 卡片聚焦材质使用官方 Card 缩放；焦点态边框透明，选中框通过 Accent 描边独立呈现。
-        // Glow 显式设为 None，防止默认光晕改变界面。
-        val focusEffect = projectRoot.resolve(
-            "core/designsystem/src/main/java/com/novum/tv/ui/component/FocusEffect.kt",
-        ).readText()
-        val card = projectRoot.resolve(
-            "core/designsystem/src/main/java/com/novum/tv/ui/component/NovumCard.kt",
-        ).readText()
-        assertTrue(
-            "卡聚焦缩放必须走官方 CardDefaults.scale（自绘缩放与内建动画叠加、" +
-                "表现为边缘滞后与快扫掉帧，PITFALLS 实机 2026-11-07）",
-            card.contains("focusedScale = NovumFocusTokens.CardScale"),
-        )
-        assertTrue(
-            "卡的缩放/阴影/描边一律经官方参数承载，禁止自绘修饰器（tvFocusLift 已退役）",
-            !card.contains("tvFocusLift") && !card.contains("tvFocusEffect"),
-        )
-        assertTrue(
-            "卡光晕必须显式三态 Glow.None（2026-11-07 拍板只保留官方缩放）",
-            card.contains("Glow.None"),
-        )
-        assertTrue(
-            "卡焦点态描边必须走官方 CardDefaults.border 参数",
-            card.contains("CardDefaults.border"),
-        )
-        assertTrue(
-            "常态描边保持 0dp 透明占位（只在焦点/按压时出白框）",
-            card.contains("BorderStroke(0.dp, Color.Transparent)"),
-        )
-        assertTrue(
-            "卡焦点必须是 2dp 白描边（2026-11-24 拍板：焦点=白描边 + 放大，" +
-                "只靠 1.10 缩放在暗色海报上不够明确）",
-            card.contains(
-                "focusedBorder = Border(BorderStroke(FOCUS_FRAME_WIDTH, NovumPalette.Paper))",
-            ),
-        )
-        assertTrue(
-            "选中态必须改成左侧竖条（白描边只留给焦点，否则没聚焦的已选卡比聚焦卡更显眼）：" +
-                "选中标记经 selected = glowing 传入图区",
-            card.contains("selected = glowing") && card.contains("if (selected)"),
-        )
-        assertTrue(
-            "选中态不得回潮整卡描边（会与焦点白框抢语义）",
-            !card.contains("selectedFrame") && !card.contains("SELECTED_FRAME_WIDTH"),
-        )
-        assertTrue(
-            "选中发光已退役（2026-11-11 第四轮拍板）：不得回潮 selectedGlow/SELECTED_TEXT_GLOW",
-            !card.contains("selectedGlow") && !card.contains("SELECTED_TEXT_GLOW"),
-        )
-        assertTrue(
-            "自绘聚焦阴影已退役（2026-11-07）：FocusEffect 不得再含 shadowElevation",
-            !focusEffect.contains("shadowElevation"),
-        )
-        assertTrue(
-            "自绘聚焦高光已退役：FocusEffect 不得再含 glow 分支",
-            !focusEffect.contains("glow"),
-        )
+        val calls = Regex("""\b(?:ClassicCard|Card)\(""")
+        val offenders = mutableListOf<String>()
+        kotlinSources().forEach { file ->
+            val text = file.readText()
+            calls.findAll(text).forEach { match ->
+                val args = balancedArguments(text, match.range.last).orEmpty()
+                if (!args.contains("glow = novumCardGlow") || !args.contains("legacyCardGlow(") ||
+                    !args.contains("border = novumCardBorder(")
+                ) {
+                    val line = text.take(match.range.first).count { it == '\n' } + 1
+                    offenders += "${file.relativeTo(projectRoot)}:$line"
+                }
+            }
+        }
+        assertTrue("卡片须共用焦点轮廓与发光指示\n" + offenders.joinToString("\n"), offenders.isEmpty())
     }
 
     /** 收集参与规范检查的 Kotlin 源文件。 */

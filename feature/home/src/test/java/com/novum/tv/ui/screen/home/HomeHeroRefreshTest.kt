@@ -3,6 +3,7 @@ package com.novum.tv.ui.screen.home
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,7 +28,7 @@ class HomeHeroRefreshTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
-    fun rightFromHeldFavoriteReachesTheFirstReplacementAndDropsTheTemporaryPage() {
+    fun indicatorReturnsFocusToPlayWhenOnlyOnePageSurvivesRefresh() {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
         composeRule.setContent {
             NovumTheme {
@@ -38,9 +39,11 @@ class HomeHeroRefreshTest {
         composeRule.runOnIdle { feed.value = heroFeed("h2", "新推荐") }
         composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("加入收藏").assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.onNodeWithText("新推荐").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("推荐第 1 页，共 2 页").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("加入收藏").assertIsFocused()
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
     }
 
     @Test
@@ -141,6 +144,49 @@ class HomeHeroRefreshTest {
         composeRule.onNodeWithText("换一批").assertDoesNotExist()
         composeRule.onNodeWithText("推荐已更新").assertDoesNotExist()
         composeRule.onNodeWithText("正在更换…").assertDoesNotExist()
+    }
+
+    @Test
+    fun onlyTheFocusedIndicatorChangesPagesAndPausesRotationUntilConfirmation() {
+        val feed = heroFeed("h1", "作品一").copy(hero = listOf(
+            HomeEntry("h1", "作品一", type = "Movie"), HomeEntry("h2", "作品二", type = "Movie"),
+            HomeEntry("h3", "作品三", type = "Movie"),
+        ))
+        var played: String? = null
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(feed, onOpenDetail = {}, onPlay = { played = it.id }, onOpenLibrary = { _, _ -> },
+                    heroRotateIdleMs = 1000L)
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(300)
+        fun move(from: androidx.compose.ui.test.SemanticsNodeInteraction, direction: Key) {
+            from.assertIsFocused().performKeyInput { pressKey(direction) }
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(80)
+            composeRule.waitForIdle()
+        }
+        val play = composeRule.onNodeWithText("立即播放")
+        val detail = composeRule.onNodeWithText("详情")
+        move(play, Key.DirectionLeft)
+        move(play, Key.DirectionRight)
+        move(detail, Key.DirectionLeft)
+        move(play, Key.DirectionRight)
+        move(detail, Key.DirectionRight)
+        move(composeRule.onNodeWithContentDescription("加入收藏"), Key.DirectionRight)
+        fun page(index: Int) = composeRule.onNodeWithContentDescription("推荐第 $index 页，共 3 页")
+        page(1).assertIsFocused().performKeyPress(androidx.compose.ui.input.key.KeyEvent(
+            android.view.KeyEvent(0L, 50L, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT, 1),
+        ))
+        composeRule.mainClock.advanceTimeBy(80)
+        move(page(1), Key.DirectionLeft)
+        composeRule.mainClock.advanceTimeBy(5000)
+        move(page(3), Key.DirectionRight)
+        move(page(1), Key.DirectionRight)
+        move(page(2), Key.DirectionCenter)
+        play.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals("h2", played) }
     }
 
     private fun heroFeed(id: String, title: String) = HomeFeed(

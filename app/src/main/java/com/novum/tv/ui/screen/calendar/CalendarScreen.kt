@@ -130,6 +130,7 @@ internal fun CalendarContent(
                                 colors = ListItemDefaults.colors(
                                     containerColor = Color.Transparent, contentColor = NovumPalette.PaperMuted,
                                     focusedContainerColor = NovumPalette.Paper, focusedContentColor = NovumPalette.Ink,
+                                    pressedContainerColor = NovumPalette.PaperPressed, pressedContentColor = NovumPalette.Ink,
                                     selectedContainerColor = NovumPalette.RowSelected, selectedContentColor = NovumPalette.Paper,
                                 ),
                             )

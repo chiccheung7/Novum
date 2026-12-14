@@ -90,9 +90,11 @@ internal fun JsonObject.playbackEntry(server: String, nextUp: Boolean): HomeEntr
         subtitle = if (episode) "S${int("season_number") ?: 0}E${int("episode_number") ?: 0} · ${text("title").orEmpty()}" else null,
         imageUrl = resource(server, "thumb_url") ?: resource(server, "fanart_url") ?: resource(server, "poster_url"),
         posterUrl = resource(server, "poster_url"), backdropUrl = resource(server, "fanart_url"),
+        logoUrl = (if (episode) resource(server, "series_logo_url") else null) ?: resource(server, "logo_url"),
         type = if (episode) "Episode" else "Movie",
         seriesId = if (episode) UhdMediaId.encode("tv", requiredText("media_id")) else null,
-        progress = int("progress_pct")?.takeIf { it in 1..99 }?.div(100f),
+        progress = int("progress_pct")?.takeIf { it in 1..99 }?.div(100f)
+            ?: if (position > 0 && durationMs > position) position.toFloat() / durationMs else null,
         remainingMinutes = if (position > 0 && durationMs > position) ((durationMs - position) / 60_000).coerceAtLeast(1).toInt() else null,
         isNextUp = nextUp,
     )

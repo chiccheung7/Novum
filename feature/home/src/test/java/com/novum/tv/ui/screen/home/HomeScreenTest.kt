@@ -455,6 +455,9 @@ class HomeScreenTest {
         composeRule.mainClock.advanceTimeBy(1_200L)
         composeRule.onNodeWithText("海报一").assertIsDisplayed()
         composeRule.mainClock.advanceTimeBy(1_800L)
+        // The new title and selected dot are committed together on the next lazy-layout frame.
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.waitForIdle()
         composeRule.onNodeWithText("海报二").assertIsDisplayed()
         composeRule.onNodeWithText("立即播放").assertIsFocused()
     }

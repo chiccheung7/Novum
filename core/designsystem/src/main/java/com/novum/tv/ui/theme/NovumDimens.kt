@@ -21,7 +21,7 @@ object NovumDimens {
     val CardImageToTextGap = 8.dp
     const val FocusScale = NovumFocusTokens.ButtonScale
     val CardGap = 16.dp
-    val FocusBleed = 8.dp
+    val FocusBleed = 12.dp
 
     /** 图下文字预算：卡名一行 + 元信息一行，或两行简介。 */
     fun CardTextBlockMaxHeight(subtitleLines: Int): Dp = when (subtitleLines) {

@@ -3,20 +3,19 @@ package com.novum.tv.ui.theme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/**
- * 焦点令牌：缩放与出血的唯一来源，禁止调用点手写。
- *
- * 卡片和按钮分别控制缩放，出血公式为
- * `bleed = 卡最大边 × (scale − 1) / 2 + 2dp`，
- * 保证聚焦放大后向四周的溢出永远落在容器内，不被 Lazy 容器裁剪。
- */
+/** TV focus scale, outline and clearance. */
 object NovumFocusTokens {
 
     /** 内容卡片聚焦缩放。 */
-    const val CardScale = 1.06f
+    const val CardScale = 1.05f
 
     /** 按钮聚焦缩放。 */
-    const val ButtonScale = 1.06f
+    const val ButtonScale = 1.1f
+    const val CompactButtonScale = 1.05f
+    const val WideButtonScale = 1.025f
+    val OutlineWidth = 2.dp
+    val OutlineInset = 3.dp
+    val GlowElevation = 12.dp
 
     /**
      * 聚焦项的绘制层级。
@@ -33,5 +32,5 @@ object NovumFocusTokens {
      * @param scale 聚焦缩放系数。
      */
     fun bleed(cardMaxDimension: Dp, scale: Float = CardScale): Dp =
-        cardMaxDimension * ((scale - 1f) / 2f) + 2.dp
+        cardMaxDimension * ((scale - 1f) / 2f) + (OutlineInset + OutlineWidth / 2) * scale
 }

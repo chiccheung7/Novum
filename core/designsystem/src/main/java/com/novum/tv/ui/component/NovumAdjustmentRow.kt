@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
@@ -74,7 +75,7 @@ fun NovumAdjustmentRow(
                     onFocused?.invoke(it.isFocused)
                 }
                 .clip(NovumShapes.Card)
-                .border(2.dp, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card)
+                .border(NovumFocusTokens.OutlineWidth, if (focused) NovumPalette.Paper else Color.Transparent, NovumShapes.Card)
                 .onPreviewKeyEvent { event ->
                     if (!enabled || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
