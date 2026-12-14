@@ -5,7 +5,7 @@
 # --- 构建工具链 ---
 agp = "9.5.0"
 # Hilt 2.61's metadata reader supports Kotlin metadata only through 2.4.
-#noinspection GradleDependency
+#noinspection GradleDependency,NewerVersionAvailable
 kotlin = "2.4.21"
 
 # --- 应用版本（单一来源）---
