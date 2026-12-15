@@ -25,8 +25,8 @@ val novumCardGlow = CardDefaults.glow(
 )
 
 @Composable
-fun novumCardBorder(idle: Border = Border.None) = CardDefaults.border(
-    border = idle,
+fun novumCardBorder() = CardDefaults.border(
+    border = Border.None,
     focusedBorder = Border(BorderStroke(NovumFocusTokens.OutlineWidth, NovumPalette.Paper),
         inset = NovumFocusTokens.OutlineInset),
     pressedBorder = Border(BorderStroke(NovumFocusTokens.OutlineWidth, NovumPalette.PaperPressed),

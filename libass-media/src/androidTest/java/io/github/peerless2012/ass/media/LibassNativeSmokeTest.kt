@@ -99,6 +99,25 @@ class LibassNativeSmokeTest {
         }
     }
 
+    @Test fun lateSubtitleAtPausedPositionRequestsANewFrame() {
+        val handler = AssHandler()
+        try {
+            prepareSelectedTrack(handler, "ass-late-cue")
+            val track = requireNotNull(handler.track)
+            val requests = mutableListOf<Long>()
+            handler.frameCallback = requests::add
+            handler.videoTime = 1_500_000L
+            assertTrue(requests.isEmpty())
+            handler.readTrackDialogue(track, 1_000, 2_000, "42,0,Default,,0,0,0,,Late".toByteArray())
+            assertEquals(listOf(1_500_000L), requests)
+            val data = SAMPLE.toByteArray()
+            handler.readFullTrack(track, data, 0, data.size)
+            assertEquals(listOf(1_500_000L, 1_500_000L), requests)
+        } finally {
+            handler.release()
+        }
+    }
+
     @Test fun pausedAssCanBeDisabledAndReselectedAtTheSameTimestamp() {
         val handler = AssHandler()
         try {

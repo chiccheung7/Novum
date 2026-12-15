@@ -6,6 +6,10 @@ import androidx.media3.common.Player
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,11 +23,18 @@ class PlayerTimelineTest {
     fun directPlaybackUsesOneTimelineForPositionBufferAndDuration() {
         val plan = plan()
         val player = player(plan, position = 62_000, buffered = 72_000, localDuration = 3_600_000)
-        assertEquals(62_000L, absolutePlaybackPosition(plan, 62_000))
-        assertEquals(62_000L, localPlaybackPosition(plan, 62_000))
         assertEquals(62_000L, player.mediaPositionMs())
         assertEquals(72_000L, player.mediaBufferedPositionMs())
         assertEquals(3_600_000L, player.mediaDurationMs())
+    }
+
+    @Test
+    fun playbackClockClampsUnknownPositionsAndKeepsTheKnownPlanDuration() {
+        val loading = player(plan(), position = -1L, buffered = C.TIME_UNSET, localDuration = C.TIME_UNSET)
+        assertEquals(0L, loading.mediaPositionMs())
+        assertEquals(0L, loading.mediaBufferedPositionMs())
+        assertEquals(3_600_000L, loading.mediaDurationMs())
+        assertEquals(3_600_000L, player(plan(), localDuration = 4_200_500L).mediaDurationMs())
     }
 
     @Test
@@ -63,6 +74,41 @@ class PlayerTimelineTest {
     }
 
     @Test
+    fun anIdlePlayerDoesNotAcceptSeeksAgainstItsOldTimelineOrKeepThePreviewPending() = runTest {
+        val stopped = player(plan(), state = { Player.STATE_IDLE }, onSeek = { error("Unexpected seek") })
+        val reached = withTimeout(2_000L) { stopped.confirmLocalSeek(15_000L) { true } }
+        assertEquals(false, reached)
+    }
+
+    @Test
+    fun aLongBufferAfterDispatchDoesNotSpendTheRetryOrRejectTheSeek() = runTest {
+        var state = Player.STATE_READY
+        var position = 0L
+        val seeks = mutableListOf<Long>()
+        val stream = player(plan(), state = { state }, currentPosition = { position }, onSeek = { target ->
+            seeks += target
+            state = Player.STATE_BUFFERING
+            launch {
+                delay(3_000L)
+                position = target
+                state = Player.STATE_READY
+            }
+        })
+        val reached = withTimeout(4_000L) { stream.confirmLocalSeek(15_000L) { true } }
+        assertEquals(true, reached)
+        assertEquals(listOf(15_000L), seeks)
+    }
+
+    @Test
+    fun aPlayerIgnoringEverySeekGetsOnlyOneRetryAndReleasesThePreview() = runTest {
+        val seeks = mutableListOf<Long>()
+        val stream = player(plan(), onSeek = seeks::add)
+        val reached = withTimeout(2_000L) { stream.confirmLocalSeek(15_000L) { true } }
+        assertEquals(false, reached)
+        assertEquals(listOf(15_000L, 15_000L), seeks)
+    }
+
+    @Test
     fun unknownDurationDoesNotInventACompleteRuntime() {
         assertEquals(0L, player(plan().copy(durationMs = null), localDuration = C.TIME_UNSET).mediaDurationMs())
         assertEquals(30_000L, player(plan().copy(durationMs = null), localDuration = 30_000).mediaDurationMs())
@@ -76,10 +122,13 @@ class PlayerTimelineTest {
     private fun player(
         plan: PlaybackPlan, position: Long = 0, buffered: Long = 0, localDuration: Long = 0,
         seekable: Boolean = true, onSeek: (Long) -> Unit = {},
+        state: () -> Int = { Player.STATE_READY }, currentPosition: () -> Long = { position },
     ): Player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
         when (method.name) {
             "getCurrentMediaItem" -> MediaItem.Builder().setUri(plan.url).setTag(plan).build()
-            "getCurrentPosition" -> position
+            "getCurrentPosition" -> currentPosition()
+            "getPlaybackState" -> state()
+            "getPlayerError" -> null
             "getBufferedPosition" -> buffered
             "getDuration" -> localDuration
             "isCurrentMediaItemSeekable" -> seekable

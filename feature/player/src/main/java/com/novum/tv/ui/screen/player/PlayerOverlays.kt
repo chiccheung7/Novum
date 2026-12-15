@@ -13,7 +13,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +38,6 @@ import android.text.SpannableStringBuilder
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
@@ -52,17 +50,15 @@ import kotlin.math.abs
 /**
  * 字幕层：控制条可见时上移，避免被进度条压住。
  *
- * 默认落位：宽银幕影片时放进**下黑边区域**，且与画面
- * 下缘保持距离（黑边高度的 40% 深处，不紧贴黑边上部）；黑边不足时回落到
- * 画面底部之上的原位置；控制条可见时仍让位到控制条上方。
+ * 普通字幕的底边固定在可见画面内，字号增大或增加双语行时向上扩展。
+ * 作者定位的字幕和位图仍使用原视频坐标。
  *
  * @param cues Media3 完整字幕 cue（保留位图、定位和样式）。
  * @param sizeLevel 字号档位（1 小 – 4 超大）。
  * @param weightLevel 粗细档位（0 细、1 标准、2 粗）。
  * @param offsetLevel 高度档位：0 居中，1/2 上移，3/4 下移。
  * @param controlsShown 控制条是否可见。
- * @param bottomBarHeight 视频比例换算出的下黑边高度；0 表示无黑边（满屏画面）。
- * @param modifier 外部修饰符（调用方负责 align BottomCenter）。
+ * @param modifier 播放器显示区域。
  */
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -71,7 +67,6 @@ internal fun SubtitleLayer(
     sizeLevel: Int,
     offsetLevel: Int,
     controlsShown: Boolean,
-    bottomBarHeight: Dp,
     videoAspectRatio: Float?,
     scaleMode: VideoScaleMode,
     modifier: Modifier = Modifier,
@@ -79,36 +74,6 @@ internal fun SubtitleLayer(
     primaryLanguage: String = "",
 ) {
     if (cues.isEmpty()) return
-    // 高度档位：0=按黑边自适应，1/2 上移，3/4 下移（负档在满屏画面触底钳制）
-    val lift = when (offsetLevel.coerceIn(0, 4)) {
-        1 -> SUBTITLE_LIFT_STEP
-        2 -> SUBTITLE_LIFT_STEP * 2
-        3 -> -SUBTITLE_LIFT_STEP
-        4 -> -SUBTITLE_LIFT_STEP * 2
-        else -> 0.dp
-    }
-    // 字号越大文字向上扩展越多——自适应档位下让字幕底部同步下沉（减小 bottom），
-    // 抵消文字上扩，使字幕顶部始终留在黑边内、不压到「画面/黑边交界」。
-    val sizeSink = when (sizeLevel.coerceIn(1, 4)) {
-        1 -> 0.dp
-        2 -> 6.dp
-        3 -> 14.dp
-        4 -> 22.dp
-        else -> 6.dp
-    }
-    val inBar = bottomBarHeight >= SUBTITLE_BAR_MIN
-    val idleBottom = if (inBar) (bottomBarHeight * SUBTITLE_BAR_OFFSET_RATIO - sizeSink).coerceAtLeast(4.dp)
-        else SUBTITLE_BOTTOM_IDLE
-    val baseBottom = when {
-        // 控制条出现：上移到控制条上方，且随字号增大额外抬高，确保真正躲避进度条
-        controlsShown -> SUBTITLE_BOTTOM_WITH_CONTROLS + sizeSink / 2
-        else -> idleBottom
-    }
-    val bottom = animateDpAsState(
-        targetValue = (baseBottom + lift).coerceAtLeast(if (controlsShown) SUBTITLE_BOTTOM_WITH_CONTROLS else SUBTITLE_BOTTOM_MIN),
-        animationSpec = tween(SUBTITLE_SHIFT_MS),
-        label = "subtitleBottom",
-    )
     // 字幕四档入字阶表：档位值唯一来源 NovumType.SubtitleSizes
     val fontSize = NovumType.subtitleSize(sizeLevel)
     val density = LocalDensity.current
@@ -133,16 +98,27 @@ internal fun SubtitleLayer(
     val defaultCues = remember(normalizedCues) { normalizedCues.filter(::usesDefaultSubtitlePosition) }
     val positionedCues = remember(normalizedCues) { normalizedCues.filterNot(::usesDefaultSubtitlePosition) }
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        val viewport = videoViewport(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode)
+        val letterbox = viewport.bottomLetterboxHeight(maxHeight.value).dp
+        val idleBottom = subtitleIdleBottom(maxHeight, letterbox)
+        // Snap the anchor to a changed video rectangle. Only animate manual/OSD movement,
+        // so a late VideoSize never sweeps the default subtitle across the letterbox edge.
+        val lift = animateDpAsState(
+            targetValue = subtitleLift(idleBottom, offsetLevel, controlsShown),
+            animationSpec = tween(SUBTITLE_SHIFT_MS),
+            label = "subtitleLift",
+        )
         if (defaultCues.isNotEmpty()) {
             NativeSubtitleView(defaultCues, captionStyle, fontPx,
-                (bottom.value.value / maxHeight.value.coerceAtLeast(1f)).coerceIn(0f, 0.9f), Modifier.fillMaxSize(), primaryLanguage)
+                (idleBottom / maxHeight.coerceAtLeast(1.dp)).coerceIn(0f, 0.9f),
+                Modifier.requiredSize(minOf(maxWidth, viewport.width.dp), maxHeight)
+                    .graphicsLayer { translationY = -lift.value.toPx() }, primaryLanguage)
         }
         if (positionedCues.isNotEmpty()) {
-            val viewport = videoViewport(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode)
             // SSA gives ordinary dialogue an explicit line too. Translate those lines together
             // instead of clearing coordinates: distinct authored rows must not collapse again.
             val shiftedCues = shiftPositionedSubtitleCues(positionedCues,
-                (bottom.value.value - idleBottom.value.coerceAtLeast(SUBTITLE_BOTTOM_MIN.value)) / viewport.height.coerceAtLeast(1f),
+                lift.value.value / viewport.height.coerceAtLeast(1f),
                 lineHeightFraction = fontPx * 1.5f / (viewport.height * density.density).coerceAtLeast(1f))
             NativeSubtitleView(shiftedCues, captionStyle, fontPx, 0f,
                 Modifier.requiredSize(viewport.width.dp, viewport.height.dp), primaryLanguage)
@@ -151,7 +127,23 @@ internal fun SubtitleLayer(
 }
 
 internal fun usesDefaultSubtitlePosition(cue: Cue): Boolean = cue.bitmap == null &&
-    cue.line == Cue.DIMEN_UNSET && cue.position == Cue.DIMEN_UNSET
+    cue.line == Cue.DIMEN_UNSET && cue.verticalType != Cue.VERTICAL_TYPE_LR && cue.verticalType != Cue.VERTICAL_TYPE_RL
+
+/**
+ * When only X is given, Media3 measures at full width then wraps again at the right edge,
+ * retaining the old Y coordinate. Give the first pass the available width so extra lines grow up.
+ * Leave authored widths, vertical positions, and bitmaps alone.
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private fun fitUnboundedSubtitle(cue: Cue): Cue {
+    if (cue.position !in 0f..1f || cue.size != Cue.DIMEN_UNSET || !usesDefaultSubtitlePosition(cue)) return cue
+    val available = when (cue.positionAnchor) {
+        Cue.ANCHOR_TYPE_END -> return cue
+        Cue.ANCHOR_TYPE_MIDDLE -> (1f - cue.position) * 2f
+        else -> 1f - cue.position
+    }
+    return if (available > 0f && available < 1f) cue.buildUpon().setSize(available).build() else cue
+}
 
 /**
  * Media3 keeps independently emitted cues at the same baseline when their authored placement is
@@ -241,7 +233,7 @@ internal fun configureSubtitleView(view: SubtitleView, cues: List<Cue>, style: C
     view.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fontPx)
     view.setBottomPaddingFraction(bottomFraction)
     // Keep embedded spans enabled: our secondary-language size is itself a RelativeSizeSpan.
-    view.setCues(cues.map { withUserSubtitleStyle(it, primaryLanguage) })
+    view.setCues(cues.map { withUserSubtitleStyle(fitUnboundedSubtitle(it), primaryLanguage) })
 }
 
 /**
@@ -328,27 +320,6 @@ internal fun NoticeBanner(notice: String?, modifier: Modifier = Modifier) {
 
 /** 字幕跟随控制条上移的时长。 */
 private const val SUBTITLE_SHIFT_MS = 200
-
-/** 控制条可见时字幕底部留白：抬到进度条/按钮行上方（含大字号余量）。 */
-internal val SUBTITLE_BOTTOM_WITH_CONTROLS = 196.dp
-
-internal val SUBTITLE_BOTTOM_IDLE = 40.dp
-
-/**
- * 下黑边达到该高度即启用「放入黑边」自适应。
- * 从 60dp 降到 28dp：常见 2.35:1 影片在 16:9 屏上的单侧黑边约 40dp，
- * 旧阈值会把它误判为「无黑边」而贴底，字幕顶部因此压到画面交界。
- */
-private val SUBTITLE_BAR_MIN = 28.dp
-
-/** 字幕在下黑边内的位置比例（距屏幕底部 = 黑边高度的该比例；越小越贴底）。 */
-private const val SUBTITLE_BAR_OFFSET_RATIO = 0.3f
-
-/** 字幕高度档位步长。 */
-private val SUBTITLE_LIFT_STEP = 40.dp
-
-/** 低档位的物理下限：负档在满屏画面触此底（黑边内可继续下沉不受此限）。 */
-private val SUBTITLE_BOTTOM_MIN = 12.dp
 
 /** 缓冲动画淡入淡出时长。 */
 private const val BUFFERING_FADE_MS = 200

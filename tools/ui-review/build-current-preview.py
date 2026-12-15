@@ -38,11 +38,11 @@ GROUPS = [
     ("person", "演职员作品", [("person", "作品列表", APP + "current-person.png")]),
     ("player", "播放器", [("player", "日常 OSD", PLAYER + "player-osd-960.png"),
                                   *[("player-" + key, label, PLAYER + "player-current-" + key + ".png")
-                                    for key, label in [("episodes", "选集"), ("versions", "版本"),
-                                                       ("overview", "简介"), ("audio", "音轨"),
-                                                       ("subtitles", "字幕"), ("danmaku", "弹幕"),
-                                                       ("information", "播放信息"), ("playback", "播放设置")]],
-                                  ("player-exit", "退出提醒", PLAYER + "player-current-exit-cancel.png")]),
+                                    for key, label in [("episodes", "独立设置 · 选集"), ("versions", "独立设置 · 版本"),
+                                                       ("overview", "独立设置 · 简介"), ("audio", "独立设置 · 音轨"),
+                                                       ("subtitles", "独立设置 · 字幕"), ("danmaku", "独立设置 · 弹幕"),
+                                                       ("information", "独立设置 · 播放信息"), ("playback", "独立设置 · 播放设置")]],
+                                  ("player-exit", "退出提醒", PLAYER + "player-exit-with-title.png")]),
     ("settings", "设置", [("settings" if key == "account" else "settings-" + key, label, APP + "current-settings-" + key + ".png")
                                   for key, label in [("account", "账户信息"), ("appearance", "首页与外观"),
                                                      ("home-order", "首页栏目排序"),

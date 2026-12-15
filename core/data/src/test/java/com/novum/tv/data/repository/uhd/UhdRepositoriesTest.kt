@@ -292,6 +292,57 @@ class UhdRepositoriesTest {
         assertEquals(2, fixture.requests.size)
     }
 
+    @Test fun cursorLoopsAcrossFullPagesStopBeforeTheGridCanRequestAnotherDuplicate() = runBlocking {
+        for (loop in listOf(listOf("A", "A"), listOf("A", "B", "A"))) {
+            val cursors = loop.iterator()
+            val fixture = Fixture { """{"items":[${media("one")}],"next_cursor":"${cursors.next()}"}""" }
+            val repository = fixture.media()
+            val collection = UhdMediaId.encode("collection", "library")
+            repeat(loop.size - 1) { assertTrue(repository.items(collection, it, 1) is NovumResult.Success) }
+            val result = repository.items(collection, loop.lastIndex, 1) as NovumResult.Failure
+            assertTrue(result.error is NovumError.Parse)
+            assertEquals(loop.size, fixture.requests.size)
+        }
+    }
+
+    @Test fun cursorPageRetainsTheTailWhenTheServerIgnoresALimit() = runBlocking {
+        val fixture = Fixture { """{"items":[${media("one")},${media("two")},${media("three")}]}""" }
+        val repository = fixture.media()
+        val collection = UhdMediaId.encode("collection", "library")
+        val first = (repository.items(collection, 0, 2) as NovumResult.Success).value
+        assertEquals(true, first.hasMore)
+        assertTrue(first.totalIsExact)
+        val second = (repository.items(collection, 2, 2) as NovumResult.Success).value
+        assertEquals(false, second.hasMore)
+        assertEquals(3, second.total)
+        assertEquals("three", UhdMediaId.decode(second.items.single().id)?.rawId)
+    }
+
+    @Test fun shortAndOverlappingEpisodePagesKeepTheLastEpisodeAndUniqueKeys() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/seasons") ->
+                """{"items":[{"id":"s1","season_number":1},{"id":"s1","season_number":1}]}"""
+            request.url.queryParameter("page") == "1" -> """{"items":[{"id":"e1"},{"id":"e2"}],"total":4}"""
+            else -> """{"items":[{"id":"e2"},{"id":"e3"}],"total":4}"""
+        } }
+        val repository = fixture.media()
+        val series = UhdMediaId.encode("tv", "series")
+        val season = (repository.seasons(series) as NovumResult.Success).value.single()
+        val episodes = (repository.episodes(series, season.id) as NovumResult.Success).value
+        assertEquals(listOf("e1", "e2", "e3"), episodes.map { UhdMediaId.decode(it.id)?.rawId })
+        assertEquals(listOf("1", "2"), fixture.requests.mapNotNull { it.url.queryParameter("page") })
+    }
+
+    @Test fun repeatedEpisodePageStopsWithoutFetchingTheEntireReportedTotal() = runBlocking {
+        val fixture = Fixture { request ->
+            if (request.url.encodedPath.endsWith("/seasons")) """{"items":[{"id":"s1","season_number":1}]}"""
+            else """{"items":[{"id":"e1"}],"total":400}"""
+        }
+        val episodes = (fixture.media().episodes(UhdMediaId.encode("tv", "series"), null) as NovumResult.Success).value
+        assertEquals(1, episodes.size)
+        assertEquals(listOf("1", "2"), fixture.requests.mapNotNull { it.url.queryParameter("page") })
+    }
+
     @Test fun completedNativeItemsDiscardStaleResumePositionsForRewatch() = runBlocking {
         for ((played, position, expected) in listOf(Triple(true, 90_000L, 0L),
             Triple(false, 12_000L, 12_000L), Triple(false, -1L, 0L))) {
@@ -457,13 +508,16 @@ class UhdRepositoriesTest {
 
     @Test fun episodePlaybackRejectsAssetsWithoutTheExactEpisodeId() = runBlocking {
         val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/episodes/episode-raw") ->
+                """{"series":${media("series-raw")},"episode":{"title":"Episode","episode_number":2}}"""
+            request.url.encodedPath.endsWith("/credits") -> """{"items":[]}"""
             request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
             request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
             request.url.encodedPath.endsWith("/episodes/episode-raw/assets") -> """{"videos":[
                 {"asset_id":"series-asset","media_id":"series-raw","name":"series.mkv","play_url":"/play/video/series","duration":1000},
                 {"asset_id":"unknown-asset","media_id":"series-raw","episode_id":null,"name":"unknown.mkv","play_url":"/play/video/unknown","duration":1000},
                 {"asset_id":"other-episode-asset","media_id":"series-raw","episode_id":"another-episode","name":"other.mkv","play_url":"/play/video/other","duration":1000},
-                {"asset_id":"matching-episode-asset","media_id":"series-raw","episode_id":"episode-raw","name":"episode.mkv","play_url":"/play/video/episode","duration":1000}
+                {"asset_id":"matching-episode-asset","media_id":"series-raw","episode_id":"episode-raw","name":"episode.mkv","play_url":"/play/video/episode","duration":1000,"bit_rate":0,"video_bit_rate":17300000}
             ],"subtitles":[]}"""
             else -> error("Unexpected episode playback endpoint")
         } }
@@ -471,6 +525,10 @@ class UhdRepositoriesTest {
         val result = fixture.playback().plan(item) as NovumResult.Success
         assertEquals("matching-episode-asset", result.value.mediaSourceId)
         assertEquals("https://delivery.example/play/video/episode", result.value.url)
+        assertEquals(17_300_000L, result.value.videoSpec?.bitrate)
+        val detail = (fixture.media().detail(item) as NovumResult.Success).value
+        assertEquals(result.value.mediaSourceId, detail.versions.single().sourceId)
+        assertEquals("17.3 Mbps", detail.versions.single().bitrate)
     }
 
     @Test fun eachPlanResolvesAgainAndAnOldReporterCannotWriteAfterAccountChange() = runBlocking {

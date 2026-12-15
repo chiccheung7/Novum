@@ -6,6 +6,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -58,6 +59,14 @@ class NovumOptionListDialogTest {
         list.assertWidthIsEqualTo(560.dp)
         val bounds = list.fetchSemanticsNode().boundsInRoot
         assertTrue("列表高度不超过348dp", bounds.height <= bounds.width * (348f / 560f) + 1f)
+        val viewport = list.getUnclippedBoundsInRoot()
+        val last = composeRule.onNodeWithText("选项 19").getUnclippedBoundsInRoot()
+        assertTrue("聚焦末项应完整保留在视口内", last.top >= viewport.top && last.bottom <= viewport.bottom)
+        repeat(19) { index ->
+            composeRule.onNodeWithText("选项 "+ (19 - index)).performKeyInput { pressKey(Key.DirectionUp) }
+        }
+        val first = composeRule.onNodeWithText("选项 0").assertIsFocused().getUnclippedBoundsInRoot()
+        assertTrue("聚焦首项应完整保留在视口内", first.top >= viewport.top && first.bottom <= viewport.bottom)
     }
 
     @Test

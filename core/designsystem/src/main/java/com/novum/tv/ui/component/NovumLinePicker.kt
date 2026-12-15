@@ -281,7 +281,7 @@ private fun LineRow(
     }
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
-    val content = NovumPalette.controlContent(focused, pressed)
+    val content = NovumPalette.controlContent(focused, pressed, selected)
     val rowLabel = if (selected) "$title（${stringResource(R.string.line_picker_current)}）" else title
     Row(
         modifier = Modifier

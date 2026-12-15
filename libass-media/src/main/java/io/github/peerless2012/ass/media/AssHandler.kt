@@ -58,10 +58,14 @@ class AssHandler(
     @Volatile var renderErrorCallback: (() -> Unit)? = null
     @Volatile internal var frameCallback: ((Long) -> Unit)? = null
 
-    @Volatile var videoTime: Long = C.TIME_UNSET
+    @Volatile private var clockTimeUs = C.TIME_UNSET
+    var videoTime: Long
+        get() = clockTimeUs
         set(value) {
-            // Normal clock ticks must never block Media3's playback thread on GL/vsync.
-            field = value
+            // Skip only duplicate playback ticks. Explicit refreshes (including new cues
+            // or a changed delay while paused) must still reach the GL thread.
+            if (clockTimeUs == value) return
+            clockTimeUs = value
             refreshFrame()
         }
 
@@ -89,7 +93,7 @@ class AssHandler(
             if (released) return
             releaseMediaLocked()
             videoSize = Size.ZERO
-            videoTime = C.TIME_UNSET
+            clockTimeUs = C.TIME_UNSET
         }
         renderCallback?.invoke(null)
         refreshFrame()
@@ -191,9 +195,10 @@ class AssHandler(
 
     internal fun resetClock(mediaTimeUs: Long) {
         synchronized(stateLock) {
-            if (videoTime != mediaTimeUs) frameRevision.invalidate()
-            videoTime = mediaTimeUs
+            if (clockTimeUs != mediaTimeUs) frameRevision.invalidate()
+            clockTimeUs = mediaTimeUs
         }
+        refreshFrame()
     }
 
     internal fun setClockEnabled(enabled: Boolean) {

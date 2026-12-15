@@ -2,7 +2,6 @@ package com.novum.tv.ui.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -192,28 +191,27 @@ fun NovumOptionRow(
 /** Shared by TV selection lists, settings categories and search history. */
 @Composable
 fun novumListItemColors() = ListItemDefaults.colors(
-    containerColor = NovumPalette.Glass,
-    contentColor = NovumPalette.Paper,
+    containerColor = NovumPalette.ListIdle,
+    contentColor = NovumPalette.ControlLabel,
     focusedContainerColor = NovumPalette.Paper,
-    focusedContentColor = NovumPalette.Ink,
+    focusedContentColor = NovumPalette.ControlInk,
     pressedContainerColor = NovumPalette.PaperPressed,
-    pressedContentColor = NovumPalette.Ink,
+    pressedContentColor = NovumPalette.ControlInk,
     selectedContainerColor = NovumPalette.RowSelected,
-    selectedContentColor = NovumPalette.Paper,
-    focusedSelectedContainerColor = NovumPalette.Paper,
-    focusedSelectedContentColor = NovumPalette.Ink,
+    selectedContentColor = NovumPalette.Accent,
+    focusedSelectedContainerColor = NovumPalette.Accent,
+    focusedSelectedContentColor = NovumPalette.SelectedInk,
     pressedSelectedContainerColor = NovumPalette.PaperPressed,
-    pressedSelectedContentColor = NovumPalette.Ink,
+    pressedSelectedContentColor = NovumPalette.ControlInk,
     disabledContainerColor = NovumPalette.GlassDisabled,
     disabledContentColor = NovumPalette.PaperFaint,
 )
 
 @Composable
 fun novumListItemBorder(): ListItemBorder {
-    val outline = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Card)
     return ListItemDefaults.border(
-        border = outline,
-        selectedBorder = outline,
+        border = Border.None,
+        selectedBorder = Border.None,
         focusedBorder = Border.None,
         focusedSelectedBorder = Border.None,
         pressedBorder = Border.None,

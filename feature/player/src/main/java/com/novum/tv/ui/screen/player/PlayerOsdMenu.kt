@@ -2,30 +2,41 @@ package com.novum.tv.ui.screen.player
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -38,14 +49,19 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumOptionRow
+import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.novumGlassPanel
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import kotlinx.coroutines.launch
 
 internal enum class PlayerOsdMenuPage {
     Subtitles, Audio, Danmaku, Versions, More, Episodes, Speed, Scale, SeekBack, SeekForward,
+    SubtitleSettings, AudioSettings, DanmakuSettings, Advanced, Playback, Overview, WatchParty,
+    EpisodeVersions, VersionDetails,
 }
 
 internal data class PlayerOsdMenuState(
@@ -53,6 +69,8 @@ internal data class PlayerOsdMenuState(
     val page: PlayerOsdMenuPage,
     val parent: PlayerOsdMenuState? = null,
     val restoreIndex: Int? = null,
+    val episodeId: String? = null,
+    val versionId: String? = null,
 ) {
     fun push(child: PlayerOsdMenuPage, index: Int) = copy(page = child, parent = copy(restoreIndex = index), restoreIndex = null)
 }
@@ -63,14 +81,17 @@ internal data class PlayerOsdMenuOption(
     val selected: Boolean = false,
     val enabled: Boolean = true,
     val opensPage: Boolean = false,
+    val checked: Boolean? = null,
+    val onDetails: (() -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
 internal data class PlayerOsdMenuContent(
     val page: PlayerOsdMenuPage,
     val title: String,
-    val options: List<PlayerOsdMenuOption>,
+    val options: List<PlayerOsdMenuOption> = emptyList(),
     val restoreIndex: Int? = null,
+    val settings: (@Composable (FocusRequester) -> Unit)? = null,
 )
 
 /** 以工具按钮为锚点，子列表共用同一窗口。 */
@@ -82,12 +103,12 @@ internal fun PlayerOsdAnchoredMenu(
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val rows = if (content.options.any { it.enabled }) content.options else {
+    val rows = if (content.settings != null || content.options.any { it.enabled }) content.options else {
         content.options + PlayerOsdMenuOption(stringResource(R.string.info_dialog_close), onClick = onBack)
     }
     val initial = content.restoreIndex?.takeIf { rows.getOrNull(it)?.enabled == true }
         ?: rows.indexOfFirst { it.enabled && it.selected }.takeIf { it >= 0 }
-        ?: rows.indexOfFirst { it.enabled }
+        ?: rows.indexOfFirst { it.enabled }.coerceAtLeast(0)
     Popup(
         popupPositionProvider = remember(density) { AboveAnchorPopupPositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -99,14 +120,15 @@ internal fun PlayerOsdAnchoredMenu(
         Column(
             modifier = Modifier
                 .widthIn(min = 280.dp, max = 340.dp)
-                .heightIn(max = (anchorTop - 32.dp).coerceIn(110.dp, 360.dp))
+                .heightIn(max = (anchorTop - 32.dp).coerceIn(180.dp, 400.dp))
                 .graphicsLayer {
                     alpha = reveal.value
                     translationY = (1f - reveal.value) * 12.dp.toPx()
                 }
                 .novumGlassPanel()
                 .padding(vertical = 8.dp)
-                .onPreviewKeyEvent { event ->
+                // 先让开关处理左右键，普通选项的左键再返回上一级。
+                .onKeyEvent { event ->
                     when (event.key) {
                         Key.Back, Key.Escape, Key.DirectionLeft -> {
                             if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) onBack()
@@ -123,7 +145,7 @@ internal fun PlayerOsdAnchoredMenu(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 maxLines = 1,
             )
-            if (content.options.isEmpty()) {
+            if (content.settings == null && content.options.isEmpty()) {
                 Text(
                     text = stringResource(R.string.player_osd_no_tracks),
                     style = NovumType.Body,
@@ -135,31 +157,91 @@ internal fun PlayerOsdAnchoredMenu(
                 val initialFocus = remember { FocusRequester() }
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
                 NovumInitialFocus(initialFocus)
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    itemsIndexed(rows) { index, option ->
+                NovumFocusScrollScope(focusMargin = 6.dp, deadZone = 0.dp) {
+                    val viewport = Modifier.weight(1f, fill = false).testTag("player-osd-list")
+                    if (content.settings != null) {
+                        Box(viewport) { content.settings.invoke(initialFocus) }
+                        return@NovumFocusScrollScope
+                    }
+                    var focusedIndex by remember { mutableStateOf(initial) }
+                    LazyColumn(
+                        state = listState,
+                        modifier = viewport,
+                        contentPadding = PaddingValues(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        itemsIndexed(rows) { index, option ->
+                            val requester = initialFocus.takeIf { index == initial }
+                            if (option.checked != null) {
+                                NovumSwitchRow(
+                                    text = option.label,
+                                    checked = option.checked,
+                                    onCheckedChange = { option.onClick() },
+                                    enabled = option.enabled,
+                                    focusRequester = requester,
+                                    consumeAtBoundary = true,
+                                )
+                            } else {
+                                NovumOptionRow(
+                                    text = option.label,
+                                    selected = option.selected,
+                                    value = option.value ?: if (option.opensPage) "›" else null,
+                                    enabled = option.enabled,
+                                    focusRequester = requester,
+                                    onFocused = { if (it && option.onDetails != null) focusedIndex = index },
+                                    textMaxLines = 2,
+                                    onClick = option.onClick,
+                                    modifier = Modifier.onPreviewKeyEvent { event ->
+                                        if (event.key != Key.DirectionRight) return@onPreviewKeyEvent false
+                                        val open = option.onDetails ?: option.onClick.takeIf { option.opensPage }
+                                            ?: return@onPreviewKeyEvent false
+                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) open()
+                                        true
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    rows.getOrNull(focusedIndex)?.onDetails?.let { showDetails ->
                         NovumOptionRow(
-                            text = option.label,
-                            selected = option.selected,
-                            value = option.value ?: if (option.opensPage) "›" else null,
-                            enabled = option.enabled,
-                            focusRequester = initialFocus.takeIf { index == initial },
-                            textMaxLines = 2,
-                            onClick = option.onClick,
-                            modifier = Modifier.padding(horizontal = 8.dp).onPreviewKeyEvent { event ->
-                                if (event.key != Key.DirectionRight || !option.opensPage) return@onPreviewKeyEvent false
-                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) option.onClick()
-                                true
-                            },
+                            text = stringResource(R.string.version_details_action),
+                            selected = false,
+                            onClick = showDetails,
+                            modifier = Modifier.padding(horizontal = 8.dp),
                         )
                     }
                 }
             }
         }
     }
+}
+
+/** 复用高级设置控件。只读页由整个正文接收方向键，调节页由各控件接收。 */
+@Composable
+internal fun PlayerOsdSettingsList(
+    readingFocus: FocusRequester? = null,
+    content: @Composable () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val readKeys = if (readingFocus == null) Modifier else Modifier
+        .focusRequester(readingFocus)
+        .onPreviewKeyEvent { event ->
+            val direction = when (event.key) {
+                Key.DirectionDown -> 1
+                Key.DirectionUp -> -1
+                else -> return@onPreviewKeyEvent false
+            }
+            if (event.type == KeyEventType.KeyDown) {
+                scope.launch { scroll.animateScrollBy(direction * scroll.viewportSize * .8f, tween(160)) }
+            }
+            true
+        }
+        .focusable()
+    Column(
+        modifier = Modifier.fillMaxWidth().then(readKeys).verticalScroll(scroll).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) { content() }
 }
 
 internal class AboveAnchorPopupPositionProvider(

@@ -42,20 +42,14 @@ internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(1
 
 /** Manual subtitle height plus the automatic lift used while playback controls are visible. */
 internal fun libassSubtitleLift(offsetLevel: Int, controlsShown: Boolean): Dp {
-    val manualLift = when (offsetLevel.coerceIn(0, 4)) {
-        1 -> 40.dp
-        2 -> 80.dp
-        3 -> (-40).dp
-        4 -> (-80).dp
-        else -> 0.dp
-    }
+    val manualLift = subtitleManualLift(offsetLevel)
     if (!controlsShown) return manualLift
     return SUBTITLE_BOTTOM_WITH_CONTROLS - SUBTITLE_BOTTOM_IDLE + manualLift.coerceAtLeast(0.dp)
 }
 
 /**
  * Transparent ASS-only GL overlay. The video continues on its original hardware SurfaceView.
- * No Media3 cue normalization, font replacement, black-bar relocation or wall-clock delay applies.
+ * Keep the script's own margins and positioned signs inside its original video rectangle.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable

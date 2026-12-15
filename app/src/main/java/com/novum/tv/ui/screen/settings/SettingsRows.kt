@@ -33,13 +33,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ButtonDefaults
@@ -48,6 +44,7 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
+import com.novum.tv.ui.component.NovumSwitchControl
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -100,7 +97,6 @@ internal fun SettingsRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     opensList: Boolean = false,
-    selected: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -113,7 +109,6 @@ internal fun SettingsRow(
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
             NovumButton(
                 onClick = onAction,
-                idle = if (selected) NovumPalette.RowSelected else NovumPalette.Glass,
                 enabled = enabled,
                 centerContent = true,
                 modifier = modifier.widthIn(min = 120.dp).width(IntrinsicSize.Max)
@@ -156,16 +151,19 @@ internal fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    SettingsRow(
-        label = text,
-        value = stringResource(if (checked) R.string.settings_state_on else R.string.settings_state_off),
-        onAction = { onCheckedChange(!checked) },
-        selected = checked,
-        modifier = modifier.semantics {
-            role = Role.Switch
-            toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-        },
-    )
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(text, modifier = Modifier.weight(1f), style = NovumType.Body, color = NovumPalette.Paper)
+        NovumSwitchControl(
+            text, checked, onCheckedChange,
+            modifier = modifier.rememberSettingFocus(true),
+            // Left must return to the sidebar without changing a preference.
+            directionalKeys = false,
+        )
+    }
 }
 
 /** Selecting an option is the only action that writes a multi-value preference. */

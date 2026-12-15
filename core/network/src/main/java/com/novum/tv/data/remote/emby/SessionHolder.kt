@@ -33,8 +33,13 @@ data class SessionSnapshot(
         }
     }
 
+    // A snapshot is immutable. Image loads and parallel video ranges can all reuse its digest.
+    private val accountNamespace by lazy { computeNamespace() }
+
     /** Stable account/server identity for local item preferences; never persists a credential. */
-    fun playbackPrefsNamespace(): String? {
+    fun playbackPrefsNamespace(): String? = accountNamespace
+
+    private fun computeNamespace(): String? {
         if (token.isBlank() || (userId.isBlank() && serviceKind != ServiceKind.UhdNow)) return null
         val server = (if (serviceKind == ServiceKind.UhdNow) accountServer else server).toHttpUrlOrNull() ?: return null
         val canonicalServer = server.newBuilder()

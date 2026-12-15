@@ -129,19 +129,20 @@ class ButtonContractTest {
         )
     }
 
-    /** 所有按钮变体都应统一绘制未聚焦描边。 */
+    /** 普通按钮和选项静止时无描边，常白主操作只在获焦时显示细圈。 */
     @Test
-    fun buttonVariantsMustDrawTheSharedIdleOutline() {
+    fun buttonVariantsHaveNoIdleOutline() {
         val guarded = listOf(
             "NovumButton.kt",
             "NovumIconButton.kt",
             "NovumChip.kt",
+            "NovumOptionRow.kt",
         )
         val offenders = mutableListOf<String>()
         kotlinSources().forEach { file ->
             if (file.name in guarded) {
                 val text = file.readText()
-                if (!text.contains(".border(") || !text.contains("NovumPalette.ControlOutline")) {
+                if ("border = Border.None" !in text || "ControlOutline" in text) {
                     offenders += file.relativeTo(projectRoot).toString()
                 }
             }
@@ -149,7 +150,7 @@ class ButtonContractTest {
         val controls = kotlinSources().single { it.name == "PlayerControls.kt" }.readText()
         assertTrue("OSD 使用共享按钮和图标按钮", "NovumButton(" in controls && "NovumIconButton(" in controls)
         assertTrue(
-            "按钮未聚焦时需使用统一的细白描边：\n" +
+            "未聚焦的按钮及列表项应无描边：\n" +
                 offenders.joinToString("\n"),
             offenders.isEmpty(),
         )

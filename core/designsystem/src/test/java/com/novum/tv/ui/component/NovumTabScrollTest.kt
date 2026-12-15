@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
@@ -44,6 +45,31 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
 class NovumTabScrollTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun contentInsetStopsRecomposingOnceTheTabsAreHidden() {
+        val offset = mutableStateOf(300f)
+        val navigation = NovumTabNavigationState().apply {
+            registerScrollSource("page", TabScrollSource("page", { offset.value }, {}))
+        }
+        var compositions = 0
+        var inset = 0.dp
+        composeRule.setContent {
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                val visible = novumVisibleTabContentInset()
+                SideEffect { compositions++; inset = visible }
+            }
+        }
+        composeRule.waitForIdle()
+        val before = compositions
+        composeRule.runOnIdle { offset.value = 400f }
+        composeRule.waitForIdle()
+        assertEquals(0.dp, inset)
+        assertEquals(before, compositions)
+        composeRule.runOnIdle { offset.value = 0f }
+        composeRule.waitForIdle()
+        assertTrue(inset > 0.dp)
+    }
 
     @Test
     fun pageScrollReclaimsTheHeaderSpaceAndRestoresItAtTheTop() {

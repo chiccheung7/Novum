@@ -29,8 +29,6 @@
     <string name="uhd_library_move_up">上移</string>
     <string name="uhd_library_move_down">下移</string>
     <string name="uhd_library_move_label">%1$s%2$s</string>
-    <string name="uhd_library_visible">已显示</string>
-    <string name="uhd_library_hidden">已隐藏</string>
     <string name="uhd_library_save">保存到 UHDNow 账户</string>
     <string name="uhd_library_discard_refresh">放弃修改并刷新</string>
     <string name="uhd_library_refresh">刷新栏目</string>

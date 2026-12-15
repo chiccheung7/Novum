@@ -108,11 +108,14 @@ class Http2RecoveryDataSource private constructor(private val factory: Factory) 
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
-        val (current, source) = synchronized(lock) {
+        // Capture both under the same lock without allocating a Pair per media read.
+        val current: Long
+        val source: HttpDataSource
+        synchronized(lock) {
             ensureOpen(generation)
-            val source = checkNotNull(active)
+            source = checkNotNull(active)
             readingGeneration = generation
-            generation to source
+            current = generation
         }
         try {
             val count = try { source.read(buffer, offset, length) }

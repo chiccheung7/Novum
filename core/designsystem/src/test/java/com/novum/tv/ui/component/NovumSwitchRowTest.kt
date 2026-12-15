@@ -50,7 +50,7 @@ class NovumSwitchRowTest {
             }
         }
         val control = composeRule.onNodeWithContentDescription("自动连播")
-        control.assertIsFocused().assertIsOff().assertWidthIsEqualTo(120.dp)
+        control.assertIsFocused().assertIsOff().assertWidthIsEqualTo(72.dp)
         val label = composeRule.onNodeWithText("自动连播").fetchSemanticsNode()
         assertFalse(label.config.contains(SemanticsActions.RequestFocus))
         assertFalse(label.config.contains(SemanticsActions.OnClick))
@@ -86,6 +86,28 @@ class NovumSwitchRowTest {
         control.assertIsOff().assertIsFocused()
         control.performKeyInput { pressKey(Key.DirectionLeft) }
         composeRule.onNodeWithText("分区").assertIsFocused()
+    }
+
+    @Test
+    fun navigationOnlyArrowsLeaveTheSwitchValueUntouched() {
+        val checked = mutableStateOf(false)
+        val first = FocusRequester()
+        composeRule.setContent {
+            NovumTheme {
+                NovumInitialFocus(first)
+                Row {
+                    NovumSwitchControl("记住登录", checked.value, { checked.value = it },
+                        focusRequester = first, directionalKeys = false)
+                    NovumButton(onClick = {}) { Text("登录") }
+                }
+            }
+        }
+        val control = composeRule.onNodeWithContentDescription("记住登录")
+        control.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        control.assertIsOff()
+        composeRule.onNodeWithText("登录").assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        control.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        control.assertIsOn()
     }
 
     @Test

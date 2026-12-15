@@ -95,12 +95,21 @@ class SettingsTabNavigationTest {
         composeRule.onNode(hasText("播放设置") and hasClickAction())
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.onNodeWithContentDescription("播放线路").assertIsFocused()
+        composeRule.onNodeWithContentDescription("音频直通").assertIsFocused()
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.onNode(hasText("播放设置") and hasClickAction()).assertIsFocused().assertIsSelected()
         composeRule.runOnIdle { assertTrue(backCount == 0) }
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.runOnIdle { assertTrue(backCount == 1) }
+    }
+
+    @Test
+    fun rightEntersTheFirstSubtitleSwitchInsteadOfSkippingToAWiderList() {
+        mount()
+        composeRule.onNode(hasText("字幕与弹幕") and hasClickAction())
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("默认开启字幕").assertIsFocused()
     }
 
     @Test

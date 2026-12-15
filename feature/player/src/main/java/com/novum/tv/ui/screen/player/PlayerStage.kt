@@ -8,6 +8,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
@@ -70,6 +74,7 @@ import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
@@ -199,6 +204,7 @@ internal fun PlayerStage(
     onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
     onRetryFailedPlayback: (Long, PlaybackPlan) -> Unit = onRetryPlayback,
     playbackAttempt: Int = 0,
+    playbackItemId: String = currentEpisodeId ?: plan.url,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
@@ -242,7 +248,9 @@ internal fun PlayerStage(
     var focusedItem by remember { mutableStateOf(ControlItem.PlayPause) }
     var interactionTick by remember { mutableIntStateOf(0) }
     var confirmExit by remember { mutableStateOf(false) }
-    var scrubTarget by remember { mutableStateOf<Long?>(null) }
+    // A retry can replace the player or signed URL while the same title is still seeking.
+    val pendingSeek = remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) { mutableStateOf<Long?>(null) }
+    var scrubTarget by pendingSeek
     // 播放设置抽屉。
     // 文案在组合期解析（供回调里使用，避免在非组合上下文读资源）
     val reloadingNotice = stringResource(R.string.player_drawer_reloading)
@@ -253,16 +261,13 @@ internal fun PlayerStage(
     val seekUnavailableText = stringResource(R.string.error_playback_seek_unavailable)
     val channelsTemplate = stringResource(R.string.player_track_channels)
     var drawerVisible by remember { mutableStateOf(false) }
-    // 播放设置默认打开「选集」，字幕与音轨通过抽屉 tab 切换。
-    var drawerTab by remember { mutableStateOf(DrawerTab.Episodes) }
-    var drawerOrigin by remember { mutableStateOf<ControlItem?>(null) }
     // 抽屉换集待选版本的集（多版本 + 每次询问）
     var versionPickEpisode by remember { mutableStateOf<Episode?>(null) }
     var versionPickFinished by remember { mutableStateOf(false) }
     val modalPlaybackBlockedLive by rememberUpdatedState(
         confirmExit || osdMenuState != null || versionPickEpisode != null,
     )
-    // 抽屉 tab 芯片行是否持有焦点：决定根节点要不要吞左右键（见 onPreviewKeyEvent）
+    // 仅吞掉抽屉内容区未被开关和调节行处理的左右键，标签行仍可横向移焦。
     var drawerTabsFocused by remember { mutableStateOf(false) }
     // 抽屉调节行（延迟/字号/高度）是否获焦：获焦时根节点放行左右键给无级调节
     var drawerAdjusting by remember { mutableStateOf(false) }
@@ -540,7 +545,7 @@ internal fun PlayerStage(
     // 播放器报错即尝试兜底
     LaunchedEffect(player, playerErrorTick) {
         if (livePlayer === player && playerErrorTick > 0 && failedMediaItem === player.currentMediaItem) {
-            handlePlaybackFailure(player.mediaPositionMs(), failedNetworkError)
+            handlePlaybackFailure(scrubTarget ?: player.mediaPositionMs(), failedNetworkError)
         }
     }
 
@@ -548,7 +553,7 @@ internal fun PlayerStage(
     // network timeouts; only their error callback may spend the recovery budget.
 
     // 位置与时长轮询：Compose 不订阅播放器内部时钟，用 500ms 采样换来稳定的重组频率
-    LaunchedEffect(player) {
+    LaunchedEffect(player, pendingSeek) {
         while (isActive) {
             position.longValue = player.mediaPositionMs()
             duration.longValue = player.mediaDurationMs()
@@ -575,7 +580,7 @@ internal fun PlayerStage(
                 ) }
             }
             if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
-                !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
+                scrubTarget == null && !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
@@ -599,13 +604,13 @@ internal fun PlayerStage(
     // 自动连播触发：位置越过切换点即换集。snapshotFlow 订阅位置/时长
     // 状态驱动——暂停即冻结（不偷跑），快进跳出窗口即退场；回调经
     // rememberUpdatedState 读最新值，闭包不持旧参数
-    LaunchedEffect(player, plan.url) {
+    LaunchedEffect(player, plan.url, pendingSeek) {
         snapshotFlow {
             AutoNextPlaybackSample(
                 positionMs = position.longValue,
                 durationMs = duration.longValue,
-                canAdvance = playWhenReady && !buffering && !watchPartyActiveLive &&
-                    playbackState in setOf(Player.STATE_READY, Player.STATE_ENDED) &&
+                canAdvance = scrubTarget == null && playWhenReady && !buffering && !watchPartyActiveLive &&
+                    (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) &&
                     !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive,
                 ended = playbackState == Player.STATE_ENDED,
                 enabled = autoNextEnabledLive,
@@ -718,28 +723,31 @@ internal fun PlayerStage(
         interactionTick++
     }
 
-    // 较旧请求完成时保留用户刚排队的新目标，不能把后一次按键吃掉。
-    // 连续按键只发一次本地 seek，避免时钟轮询把进度条拉回去。
-    LaunchedEffect(scrubTarget) {
-        val target = scrubTarget ?: return@LaunchedEffect
-        delay(SCRUB_THROTTLE_MS)
-        val positionBeforeSeek = player.mediaPositionMs()
-        player.seekToMediaPosition(target)
-        position.longValue = target
-        // A seekable flag does not guarantee that every server/device stream actually
-        // honors seekTo. Keep the optimistic thumb until the absolute timeline confirms it.
-        delay(LOCAL_SEEK_CONFIRM_MS)
-        if (scrubTarget != target) return@LaunchedEffect
-        if (playbackSeekReached(player.mediaPositionMs(), target)) {
+    // Keep one consumer per playback attempt. A completed seek and the next key can share a
+    // frame, so recomposition may never see the intermediate null target.
+    LaunchedEffect(player, plan, playbackAttempt, pendingSeek, timelineLocked, recoveryPending, playbackFailed) {
+        if (recoveryPending || playbackFailed) return@LaunchedEffect
+        if (timelineLocked) {
+            if (scrubTarget != null) {
+                scrubTarget = null
+                notice = partyControlLocked
+            }
+            return@LaunchedEffect
+        }
+        while (isActive) {
+            if (scrubTarget == null) snapshotFlow { scrubTarget }.first { it != null }
+            // A fixed window merges quick taps without starving a held key.
+            delay(SCRUB_THROTTLE_MS)
+            val target = scrubTarget ?: continue
+            val reached = player.confirmLocalSeek(target) {
+                scrubTarget == target && !timelineLockedLive && !recoveryPending && !playbackFailed
+            }
+            if (scrubTarget != target) continue
+            if (reached == null || timelineLockedLive || recoveryPending || playbackFailed) return@LaunchedEffect
+            // Only the confirmed clock may feed marker skipping and automatic episode changes.
+            position.longValue = player.mediaPositionMs()
             scrubTarget = null
-        } else {
-            android.util.Log.w(
-                "NovumPlayer",
-                "Local seek did not reach target=$target; actual=${player.mediaPositionMs()}, " +
-                "before=$positionBeforeSeek.",
-            )
-            scrubTarget = null
-            notice = seekUnavailableText
+            if (!reached) notice = seekUnavailableText
         }
     }
 
@@ -763,9 +771,7 @@ internal fun PlayerStage(
      * 焦点跟随副作用就把焦点从抽屉拽到根节点（表现为「抽屉弹出后焦点被抢走」）。
      * 抽屉自己管理焦点（tab 芯片），控制条收起后 canFocus=false 不可能抢焦。
      */
-    fun openDrawer(tab: DrawerTab = DrawerTab.Episodes, origin: ControlItem? = null) {
-        drawerTab = tab
-        drawerOrigin = origin
+    fun openDrawer() {
         osdMenuState = null
         drawerVisible = true
         controlsVisible = false
@@ -823,8 +829,9 @@ internal fun PlayerStage(
         fun menu(title: String, rows: List<PlayerOsdMenuOption>) =
             PlayerOsdMenuContent(state.page, title, rows, state.restoreIndex)
 
-        fun advanced(label: String, tab: DrawerTab) = PlayerOsdMenuOption(label, opensPage = true) {
-            openDrawer(tab, state.anchor)
+        fun MutableList<PlayerOsdMenuOption>.child(label: String, page: PlayerOsdMenuPage, value: String? = null) {
+            val index = size
+            add(PlayerOsdMenuOption(label, value, opensPage = true) { osdMenuState = state.push(page, index) })
         }
 
         @Composable
@@ -837,22 +844,56 @@ internal fun PlayerStage(
         when (state.page) {
             PlayerOsdMenuPage.More -> {
                 val rows = mutableListOf<PlayerOsdMenuOption>()
-                fun child(label: String, page: PlayerOsdMenuPage, value: String? = null) {
-                    val index = rows.size
-                    rows += PlayerOsdMenuOption(label, value, opensPage = true) {
-                        osdMenuState = state.push(page, index)
-                    }
-                }
-                child(stringResource(R.string.player_osd_speed), PlayerOsdMenuPage.Speed, speedLabel(speed))
-                child(stringResource(R.string.player_control_scale), PlayerOsdMenuPage.Scale, scaleLabel(scaleMode))
-                child(stringResource(R.string.settings_seek_back_step), PlayerOsdMenuPage.SeekBack,
+                rows.child(stringResource(R.string.player_osd_speed), PlayerOsdMenuPage.Speed, speedLabel(speed))
+                rows.child(stringResource(R.string.player_control_scale), PlayerOsdMenuPage.Scale, scaleLabel(scaleMode))
+                rows.child(stringResource(R.string.settings_seek_back_step), PlayerOsdMenuPage.SeekBack,
                     stringResource(R.string.settings_seconds, seekBackStepSeconds))
-                child(stringResource(R.string.settings_seek_forward_step), PlayerOsdMenuPage.SeekForward,
+                rows.child(stringResource(R.string.settings_seek_forward_step), PlayerOsdMenuPage.SeekForward,
                     stringResource(R.string.settings_seconds, seekForwardStepSeconds))
-                if (episodes.isNotEmpty()) child(stringResource(R.string.detail_episodes), PlayerOsdMenuPage.Episodes)
-                rows += advanced(stringResource(R.string.player_osd_advanced_settings),
-                    if (playbackSettings != null) DrawerTab.Playback else DrawerTab.Overview)
+                if (episodes.isNotEmpty()) rows.child(stringResource(R.string.detail_episodes), PlayerOsdMenuPage.Episodes)
+                rows.child(stringResource(R.string.player_osd_advanced_settings), PlayerOsdMenuPage.Advanced)
                 menu(stringResource(R.string.player_control_more), rows)
+            }
+            PlayerOsdMenuPage.Advanced -> {
+                val rows = mutableListOf<PlayerOsdMenuOption>()
+                if (playbackSettings != null) rows.child(stringResource(R.string.player_drawer_playback), PlayerOsdMenuPage.Playback)
+                rows.child(stringResource(R.string.player_drawer_overview), PlayerOsdMenuPage.Overview)
+                if (watchPartyAvailable) rows.child(stringResource(R.string.party_title), PlayerOsdMenuPage.WatchParty)
+                menu(stringResource(R.string.player_osd_advanced_settings), rows)
+            }
+            PlayerOsdMenuPage.Playback -> PlayerOsdMenuContent(state.page, stringResource(R.string.player_drawer_title)) { focus ->
+                PlayerOsdSettingsList {
+                    playbackSettings?.let {
+                        PlaybackSettingsTab(
+                            settings = it, showSeekSteps = false, onChange = onPlaybackSettingsChanged,
+                            onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
+                            onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
+                            onAdjustFocus = {}, initialFocus = focus,
+                        )
+                    }
+                    PlaybackMarkerRows(
+                        introEndMs, outroStartMs,
+                        onSetIntroEndMarker = { onSetIntroEndMarker(player.mediaPositionMs()) },
+                        onSetOutroStartMarker = { onSetOutroStartMarker(player.mediaPositionMs()) },
+                        onClearIntroEndMarker = { onSetIntroEndMarker(null) },
+                        onClearOutroStartMarker = { onSetOutroStartMarker(null) },
+                        onAdjustFocus = {},
+                    )
+                }
+            }
+            PlayerOsdMenuPage.Overview -> PlayerOsdMenuContent(state.page, stringResource(R.string.player_drawer_overview)) { focus ->
+                PlayerOsdSettingsList(readingFocus = focus) {
+                    OverviewTab(title, episodes.firstOrNull { it.id == currentEpisodeId }, overview)
+                }
+            }
+            PlayerOsdMenuPage.WatchParty -> PlayerOsdMenuContent(state.page, stringResource(R.string.party_title)) { focus ->
+                PlayerOsdSettingsList {
+                    WatchPartyPanel(
+                        createAssetId = activePlan.mediaSourceId,
+                        introFocus = focus,
+                        onOpenMedia = { item, asset, _ -> closeMenu(); onOpenEpisode(item, asset, false) },
+                    )
+                }
             }
             PlayerOsdMenuPage.Speed -> menu(stringResource(R.string.player_osd_speed), PLAYBACK_SPEEDS.map { candidate ->
                 PlayerOsdMenuOption(speedLabel(candidate), selected = candidate == speed) {
@@ -889,42 +930,102 @@ internal fun PlayerStage(
                     }
                 }.toMutableList()
                 if (tracks.isNotEmpty()) {
-                    rows += if (text) advanced(stringResource(R.string.player_osd_subtitle_settings), DrawerTab.Subtitle)
-                        else advanced(stringResource(R.string.player_osd_audio_settings), DrawerTab.Audio)
+                    if (text) rows.child(stringResource(R.string.player_osd_subtitle_settings), PlayerOsdMenuPage.SubtitleSettings)
+                    else rows.child(stringResource(R.string.player_osd_audio_settings), PlayerOsdMenuPage.AudioSettings)
                 }
                 menu(stringResource(if (text) R.string.player_drawer_subtitle else R.string.player_drawer_audio), rows)
             }
-            PlayerOsdMenuPage.Danmaku -> menu(stringResource(R.string.player_drawer_danmaku),
-                if (danmuActions == null) emptyList() else listOf(
-                    PlayerOsdMenuOption(
-                        stringResource(R.string.player_osd_danmu_toggle),
-                        stringResource(if (danmu.config.enabled) R.string.player_osd_danmu_enabled else R.string.player_osd_danmu_disabled),
-                    ) {
+            PlayerOsdMenuPage.SubtitleSettings -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.player_osd_subtitle_settings),
+            ) { focus ->
+                PlayerOsdSettingsList {
+                    SubtitleSettings(
+                        libassActive, textTracks, subtitleDelayMs, onSubtitleDelayChanged, subtitleSize, onSubtitleSizeChanged,
+                        subtitleWeight, onSubtitleWeightChanged, subtitleOffsetLevel, onSubtitleOffsetLevelChanged,
+                        initialFocus = focus,
+                    )
+                }
+            }
+            PlayerOsdMenuPage.AudioSettings -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.player_osd_audio_settings),
+            ) { focus ->
+                PlayerOsdSettingsList {
+                    AudioSettings(
+                        audioPassthrough, audioDelayMs, onAudioDelayChanged,
+                        onTogglePassthrough = {
+                            closeMenu()
+                            onSetPassthrough(!audioPassthrough)
+                            notice = reloadingNotice
+                        },
+                        initialFocus = focus,
+                    )
+                }
+            }
+            PlayerOsdMenuPage.Danmaku -> {
+                val rows = mutableListOf<PlayerOsdMenuOption>()
+                if (danmuActions != null) {
+                    rows += PlayerOsdMenuOption(stringResource(R.string.player_osd_danmu_toggle), checked = danmu.config.enabled) {
                         danmuActions.setEnabled(!danmu.config.enabled)
                         closeMenu()
-                    },
-                    advanced(stringResource(R.string.player_osd_danmu_settings), DrawerTab.Danmaku),
-                ),
-            )
-            PlayerOsdMenuPage.Versions -> menu(stringResource(R.string.player_drawer_versions), versions.map { version ->
-                val selected = version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
-                PlayerOsdMenuOption(
-                    version.displayLine(titlePrefix = versionTitlePrefix.ifBlank { title }),
-                    selected = selected, enabled = !versionSwitching,
-                ) {
-                    closeMenu()
-                    if (timelineLockedLive) notice = partyControlLocked
-                    else if (!selected && !versionSwitching) onSelectVersion(version.sourceId)
+                    }
+                    rows.child(stringResource(R.string.player_osd_danmu_settings), PlayerOsdMenuPage.DanmakuSettings)
                 }
-            })
-            PlayerOsdMenuPage.Episodes -> menu(stringResource(R.string.detail_episodes), episodes.map { episode ->
+                menu(stringResource(R.string.player_drawer_danmaku), rows)
+            }
+            PlayerOsdMenuPage.DanmakuSettings -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.player_osd_danmu_settings),
+            ) { focus ->
+                var manualSearch by remember { mutableStateOf(false) }
+                LazyColumn(contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualSearch,
+                        onManualSearchChanged = { manualSearch = it }, initialFocus = focus)
+                }
+            }
+            PlayerOsdMenuPage.Versions, PlayerOsdMenuPage.EpisodeVersions -> {
+                val target = episodes.firstOrNull { it.id == state.episodeId }
+                val choices = if (state.episodeId == null) versions else target?.versions.orEmpty()
+                val prefix = if (target == null) versionTitlePrefix.ifBlank { title } else title.ifBlank { target.title }
+                menu(stringResource(R.string.player_drawer_versions), choices.mapIndexed { index, version ->
+                    val selected = target == null && version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
+                    PlayerOsdMenuOption(
+                        version.displayLine(titlePrefix = prefix),
+                        selected = selected, enabled = !versionSwitching,
+                        onDetails = { osdMenuState = state.push(PlayerOsdMenuPage.VersionDetails, index).copy(versionId = version.sourceId) },
+                    ) {
+                        closeMenu()
+                        if (timelineLockedLive) notice = partyControlLocked
+                        else if (target != null) openManualEpisode(target.id, version.sourceId, finished = false)
+                        else if (!selected && !versionSwitching) onSelectVersion(version.sourceId)
+                    }
+                })
+            }
+            PlayerOsdMenuPage.VersionDetails -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.version_details_title),
+            ) { focus ->
+                val choices = if (state.episodeId == null) versions else episodes.firstOrNull { it.id == state.episodeId }?.versions.orEmpty()
+                PlayerOsdSettingsList(readingFocus = focus) {
+                    Text(
+                        text = choices.firstOrNull { it.sourceId == state.versionId }?.detailsText()
+                            ?: stringResource(R.string.player_drawer_no_versions),
+                        style = NovumType.Body, color = NovumPalette.Paper,
+                    )
+                }
+            }
+            PlayerOsdMenuPage.Episodes -> menu(stringResource(R.string.detail_episodes), episodes.mapIndexed { index, episode ->
+                val askVersion = episode.id != currentEpisodeId && episode.versions.size > 1 &&
+                    versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
                 PlayerOsdMenuOption(
                     drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
                     value = episode.runtimeMinutes?.let { stringResource(R.string.detail_minutes, it) },
                     selected = episode.id == currentEpisodeId,
+                    opensPage = askVersion,
                 ) {
-                    closeMenu()
-                    chooseEpisode(episode.id)
+                    if (askVersion && !timelineLockedLive) {
+                        osdMenuState = state.push(PlayerOsdMenuPage.EpisodeVersions, index).copy(episodeId = episode.id)
+                    } else {
+                        closeMenu()
+                        chooseEpisode(episode.id)
+                    }
                 }
             })
         }
@@ -969,7 +1070,7 @@ internal fun PlayerStage(
             drawerVisible -> {
                 drawerVisible = false
                 controlsVisible = true
-                focusedItem = drawerOrigin ?: ControlItem.More
+                focusedItem = ControlItem.More
             }
 
             // 浮钮聚焦时 Back = 收起浮钮（本集不再弹出；片尾仍有自动退出兜底），
@@ -997,6 +1098,10 @@ internal fun PlayerStage(
             .fillMaxSize()
             .focusRequester(rootRequester)
             .focusable()
+            .onKeyEvent { event ->
+                drawerVisible && !drawerTabsFocused && !drawerAdjusting &&
+                    (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)
+            }
             .onPreviewKeyEvent { event ->
                 if (event.key == Key.Back && !dialogVisible) {
                     if (drawerVisible) return@onPreviewKeyEvent false
@@ -1046,17 +1151,7 @@ internal fun PlayerStage(
                     }
                 }
 
-                // 设置抽屉打开：内容行的左右键在此消费（不逃逸到控制条）
-                // 焦点在 tab 芯片行上时必须放行——tab 行自己处理左右切 tab
-                // 被根节点吞掉就永远切不动
-                if (drawerVisible) {
-                    return@onPreviewKeyEvent when (event.key) {
-                        // 调节行获焦时放行左右键给抽屉内的无级调节（onStep 消费）；
-                        // tab 行获焦时也放行（芯片间移焦）；其余内容行吞掉防逃逸控制条
-                        Key.DirectionLeft, Key.DirectionRight -> !drawerTabsFocused && !drawerAdjusting
-                        else -> false
-                    }
-                }
+                if (drawerVisible) return@onPreviewKeyEvent false
 
                 val command = resolvePlayerCommand(
                     key = event.key,
@@ -1166,22 +1261,17 @@ internal fun PlayerStage(
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            // 普通文字字幕保留黑边落位/用户样式；ASS 的作者坐标不进入这条路径。
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val bottomBarHeight = bottomLetterboxHeight(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode).dp
-                SubtitleLayer(
-                    cues = subtitleCues,
-                    sizeLevel = subtitleSize,
-                    weightLevel = subtitleWeight,
-                    primaryLanguage = preferredSubtitleLanguage,
-                    offsetLevel = subtitleOffsetLevel,
-                    controlsShown = controlsVisible || peeked,
-                    bottomBarHeight = bottomBarHeight,
-                    videoAspectRatio = videoAspectRatio,
-                    scaleMode = scaleMode,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            SubtitleLayer(
+                cues = subtitleCues,
+                sizeLevel = subtitleSize,
+                weightLevel = subtitleWeight,
+                primaryLanguage = preferredSubtitleLanguage,
+                offsetLevel = subtitleOffsetLevel,
+                controlsShown = controlsVisible || peeked,
+                videoAspectRatio = videoAspectRatio,
+                scaleMode = scaleMode,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
 
         BufferingIndicator(
@@ -1265,9 +1355,8 @@ internal fun PlayerStage(
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
-        // 遥控器菜单键打开完整抽屉，快捷入口仅显示对应的高级设置。
-        // 纵向补滚不吃全局 16dp 死区（「选集列表移到最上/最下
-        // 文字显示不全」根治——根因 = 根级死区吞掉极端行的收尾补滚）
+        // 只有遥控器菜单键打开完整抽屉，OSD 子页始终留在原图标上方。
+        // 横向标签不使用全局滚动死区，纵向内容在抽屉内单独设置焦点边距。
         NovumNoScrollDeadZone {
             PlayerSettingsDrawer(
                 watchPartyAvailable = watchPartyAvailable,
@@ -1278,12 +1367,7 @@ internal fun PlayerStage(
                 onPlaybackSettingsChanged = onPlaybackSettingsChanged,
                 onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
                 onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
-                initialTab = drawerTab,
-                availableTabs = when (drawerOrigin) {
-                    null -> DrawerTab.entries // 独立的遥控器菜单键保留完整抽屉。
-                    ControlItem.More -> listOf(DrawerTab.Playback, DrawerTab.Overview, DrawerTab.WatchParty)
-                    else -> listOf(drawerTab)
-                },
+                initialTab = DrawerTab.Episodes,
                 onTabsFocusChanged = { drawerTabsFocused = it },
                 onAdjustFocusChanged = { drawerAdjusting = it },
                 audioTracks = audioTracks,
@@ -1367,6 +1451,8 @@ internal fun PlayerStage(
             PlayerExitAlert(
                 artworkUrl = artworkUrl,
                 logoUrl = logoUrl,
+                title = title,
+                episodeTitle = episodeTitle,
                 onExit = onExit,
                 onCancel = { confirmExit = false },
             )
@@ -1536,9 +1622,6 @@ private const val CONTROLS_FADE_MS = 200
 
 /** 精细 seek 的合并窗口：连续按键只发一次 seekTo。 */
 private const val SCRUB_THROTTLE_MS = 120L
-
-/** 等待播放器时间轴确认本地跳转；未到位时提示用户。 */
-private const val LOCAL_SEEK_CONFIRM_MS = 750L
 
 /** 临近结束浮出「下一集」按钮的窗口：最后 60 秒。 */
 private const val NEXT_EPISODE_WINDOW_MS = 60_000L

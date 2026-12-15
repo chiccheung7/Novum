@@ -313,6 +313,37 @@ class GridViewModelTest {
     }
 
     @Test
+    fun emptyCursorPageCannotFetchTheSameOffsetForever() = runTest {
+        val repository = FakeGridRepository(total = 120)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Library("lib"))
+        advanceUntilIdle()
+        repository.response = { NovumResult.Success(MediaPage(emptyList(), 120, hasMore = true)) }
+        repeat(3) { viewModel.loadMore(); advanceUntilIdle() }
+        assertEquals(listOf(0, 60), repository.calls.map { it.startIndex })
+        assertEquals(60, successItems(viewModel).size)
+    }
+
+    @Test
+    fun silentRefreshReplacesTheIdIndexAndPreservesEarlierSnapshots() = runTest {
+        val repository = FakeGridRepository(total = 120)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Favorites())
+        advanceUntilIdle()
+        val first = successItems(viewModel)
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(60, first.size)
+        assertEquals(120, successItems(viewModel).size)
+        viewModel.refreshFavorites()
+        advanceUntilIdle()
+        assertEquals(first, successItems(viewModel))
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(120, successItems(viewModel).size)
+    }
+
+    @Test
     fun filteredEntriesStillAdvanceTheServerCursor() = runTest {
         val repository = FakeGridRepository(total = 180)
         val viewModel = GridViewModel(repository)

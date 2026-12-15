@@ -3,6 +3,7 @@ package com.novum.tv.data.repository
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
+import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaItem
@@ -71,6 +72,9 @@ interface MediaRepository {
 
     /** 按名字请求服务器人物搜索；默认空结果便于未覆盖此路径的测试 Fake。 */
     suspend fun searchPersons(query: String, limit: Int = 20): List<PersonRef> = emptyList()
+
+    /** Resolve a missing ClearLogo only for a visible continue-watching card. */
+    suspend fun resumeLogo(item: HomeEntry): String? = null
 
     /**
      * 读取剧集的全部季。

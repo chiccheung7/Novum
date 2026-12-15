@@ -3,7 +3,7 @@ package com.novum.tv.ui.component
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.novum.tv.ui.theme.NovumPalette
-import org.junit.Assert.assertEquals
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -11,20 +11,14 @@ import kotlin.math.min
 
 class NovumIconButtonContrastTest {
     @Test
-    fun semanticIconsRetainContrastOnTheFocusedWhiteContainer() {
-        listOf(NovumPalette.Danger, NovumPalette.Success).forEach { semanticColor ->
-            val icon = iconButtonTint(focused = true, enabled = true, tintOverride = semanticColor)
-            assertTrue("Focused semantic icons need at least 3:1 contrast", contrast(icon, NovumPalette.Paper) >= 3f)
-            assertEquals(semanticColor, iconButtonTint(false, true, semanticColor))
+    fun silverControlsKeepTheirContrastAcrossSelectionAndFocusStates() = with(NovumPalette) {
+        for (selected in listOf(false, true)) for (focused in listOf(false, true)) {
+            val icon = controlContent(focused, pressed = false, selected = selected)
+            val surface = controlBackground(focused, pressed = false, selected = selected)
+            for (background in listOf(Ink, Surface, LoginSurface)) {
+                assertTrue("focused=$focused selected=$selected", contrast(icon, surface.compositeOver(background)) >= 4.5f)
+            }
         }
-    }
-
-    @Test
-    fun disabledSemanticIconsUseTheSameStateColorAsOtherIcons() {
-        assertEquals(
-            iconButtonTint(false, false, null),
-            iconButtonTint(false, false, NovumPalette.Success),
-        )
     }
 
     private fun contrast(first: Color, second: Color): Float {

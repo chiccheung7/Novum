@@ -158,20 +158,21 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         val readGeneration = generation.get()
-        val (readSpec, readInfo, readSource) = synchronized(this) {
+        // Snapshot the source once. Only a failed parallel read needs the request metadata.
+        val readSource: HttpDataSource?
+        val readSession: RangeSession?
+        synchronized(this) {
             ensureOpen(readGeneration)
-            Triple(original, metadata, sequential)
+            readSource = sequential
+            readSession = session
+            if (readSource == null && remaining == 0L) return C.RESULT_END_OF_INPUT
         }
         readSource?.let {
             val count = it.read(buffer, offset, length)
             ensureOpen(readGeneration)
             return count
         }
-        val pipeline = synchronized(this) {
-            ensureOpen(readGeneration)
-            if (remaining == 0L) return C.RESULT_END_OF_INPUT
-            checkNotNull(session)
-        }
+        val pipeline = checkNotNull(readSession)
         try {
             val chunk = pipeline.nextChunk() ?: return C.RESULT_END_OF_INPUT
             chunk.await()
@@ -190,17 +191,20 @@ class ParallelRangeDataSource private constructor(private val factory: Factory) 
             }
         } catch (error: IOException) {
             pipeline.cancel()
-            val spec = synchronized(this) {
+            val spec: DataSpec
+            val readInfo: Metadata
+            synchronized(this) {
                 if (session === pipeline) session = null
                 ensureOpen(readGeneration)
-                checkNotNull(readSpec).subrange(delivered)
-            }
-            if (error is RepresentationChanged || isAuthenticationFailure(error)) {
-                throw httpError(error, HttpDataSource.HttpDataSourceException.TYPE_READ, readSpec)
+                if (error is RepresentationChanged || isAuthenticationFailure(error)) {
+                    throw httpError(error, HttpDataSource.HttpDataSourceException.TYPE_READ, original)
+                }
+                spec = checkNotNull(original).subrange(delivered)
+                readInfo = checkNotNull(metadata)
             }
             // A transient range failure may continue sequentially, but only the same entity can
             // follow bytes already returned to a demuxer. Never splice a new resource into it.
-            openSequential(spec, readGeneration, checkNotNull(readInfo))
+            openSequential(spec, readGeneration, readInfo)
             val source = synchronized(this) {
                 ensureOpen(readGeneration)
                 checkNotNull(sequential)

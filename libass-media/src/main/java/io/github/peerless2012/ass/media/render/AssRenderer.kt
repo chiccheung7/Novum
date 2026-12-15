@@ -22,7 +22,6 @@ class AssRenderer(private val assHandler: AssHandler) : NoSampleRenderer() {
 
     override fun onPositionReset(positionUs: Long, joining: Boolean, mayRenderStartOfStream: Boolean) {
         assHandler.resetClock(assMediaTimeUs(positionUs, rendererOffsetUs))
-        assHandler.refreshFrame()
     }
 
     override fun render(positionUs: Long, elapsedRealtimeUs: Long) {

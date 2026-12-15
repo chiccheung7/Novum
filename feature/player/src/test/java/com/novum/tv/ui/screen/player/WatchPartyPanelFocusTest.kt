@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.captureToImage
@@ -229,9 +230,9 @@ class WatchPartyPanelFocusTest {
         composeRule.onNodeWithText("移出 fixture-guest").assertIsFocused()
         press("移出 fixture-guest", NativeKeyEvent.KEYCODE_DPAD_CENTER)
         press("移出 fixture-guest", NativeKeyEvent.KEYCODE_DPAD_DOWN)
-        composeRule.onNodeWithText("锁定房间，暂停新成员加入").assertIsFocused().assertIsDisplayed()
-        press("锁定房间，暂停新成员加入", NativeKeyEvent.KEYCODE_DPAD_CENTER)
-        press("锁定房间，暂停新成员加入", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        composeRule.onNodeWithContentDescription("锁定房间").assertIsFocused().assertIsDisplayed().assertIsOff()
+        pressDescription("锁定房间", NativeKeyEvent.KEYCODE_DPAD_CENTER)
+        pressDescription("锁定房间", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         composeRule.onNodeWithText("退出同播房间").assertIsFocused().assertIsDisplayed()
         press("退出同播房间", NativeKeyEvent.KEYCODE_DPAD_CENTER)
         press("退出同播房间", NativeKeyEvent.KEYCODE_DPAD_DOWN)
@@ -286,7 +287,7 @@ class WatchPartyPanelFocusTest {
     private fun savePreview(name: String) {
         val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val destination = RepoPaths.resolve("build/reports/ui-preview/$name.png")
-        destination.parentFile.mkdirs()
+        checkNotNull(destination.parentFile).mkdirs()
         destination.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 

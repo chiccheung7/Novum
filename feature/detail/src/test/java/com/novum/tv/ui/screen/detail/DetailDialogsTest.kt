@@ -45,6 +45,7 @@ class DetailDialogsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("第 20 季").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("选择季").assertIsDisplayed()
     }
 
     @Test

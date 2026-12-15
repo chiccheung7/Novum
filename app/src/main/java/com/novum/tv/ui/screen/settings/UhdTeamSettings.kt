@@ -64,12 +64,15 @@ internal fun UhdTeamSettings(
     val visiblePage = if (page == TeamPage.Overview && !state.authorization.connected) TeamPage.Credentials else page
     val pageFocus = remember { FocusRequester() }
     val backFocus = remember { FocusRequester() }
-    // Internal destinations replace the focused node. Hand focus to their first
-    // control; normal loading and feedback updates must keep the user's position.
-    if (allowInitialFocus) {
+    // Snapshot ownership before the old page removes its focused control. The
+    // pane can briefly lose focus during that hand-off. Keep the one-shot effect
+    // mounted so a later sidebar round trip cannot re-arm it on the same page.
+    val focusKey = visiblePage to (visiblePage == TeamPage.Overview && state.team != null)
+    val focusOnEntry = remember(focusKey) { allowInitialFocus }
+    if (focusOnEntry) {
         NovumInitialFocus(
             if (page == TeamPage.Overview) pageFocus else backFocus,
-            key = visiblePage to (visiblePage == TeamPage.Overview && state.team != null),
+            key = focusKey,
         )
     }
     var afterSuccess by remember { mutableStateOf<TeamPage?>(null) }

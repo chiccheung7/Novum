@@ -435,13 +435,16 @@ class DetailScreenFocusTest {
 
     @Test
     fun confirmingAnEpisodeCardImmediatelyStartsThatEpisode() {
-        val episode = Episode("episode", "第一集", 1, 1, false, 0L, 45, null, overview = "简介")
+        // 单季没有 NextUp，第一未看集在首屏之外。向下仍要一次到达播放目标。
+        val episodes = (1..30).map {
+            Episode("episode$it", "第${it}集", 1, it, it < 25, 0L, 45, null, overview = "简介")
+        }
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String) = NovumResult.Success(series())
             override suspend fun seasons(seriesId: String) = NovumResult.Success(
                 listOf(Season("season", "第一季", 1, 1)),
             )
-            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(listOf(episode))
+            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(episodes)
         }
         val viewModel = DetailViewModel(
             repository = repository,
@@ -465,10 +468,11 @@ class DetailScreenFocusTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.onNodeWithText("播放 S01E25").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E25 · 第25集").assertIsDisplayed().assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.runOnIdle { assertEquals("episode", playedId) }
+        composeRule.runOnIdle { assertEquals("episode25", playedId) }
     }
 
     @Test
@@ -590,6 +594,10 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         val selector = composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
+        val heading = composeRule.onNodeWithTag("episode-strip-heading").getUnclippedBoundsInRoot()
+        val button = selector.getUnclippedBoundsInRoot()
+        assertTrue("选季入口应靠右，给标题和未看集数留出空间", button.left > 480.dp && button.left > heading.right)
+        assertTrue("标题与选季入口应在同一行", button.top <= heading.bottom && button.bottom >= heading.top)
         selector.performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.onNode(hasText("第 1 季") and isSelected()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }

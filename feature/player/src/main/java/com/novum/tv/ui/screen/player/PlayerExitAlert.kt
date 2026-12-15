@@ -3,7 +3,6 @@ package com.novum.tv.ui.screen.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,9 +31,11 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -56,9 +57,12 @@ internal fun PlayerExitAlert(
     logoUrl: String?,
     onExit: () -> Unit,
     onCancel: () -> Unit,
+    title: String = "",
+    episodeTitle: String? = null,
 ) {
     val artwork = artworkUrl?.trim()?.takeIf(String::isNotEmpty)
     val logo = logoUrl?.trim()?.takeIf(String::isNotEmpty)
+    val mediaTitle = remember(title, episodeTitle) { exitMediaTitle(title, episodeTitle) }
     var failedImages by remember(artwork, logo) { mutableStateOf(emptySet<String>()) }
     val imageUrl = listOfNotNull(artwork, logo).firstOrNull { it !in failedImages }
     val exitRequester = remember { FocusRequester() }
@@ -81,9 +85,14 @@ internal fun PlayerExitAlert(
                 },
             contentAlignment = Alignment.BottomCenter,
         ) {
-            val showArtwork = imageUrl != null && maxWidth >= 720.dp && maxHeight >= 380.dp
+            val compact = maxHeight < 380.dp
+            val largeText = LocalDensity.current.fontScale > 1.3f
             val horizontalInset = if (maxWidth < 720.dp) 24.dp else NovumDimens.SafeHorizontal
-            val stacked = maxWidth < 720.dp || maxHeight < 380.dp
+            // 以原始图片地址决定布局，海报异步失败时不重建操作行或丢失已移动的焦点。
+            val hasArtwork = artwork != null || logo != null
+            val stacked = compact || largeText || maxWidth < (if (hasArtwork) 960.dp else 800.dp)
+            val compactArtwork = compact || maxWidth < 720.dp
+            val visibleImage = imageUrl.takeIf { maxWidth >= 560.dp }
 
             Column(
                 modifier = Modifier
@@ -92,17 +101,31 @@ internal fun PlayerExitAlert(
                         RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                     )
                     .testTag("player-exit-panel")
-                    .padding(horizontal = horizontalInset, vertical = if (stacked) 24.dp else 28.dp),
-                verticalArrangement = Arrangement.spacedBy(if (stacked) 20.dp else 0.dp),
+                    .padding(horizontal = horizontalInset, vertical = if (compact) 12.dp else 24.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 20.dp),
             ) {
-                if (stacked) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        if (showArtwork) {
-                            val source = requireNotNull(imageUrl)
-                            ExitArtwork(source, artwork, logo) { failedImages += source }
+                Row(
+                    modifier = Modifier.fillMaxWidth().focusGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 16.dp else 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (visibleImage != null) {
+                        ExitArtwork(visibleImage, artwork, compact = compactArtwork) {
+                            failedImages += visibleImage
                         }
-                        ExitCopy()
                     }
+                    ExitCopy(mediaTitle, compact || largeText, Modifier.weight(1f))
+                    if (!stacked) {
+                        ExitActions(
+                            modifier = Modifier.widthIn(max = if (hasArtwork) 320.dp else 440.dp),
+                            exitRequester = exitRequester,
+                            cancelRequester = cancelRequester,
+                            onExit = onExit,
+                            onCancel = onCancel,
+                        )
+                    }
+                }
+                if (stacked) {
                     ExitActions(
                         modifier = Modifier.align(Alignment.End),
                         exitRequester = exitRequester,
@@ -110,24 +133,6 @@ internal fun PlayerExitAlert(
                         onExit = onExit,
                         onCancel = onCancel,
                     )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().focusGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (showArtwork) {
-                            val source = requireNotNull(imageUrl)
-                            ExitArtwork(source, artwork, logo) { failedImages += source }
-                        }
-                        ExitCopy(modifier = Modifier.weight(1f))
-                        ExitActions(
-                            exitRequester = exitRequester,
-                            cancelRequester = cancelRequester,
-                            onExit = onExit,
-                            onCancel = onCancel,
-                        )
-                    }
                 }
             }
         }
@@ -138,7 +143,7 @@ internal fun PlayerExitAlert(
 private fun ExitArtwork(
     imageUrl: String,
     artwork: String?,
-    logo: String?,
+    compact: Boolean,
     onLoadFailed: () -> Unit,
 ) {
     key(imageUrl) {
@@ -146,7 +151,7 @@ private fun ExitArtwork(
             url = imageUrl,
             contentDescription = null,
             contentScale = if (imageUrl == artwork) ContentScale.Crop else ContentScale.Fit,
-            modifier = Modifier.size(196.dp, 110.dp)
+            modifier = (if (compact) Modifier.size(128.dp, 72.dp) else Modifier.size(196.dp, 110.dp))
                 .clip(NovumShapes.Card)
                 .testTag(if (imageUrl == artwork) "player-exit-artwork" else "player-exit-logo"),
             onLoadState = { if (!it) onLoadFailed() },
@@ -154,20 +159,44 @@ private fun ExitArtwork(
     }
 }
 
+/** 剧级信息未到时，title 可能就是集名。季集号由播放器提供，这里不重新推算。 */
+internal fun exitMediaTitle(title: String, episodeTitle: String?): String? {
+    val name = title.trim()
+    val episode = episodeTitle?.trim().orEmpty()
+    if (name.isEmpty()) return episode.ifEmpty { null }
+    if (episode.isEmpty() || name.equals(episode, ignoreCase = true)) return name
+    val code = episode.substringBefore(" · ")
+    if (!EPISODE_CODE.matches(code)) return name
+    if (stripEpisodePrefix(name).equals(stripEpisodePrefix(episode), ignoreCase = true)) return episode
+    return if (name.contains(code, ignoreCase = true)) name else "$name · $code"
+}
+
+private val EPISODE_CODE = Regex("S[0-9]+E[0-9]+", RegexOption.IGNORE_CASE)
+
 @Composable
-private fun ExitCopy(modifier: Modifier = Modifier) {
+private fun ExitCopy(mediaTitle: String?, compact: Boolean, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
     ) {
         Text(
             text = stringResource(R.string.player_exit_title),
-            style = NovumType.DialogTitle,
+            style = if (compact) NovumType.Section else NovumType.DialogTitle,
             color = NovumPalette.Paper,
         )
+        if (mediaTitle != null) {
+            Text(
+                text = mediaTitle,
+                style = NovumType.BodyStrong,
+                color = NovumPalette.Paper,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("player-exit-media-title"),
+            )
+        }
         Text(
             text = stringResource(R.string.player_exit_message),
-            style = NovumType.Body,
+            style = if (compact) NovumType.Synopsis else NovumType.Body,
             color = NovumPalette.PaperMuted,
         )
     }

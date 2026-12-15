@@ -45,6 +45,7 @@ import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.theme.NovumDimens
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -122,9 +123,12 @@ fun <T> NovumRow(
             val loader = SingletonImageLoader.get(context)
             snapshotFlow {
                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                // 逐像素滚动会更新 layoutInfo，同一窗口仅在数据或取图规则变化时重算。
+                Triple(last, currentElements, currentPrefetchUrl)
+            }.map { (last, entries, imageUrl) ->
                 if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
                     .mapNotNull { index ->
-                        currentElements.getOrNull(index)?.let { currentPrefetchUrl?.invoke(it) }
+                        entries.getOrNull(index)?.let { imageUrl?.invoke(it) }
                             ?.takeIf(String::isNotBlank)
                     }.distinct()
             }.distinctUntilChanged().collectPrefetchWindow { url ->

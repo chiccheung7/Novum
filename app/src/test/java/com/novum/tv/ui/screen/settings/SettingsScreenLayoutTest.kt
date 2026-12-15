@@ -146,16 +146,24 @@ class SettingsScreenLayoutTest {
         composeRule.onNodeWithContentDescription("默认开启字幕")
             .performSemanticsAction(SemanticsActions.RequestFocus)
             .performKeyInput {
-                repeat(3) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+                pressKey(Key.DirectionDown)
             }
         composeRule.onNodeWithContentDescription("弹幕开关").assertIsFocused().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("弹幕开关").performKeyInput {
-            repeat(5) { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+            repeat(9) { pressKey(Key.DirectionDown) }
         }
         composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
+        fun assertFullyVisible(label: String) {
+            val node = composeRule.onNodeWithContentDescription(label).fetchSemanticsNode()
+            assertEquals("$label must be entirely visible", node.size.height.toFloat(), node.boundsInRoot.height, 1f)
+        }
+        assertFullyVisible("密度")
         // The page identity remains visible at the end of a long settings list.
         composeRule.onNodeWithText("字幕与弹幕").assertIsSelected()
         savePreview("settings-subtitles-danmaku.png")
+        composeRule.onNodeWithContentDescription("密度").performKeyInput { repeat(10) { pressKey(Key.DirectionUp) } }
+        composeRule.onNodeWithContentDescription("默认开启字幕").assertIsFocused()
+        assertFullyVisible("默认开启字幕")
         composeRule.onNodeWithText("首选字幕语言").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("弹幕大小").performScrollTo().assertIsDisplayed()
         selectSection("关于")
@@ -557,22 +565,24 @@ class SettingsScreenLayoutTest {
                 }
             }
         }
-        fun assertColor(text: String, focused: Boolean) {
+        fun assertColor(text: String, expected: androidx.compose.ui.graphics.Color) {
             val results = mutableListOf<TextLayoutResult>()
             composeRule.onNodeWithText(text, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
-            assertEquals(if (focused) NovumPalette.Ink else NovumPalette.Paper, results.single().layoutInput.style.color)
+            assertEquals(expected, results.single().layoutInput.style.color)
         }
         composeRule.onNodeWithContentDescription("画质")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        assertColor("画质", focused = false)
-        assertColor("当前画质", focused = true)
-        listOf("播放线路", "当前线路").forEach { assertColor(it, focused = false) }
+        assertColor("画质", NovumPalette.Paper)
+        assertColor("当前画质", NovumPalette.ControlInk)
+        assertColor("播放线路", NovumPalette.Paper)
+        assertColor("当前线路", NovumPalette.ControlLabel)
         composeRule.onNodeWithContentDescription("播放线路")
             .performSemanticsAction(SemanticsActions.RequestFocus)
-        listOf("画质", "当前画质").forEach { assertColor(it, focused = false) }
-        assertColor("播放线路", focused = false)
-        assertColor("当前线路", focused = true)
+        assertColor("画质", NovumPalette.Paper)
+        assertColor("当前画质", NovumPalette.ControlLabel)
+        assertColor("播放线路", NovumPalette.Paper)
+        assertColor("当前线路", NovumPalette.ControlInk)
     }
 
     private fun showSettings(

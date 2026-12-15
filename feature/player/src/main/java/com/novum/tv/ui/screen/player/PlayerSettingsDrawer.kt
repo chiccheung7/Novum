@@ -5,18 +5,15 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -44,8 +41,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -76,6 +71,7 @@ import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.displayLine
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumChip
+import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.component.NovumSwitchRow
@@ -246,7 +242,6 @@ internal fun PlayerSettingsDrawer(
     onSeekForwardStepSecondsChanged: (Int) -> Unit = {},
     onSeekBackStepSecondsChanged: (Int) -> Unit = {},
     onClose: () -> Unit = {},
-    availableTabs: List<DrawerTab> = DrawerTab.entries,
 ) {
     // On the usual 960dp TV viewport, the former 560dp panel covered most of the film.
     val windowWidth = LocalWindowInfo.current.containerSize.width
@@ -289,10 +284,13 @@ internal fun PlayerSettingsDrawer(
         if (visible) NovumInitialFocus(tabFocus, key = initialTab)
         // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
         LaunchedEffect(currentTab, currentEpisodeId) {
-            contentScroll.scrollTo(0)
-            contentList.scrollToItem(if (currentTab == DrawerTab.Episodes) {
-                episodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
-            } else 0)
+            if (lazyContent) {
+                contentList.scrollToItem(if (currentTab == DrawerTab.Episodes) {
+                    episodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
+                } else 0)
+            } else {
+                contentScroll.scrollTo(0)
+            }
         }
         LaunchedEffect(versions.size) {
             if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
@@ -382,9 +380,10 @@ internal fun PlayerSettingsDrawer(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(tabRowScroll),
+                            .horizontalScroll(tabRowScroll)
+                            .padding(4.dp),
                     ) {
-                        availableTabs
+                        DrawerTab.entries
                             .filter { tab -> tab != DrawerTab.Versions || versions.size > 1 }
                             .filter { tab -> tab != DrawerTab.Playback || playbackSettings != null }
                             .filter { tab -> tab != DrawerTab.WatchParty || watchPartyAvailable }
@@ -400,16 +399,16 @@ internal fun PlayerSettingsDrawer(
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
 
-            // ---- 滚动内容区 ----
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // 让焦点行连同上下留白完整滚入视口，避免被全局滚动死区截住。
+            NovumFocusScrollScope(focusMargin = 6.dp, deadZone = 0.dp) {
                 if (lazyContent) {
                     LazyColumn(
                         state = contentList,
-                        modifier = Modifier.fillMaxSize().testTag("player-drawer-list"),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f).fillMaxWidth().testTag("player-drawer-list"),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (currentTab == DrawerTab.Episodes) {
                             if (episodes.isEmpty()) item("episodes-empty") { HintRow(stringResource(R.string.player_drawer_no_episodes)) }
@@ -417,28 +416,18 @@ internal fun PlayerSettingsDrawer(
                                 EpisodeDrawerRow(episode, currentEpisodeId, onSelectEpisode)
                             }
                         } else {
-                            item("danmu-controls") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DanmakuTab(danmu, danmuActions, ::onAdjustFocus, manualDanmuSearch) { manualDanmuSearch = it }
-                                }
-                            }
-                            if (manualDanmuSearch && danmu.config.enabled) {
-                                danmuSearchItems(danmu, danmuActions, danmuSearchPrefill)
-                            }
+                            danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualDanmuSearch,
+                                onManualSearchChanged = { manualDanmuSearch = it }, onAdjustFocus = ::onAdjustFocus)
                         }
                     }
                 } else {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .verticalScroll(contentScroll)
-                        .padding(horizontal = 16.dp)
-                        // 信息页额外留出渐隐带的滚动余量，末项规格可完整滚到遮罩上方。
-                        .padding(
-                            top = 8.dp,
-                            bottom = if (currentTab == DrawerTab.Quality) 28.dp + DRAWER_EDGE_FADE else 28.dp,
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     when (currentTab) {
                         DrawerTab.WatchParty -> WatchPartyPanel(
@@ -497,7 +486,7 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.Playback -> playbackSettings?.let {
                             PlaybackSettingsTab(
                                 settings = it,
-                                showSeekSteps = availableTabs == DrawerTab.entries,
+                                showSeekSteps = true,
                                 onChange = onPlaybackSettingsChanged,
                                 onSeekForwardStepSecondsChanged = onSeekForwardStepSecondsChanged,
                                 onSeekBackStepSecondsChanged = onSeekBackStepSecondsChanged,
@@ -516,35 +505,6 @@ internal fun PlayerSettingsDrawer(
                     }
                 }
                 }
-
-                // 上下边缘渐隐：提示"上面/下面还有内容"，只读页尤其需要
-                if (if (lazyContent) contentList.canScrollBackward else contentScroll.canScrollBackward) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(DRAWER_EDGE_FADE)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(NovumPalette.GlassDeep, Color.Transparent),
-                                ),
-                            ),
-                    )
-                }
-                if (if (lazyContent) contentList.canScrollForward else contentScroll.canScrollForward) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(DRAWER_EDGE_FADE)
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, NovumPalette.GlassDeep),
-                                ),
-                            ),
-                    )
-                }
-
             }
         }
     }
@@ -623,7 +583,7 @@ private fun VersionsTab(
  * @param overview 影片/剧集简介（兜底）。
  */
 @Composable
-private fun OverviewTab(
+internal fun OverviewTab(
     title: String,
     episode: Episode?,
     overview: String?,
@@ -669,7 +629,7 @@ private fun OverviewTab(
 
 /** Save the current position as the series/film's opening and ending boundaries. */
 @Composable
-private fun PlaybackMarkerRows(
+internal fun PlaybackMarkerRows(
     introEndMs: Long?,
     outroStartMs: Long?,
     onSetIntroEndMarker: () -> Unit,
@@ -739,6 +699,12 @@ private fun PlaybackMarkerRow(
             },
             enabled = positionMs != null,
             modifier = Modifier.width(112.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f))
+                // 上拉菜单将未处理的左键解释为返回，本行应优先回到左侧的标记操作。
+                .onPreviewKeyEvent { event ->
+                    if (event.key != Key.DirectionLeft) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyDown) markerFocus.requestFocus()
+                    true
+                }
                 .semantics { contentDescription = resetDescription },
         )
     }
@@ -765,7 +731,7 @@ internal fun drawerEpisodeLabel(seasonIndex: Int, episodeIndex: Int, title: Stri
     return listOf(episodeCode(seasonIndex, episodeIndex), name).filter { it.isNotBlank() }.joinToString(" · ")
 }
 
-/** 字幕 tab：字幕延迟微调 + 字幕字号调节 + 字幕高度调节 + 轨道列表（首位「关闭字幕」）。 */
+/** 字幕开关、样式和同步调节、可切换的轨道。 */
 @Composable
 private fun SubtitleTab(
     libassActive: Boolean,
@@ -788,13 +754,6 @@ private fun SubtitleTab(
         HintRow(stringResource(R.string.player_drawer_no_subtitle))
         return
     }
-    val bitmapSubtitle = tracks.any { option ->
-        option.selected && option.sampleMimeType in setOf(
-            androidx.media3.common.MimeTypes.APPLICATION_PGS,
-            androidx.media3.common.MimeTypes.APPLICATION_DVBSUBS,
-            androidx.media3.common.MimeTypes.APPLICATION_VOBSUB,
-        )
-    }
     val hasSupportedTrack = tracks.any { it.supported }
     if (!hasSupportedTrack) {
         HintRow(stringResource(R.string.player_drawer_subtitle_unsupported))
@@ -808,11 +767,51 @@ private fun SubtitleTab(
         consumeAtBoundary = true,
         enabled = hasSupportedTrack,
     )
+    SubtitleSettings(
+        libassActive, tracks, subtitleDelayMs, onSubtitleDelayChanged, subtitleSize, onSubtitleSizeChanged,
+        subtitleWeight, onSubtitleWeightChanged, subtitleOffsetLevel, onSubtitleOffsetLevelChanged, onAdjustFocus,
+    )
+    tracks.forEach { option ->
+        DrawerRow(
+            label = option.label,
+            value = null,
+            selected = option.selected,
+            onClick = { onSelectText(option) },
+            enabled = option.supported && (tracks.size > 1 || !option.selected),
+        )
+    }
+}
+
+/** 上拉列表与完整抽屉共用渲染能力判断和调节步长。 */
+@Composable
+internal fun SubtitleSettings(
+    libassActive: Boolean,
+    tracks: List<TrackOption>,
+    subtitleDelayMs: Long,
+    onSubtitleDelayChanged: (Long) -> Unit,
+    subtitleSize: Int,
+    onSubtitleSizeChanged: (Int) -> Unit,
+    subtitleWeight: Int,
+    onSubtitleWeightChanged: (Int) -> Unit,
+    subtitleOffsetLevel: Int,
+    onSubtitleOffsetLevelChanged: (Int) -> Unit,
+    onAdjustFocus: (Boolean) -> Unit = {},
+    initialFocus: FocusRequester? = null,
+) {
+    val bitmapSubtitle = tracks.any { option ->
+        option.selected && when (option.sampleMimeType) {
+            androidx.media3.common.MimeTypes.APPLICATION_PGS,
+            androidx.media3.common.MimeTypes.APPLICATION_DVBSUBS,
+            androidx.media3.common.MimeTypes.APPLICATION_VOBSUB -> true
+            else -> false
+        }
+    }
     if (bitmapSubtitle) HintRow(stringResource(R.string.player_subtitle_bitmap_hint))
     if (libassActive) HintRow(stringResource(R.string.player_subtitle_libass_hint))
     // 延迟/字号/高度：左右键无级调节（OK 保留原循环作为兼容）
     DrawerRow(
         label = stringResource(R.string.player_drawer_subtitle_delay),
+        focusRequester = initialFocus,
         value = formatDelay(subtitleDelayMs),
         selected = subtitleDelayMs != 0L,
         // 两条渲染路径统一提供 0..2000ms：普通 cue 使用队列，ASS 使用媒体时钟，
@@ -881,42 +880,51 @@ private fun SubtitleTab(
             adjustmentCenterFraction = 0.5f,
         )
     }
-    tracks.forEach { option ->
-        DrawerRow(
-            label = option.label,
-            value = null,
-            selected = option.selected,
-            onClick = { onSelectText(option) },
-            // 只有一条字幕轨时没有可切换的对象：行保留（让用户知道当前用哪条），
-            // 但不进焦点链、不显得可操作
-            enabled = option.supported && (tracks.size > 1 || !option.selected),
+}
+
+internal fun LazyListScope.danmakuItems(
+    danmu: DanmuSession,
+    actions: DanmuActions?,
+    prefill: String,
+    manualSearch: Boolean,
+    onManualSearchChanged: (Boolean) -> Unit,
+    onAdjustFocus: (Boolean) -> Unit = {},
+    initialFocus: FocusRequester? = null,
+) {
+    item("danmu-toggle") {
+        NovumSwitchRow(
+            text = stringResource(R.string.danmu_enabled),
+            checked = danmu.config.enabled,
+            onCheckedChange = { actions?.setEnabled(it) },
+            consumeAtBoundary = true,
+            focusRequester = initialFocus,
         )
+    }
+    if (!danmu.config.enabled) return
+    item("danmu-search-toggle") {
+        NovumSwitchRow(
+            text = stringResource(R.string.danmu_search_section),
+            checked = manualSearch,
+            onCheckedChange = onManualSearchChanged,
+            consumeAtBoundary = true,
+        )
+    }
+    if (manualSearch) danmuSearchItems(danmu, actions, prefill)
+    item("danmu-controls") {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            DanmakuSettings(danmu, actions, onAdjustFocus)
+        }
     }
 }
 
-/**
- * 弹幕 tab：开关 + 渲染参数调节（区域/透明度/字号/密度/速度/偏移）+
- * 匹配状态 + 手动搜索（搜索片名 → 选动画 → 选分集）。
- *
- * 弹幕关闭时只显示开关行；搜索区只在弹幕开启且加载流程已启动后出现。
- */
+/** 区域、透明度、字号、密度、速度和偏移集中排列，末尾展示匹配状态。 */
 @Composable
-private fun DanmakuTab(
+private fun DanmakuSettings(
     danmu: DanmuSession,
     actions: DanmuActions?,
     onAdjustFocus: (Boolean) -> Unit,
-    manualSearch: Boolean,
-    onManualSearchChanged: (Boolean) -> Unit,
 ) {
     val config = danmu.config
-    // 页签就叫「弹幕」，页内不再重复小标题
-    NovumSwitchRow(
-        text = stringResource(R.string.danmu_enabled),
-        checked = config.enabled,
-        onCheckedChange = { enabled -> actions?.setEnabled(enabled) },
-        consumeAtBoundary = true,
-    )
-    if (!config.enabled) return
 
     // 三档区域用 OK 循环；仅顶部占上四分之一屏。
     DrawerRow(
@@ -1064,15 +1072,6 @@ private fun DanmakuTab(
 
         DanmuLoad.Idle -> Unit
     }
-
-    // ---- 手动搜索：默认收起。开关打开后才显示搜索框 ----
-    // 抽屉本来就长，搜索区常驻会让每次看匹配状态都要滚过一整块表单
-    NovumSwitchRow(
-        text = stringResource(R.string.danmu_search_section),
-        checked = manualSearch,
-        onCheckedChange = onManualSearchChanged,
-        consumeAtBoundary = true,
-    )
 }
 
 private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuActions?, prefill: String) {
@@ -1208,8 +1207,32 @@ private fun AudioTab(
         HintRow(stringResource(R.string.player_drawer_no_audio_operations))
         return
     }
+    AudioSettings(passthrough, audioDelayMs, onAudioDelayChanged, onTogglePassthrough, onAdjustFocus)
+    // 单音轨没有切换对象：保留当前格式作只读信息。
+    val single = audioTracks.size == 1
+    audioTracks.forEach { option ->
+        DrawerRow(
+            label = option.label,
+            value = option.codec,
+            selected = option.selected,
+            onClick = { onSelectAudio(option) },
+            enabled = option.supported && !single,
+        )
+    }
+}
+
+@Composable
+internal fun AudioSettings(
+    passthrough: Boolean,
+    audioDelayMs: Long,
+    onAudioDelayChanged: (Long) -> Unit,
+    onTogglePassthrough: () -> Unit,
+    onAdjustFocus: (Boolean) -> Unit = {},
+    initialFocus: FocusRequester? = null,
+) {
     NovumSwitchRow(
         text = stringResource(R.string.player_drawer_passthrough),
+        focusRequester = initialFocus,
         checked = passthrough,
         onCheckedChange = { onTogglePassthrough() },
         consumeAtBoundary = true,
@@ -1226,29 +1249,26 @@ private fun AudioTab(
         adjustmentFraction = (audioDelayMs + 2_000L) / 4_000f,
         adjustmentCenterFraction = 0.5f,
     )
-    // 单音轨没有切换对象：保留当前格式作只读信息。
-    val single = audioTracks.size == 1
-    audioTracks.forEach { option ->
-        DrawerRow(
-            label = option.label,
-            value = option.codec,
-            selected = option.selected,
-            onClick = { onSelectAudio(option) },
-            enabled = option.supported && !single,
-        )
-    }
 }
 
 /** 复用抽屉的焦点/调节行；修改快照不触碰条目级轨道记忆。 */
 @Composable
-private fun PlaybackSettingsTab(
+internal fun PlaybackSettingsTab(
     settings: AppSettings,
     showSeekSteps: Boolean,
     onChange: (AppSettings) -> Unit,
     onSeekForwardStepSecondsChanged: (Int) -> Unit,
     onSeekBackStepSecondsChanged: (Int) -> Unit,
     onAdjustFocus: (Boolean) -> Unit,
+    initialFocus: FocusRequester? = null,
 ) {
+    NovumSwitchRow(
+        text = stringResource(R.string.settings_auto_skip_markers),
+        focusRequester = initialFocus,
+        checked = settings.autoSkipMarkers,
+        onCheckedChange = { onChange(settings.copy(autoSkipMarkers = it)) },
+        consumeAtBoundary = true,
+    )
     if (showSeekSteps) {
         SeekStepSettingRow(
             label = stringResource(R.string.settings_seek_back_step),
@@ -1263,13 +1283,6 @@ private fun PlaybackSettingsTab(
             onAdjustFocus = onAdjustFocus,
         )
     }
-    NovumSwitchRow(
-        text = stringResource(R.string.settings_auto_skip_markers),
-        checked = settings.autoSkipMarkers,
-        onCheckedChange = { onChange(settings.copy(autoSkipMarkers = it)) },
-        consumeAtBoundary = true,
-    )
-
 }
 
 @Composable
@@ -1520,9 +1533,6 @@ private val DRAWER_MAX_WIDTH = 420.dp
 
 /** 右侧浮动安全区；面板高度为视口的 90%，上下留出画面。 */
 private val DRAWER_EDGE_INSET = 24.dp
-
-/** 内容区上下边缘渐隐高度。 */
-private val DRAWER_EDGE_FADE = 18.dp
 
 /** 只读页整页翻的比例：一屏 85%，留 15% 上下文。 */
 private const val DRAWER_SCROLL_PAGE_RATIO = 0.85f

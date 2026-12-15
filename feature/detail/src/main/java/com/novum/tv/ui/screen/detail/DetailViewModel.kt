@@ -32,12 +32,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 /**
  * 详情页 UI 状态。
@@ -292,16 +289,17 @@ class DetailViewModel @Inject constructor(
     }
 
     /**
-     * 详情页选定版本：按当前播放目标（分集/电影条目）持久化。
+     * 版本浮层打开后，静默刷新可能改变默认分集。始终按浮层对应的播放目标持久化。
      *
      * 写入键与播放层读取键必须一致，否则「选过的版本」只影响本次带路由参数的
      * 起播，下次直接点播放又回到默认版本。
      */
-    fun rememberVersion(sourceId: String) {
-        val targetId = _state.value.currentEpisode?.id ?: itemId
-        versionEpoch++
-        versionJob?.cancel()
-        _state.update { it.copy(rememberedMediaSourceId = sourceId) }
+    fun rememberVersion(targetId: String, sourceId: String) {
+        if (targetId == (_state.value.currentEpisode?.id ?: itemId)) {
+            versionEpoch++
+            versionJob?.cancel()
+            _state.update { it.copy(rememberedMediaSourceId = sourceId) }
+        }
         viewModelScope.launch {
             runCatchingSuspend { playbackPrefs.update(itemId = targetId, mediaSourceId = sourceId) }
                 .onFailure { logger.w(TAG, "版本记忆写入失败", it) }
@@ -549,32 +547,25 @@ class DetailViewModel @Inject constructor(
             // 记录真正成功的集 id：失败的集绝不能本地标成目标态——
             // 否则「部分失败」提示说了失败，界面却显示全标，与服务端不一致。
             val succeeded = mutableSetOf<String>()
-            // 并发 6 路请求（串行逐集太慢）；succeeded/failures 全部在 Main 协程
-            // 内读写（仓储内部自行切 IO），无并发竞争。
-            val semaphore = Semaphore(6)
+            // 最多只创建六个协程。取下一集和合并结果都在 Main 上，仓储内部切到 IO。
+            val pending = episodes.iterator()
             coroutineScope {
-                episodes.map { episode ->
-                    async {
-                        if (episode.played == played && episode.progressMs == 0L) {
-                            // 本来就处于目标态，无需请求，也算"已到位"
-                            succeeded += episode.id
-                            return@async
-                        }
-                        semaphore.withPermit {
+                repeat(minOf(6, episodes.size)) {
+                    launch {
+                        while (pending.hasNext()) {
+                            val episode = pending.next()
+                            if (episode.played == played && episode.progressMs == 0L) continue
                             when (repository.setPlayedAndResetProgress(episode.id, played)) {
                                 is NovumResult.Success -> succeeded += episode.id
                                 else -> failures += 1
                             }
                         }
                     }
-                }.awaitAll()
+                }
             }
             // 先合并成功项，再按全部分集的最终观看状态计数。原本未看但有进度的集
             // 清零失败时仍然未看，不能因为不在 succeeded 中就漏计。
-            val mergedEpisodes = episodes.map { ep ->
-                if (ep.id in succeeded) ep.copy(played = played, progressMs = 0L) else ep
-            }
-            val newUnplayed = mergedEpisodes.count { !it.played }
+            val newUnplayed = episodes.count { ep -> if (ep.id in succeeded) !played else !ep.played }
             fun applyResult(current: DetailUiState, detail: UiState<MediaDetail>): DetailUiState {
                 val seasonIndex = episodes.firstOrNull()?.seasonIndex
                 val seasons = if (seasonId == null && seasonIndex == null) {
@@ -887,7 +878,8 @@ class DetailViewModel @Inject constructor(
                     // 继续观看入口直达：进场有锚点即直接落集级
                     // 语境，fromEntry 标记让页面把首焦交给播放按钮；无锚点静默
                     // 回落剧级态
-                    val entryContext = anchor?.takeIf { entryFocusCurrentEpisode }
+                    // 首次请求晚于静默刷新时，用户可能已经手动选集。
+                    val entryContext = if (entryFocusCurrentEpisode && it.episodeContextId == null) anchor else null
                     it.copy(
                         episodes = result.value,
                         episodesFailed = false,

@@ -54,6 +54,7 @@ import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -146,7 +147,8 @@ fun PosterGrid(
     // 平移（header 非空时 layout 下标 = 内容下标 + 1），快照流统一用内容下标
     val headerOffset = if (header != null) 1 else 0
     val returnTargetIndex = remember(items, returnItemId, returnContentIndex) {
-        if (returnItemId != null && items.getOrNull(returnContentIndex)?.id == returnItemId) returnContentIndex
+        if (returnItemId == null) 0
+        else if (items.getOrNull(returnContentIndex)?.id == returnItemId) returnContentIndex
         else items.indexOfFirst { it.id == returnItemId }.takeIf { it >= 0 }
                 ?: returnContentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
     }
@@ -222,9 +224,11 @@ fun PosterGrid(
     LaunchedEffect(prefetchSize, headerOffset, context) {
         val loader = SingletonImageLoader.get(context)
         snapshotFlow {
-            val last = (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) - headerOffset
+            // Only a row boundary or a new page changes the lookup window, not each scroll pixel.
+            ((gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) - headerOffset) to latestItems
+        }.map { (last, entries) ->
             if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
-                .mapNotNull { latestItems.getOrNull(it)?.imageUrl?.takeIf(String::isNotBlank) }
+                .mapNotNull { entries.getOrNull(it)?.imageUrl?.takeIf(String::isNotBlank) }
                 .distinct()
         }.distinctUntilChanged().collectPrefetchWindow { url ->
             loader.execute(ImageRequest.Builder(context)
@@ -275,8 +279,7 @@ fun PosterGrid(
                 verticalArrangement = Arrangement.spacedBy(rowSpacing),
                 modifier = Modifier
                     .fillMaxWidth()
-                    // 所有方向键均交给焦点系统；LazyGrid 的焦点搜索负责移动条目，
-                    // bring-into-view 负责滚动。只消费会导致视口移动、当前条目焦点不动。
+                    // 点按交给系统，长按按逻辑行列移动，防止焦点追不上滚动。
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key in directionKeys) {
                             if (event.nativeKeyEvent.repeatCount > 0) {
@@ -391,8 +394,9 @@ fun PosterGrid(
                         title = item.title,
                         subtitle = item.subtitle,
                         // 评分角标：网格浏览时提供决策信息（标杆全有）
-                        badge = item.rating?.takeIf { it > 0f }
-                            ?.let { String.format(java.util.Locale.US, "%.1f", it) },
+                        badge = remember(item.rating) {
+                            item.rating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.1f", it) }
+                        },
                         width = cardWidth,
                         aspectRatio = POSTER_ASPECT,
                         imageUrl = item.imageUrl,

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
@@ -48,6 +49,74 @@ class PlayerModalCompletionTest {
         )),
         Episode("manual", "远航", 1, 3, false, 0L, 1, null, overview = null),
     )
+
+    @Test fun repeatedPressesSurviveBufferingAndSeekOnceToTheLatestTarget() = withStage { player, _, _ ->
+        compose.runOnIdle { player.positionMs = 10_000L; player.state = Player.STATE_BUFFERING }
+        val forward = compose.onNodeWithContentDescription("快进10秒")
+        val back = compose.onNodeWithContentDescription("后退5秒")
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        back.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertTrue(player.seeks.isEmpty())
+        compose.onNodeWithText("00:25").assertExists()
+        compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
+        settle()
+        assertEquals(listOf(25_000L), player.seeks)
+        assertEquals(25_000L, player.positionMs)
+    }
+
+    @Test fun ignoredFirstSeekIsRetriedOnceAndAnOldTargetCannotWin() = withStage { player, _, _ ->
+        compose.runOnIdle { player.seekable = true; player.ignoreSeeks = 1 }
+        val forward = compose.onNodeWithContentDescription("快进10秒")
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(320L)
+        compose.waitForIdle()
+        assertEquals(listOf(11_000L), player.seeks)
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf(11_000L, 21_000L), player.seeks)
+        assertEquals(21_000L, player.positionMs)
+        compose.runOnIdle { player.ignoreSeeks = 1 }
+        forward.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        settle()
+        assertEquals(listOf(11_000L, 21_000L, 31_000L, 31_000L), player.seeks)
+        assertEquals(31_000L, player.positionMs)
+    }
+
+    @Test fun consecutiveRemoteKeyBurstsApplyEveryStepAndCoalesceWithinOneFrame() = withStage { player, _, _ ->
+        compose.runOnIdle { player.seekable = true }
+        fun tap(code: Int) {
+            for (action in listOf(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.ACTION_UP)) {
+                compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0, action, code, 0)))
+            }
+        }
+        repeat(2) {
+            tap(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            tap(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            tap(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            settle()
+        }
+        assertEquals(listOf(16_000L, 31_000L), player.seeks)
+        assertEquals(31_000L, player.positionMs)
+    }
+
+    @Test fun ignoredSeekNearTheEndCannotAdvanceTheEpisode() = withStage(nextEpisodeId = "next") { player, completed, advanced ->
+        compose.runOnIdle { player.positionMs = 46_000L }
+        // No position poll at 46s yet, so the normal 45s cancellation window is not active.
+        // The unseekable player ignores the 56s target, past the 55s auto-next threshold.
+        compose.onNodeWithContentDescription("快进10秒").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithText("00:56").assertExists()
+        settle()
+        compose.onNodeWithText("00:46").assertExists()
+        assertTrue(advanced.isEmpty())
+        assertEquals(0, completed())
+    }
 
     @Test fun naturalCompletionWaitsUntilTheExitAlertIsDismissed() = withStage { player, completed, advanced ->
         openExitAlert()
@@ -112,6 +181,46 @@ class PlayerModalCompletionTest {
     @Test fun choosingAnotherEpisodeAfterPlaybackEndsSuppressesAutomaticNext() = withStage(
         nextEpisodeId = "next", episodes = season,
     ) { player, completed, advanced ->
+        openOsdEpisodes()
+        val manual = compose.onNodeWithText("远航", substring = true).assertIsDisplayed()
+        compose.runOnIdle { player.finish() }
+        settle()
+        assertTrue(advanced.isEmpty())
+        assertEquals(0, completed())
+        manual.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        // Keep the old stage mounted through another poll after closing the menu.
+        settle()
+        assertEquals(listOf("manual"), advanced)
+        assertEquals(0, completed())
+    }
+
+    @Test fun episodeVersionPromptAndDetailsReturnToTheInvokingRowsInTheSamePopup() = withStage(
+        nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+    ) { _, completed, advanced ->
+        openOsdEpisodes()
+        val episode = compose.onNodeWithText("重逢", substring = true)
+        episode.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        val firstVersion = compose.onNodeWithText("Modal completion · 1080p")
+        firstVersion.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT)))
+        settle()
+        compose.onNodeWithText("版本参数").assertIsDisplayed()
+        compose.onNodeWithTag("player-osd-list").performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+        settle()
+        firstVersion.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+        settle()
+        episode.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithText("Modal completion · 4K").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf("next"), advanced)
+        assertEquals(0, completed())
+    }
+
+    private fun openOsdEpisodes() {
         compose.onNodeWithContentDescription("更多").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         // On a 540dp TV the last menu rows are composed only after scrolling to them.
@@ -123,16 +232,6 @@ class PlayerModalCompletionTest {
         }
         compose.onNodeWithText("选集").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        val manual = compose.onNodeWithText("远航", substring = true).assertIsDisplayed()
-        compose.runOnIdle { player.finish() }
-        settle()
-        assertTrue(advanced.isEmpty())
-        assertEquals(0, completed())
-        manual.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
-        // Keep the old stage mounted through another poll after closing the menu.
-        settle()
-        assertEquals(listOf("manual"), advanced)
-        assertEquals(0, completed())
     }
 
     @Test fun cancellingVersionDialogAfterTimeoutRestoresOsdNextButton() = withStage(
@@ -257,9 +356,17 @@ class PlayerModalCompletionTest {
     /** A real surface/listener delegate with a deterministic timeline and no decoder or I/O. */
     private class ClockPlayer(base: Player) : ForwardingPlayer(base) {
         var positionMs = 1_000L
-        private var state = Player.STATE_READY
+        var state = Player.STATE_READY
+        var seekable = false
+        var ignoreSeeks = 0
+        val seeks = mutableListOf<Long>()
         private val listeners = mutableSetOf<Player.Listener>()
         override fun getCurrentPosition(): Long = positionMs
+        override fun isCurrentMediaItemSeekable(): Boolean = seekable
+        override fun seekTo(positionMs: Long) {
+            seeks += positionMs
+            if (ignoreSeeks > 0) ignoreSeeks-- else this.positionMs = positionMs
+        }
         override fun getBufferedPosition(): Long = positionMs
         override fun getPlaybackState(): Int = state
         override fun getPlayWhenReady(): Boolean = true

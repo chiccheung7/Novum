@@ -50,9 +50,10 @@ internal fun parseAssMatroskaSample(data: ByteArray, limit: Int): AssMatroskaChu
     return duration.takeIf { it > 0 }?.let { AssMatroskaChunk(it, second + 1) }
 }
 
+private val ASS_TIMECODE = Regex("^(?:(\\d+):)?(\\d{1,2}):(\\d{2})[:.](\\d{1,2})$")
+
 internal fun parseAssTimecodeMs(value: String): Long? {
-    val match = Regex("^(?:(\\d+):)?(\\d{1,2}):(\\d{2})[:.](\\d{1,2})$")
-        .matchEntire(value.trim()) ?: return null
+    val match = ASS_TIMECODE.matchEntire(value.trim()) ?: return null
     val hours = match.groupValues[1].ifEmpty { "0" }.toLongOrNull() ?: return null
     val minutes = match.groupValues[2].toLongOrNull()?.takeIf { it < 60 } ?: return null
     val seconds = match.groupValues[3].toLongOrNull()?.takeIf { it < 60 } ?: return null

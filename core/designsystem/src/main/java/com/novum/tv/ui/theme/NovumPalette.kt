@@ -63,8 +63,8 @@ object NovumPalette {
     /** 滚动条滑块：Paper@.60。 */
     val ScrollbarThumb: Color = Color(0x99F5F5F7)
 
-    /** 选中但未聚焦的控件使用 12% 白色底，配合勾选或图标表达状态。 */
-    val RowSelected: Color = Color(0x1FFFFFFF)
+    /** 选中项使用固定深银灰，亮背景也不会冲淡选中状态。 */
+    val RowSelected: Color = Color(0xFF404147)
 
     /** 强调色 #FFFFFF：进度条已播段、输入光标等实底元素。 */
     val Accent: Color = Color(0xFFFFFFFF)
@@ -72,11 +72,12 @@ object NovumPalette {
     /** 分隔线与非焦点描边 #3A3A3C。 */
     val Border: Color = Color(0xFF3A3A3C)
 
-    /** 交互按钮未聚焦时的细白描边：Paper 55% 不透明度。 */
-    val ControlOutline: Color = Color(0x8CF5F5F7)
-
-    /** 交互控件常态底：烟玻璃 #141418@.62（按钮/芯片未聚焦时的底）。 */
-    val Glass: Color = Color(0x9E141418)
+    /** 深色页面上的普通控件及更轻的列表行，未聚焦时不绘制轮廓。 */
+    val Glass: Color = Color(0x17FFFFFF)
+    val ListIdle: Color = Color(0x0BFFFFFF)
+    val ControlLabel: Color = Color(0xFFDEDEE6)
+    val ControlInk: Color = Color(0xFF101115)
+    val SelectedInk: Color = Color(0xFF101114)
 
     /**
      * 控件禁用态底，比常态更沉更平。
@@ -84,18 +85,32 @@ object NovumPalette {
     val GlassDisabled: Color = Color(0x4D141418)
 
     /** 自绘控件与 TV Material 按钮共用状态优先级。 */
-    fun controlBackground(focused: Boolean, pressed: Boolean, selected: Boolean, enabled: Boolean = true): Color = when {
+    fun controlBackground(
+        focused: Boolean,
+        pressed: Boolean,
+        selected: Boolean,
+        enabled: Boolean = true,
+        listItem: Boolean = false,
+    ): Color = when {
         !enabled -> GlassDisabled
         pressed -> PaperPressed
-        focused -> Paper
+        focused -> if (selected) Accent else Paper
         selected -> RowSelected
+        listItem -> ListIdle
         else -> Glass
     }
 
-    fun controlContent(focused: Boolean, pressed: Boolean, enabled: Boolean = true): Color = when {
+    fun controlContent(
+        focused: Boolean,
+        pressed: Boolean,
+        selected: Boolean = false,
+        enabled: Boolean = true,
+    ): Color = when {
         !enabled -> PaperFaint
-        focused || pressed -> Ink
-        else -> Paper
+        pressed -> ControlInk
+        focused -> if (selected) SelectedInk else ControlInk
+        selected -> Accent
+        else -> ControlLabel
     }
 
     /** 深玻璃面板底 #141418@.76：播放器抽屉、信息面板与卡图角标/进度文案。 */

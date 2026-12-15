@@ -38,9 +38,9 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumButton
+import com.novum.tv.ui.component.NovumFavoriteButton
 import com.novum.tv.ui.component.NovumIconButton
 import com.novum.tv.ui.icon.NovumIcons
-import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 
 /**
@@ -204,10 +204,7 @@ internal fun ActionRow(
             }
         }
         key("favorite") {
-            NovumIconButton(
-                // 已收藏显示红色实心红心；未收藏显示白色描边。
-                tintOverride = if (data.isFavorite) NovumPalette.Danger else null,
-                icon = if (data.isFavorite) NovumIcons.FavoriteFilled else NovumIcons.Favorite,
+            NovumFavoriteButton(
                 contentDescription = stringResource(
                     if (data.isFavorite) R.string.detail_favorited else R.string.detail_favorite,
                 ),
@@ -217,7 +214,7 @@ internal fun ActionRow(
             )
         }
         key("played") {
-            // 眼睛 = 未看，实心绿勾 = 已看；两态形状与颜色都不同。
+            // 眼睛 = 未看，实心勾 = 已看；两态形状与颜色都不同。
             // 点击切换当前集状态；遥控器菜单键或长按 OK
             // 呼出整季标记浮层（电影没有季，两者都不挂）
             NovumIconButton(
@@ -230,7 +227,6 @@ internal fun ActionRow(
                 onLongClick = if (data.isSeries) ({ onMarkSeasonMenuOpen(true) }) else null,
                 enabled = playable,
                 selected = playedState,
-                tintOverride = if (playedState) NovumPalette.Success else null,
                 modifier = Modifier
                     .graphicsLayer { alpha = selectionFade.value }
                     .onPreviewKeyEvent { event ->

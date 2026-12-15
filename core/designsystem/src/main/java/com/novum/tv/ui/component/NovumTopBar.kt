@@ -221,7 +221,7 @@ fun NovumTopBar(
                         TabRowDefaults.PillIndicator(
                             currentTabPosition = position,
                             doesTabRowHaveFocus = hasFocus,
-                            activeColor = NovumPalette.Paper,
+                            activeColor = if (indicatedTab == current) NovumPalette.Accent else NovumPalette.Paper,
                             inactiveColor = NovumPalette.RowSelected,
                         )
                     }
@@ -313,11 +313,11 @@ fun NovumTopBar(
                                 contentDescription = label
                             },
                         colors = TabDefaults.pillIndicatorTabColors(
-                            contentColor = NovumPalette.PaperMuted,
-                            inactiveContentColor = NovumPalette.PaperMuted,
-                            selectedContentColor = NovumPalette.Paper,
-                            focusedContentColor = NovumPalette.Ink,
-                            focusedSelectedContentColor = NovumPalette.Ink,
+                            contentColor = NovumPalette.ControlLabel,
+                            inactiveContentColor = NovumPalette.ControlLabel,
+                            selectedContentColor = NovumPalette.Accent,
+                            focusedContentColor = NovumPalette.ControlInk,
+                            focusedSelectedContentColor = NovumPalette.SelectedInk,
                         ),
                     ) {
                         Box(

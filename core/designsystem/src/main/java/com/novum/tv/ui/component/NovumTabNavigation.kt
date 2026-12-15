@@ -2,9 +2,11 @@ package com.novum.tv.ui.component
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.focus.FocusRequester
@@ -114,8 +116,14 @@ fun novumTabContentInset(): Dp = NovumDimens.SafeVertical / 2 + novumTabHeight()
 @Composable
 fun novumVisibleTabContentInset(): Dp {
     val fullInset = novumTabContentInset()
-    val offset = LocalNovumTabNavigation.current?.scrollOffsetPx ?: 0f
-    return with(LocalDensity.current) { (fullInset.toPx() - offset).coerceAtLeast(0f).toDp() }
+    val navigation = LocalNovumTabNavigation.current ?: return fullInset
+    val density = LocalDensity.current
+    // 顶栏完全移出后，继续滚动不必再使页面容器重组。
+    return remember(navigation, density, fullInset) {
+        derivedStateOf {
+            with(density) { (fullInset.toPx() - navigation.scrollOffsetPx).coerceAtLeast(0f).toDp() }
+        }
+    }.value
 }
 
 /** Keep the scroller's range stable while the surrounding top inset shrinks. */

@@ -471,7 +471,11 @@ private const val MAX_CAST = 20
  *
  * @param server 服务器地址，用于拼接图片。
  */
-internal fun ItemDto.toHomeEntry(server: String, strings: MediaStrings): HomeEntry? {
+internal fun ItemDto.toHomeEntry(
+    server: String,
+    strings: MediaStrings,
+    resumeLogoTags: Map<String, String>? = null,
+): HomeEntry? {
     val id = Id ?: return null
     val userData = UserData
     val runtimeTicks = RunTimeTicks
@@ -583,22 +587,24 @@ internal fun ItemDto.toHomeEntry(server: String, strings: MediaStrings): HomeEnt
         resolution = badges.resolution,
         audioProfile = badges.audioProfile,
         audioFormat = badges.audioFormat,
-        logoUrl = clearLogoUrl(server, id),
+        logoUrl = clearLogoUrl(server, id, resumeLogoTags),
     )
 }
 
 /** 详情和首页共用 Logo 来源，保留 Emby 指定的祖先 id 与图片缓存版本。 */
-private fun ItemDto.clearLogoUrl(server: String, itemId: String): String? {
-    ImageTags["Logo"]?.takeIf { it.isNotBlank() }?.let { tag ->
+private fun ItemDto.clearLogoUrl(server: String, itemId: String, resumeTags: Map<String, String>? = null): String? {
+    (ImageTags["Logo"]?.takeIf { it.isNotBlank() } ?: resumeTags?.get(itemId))?.let { tag ->
         return EmbyImages.logo(server = server, itemId = itemId, tag = tag)
     }
     ParentLogoItemId?.takeIf { it.isNotBlank() }?.let { parentId ->
-        return EmbyImages.logo(server = server, itemId = parentId, tag = ParentLogoImageTag)
+        val tag = ParentLogoImageTag?.takeIf { it.isNotBlank() } ?: resumeTags?.get(parentId)
+        return EmbyImages.logo(server = server, itemId = parentId, tag = tag)
     }
-    // 部分分集响应不带祖先图片元数据；与首页既有行为一致，尝试所属剧集的 Logo。
-    return SeriesId?.takeIf { Type == "Episode" && it.isNotBlank() }?.let { seriesId ->
-        EmbyImages.logo(server = server, itemId = seriesId, tag = null)
-    }
+    // The image endpoint also works without a version tag. Only probe untagged movies on
+    // continue-watching cards, where a missing tag is common and the row is lazy-loaded.
+    val series = SeriesId?.takeIf { it.isNotBlank() && (Type == "Episode" || resumeTags != null) }
+    val owner = series ?: itemId.takeIf { resumeTags != null && it.isNotBlank() } ?: return null
+    return EmbyImages.logo(server = server, itemId = owner, tag = resumeTags?.get(owner))
 }
 
 /** `ImageTags` 里的头像键名。 */

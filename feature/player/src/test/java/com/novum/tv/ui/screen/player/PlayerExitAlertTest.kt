@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.player
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
+import coil3.asImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
@@ -74,7 +76,11 @@ class PlayerExitAlertTest {
                         ErrorResult(null, chain.request, IllegalStateException("fixture image failed"))
                     } else {
                         SuccessResult(
-                            image = ColorImage(android.graphics.Color.WHITE, width = 196, height = 110),
+                            image = if (url == "fixture://poster") {
+                                BitmapFactory.decodeFile(
+                                    RepoPaths.root.resolve("feature/home/src/test/resources/art/art0.jpg").absolutePath,
+                                ).asImage()
+                            } else ColorImage(android.graphics.Color.WHITE, width = 196, height = 110),
                             request = chain.request,
                             dataSource = DataSource.MEMORY,
                         )
@@ -94,7 +100,7 @@ class PlayerExitAlertTest {
     @Test fun bottomOverlayStartsOnCancelAndLeftSelectsExit() {
         var exits = 0
         compose.setContent {
-            NovumTheme { PlayerExitAlert(null, null, onExit = { exits++ }, onCancel = {}) }
+            NovumTheme { PlayerExitAlert(null, null, onExit = { exits++ }, onCancel = {}, title = "深海纪事", episodeTitle = "S02E03 · 回声") }
         }
         compose.mainClock.advanceTimeBy(500)
         val alert = compose.onNodeWithTag("player-exit-alert").fetchSemanticsNode().boundsInRoot
@@ -177,6 +183,51 @@ class PlayerExitAlertTest {
         assertEquals(0, exits)
     }
 
+    @Test fun artworkAndEpisodeTitleStayBetweenThePanelEdgesAndTheActions() {
+        compose.setContent {
+            NovumTheme {
+                PlayerExitAlert("fixture://poster", "fixture://logo", {}, {},
+                    title = "深海纪事", episodeTitle = "S02E03 · 回声")
+            }
+        }
+        compose.waitUntil(5_000) { "fixture://poster" in imageRequests }
+        val poster = compose.onNodeWithTag("player-exit-artwork").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithText("深海纪事 · S02E03").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val exit = compose.onNodeWithText("退出").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("海报、片名和操作应有独立空间", poster.right < title.left && title.right < exit.left)
+        compose.mainClock.advanceTimeBy(500L)
+        val output = RepoPaths.root.resolve("feature/player/build/reports/ui-preview/player-exit-with-title.png")
+        output.parentFile!!.mkdirs()
+        output.outputStream().use {
+            compose.onNodeWithTag("player-exit-alert").captureToImage().asAndroidBitmap()
+                .compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        saveHotspots(output)
+        compose.onNodeWithText("取消").assertIsFocused()
+    }
+
+    @Test fun movieRemainsIdentifiableWithoutArtworkAndBlankMetadataLeavesNoEmptyLine() {
+        val title = mutableStateOf("  飞向远方  ")
+        compose.setContent {
+            NovumTheme { PlayerExitAlert(null, null, {}, {}, title = title.value) }
+        }
+        compose.onNodeWithText("飞向远方").assertIsDisplayed()
+        compose.onNodeWithTag("player-exit-artwork").assertDoesNotExist()
+        compose.runOnIdle { title.value = "   " }
+        compose.onNodeWithTag("player-exit-media-title").assertDoesNotExist()
+        compose.onNodeWithText("退出播放？").assertIsDisplayed()
+        compose.onNodeWithText("取消").assertIsFocused()
+    }
+
+    @Test fun seriesMetadataCanArriveAfterTheEpisodeWithoutRepeatingItsNameOrNumber() {
+        assertEquals("S01E101 · 回声", exitMediaTitle("回声", "S01E101 · 回声"))
+        assertEquals("S01E101 · 回声", exitMediaTitle("第101集 回声", "S01E101 · 回声"))
+        assertEquals("S01E101 · 回声", exitMediaTitle("", "S01E101 · 回声"))
+        assertEquals("深海纪事 · S01E101", exitMediaTitle("深海纪事 · S01E101", "S01E101 · 回声"))
+        assertEquals("深海纪事 · S01E101", exitMediaTitle("深海纪事", "S01E101 · 回声"))
+        assertEquals("深海纪事", exitMediaTitle("深海纪事", "  "))
+    }
+
     @Test fun blankArtworkUsesTheTrimmedLogoUrl() {
         compose.setContent {
             NovumTheme { PlayerExitAlert(" \t ", "  fixture://logo  ", {}, {}) }
@@ -228,10 +279,11 @@ class PlayerExitAlertTest {
     @Test
     @Config(qualifiers = "w600dp-h338dp-land-mdpi")
     fun maximumUiAndFontSizesKeepTheMessageAndBothActionsReadable() {
+        val mediaTitle = "穿过漫长冬夜的列车".repeat(10)
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                NovumTheme { PlayerExitAlert("https://fixture.example/artwork", null, {}, {}) }
+                NovumTheme { PlayerExitAlert("fixture://artwork", null, {}, {}, title = mediaTitle) }
             }
         }
         compose.mainClock.advanceTimeBy(500)
@@ -239,6 +291,11 @@ class PlayerExitAlertTest {
         val panel = compose.onNodeWithTag("player-exit-panel").fetchSemanticsNode().boundsInRoot
         assertEquals(alert.bottom, panel.bottom, 1f)
         assertTrue("The compact layout keeps its content above the panel edge", panel.top < panel.bottom)
+        compose.onNodeWithTag("player-exit-artwork").assertIsDisplayed()
+        val title = compose.onNodeWithText(mediaTitle).assertIsDisplayed()
+        val titleLayouts = mutableListOf<TextLayoutResult>()
+        title.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(titleLayouts) }
+        assertTrue("长片名仅在末尾省略，不能挤走退出操作", titleLayouts.single().isLineEllipsized(0))
         listOf("退出播放？", "当前进度已保存，下次可以从这里继续看", "退出", "取消").forEach { label ->
             val node = compose.onNodeWithText(label).assertIsDisplayed()
             val bounds = node.fetchSemanticsNode().boundsInRoot

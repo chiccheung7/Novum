@@ -11,6 +11,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -28,7 +29,9 @@ class SearchHistoryStore @Inject constructor(
             if (throwable is IOException) emit(emptyPreferences())
             else throw throwable
         }
-        .map { preferences -> decode(preferences[KEY]) }
+        .map { it[KEY] }
+        .distinctUntilChanged()
+        .map(::decode)
 
     suspend fun record(query: String) {
         val normalized = query.trim()

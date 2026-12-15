@@ -1,6 +1,5 @@
 package com.novum.tv.ui.screen.player
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,14 +23,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
@@ -43,9 +40,9 @@ import com.novum.tv.data.repository.uhd.WatchPartyState
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumOptionRow
+import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.icon.NovumIcons
-import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
@@ -203,8 +200,12 @@ private fun WatchPartyRoomControls(
         }
         Text(stringResource(R.string.party_page_room_actions), style = NovumType.BodyStrong, color = NovumPalette.Paper,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-        if (state.isHost) WatchPartyAction(stringResource(if (room.locked) R.string.party_unlock else R.string.party_lock),
-            enabled = !state.busy, onClick = { onLock(!room.locked) })
+        if (state.isHost) NovumSwitchRow(
+            text = stringResource(R.string.party_lock),
+            checked = room.locked,
+            enabled = !state.busy,
+            onCheckedChange = onLock,
+        )
         WatchPartyAction(stringResource(R.string.party_leave), enabled = !state.busy,
             focusRequester = initialFocus.takeIf { !state.connected && !state.busy }, onClick = { onLeave(false) })
         if (state.isHost) WatchPartyAction(stringResource(R.string.party_end),
@@ -251,9 +252,10 @@ internal fun WatchPartyMemberRow(
             .onFocusChanged { focused = it.isFocused }
             .semantics(mergeDescendants = true) {}.focusable(),
         shape = NovumShapes.Card,
-        border = if (focused) Border(BorderStroke(NovumFocusTokens.OutlineWidth, NovumPalette.Paper),
-            shape = NovumShapes.Card) else Border.None,
-        colors = SurfaceDefaults.colors(containerColor = Color.Transparent, contentColor = NovumPalette.Paper),
+        colors = SurfaceDefaults.colors(
+            containerColor = NovumPalette.controlBackground(focused, pressed = false, selected = false, listItem = true),
+            contentColor = NovumPalette.controlContent(focused, pressed = false),
+        ),
     ) {
         Text(stringResource(if (online) R.string.party_member_online else R.string.party_member_offline, name),
             style = NovumType.Body, modifier = Modifier.padding(if (compact) 8.dp else 16.dp))

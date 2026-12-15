@@ -3,15 +3,9 @@ package com.novum.tv.ui.screen.player
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import com.novum.tv.model.PlaybackPlan
+import kotlinx.coroutines.delay
 
-/** The player and UI use the same local timeline for every direct playback URL. */
-internal fun absolutePlaybackPosition(plan: PlaybackPlan?, localPositionMs: Long): Long =
-    localPositionMs.coerceAtLeast(0L)
-
-internal fun localPlaybackPosition(plan: PlaybackPlan, absolutePositionMs: Long): Long =
-    absolutePositionMs.coerceAtLeast(0L)
-
-/** Pending requests remain the base for repeated keys while a server seek is still loading. */
+/** Keep adding key presses to the pending target until the local player catches up. */
 internal fun playbackSeekTarget(currentPositionMs: Long, pendingTargetMs: Long?, deltaMs: Long, durationMs: Long): Long {
     val target = ((pendingTargetMs ?: currentPositionMs) + deltaMs).coerceAtLeast(0L)
     return if (durationMs > 0) target.coerceAtMost(durationMs) else target
@@ -27,14 +21,15 @@ internal fun playbackSeekReached(
 internal fun Player.activePlaybackPlan(): PlaybackPlan? =
     currentMediaItem?.localConfiguration?.tag as? PlaybackPlan
 
-internal fun Player.mediaPositionMs(): Long = absolutePlaybackPosition(activePlaybackPlan(), currentPosition)
+/** Direct streams use Media3 time. Frame-rate samplers need no media item lookup. */
+internal fun Player.mediaPositionMs(): Long = currentPosition.coerceAtLeast(0L)
 
-internal fun Player.mediaBufferedPositionMs(): Long = absolutePlaybackPosition(activePlaybackPlan(), bufferedPosition)
+internal fun Player.mediaBufferedPositionMs(): Long = bufferedPosition.coerceAtLeast(0L)
 
 internal fun Player.mediaDurationMs(): Long {
     val plan = activePlaybackPlan()
     return plan?.durationMs?.takeIf { it > 0 }
-        ?: duration.takeIf { it != C.TIME_UNSET && it > 0 }?.let { absolutePlaybackPosition(plan, it) }
+        ?: duration.takeIf { it != C.TIME_UNSET && it > 0 }
         ?: 0L
 }
 
@@ -43,3 +38,48 @@ internal fun Player.seekToMediaPosition(positionMs: Long) {
     val target = positionMs.coerceAtLeast(0L)
     if (isCurrentMediaItemSeekable) seekTo(target)
 }
+
+/**
+ * A buffering player may temporarily lose its seek map. Only count stable playback toward
+ * rejection, and give a dropped seek one retry. Never reissue a seek while it is loading.
+ * null means a newer target, a lock, or playback recovery superseded this operation.
+ */
+internal suspend fun Player.confirmLocalSeek(targetMs: Long, stillCurrent: () -> Boolean): Boolean? {
+    var sent = false
+    var retried = false
+    var readyMs = 0L
+    var idleMs = 0L
+    while (stillCurrent()) {
+        val state = playbackState
+        if (state == Player.STATE_IDLE) {
+            // An error is handled by playback recovery. A stopped player may still expose
+            // the old timeline, so never dispatch to it or keep the preview frozen forever.
+            if (playerError != null) return null
+            if (idleMs >= SEEK_REJECT_MS) return false
+            idleMs += SEEK_POLL_MS
+            readyMs = 0L
+            delay(SEEK_POLL_MS)
+            continue
+        }
+        idleMs = 0L
+        val stable = state == Player.STATE_READY || state == Player.STATE_ENDED
+        if (sent && stable && playbackSeekReached(mediaPositionMs(), targetMs)) return true
+        if (isCurrentMediaItemSeekable && (!sent || stable && !retried && readyMs >= SEEK_RETRY_MS)) {
+            retried = sent
+            sent = true
+            readyMs = 0L
+            seekTo(targetMs)
+        } else if (stable) {
+            if (readyMs >= SEEK_REJECT_MS) return false
+            readyMs += SEEK_POLL_MS
+        } else {
+            readyMs = 0L
+        }
+        delay(SEEK_POLL_MS)
+    }
+    return null
+}
+
+private const val SEEK_POLL_MS = 50L
+private const val SEEK_RETRY_MS = 350L
+private const val SEEK_REJECT_MS = 750L

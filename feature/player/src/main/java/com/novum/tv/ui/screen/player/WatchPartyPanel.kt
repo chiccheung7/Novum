@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,6 +11,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -23,6 +26,7 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.data.repository.uhd.UhdWatchPartyRepository
 import com.novum.tv.data.repository.uhd.WatchPartyState
 import com.novum.tv.ui.component.NovumOptionRow
+import com.novum.tv.ui.component.NovumSwitchRow
 import com.novum.tv.ui.component.NovumTextField
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -53,6 +57,7 @@ fun WatchPartyPanel(
     createAssetId: String? = null,
     fullPage: Boolean = false,
     viewModel: WatchPartyViewModel = hiltViewModel(),
+    introFocus: FocusRequester? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     WatchPartyPanelContent(
@@ -67,6 +72,7 @@ fun WatchPartyPanel(
         modifier = modifier,
         createAssetId = createAssetId,
         fullPage = fullPage,
+        introFocus = introFocus,
     )
 }
 
@@ -83,6 +89,7 @@ internal fun WatchPartyPanelContent(
     modifier: Modifier = Modifier,
     createAssetId: String? = null,
     fullPage: Boolean = false,
+    introFocus: FocusRequester? = null,
 ) {
     if (fullPage) {
         WatchPartyPageContent(
@@ -101,7 +108,11 @@ internal fun WatchPartyPanelContent(
     // a child target here when a room arrives, which would steal focus from that tab.
     var invite by remember { mutableStateOf("") }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.party_description), style = NovumType.Body, color = NovumPalette.PaperMuted)
+        // The OSD lacks a category tab. Keep focus on the introduction until a deliberate D-pad move.
+        Text(
+            stringResource(R.string.party_description), style = NovumType.Body, color = NovumPalette.PaperMuted,
+            modifier = if (introFocus != null) Modifier.focusRequester(introFocus).focusable() else Modifier,
+        )
         val room = state.room
         if (room == null) {
             if (createAssetId != null) {
@@ -143,8 +154,13 @@ internal fun WatchPartyPanelContent(
                     }
                 }
             }
-            if (state.isHost) NovumOptionRow(stringResource(if (room.locked) R.string.party_unlock else R.string.party_lock),
-                false, { onLock(!room.locked) }, enabled = !state.busy)
+            if (state.isHost) NovumSwitchRow(
+                text = stringResource(R.string.party_lock),
+                checked = room.locked,
+                enabled = !state.busy,
+                onCheckedChange = onLock,
+                consumeAtBoundary = true,
+            )
             // A reconnecting room cannot enter playback. Keep a mounted, enabled target
             // in the navigation order so the remote can still reach its controls.
             NovumOptionRow(stringResource(R.string.party_leave), false, { onLeave(false) },

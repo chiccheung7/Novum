@@ -90,10 +90,7 @@ class UhdPlaybackRepository @Inject constructor(
                 ensureOwner(owner)
                 val endpoint = if (ref.kind == "movie") "movies" else "episodes"
                 val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = identity).asObject()
-                val videos = assets.rows("videos").filter { asset ->
-                    if (ref.kind == "movie") asset.text("media_id") == ref.rawId && asset.text("episode_id") == null
-                    else asset.text("episode_id") == ref.rawId
-                }
+                val videos = assets.videosFor(ref)
                 val chosen = if (mediaSourceId != null) videos.firstOrNull { it.text("asset_id") == mediaSourceId }
                     else chooseVersion(videos, preferences.versionStrategy)
                 chosen ?: return@withContext unavailable()
@@ -119,7 +116,7 @@ class UhdPlaybackRepository @Inject constructor(
                     durationMs = chosen.long("duration")?.takeIf { it > 0 }?.times(1000),
                     startPositionMs = startPositionMs.coerceIn(0, MAX_POSITION_MS),
                     videoSpec = VideoSpec(chosen.int("width")?.takeIf { it > 0 }, chosen.int("height")?.takeIf { it > 0 },
-                        chosen.text("encoding"), chosen.long("bit_rate"), frameRate(chosen.text("frame_rate")),
+                        chosen.text("encoding"), chosen.bitrateBps(), frameRate(chosen.text("frame_rate")),
                         chosen.text("video_range"), chosen.text("container"), firstAudio?.text("codec_name"), firstAudio?.int("channels")),
                     lineLabel = line.line.name, lineBaseUrl = identity.server,
                     // This is a local immutable asset binding, never a server-issued play-session token.
@@ -216,7 +213,7 @@ class UhdPlaybackRepository @Inject constructor(
     private fun ensureOwner(owner: SessionSnapshot) { if (sessions.capture() !== owner) throw UhdHttpException(401) }
     private fun unavailable(): NovumResult.Failure = NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
     private fun chooseVersion(videos: List<JsonObject>, strategy: String): JsonObject? = when (strategy) {
-        "bitrate" -> videos.maxByOrNull { it.long("bit_rate") ?: 0L }
+        "bitrate" -> videos.maxByOrNull { it.bitrateBps() ?: 0L }
         "dolby" -> videos.firstOrNull { it.text("video_range").orEmpty().contains("dolby", true) || it.text("video_range").orEmpty().contains("dv", true) } ?: videos.firstOrNull()
         "hdr" -> videos.firstOrNull { it.text("video_range").orEmpty().contains("hdr", true) } ?: videos.firstOrNull()
         "sdr" -> videos.firstOrNull { it.text("video_range").equals("sdr", true) } ?: videos.firstOrNull()

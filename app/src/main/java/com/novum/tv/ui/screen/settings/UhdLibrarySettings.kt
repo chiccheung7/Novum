@@ -16,13 +16,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -39,6 +34,7 @@ import com.novum.tv.data.repository.UhdLibrarySettings
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumConfirmDialog
+import com.novum.tv.ui.component.NovumSwitchControl
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -236,7 +232,6 @@ private fun CollectionOrderRow(
             ) {
                 if (!stacked) title(Modifier.weight(1f))
                 val moveSize = if (stacked) Modifier.weight(1f) else Modifier.widthIn(min = 76.dp)
-                val toggleSize = if (stacked) Modifier.weight(1.3f) else Modifier.widthIn(min = 100.dp)
                 CollectionButton(
                     name, stringResource(R.string.uhd_library_move_up), canMoveUp, up, moveSize,
                 ) {
@@ -250,13 +245,14 @@ private fun CollectionOrderRow(
                     pendingFocus = if (index == visibleCount - 2) up else down
                     onPosition(index + 1)
                 }
-                CollectionButton(
-                    name, stringResource(if (visible) R.string.uhd_library_visible else R.string.uhd_library_hidden),
-                    enabled, toggle, toggleSize, left = down.takeIf { canMoveDown } ?: up.takeIf { canMoveUp }, checked = visible,
-                ) {
-                    pendingFocus = toggle
-                    onPosition(if (visible) null else visibleCount)
-                }
+                NovumSwitchControl(
+                    text = name, checked = visible, enabled = enabled, directionalKeys = false,
+                    modifier = Modifier.collectionNavigation(toggle, enabled, down.takeIf { canMoveDown } ?: up.takeIf { canMoveUp }),
+                    onCheckedChange = { show ->
+                        pendingFocus = toggle
+                        onPosition(if (show) visibleCount else null)
+                    },
+                )
             }
         }
     }
@@ -270,33 +266,26 @@ private fun CollectionButton(
     requester: FocusRequester,
     modifier: Modifier,
     left: FocusRequester? = null,
-    checked: Boolean? = null,
     onClick: () -> Unit,
 ) {
-    val description = if (checked == null) stringResource(R.string.uhd_library_move_label, text, name) else name
+    val description = stringResource(R.string.uhd_library_move_label, text, name)
     NovumButton(
-        idle = if (checked == true) NovumPalette.RowSelected else NovumPalette.Glass,
         onClick = onClick,
         enabled = enabled,
         centerContent = true,
-        modifier = modifier.width(IntrinsicSize.Max)
-            .focusRequester(requester).rememberSettingFocus(enabled).focusProperties { canFocus = enabled }
-            // The settings pane handles Left to return to the sidebar. Consume it within this
-            // group first so the remote can reach all available actions on the same row.
-            .onKeyEvent { event ->
-                left != null && event.key == Key.DirectionLeft && event.type == KeyEventType.KeyDown && left.requestFocus()
-            }
-            .semantics {
-                contentDescription = description
-                if (checked != null) {
-                    role = Role.Switch
-                    toggleableState = if (checked) ToggleableState.On else ToggleableState.Off
-                    stateDescription = text
-                }
-            },
+        modifier = modifier.width(IntrinsicSize.Max).collectionNavigation(requester, enabled, left)
+            .semantics { contentDescription = description },
         scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(text, style = NovumType.ButtonLg)
     }
 }
+
+/** Let the remote reach both move actions before Left exits to the sidebar. */
+@Composable
+private fun Modifier.collectionNavigation(requester: FocusRequester, enabled: Boolean, left: FocusRequester?) =
+    focusRequester(requester).rememberSettingFocus(enabled).focusProperties { canFocus = enabled }
+        .onKeyEvent { event ->
+            left != null && event.key == Key.DirectionLeft && event.type == KeyEventType.KeyDown && left.requestFocus()
+        }

@@ -42,7 +42,9 @@ import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -99,6 +101,28 @@ class HomeHeroContentLayoutTest {
     fun restoreLoader() {
         SingletonImageLoader.setUnsafe(previousLoader)
         fixtureLoader.shutdown()
+    }
+
+    @Test
+    fun continuationLoadsOnlyMissingLogosAndRendersThemOnTheCorrectCard() {
+        val calls = mutableListOf<String>()
+        val row = HomeRow(HOME_ROW_RESUME, listOf(
+            HomeEntry(id = "a", title = "已有标志", logoUrl = "fixture://logo"),
+            HomeEntry(id = "b", title = "等待标志", logoUrl = " "),
+        ))
+        composeRule.setContent {
+            NovumTheme {
+                HomeSectionRow(row, showProgress = true, showRating = false, firstFocus = null,
+                    resolveResumeLogo = { calls += it.id; "fixture://pending-logo" }, onEntryClick = {})
+            }
+        }
+        composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
+        pendingLogoGate.complete(Unit)
+        fun logoPixel(title: String) = composeRule.onNodeWithContentDescription(title)
+            .captureToImage().asAndroidBitmap().getPixel(20, 18)
+        composeRule.waitUntil(5_000) { logoPixel("等待标志") == Color.BLUE }
+        assertEquals(Color.WHITE, logoPixel("已有标志"))
+        assertEquals(listOf("b"), calls)
     }
 
     @Test

@@ -5,12 +5,14 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.remote.emby.EmbyApi
 import com.novum.tv.data.remote.emby.EmbyApiProvider
+import com.novum.tv.data.remote.emby.EmbyImages
 import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.MediaStreamDto
 import com.novum.tv.data.remote.emby.QueryResultDto
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.session.Session
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.FakeMediaStrings
@@ -513,6 +515,34 @@ class DefaultMediaRepositoryFeedTest {
         assertTrue(feed.isEmpty)
         assertNull(feed.resume)
         assertNull(feed.nextUp)
+    }
+
+    @Test
+    fun sparseResumeCardsUseMatchingLogoTagsBeforeFallingBackToTheImageEndpoint() = runTest(dispatcher) {
+        val server = fixtureSession().server
+        for (service in listOf(ServiceKind.Emby, ServiceKind.Jellyfin)) {
+            val holder = SessionHolder().apply { update(fixtureSession().copy(serviceKind = service)) }
+            val api = FeedApi(
+                sourceItems = listOf(
+                    candidate("movie").copy(ImageTags = mapOf("Logo" to "movie-v2")),
+                    candidate("show").copy(Type = "Series", ImageTags = mapOf("Logo" to "series-v1")),
+                ),
+                resumeItems = listOf(
+                    candidate("movie"), episode("ep1", "show", 1), candidate("untagged"),
+                    episode("ep2", "other", 2),
+                ),
+                nextUpItems = listOf(episode("ep3", "other", 3).copy(
+                    ParentLogoItemId = "other", ParentLogoImageTag = "next-tag")),
+            )
+            val feed = (repository(api, holder).feed() as NovumResult.Success).value
+            assertEquals(listOf(
+                EmbyImages.logo(server, "movie", "movie-v2"),
+                EmbyImages.logo(server, "show", "series-v1"),
+                EmbyImages.logo(server, "untagged", null),
+                EmbyImages.logo(server, "other", "next-tag"),
+            ), feed.resume!!.items.map { it.logoUrl })
+            assertEquals(1, api.itemsCalls.size)
+        }
     }
 
     @Test

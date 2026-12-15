@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -76,6 +78,8 @@ fun NovumOptionListDialog(
     width: Dp = OPTION_DIALOG_WIDTH,
     /** 可选详情按当前聚焦项展开；纯单选菜单不传，继续保持原布局。 */
     optionDetails: List<String?> = emptyList(),
+    /** 可选的行尾说明，例如每季还剩多少集未看。 */
+    optionValues: List<String?> = emptyList(),
 ) {
     val rowFocuses = remember(options.size) { List(options.size) { FocusRequester() } }
     val scope = rememberCoroutineScope()
@@ -135,6 +139,7 @@ fun NovumOptionListDialog(
                 // 但初始焦点仍要落到首行——否则没有任何行持有索取器，遥控器按 OK 无处可去
                 val scrollState = rememberScrollState()
                 Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         // Reserve the title and details action before sizing the scrolling list.
                         // At the largest UI scale the window is only 450dp tall.
@@ -159,25 +164,31 @@ fun NovumOptionListDialog(
                                 )
                             }
                         }
-                        .verticalScroll(scrollState),
+                        .verticalScroll(scrollState)
+                        .padding(vertical = 8.dp),
                 ) {
                     options.forEachIndexed { index, option ->
                         val bringIntoView = remember { BringIntoViewRequester() }
                         NovumOptionRow(
                             text = option,
                             selected = index == selectedIndex,
+                            value = optionValues.getOrNull(index),
                             textMaxLines = 2,
                             onClick = { onSelect(index) },
                             focusRequester = rowFocuses[index],
                             onFocused = { focused ->
                                 if (focused) {
                                     focusedIndex = index
-                                    scope.launch { bringIntoView.bringIntoView() }
+                                    // 详情操作显示后列表高度会改变，等下一帧再完整露出聚焦行。
+                                    scope.launch {
+                                        withFrameNanos { }
+                                        if (focusedIndex == index) bringIntoView.bringIntoView()
+                                    }
                                 }
                             },
                             modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .bringIntoViewRequester(bringIntoView),
+                                .bringIntoViewRequester(bringIntoView)
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
                         )
                     }
                 }

@@ -6,6 +6,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.repository.uhd.UhdMediaRepository
 import com.novum.tv.data.repository.uhd.UhdPlaybackRepository
 import com.novum.tv.data.session.ServiceKind
+import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.PlayMethod
 import javax.inject.Inject
 
@@ -28,6 +29,7 @@ class ProviderMediaRepository @Inject constructor(
         item(parentId) { it.items(parentId, startIndex, limit, sortBy, ascending, filters, searchTerm, includeItemTypes) }
     override suspend fun detail(itemId: String) = item(itemId) { it.detail(itemId) }
     override suspend fun personWorks(personId: String) = item(personId) { it.personWorks(personId) }
+    override suspend fun resumeLogo(item: HomeEntry) = target.resumeLogo(item)
     override suspend fun searchPersons(query: String, limit: Int) = target.searchPersons(query, limit)
     override suspend fun seasons(seriesId: String) = item(seriesId) { it.seasons(seriesId) }
     override suspend fun episodes(seriesId: String, seasonId: String?) = item(seriesId, seasonId) { it.episodes(seriesId, seasonId) }

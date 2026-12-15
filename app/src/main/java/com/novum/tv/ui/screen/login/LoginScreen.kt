@@ -2,7 +2,6 @@ package com.novum.tv.ui.screen.login
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -54,7 +52,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
-import androidx.tv.material3.Border
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Card
@@ -345,13 +342,13 @@ private fun LoginChoiceCard(title: String, onClick: () -> Unit,
         scale = CardDefaults.scale(focusedScale = NovumFocusTokens.CardScale),
         colors = CardDefaults.colors(
             containerColor = NovumPalette.Glass,
-            contentColor = NovumPalette.Paper,
+            contentColor = NovumPalette.ControlLabel,
             focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
+            focusedContentColor = NovumPalette.ControlInk,
             pressedContainerColor = NovumPalette.PaperPressed,
-            pressedContentColor = NovumPalette.Ink,
+            pressedContentColor = NovumPalette.ControlInk,
         ),
-        border = novumCardBorder(idle = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = shape)),
+        border = novumCardBorder(),
         glow = novumCardGlow,
     ) {
         Row(Modifier.fillMaxWidth().heightIn(min = 132.dp).padding(horizontal = 8.dp, vertical = 16.dp),
@@ -435,7 +432,7 @@ private fun LoginProtocolDialog(protocol: String, onSelect: (String) -> Unit, on
                     val interactions = remember { MutableInteractionSource() }
                     val focused by interactions.collectIsFocusedAsState()
                     val pressed by interactions.collectIsPressedAsState()
-                    val content = NovumPalette.controlContent(focused, pressed)
+                    val content = NovumPalette.controlContent(focused, pressed, selected)
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .then(if (selected) Modifier.focusRequester(first) else Modifier)
                         .tvFocusScale(NovumFocusTokens.WideButtonScale)
@@ -474,25 +471,10 @@ private fun LoginPrimaryButton(
 
 @Composable
 private fun LoginRemember(text: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
-    val interactions = remember { MutableInteractionSource() }
-    val focused by interactions.collectIsFocusedAsState()
-    val pressed by interactions.collectIsPressedAsState()
-    val content = NovumPalette.controlContent(focused, pressed, enabled)
-    val shape = RoundedCornerShape(4.dp)
-    Row(modifier.heightIn(min = 48.dp)
-        .tvFocusScale(NovumFocusTokens.WideButtonScale)
-        .novumControlSurface(NovumShapes.Pill, focused, pressed, selected = checked, enabled = enabled)
-        .semantics { contentDescription = text }
-        .toggleable(checked, interactionSource = interactions, indication = null,
-            enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
-        .padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(19.dp).clip(shape)
-            .background(if (checked) content else Color.Transparent)
-            .border(1.dp, content, shape), contentAlignment = Alignment.Center) {
-            if (checked) Icon(NovumIcons.Check, null, Modifier.size(15.dp),
-                tint = if (enabled && (focused || pressed)) NovumPalette.Paper else NovumPalette.Ink)
-        }
-        Text(text, style = NovumType.LoginCaption, color = content)
+    Row(modifier.heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        NovumSwitchControl(text, checked, onCheckedChange, enabled = enabled, directionalKeys = false)
+        Text(text, style = NovumType.LoginCaption, color = if (enabled) NovumPalette.Paper else NovumPalette.PaperFaint)
     }
 }
 

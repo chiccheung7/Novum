@@ -59,10 +59,10 @@ fun NovumImage(
     onSettled: ((Boolean) -> Unit)? = null,
 ) {
     if (url.isNullOrBlank()) return
-    var loaded by remember(url) { mutableStateOf(false) }
-    var fromCache by remember(url) { mutableStateOf(false) }
-    val alpha = remember(url) { Animatable(0f) }
-    LaunchedEffect(loaded) {
+    var loaded by remember(url, requestSize) { mutableStateOf(false) }
+    var fromCache by remember(url, requestSize) { mutableStateOf(false) }
+    val alpha = remember(url, requestSize) { Animatable(0f) }
+    LaunchedEffect(url, requestSize, loaded) {
         if (loaded) {
             if (fromCache) {
                 alpha.snapTo(1f)

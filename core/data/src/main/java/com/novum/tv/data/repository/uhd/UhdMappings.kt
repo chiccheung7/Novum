@@ -113,13 +113,25 @@ internal fun JsonObject.episode(server: String, seasonNumber: Int, seasonRawId: 
     )
 }
 
+/** Version choices and direct playback must describe the same movie or exact episode. */
+internal fun JsonObject.videosFor(ref: UhdMediaId.Ref): List<JsonObject> = rows("videos").filter { asset ->
+    when (ref.kind) {
+        "movie" -> asset.text("media_id") == ref.rawId && asset.text("episode_id") == null
+        "episode" -> asset.text("episode_id") == ref.rawId
+        else -> false
+    }
+}.distinctBy { it.requiredText("asset_id") }
+
+internal fun JsonObject.bitrateBps(): Long? = long("bit_rate")?.takeIf { it > 0 }
+    ?: long("video_bit_rate")?.takeIf { it > 0 }
+
 internal fun JsonObject.version(): MediaVersionOption {
     val resolution = int("resolution") ?: int("height")
     return MediaVersionOption(
         sourceId = requiredText("asset_id"), label = text("display_name") ?: text("name"),
         resolution = resolution?.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else "${it}p" },
         dynamicRange = text("video_range"),
-        bitrate = (long("bit_rate") ?: long("video_bit_rate"))?.takeIf { it > 0 }?.let { String.format(Locale.ROOT, "%.1f Mbps", it / 1_000_000.0) },
+        bitrate = bitrateBps()?.let { String.format(Locale.ROOT, "%.1f Mbps", it / 1_000_000.0) },
         width = int("width")?.takeIf { it > 0 }, height = int("height")?.takeIf { it > 0 },
         codec = text("encoding"), container = text("container"), frameRate = frameRate(text("frame_rate")),
         sizeBytes = long("file_size")?.takeIf { it > 0 }, durationMs = long("duration")?.takeIf { it > 0 }?.times(1000),

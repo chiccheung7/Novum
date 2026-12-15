@@ -96,7 +96,6 @@ internal fun PlayerDrawerAdjustmentRow(
                             progressBarRangeInfo = ProgressBarRangeInfo(it, 0f..1f, (stepCount - 2).coerceAtLeast(0))
                         }
                     },
-                outlined = false,
                 shape = NovumShapes.Card,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
             ) {

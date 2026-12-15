@@ -1,5 +1,6 @@
 package com.novum.tv.data.remote.emby
 
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import okhttp3.Request
 import org.junit.Assert.assertEquals
@@ -115,6 +116,14 @@ class SessionHolderTest {
         val holder = holder("https://media.example", "fixture-account-secret")
 
         assertEquals(false, holder.authorizationHeader().contains("fixture-account-secret"))
+    }
+
+    @Test
+    fun repeatedRangeRequestsReuseTheSnapshotNamespaceAndCopiesRecomputeIt() {
+        val snapshot = SessionSnapshot(server = "https://media.example", token = "first", serviceKind = ServiceKind.UhdNow)
+        val namespace = requireNotNull(snapshot.playbackPrefsNamespace())
+        assertSame(namespace, snapshot.playbackPrefsNamespace())
+        assertNotEquals(namespace, snapshot.copy(token = "second").playbackPrefsNamespace())
     }
 
     @Test

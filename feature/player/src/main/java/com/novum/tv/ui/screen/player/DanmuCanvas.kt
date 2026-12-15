@@ -71,7 +71,7 @@ internal fun danmuKeptByDensity(comment: DanmuComment, density: Float): Boolean 
 }
 
 /**
- * 滚动车道选择：挑「空闲最久」的车道（分散使用，避免弹幕扎堆同一区域）。
+ * 从入场时间对应的车道开始轮转，选第一个能安全通过的车道。
  *
  * @param atMs 弹幕进入时间（**不是**当前播放位置），保证同一批弹幕的分道结果
  *   与查询时刻无关。
@@ -93,14 +93,14 @@ private fun pickScrollLane(
     val laneCount = laneFreeAt.size
     if (laneCount == 0) return -1
     val start = laneStartIndex(atMs, laneCount)
+    val safeTravelMs = scrollDurationMs *
+        (widthPx - DANMU_LANE_GAP_PX).coerceAtLeast(0f) /
+        (widthPx + textWidth).coerceAtLeast(1f)
     for (offset in 0 until laneCount) {
         val lane = (start + offset) % laneCount
         if (laneFreeAt[lane] > atMs) continue
         // 全部文本使用同一存活时长，长文本横移更快。仅看入场间隙会让后来的
         // 长文本追上短文本；还要保证前一条离场时，新文本的左缘仍在其右侧。
-        val safeTravelMs = scrollDurationMs *
-            (widthPx - DANMU_LANE_GAP_PX).coerceAtLeast(0f) /
-            (widthPx + textWidth).coerceAtLeast(1f)
         if (laneExitAt[lane] - atMs <= safeTravelMs) return lane
     }
     return -1
@@ -117,7 +117,7 @@ private fun laneStartIndex(atMs: Long, laneCount: Int): Int {
 }
 
 /**
- * 定型弹幕车道选择：挑停留期结束最久的车道（同样的分散原则）。
+ * 固定弹幕同样从入场时间对应的车道开始轮转。
  *
  * @param atMs 弹幕进入时间，同 [pickScrollLane]。
  */
@@ -223,9 +223,9 @@ internal fun DanmuOverlay(
             val renderPosition = clockMs.longValue - offsetMs
             val alpha = (config.opacity.coerceIn(0.1f, 1f) * 255).toInt()
             val canvas = drawContext.canvas.nativeCanvas
+            outlinePaint.alpha = alpha
             timeline?.forEachVisible(renderPosition) { text, x, y, color ->
                 val baseline = y + fontPx
-                outlinePaint.alpha = alpha
                 canvas.drawText(text, x, baseline, outlinePaint)
                 fillPaint.color = color.toInt()
                 fillPaint.alpha = alpha
@@ -248,7 +248,8 @@ internal class DanmuTimeline(
     private val widthPx: Float,
     private val maxDurationMs: Long,
 ) {
-    fun forEachVisible(positionMs: Long, draw: (String, Float, Float, Long) -> Unit) {
+    // Inline the callback so each visible comment passes primitive coordinates and color.
+    inline fun forEachVisible(positionMs: Long, draw: (String, Float, Float, Long) -> Unit) {
         var low = 0
         var high = entries.size
         while (low < high) {

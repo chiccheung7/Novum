@@ -2,7 +2,6 @@ package com.novum.tv.ui.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -17,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
@@ -59,8 +57,7 @@ fun NovumButton(
         disabledScale = 1f,
     ),
     primary: Boolean = false,
-    idle: Color = NovumPalette.Glass,
-    outlined: Boolean = true,
+    selected: Boolean = false,
     shape: Shape = NovumShapes.Pill,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     content: @Composable RowScope.() -> Unit,
@@ -77,9 +74,9 @@ fun NovumButton(
         scale = scale,
         // 首页双 CTA 与详情页播放/选季统一使用胶囊形。
         shape = ButtonDefaults.shape(shape),
-        border = novumButtonBorder(primary, outlined, shape),
+        border = novumButtonBorder(primary, shape),
         contentPadding = contentPadding,
-        colors = novumButtonColors(primary, idle),
+        colors = novumButtonColors(primary, selected),
     ) {
         // TV Material resolves the container and LocalContentColor from the same
         // interaction state, including focus changes while an error screen opens.
@@ -87,21 +84,20 @@ fun NovumButton(
     }
 }
 
-/** 保留自定义单选、复选语义时与普通按钮共用底色及描边。 */
+/** 自绘的线路、协议等选择行与 TV ListItem 共用四态颜色。 */
 fun Modifier.novumControlSurface(
     shape: Shape,
     focused: Boolean,
     pressed: Boolean,
     selected: Boolean,
-    enabled: Boolean = true,
-): Modifier = clip(shape)
-    .background(NovumPalette.controlBackground(focused, pressed, selected, enabled))
-    .then(if (enabled && !focused && !pressed) Modifier.border(1.dp, NovumPalette.ControlOutline, shape) else Modifier)
+): Modifier = clip(shape).background(
+    NovumPalette.controlBackground(focused, pressed, selected, listItem = true),
+)
 
 /** 常白的播放操作通过细圈和缩放表示焦点，按下时保持底色。 */
 @Composable
-fun novumButtonBorder(primary: Boolean = false, outlined: Boolean = true, shape: Shape = NovumShapes.Pill) = ButtonDefaults.border(
-    border = if (!primary && outlined) Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = shape) else Border.None,
+fun novumButtonBorder(primary: Boolean = false, shape: Shape = NovumShapes.Pill) = ButtonDefaults.border(
+    border = Border.None,
     focusedBorder = if (primary) Border(BorderStroke(1.dp, NovumPalette.Paper),
         inset = NovumFocusTokens.OutlineInset, shape = shape) else Border.None,
     disabledBorder = Border.None,
@@ -109,13 +105,13 @@ fun novumButtonBorder(primary: Boolean = false, outlined: Boolean = true, shape:
 )
 
 @Composable
-fun novumButtonColors(primary: Boolean = false, idle: Color = NovumPalette.Glass) = ButtonDefaults.colors(
-    containerColor = if (primary) NovumPalette.Paper else idle,
-    contentColor = if (primary) NovumPalette.Ink else NovumPalette.Paper,
-    focusedContainerColor = NovumPalette.Paper,
-    focusedContentColor = NovumPalette.Ink,
+fun novumButtonColors(primary: Boolean = false, selected: Boolean = false) = ButtonDefaults.colors(
+    containerColor = if (primary) NovumPalette.Paper else NovumPalette.controlBackground(false, false, selected),
+    contentColor = if (primary) NovumPalette.ControlInk else NovumPalette.controlContent(false, false, selected),
+    focusedContainerColor = NovumPalette.controlBackground(true, false, selected),
+    focusedContentColor = NovumPalette.controlContent(true, false, selected),
     pressedContainerColor = if (primary) NovumPalette.Paper else NovumPalette.PaperPressed,
-    pressedContentColor = NovumPalette.Ink,
+    pressedContentColor = NovumPalette.ControlInk,
     disabledContainerColor = NovumPalette.GlassDisabled,
     disabledContentColor = NovumPalette.PaperFaint,
 )

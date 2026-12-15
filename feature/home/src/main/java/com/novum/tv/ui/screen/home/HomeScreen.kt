@@ -211,6 +211,7 @@ fun HomeScreen(
                 onOpenLibrary = onOpenLibrary,
                 firstFocus = firstFocus,
                 isPageVisible = isHomeResumed,
+                resolveResumeLogo = viewModel::resumeLogo,
                 onHeroPlayFocusChanged = { heroPlayHasFocus = it },
                 onHeroAvailabilityChanged = { heroPresentationAvailable = it },
                 listState = listState,
@@ -272,6 +273,7 @@ fun HomeContent(
     isPageVisible: Boolean = true,
     onHeroAvailabilityChanged: ((Boolean) -> Unit)? = null,
     onFavorite: (HomeEntry, (Boolean) -> Unit) -> Unit = { _, _ -> },
+    resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
     onRetry: () -> Unit = {},
 ) {
     val hostedNavigation = LocalNovumTabNavigation.current
@@ -485,6 +487,7 @@ fun HomeContent(
                         showProgress = true,
                         showRating = false,
                         firstFocus = firstFocus.takeIf { fallbackToResume },
+                        resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
                         // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
                         // 电影条目照旧走普通详情
                         onEntryClick = { entry ->

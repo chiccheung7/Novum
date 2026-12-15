@@ -16,8 +16,7 @@
     <string name="party_member_offline">%1$s · 离线</string>
     <string name="party_leave">退出同播房间</string>
     <string name="party_end">结束所有人的同播</string>
-    <string name="party_lock">锁定房间，暂停新成员加入</string>
-    <string name="party_unlock">解锁房间</string>
+    <string name="party_lock">锁定房间</string>
     <string name="party_transfer">移交房主给 %1$s</string>
     <string name="party_kick">移出 %1$s</string>
     <string name="party_control_locked">播放进度由房主控制</string>

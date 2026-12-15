@@ -765,6 +765,28 @@ class DetailViewModelTest {
         }
     }
 
+    @Test
+    fun lateNextUpDoesNotReplaceAnEpisodeAlreadyPickedAfterRefresh() = runTest {
+        val initial = CompletableDeferred<NovumResult<List<Episode>>>()
+        val fresh = listOf(episode("e1"), episode("e2"))
+        var calls = 0
+        val repository = object : FakeDetailRepository(
+            detail = seriesDetail(), seasons = listOf(season("s1", 1, 2)), nextUpHint = episode("e1"),
+        ) {
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> =
+                if (++calls == 1) initial.await() else NovumResult.Success(fresh)
+        }
+        val (vm, _) = viewModel(repository, itemId = "se1", focusCurrentEpisode = true)
+        advanceUntilIdle()
+        vm.refreshWatchState()
+        advanceUntilIdle()
+        vm.selectEpisode("e2")
+        initial.complete(NovumResult.Success(fresh))
+        advanceUntilIdle()
+        assertEquals("e2", vm.state.value.currentEpisode?.id)
+        assertFalse(vm.state.value.episodeContextFromEntry)
+    }
+
     // 集级语境入口。
 
     @Test
@@ -917,6 +939,28 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun largeSeasonUsesAtMostSixConcurrentWritesAndVisitsEveryEpisodeOnce() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val episodes = List(240) { episode("e$it", played = it % 4 == 0) }
+        val repository = FakeDetailRepository(
+            detail = seriesDetail(), seasons = listOf(season("s1", 1, 180)),
+            episodesFor = mapOf("s1" to episodes),
+            playedResult = { _, played -> gate.await(); NovumResult.Success(played) },
+        )
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        vm.markSeasonPlayed(true)
+        advanceUntilIdle()
+        assertEquals(6, repository.playedCalls.size)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(episodes.filterNot { it.played }.map { it.id }.sorted(),
+            repository.playedCalls.map { it.first }.sorted())
+        assertTrue(vm.state.value.episodes.all { it.played })
+        assertEquals(0, vm.state.value.seasons.single().unplayedCount)
+    }
+
+    @Test
     fun markSeasonPlayedOnlyMarksCurrentSeasonEpisodes() = runTest {
         // 只标记本季分集，不标记 series；剧集级状态以重拉详情的服务端聚合结果为准。
         val repository = FakeDetailRepository(
@@ -932,7 +976,7 @@ class DetailViewModelTest {
         viewModel.markSeasonPlayed(played = true)
         advanceUntilIdle()
 
-        // 并发 6 路标记（Semaphore）：调用顺序不保证，按 id 排序后断言
+        // 最多并发 6 路标记，调用顺序不保证，按 id 排序后断言
         assertEquals(
             "只打本季分集，不打 series",
             listOf("e1" to true, "e2" to true),
@@ -1386,6 +1430,12 @@ class DetailViewModelTest {
         vm.clearEpisodeContext()
         advanceUntilIdle()
         assertEquals("清选中回落锚点集版本", "src-b", vm.state.value.rememberedMediaSourceId)
+
+        vm.rememberVersion(targetId = "e1", sourceId = "src-c")
+        advanceUntilIdle()
+        assertEquals("保存在浮层打开时对应的那集", "src-c", prefs.get("e1")?.mediaSourceId)
+        assertEquals("保留最新播放目标的版本", "src-b", prefs.get("e2")?.mediaSourceId)
+        assertEquals("不同集的版本不影响当前高亮", "src-b", vm.state.value.rememberedMediaSourceId)
     }
 
     private fun detailData(viewModel: DetailViewModel): MediaDetail {

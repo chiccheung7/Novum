@@ -152,16 +152,16 @@ class DetailActionVisualTest {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             view.invalidate()
             view.draw(Canvas(bitmap))
-            // Sample inside the pill, away from its outline and centered icon.
+            // Sample inside the pill, away from its edge and centered icon.
             val idleColor = bitmap.getPixel(replay.center.x.toInt(), (replay.top + 10f).toInt())
             val selectedColor = NovumPalette.RowSelected.compositeOver(NovumPalette.Ink).toArgb()
             assertEquals(
-                "The saved favorite uses the translucent selection background",
+                "The saved favorite uses the silver selection background",
                 if (isFavorite) selectedColor else idleColor,
                 bitmap.getPixel(favorite.center.x.toInt(), (favorite.top + 10f).toInt()),
             )
             assertEquals(
-                "The watched state uses the same translucent selection background",
+                "The watched state uses the same silver selection background",
                 if (isPlayed) selectedColor else idleColor,
                 bitmap.getPixel(played.center.x.toInt(), (played.top + 10f).toInt()),
             )

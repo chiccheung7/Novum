@@ -1,5 +1,6 @@
 package com.novum.tv.benchmark
 
+import android.content.Intent
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.MacrobenchmarkScope
@@ -87,11 +88,24 @@ class StartupBenchmark {
 
     private fun MacrobenchmarkScope.navigateToHome() {
         pressHome()
-        startActivityAndWait()
-        assumeTrue(
-            "需要先登录并加载含 Hero 的首页，不能把登录页按键计为首页滚动性能",
-            device.wait(Until.hasObject(By.text("立即播放")), 20_000),
+        // MainActivity uses singleTask. Reusing it can resume a detail screen or the last
+        // scrolled row. Recreate only the task in setup, keeping the signed-in session.
+        startActivityAndWait(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(PACKAGE, "$PACKAGE.MainActivity")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
         )
+        // Movie details also have a Play button. Only the home Hero pairs it with Details.
+        assumeTrue(
+            "需要先登录并加载含 Hero 的首页",
+            device.wait(Until.hasObject(By.pkg(PACKAGE).text("详情")), 20_000),
+        )
+        // The first focus request follows layout. Compose may expose Text as a child of
+        // its focusable TV button, depending on the device's accessibility hierarchy.
+        check(
+            device.wait(Until.hasObject(By.pkg(PACKAGE).focused(true).text("立即播放")), 2_000) ||
+                device.wait(Until.hasObject(By.pkg(PACKAGE).focused(true).hasDescendant(By.text("立即播放"))), 2_000),
+        ) { "首页首焦未落在「立即播放」，无法从相同位置开始测量" }
         device.waitForIdle()
     }
 

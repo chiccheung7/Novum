@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -223,12 +224,20 @@ class PlayerBackNavigationTest {
     @Test fun moreDoesNotDuplicateTrackTabsOrPlaybackInfoInsideAdvancedSettings() = withStage {
         openTool("更多")
         clickRow("高级设置")
+        composeRule.onNodeWithTag("player-settings-drawer").assertDoesNotExist()
         composeRule.onNodeWithText("简介").assertIsFocused()
         for (label in listOf("字幕", "音轨", "弹幕", "版本", "信息")) {
             composeRule.onNodeWithText(label).assertDoesNotExist()
         }
+        clickRow("简介")
+        composeRule.onNodeWithTag("player-osd-list").assertExists()
+        composeRule.onNodeWithText("暂无简介").assertExists()
         composeRule.runOnIdle { dispatcher.onBackPressed() }
         settle()
+        composeRule.onNodeWithText("简介").assertIsFocused()
+        popupKey("简介", NativeKeyEvent.KEYCODE_BACK)
+        composeRule.onNodeWithText("高级设置").assertIsFocused()
+        popupKey("高级设置", NativeKeyEvent.KEYCODE_BACK)
         composeRule.onNodeWithContentDescription("更多").assertIsFocused()
     }
 

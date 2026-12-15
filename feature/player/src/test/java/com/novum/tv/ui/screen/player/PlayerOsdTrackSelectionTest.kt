@@ -1,13 +1,21 @@
 package com.novum.tv.ui.screen.player
 
 import android.content.Context
+import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -19,6 +27,7 @@ import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
@@ -96,18 +105,86 @@ class PlayerOsdTrackSelectionTest {
         assertEquals(listOf("uhd"), versions)
 
         openTool("弹幕")
-        compose.onNodeWithText("已关闭").assertIsDisplayed()
-        choose("显示弹幕", "弹幕")
+        compose.onNodeWithContentDescription("显示弹幕").assertIsFocused().assertIsOff()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithContentDescription("弹幕").assertIsFocused()
         openTool("弹幕")
-        compose.onNodeWithText("已开启").assertIsDisplayed()
-        choose("显示弹幕", "弹幕")
+        compose.onNodeWithContentDescription("显示弹幕").assertIsFocused().assertIsOn()
+            .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_LEFT)))
+        settle()
+        compose.onNodeWithContentDescription("弹幕").assertIsFocused()
         assertEquals(listOf(true, false), danmuChanges)
+        assertTrue(remembered.isEmpty())
+    }
+
+    @Test fun advancedToolPagesStayInTheAnchoredListAndRestoreEachParent() = withStage {
+        fun enter(row: String) {
+            compose.onNodeWithText(row).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.onNodeWithTag("player-settings-drawer").assertDoesNotExist()
+            compose.onNodeWithTag("player-osd-list").assertIsDisplayed()
+        }
+        fun pressControl(label: String, key: Int) {
+            compose.onNodeWithContentDescription(label).assertIsFocused()
+                .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, key)))
+            settle()
+        }
+        fun backFromRow(label: String) {
+            compose.onNodeWithText(label).assertIsFocused()
+                .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+            settle()
+        }
+        openTool("字幕")
+        enter("字幕样式与延迟")
+        compose.onNodeWithContentDescription("字幕").assertIsSelected()
+        pressControl("字幕延迟", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithText("+100ms").assertExists()
+        pressControl("字幕延迟", NativeKeyEvent.KEYCODE_BACK)
+        backFromRow("字幕样式与延迟")
+        compose.onNodeWithContentDescription("字幕").assertIsFocused().assertIsNotSelected()
+
+        openTool("音轨")
+        enter("音频设置")
+        pressControl("音频直通（杜比 / DTS）", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressControl("音频延迟", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        compose.onNodeWithText("-100ms").assertExists()
+        pressControl("音频延迟", NativeKeyEvent.KEYCODE_BACK)
+        backFromRow("音频设置")
+        compose.onNodeWithContentDescription("音轨").assertIsFocused()
+
+        openTool("弹幕")
+        enter("弹幕设置")
+        pressControl("弹幕开关", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithContentDescription("弹幕开关").assertIsOn()
+        pressControl("弹幕开关", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        pressControl("手动搜索", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        compose.onNodeWithContentDescription("手动搜索").assertIsOn()
+        pressControl("手动搜索", NativeKeyEvent.KEYCODE_BACK)
+        backFromRow("弹幕设置")
+        compose.onNodeWithContentDescription("弹幕").assertIsFocused()
+
+        openTool("更多")
+        enter("高级设置")
+        enter("播放")
+        pressControl("自动跳过片头/片尾", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("标记片头").performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        compose.onNodeWithText("标记片头").assertIsFocused()
+            .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT)))
+        settle()
+        pressControl("重置片头标记", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        backFromRow("标记片头")
+        backFromRow("播放")
+        backFromRow("高级设置")
+        compose.onNodeWithContentDescription("更多").assertIsFocused()
         assertTrue(remembered.isEmpty())
     }
 
     private fun openTool(label: String) {
         compose.onNodeWithContentDescription(label).performSemanticsAction(SemanticsActions.OnClick)
         settle()
+        compose.onNodeWithContentDescription(label).assertIsSelected()
     }
 
     private fun choose(label: String, tool: String) {
@@ -127,6 +204,8 @@ class PlayerOsdTrackSelectionTest {
     private fun withStage(test: (TrackPlayer) -> Unit) {
         val player = TrackPlayer(ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build())
         val mounted = mutableStateOf(true)
+        val audioDelay = mutableStateOf(0L)
+        val subtitleDelay = mutableStateOf(0L)
         val danmu = mutableStateOf(DanmuSession())
         val actions = DanmuActions(
             setEnabled = { enabled ->
@@ -141,8 +220,9 @@ class PlayerOsdTrackSelectionTest {
             compose.setContent {
                 NovumTheme {
                     if (mounted.value) PlayerStage(
-                        player = player, audioDelayMs = 0, onAudioDelayChanged = {},
-                        subtitleDelayMs = 0, onSubtitleDelayChanged = {},
+                        player = player, audioDelayMs = audioDelay.value, onAudioDelayChanged = { audioDelay.value = it },
+                        subtitleDelayMs = subtitleDelay.value, onSubtitleDelayChanged = { subtitleDelay.value = it },
+                        playbackSettings = AppSettings(), introEndMs = 10_000L,
                         onRememberTrack = { track, isText -> remembered += track.id to isText },
                         plan = PlaybackPlan("https://fixture.invalid/video", PlayMethod.DirectPlay,
                             emptyList(), emptyList(), emptyList(), 240_000L, 0L, mediaSourceId = "hd"),

@@ -106,7 +106,7 @@ class DefaultMediaRepository @Inject constructor(
                 filters = filters,
                 searchTerm = searchTerm,
                 includeItemTypes = includeItemTypes,
-                fields = EmbyApi.DEFAULT_FIELDS,
+                fields = GRID_FIELDS,
             )
             MediaPage(
                 items = response.Items.mapNotNull { dto -> dto.toMediaItem(server, strings) },
@@ -143,7 +143,7 @@ class DefaultMediaRepository @Inject constructor(
             safeCall {
                 val api = clients.api(server, owner)
                 val works = LinkedHashMap<String, MediaItem>()
-                val seenPages = HashSet<List<ItemDto>>()
+                val seenPages = HashSet<List<Pair<String?, String?>>>()
                 var startIndex = 0
                 while (true) {
                     val page = api.items(
@@ -155,13 +155,20 @@ class DefaultMediaRepository @Inject constructor(
                         sortOrder = "Descending",
                         startIndex = startIndex,
                         limit = PERSON_WORKS_PAGE_SIZE,
+                        fields = GRID_FIELDS,
                     )
                     if (page.Items.isEmpty()) break
                     // Detect a gateway ignoring StartIndex from the raw response. A page
                     // whose entries lack IDs is not the end: later pages may be valid.
-                    if (!seenPages.add(page.Items)) break
-                    val mapped = page.Items.mapNotNull { dto -> dto.toMediaItem(server, strings) }
-                    mapped.forEach { item -> works.putIfAbsent(item.id, item) }
+                    // Keep ordered identities only. Optional metadata can vary between replays
+                    // and retaining whole result pages keeps all DTOs alive until the last page.
+                    if (!seenPages.add(page.Items.map { dto -> dto.Id to dto.Name.takeIf { dto.Id == null } })) break
+                    for (dto in page.Items) {
+                        val id = dto.Id ?: continue
+                        if (id in works) continue
+                        val item = dto.toMediaItem(server, strings) ?: continue
+                        works[item.id] = item
+                    }
                     startIndex += page.Items.size
                     if (page.TotalRecordCount > 0 && startIndex >= page.TotalRecordCount) break
                     if (page.TotalRecordCount <= 0 && page.Items.size < PERSON_WORKS_PAGE_SIZE) break
@@ -417,7 +424,7 @@ class DefaultMediaRepository @Inject constructor(
                 val latestPerLibrary = libraries.map { library ->
                     asyncOrNull {
                         try {
-                            library.id to api.latest(
+                            library to api.latest(
                                 uid = userId,
                                 parentId = library.id,
                                 limit = if (library.id == sourceId) HERO_CANDIDATE_LIMIT else HOME_LATEST_ROW_LIMIT,
@@ -432,21 +439,18 @@ class DefaultMediaRepository @Inject constructor(
                 }
 
                 // 各库最新：保留原始 DTO（Hero 需要背景图标签），再映射成行数据
-                val rawLatest = latestPerLibrary.mapNotNull { deferred ->
-                    val (libraryId, items) = deferred.await() ?: return@mapNotNull null
-                    val library = libraries.firstOrNull { it.id == libraryId } ?: return@mapNotNull null
-                    library to items
-                }
+                val rawLatest = latestPerLibrary.mapNotNull { it.await() }
                 // A quiet return-to-home may reuse the last recommendation pool.
                 // An explicit replacement must report failure when its source
                 // could not be fetched, so cached content cannot impersonate a refresh.
                 if (forceHero) sourceLatestFailure?.let { throw it }
                 val latest = rawLatest.mapNotNull { (library, items) ->
-                    // 网关可能在 Latest 中重复返回同一条目。先映射并去重再截取，
-                    // 防止 LazyRow 的稳定 id 冲突，也不能让重复项占满可见行名额。
-                    val entries = items.mapNotNull { dto -> dto.toHomeEntry(server, strings) }
-                        .distinctBy { it.id }
+                    // Hero 的原始候选可达 96 条。行内只为前 18 条有效且唯一的卡片构造图片地址。
+                    val entries = items.asSequence()
+                        .distinctBy { it.Id }
+                        .mapNotNull { dto -> dto.toHomeEntry(server, strings) }
                         .take(HOME_LATEST_ROW_LIMIT)
+                        .toList()
                     if (entries.isEmpty()) {
                         null
                     } else {
@@ -478,6 +482,21 @@ class DefaultMediaRepository @Inject constructor(
                 val mergedResume = (resumeDtoItems.map { it to false } + nextUpEntries.map { it to true })
                     .distinctBy { (dto, _) -> dto.SeriesId ?: dto.Id }
                     .take(HOME_ROW_RESUME_LIMIT)
+                // Sparse Resume/NextUp responses can omit artwork that another row supplies.
+                // Keep version tags by their actual owner, never by title or episode number.
+                val resumeLogoTags = buildMap<String, String> {
+                    fun rememberLogo(dto: ItemDto) {
+                        val itemId = dto.Id
+                        val ownTag = dto.ImageTags["Logo"]
+                        if (!itemId.isNullOrBlank() && !ownTag.isNullOrBlank()) put(itemId, ownTag)
+                        val parentId = dto.ParentLogoItemId
+                        val parentTag = dto.ParentLogoImageTag
+                        if (!parentId.isNullOrBlank() && !parentTag.isNullOrBlank()) put(parentId, parentTag)
+                    }
+                    rawLatest.forEach { (_, items) -> items.forEach(::rememberLogo) }
+                    nextUpDtoItems.forEach(::rememberLogo)
+                    resumeDtoItems.forEach(::rememberLogo)
+                }
                 // Reserve the full movie/series identity, including episodes that
                 // NextUp adds outside the visible continue-watching row limit.
                 val reserved = (resumeDtoItems + nextUpDtoItems).mapNotNull { it.heroIdentity() }.toSet()
@@ -501,7 +520,7 @@ class DefaultMediaRepository @Inject constructor(
                     hero = hero,
                     resume = mergedResume
                         .mapNotNull { (dto, isNextUp) ->
-                            dto.toHomeEntry(server, strings)?.copy(isNextUp = isNextUp)
+                            dto.toHomeEntry(server, strings, resumeLogoTags)?.copy(isNextUp = isNextUp)
                         }
                         .toRow(HOME_ROW_RESUME),
                     // 首页按媒体库目录构建分库内容行。
@@ -600,6 +619,9 @@ private const val TAG = "MediaRepo"
 private const val CAST_SAMPLE_EPISODES = 24
 
 private const val PERSON_WORKS_PAGE_SIZE = 60
+
+/** 网格、搜索与人物作品页只映射 MediaItem，省去逐条传输音视频流、简介和题材。 */
+private const val GRID_FIELDS = "PrimaryImageAspectRatio,ProductionYear,CommunityRating,ImageTags,SeriesName"
 
 /** NextUp 为空时回查续播列表的条数上限。 */
 private const val RESUME_HINT_LIMIT = 12

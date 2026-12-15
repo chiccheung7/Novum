@@ -441,7 +441,7 @@ class LoginScreenLayoutTest {
         composeRule.onAllNodes(hasSetTextAction()).assertCountEquals(1)
         input("8 位登录码").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
-        rememberSwitch().assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
+        rememberSwitch().assertIsFocused().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
             .performKeyInput { pressKey(Key.DirectionUp) }
         action("更换服务器").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         input("8 位登录码").assertIsFocused()

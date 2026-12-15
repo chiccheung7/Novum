@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Novum · 播放界面交互预览</title>
 <style>
-:root{color-scheme:dark;--paper:#f4f2ee;--muted:#b9b7b3;--ink:#08090a;--glass:#181a1d;--line:#ffffff20;--safe:4.6%;font-family:Inter,"Noto Sans SC","Microsoft YaHei",sans-serif}
+:root{color-scheme:dark;--paper:#f5f5f7;--selected:#404147;--label:#dedee6;--muted:#b9b7b3;--ink:#08090a;--glass:#181a1d;--line:#ffffff20;--safe:4.6%;font-family:Inter,"Noto Sans SC","Microsoft YaHei",sans-serif}
 *{box-sizing:border-box}
 body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:flex;justify-content:center;padding:22px 28px 26px}
 .page{width:min(1500px,100%)}
@@ -31,10 +31,11 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
 .playinfo img.dolby{filter:invert(1) drop-shadow(0 1px 3px #0009)}
 .playinfo img[alt="HDR10+"]{height:1.28em}
 .tools{display:flex;flex:none;align-items:center;gap:clamp(3px,.55vw,8px)}
-.tool,.transport,.overlay button,.popup-back{border:1px solid #f5f5f78c;background:#1414189e;color:#f5f5f7;cursor:pointer;outline:none;transition:transform .16s,background-color .12s,color .12s,border-color .12s}
+.tool,.transport,.overlay button,.popup-back{border:0;background:#ffffff17;color:var(--label);cursor:pointer;outline:none;transition:transform .16s,background-color .12s,color .12s,border-color .12s}
 .tool,.transport{display:grid;place-items:center;flex:none;width:48px;height:48px;padding:0;border-radius:50%}
 .tool svg,.transport svg{width:22px;height:22px}
-:is(.tool,.transport,.overlay button,.popup-back):enabled:is(:focus,.active){border-color:transparent;background:#f5f5f7;color:#000;transform:scale(1.06)}
+:is(.tool,.transport,.overlay button,.popup-back):enabled:focus{background:var(--paper);color:#101115;transform:scale(1.06)}
+.tool.active:not(:focus){background:var(--selected);color:white}
 :is(.tool,.transport,.overlay button,.popup-back,.menu-item):enabled:active{background:#d9d9d9;border-color:transparent;color:#000;transform:none;transition:none}
 :is(.tool,.transport,.overlay button,.popup-back):disabled{background:#1414184d;border-color:transparent;color:#ffffffa8;cursor:default}
 .timeline{display:flex;align-items:center;gap:12px;min-height:34px}
@@ -62,22 +63,34 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
 .popup-back[hidden]{display:none}
 .popup-title{font-size:14px;margin:0}
 .popup-list{overflow:auto;overscroll-behavior:contain}
-.menu-item{width:100%;min-height:44px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:var(--paper);display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;font:inherit;cursor:pointer}
-.menu-item:focus{outline:none;background:#f5f5f7;color:#000}
+.menu-item{width:100%;min-height:44px;padding:8px 10px;border:0;border-radius:10px;background:#ffffff0b;color:var(--label);display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;font:inherit;cursor:pointer}
+.menu-item+.menu-item{margin-top:4px}
+.menu-item:focus{outline:none;background:var(--paper);color:#101115}
+.menu-item.selected:focus{background:white;color:#101114}
+.menu-item[role=switch]{outline:none;background:transparent;color:var(--paper)}
+.menu-item[role=switch] .meta{display:flex;align-items:center;padding:4px;width:3.45em;height:1.95em;font-size:inherit;border-radius:99px;color:var(--label);background:#ffffff17}
+.menu-item[role=switch] .meta:before{content:"";height:100%;aspect-ratio:1;border-radius:50%;background:currentColor;transition:transform .13s}
+.menu-item[aria-checked=true] .meta{background:var(--selected);color:white}
+.menu-item[aria-checked=true] .meta:before{transform:translateX(1.5em)}
+.menu-item[role=switch]:focus .meta{background:var(--paper);color:#101115}
+.menu-item[aria-checked=true]:focus .meta{background:white;color:#101114}
 .meta{font-size:11px;color:#aaa9a4;white-space:nowrap}
 .menu-item:focus .meta{color:#4a4c4d}
-.menu-item.selected:not(:focus){background:#ffffff1f}
+.menu-item.selected:not(:focus){background:var(--selected);color:white}
 .toast{position:absolute;z-index:10;left:50%;top:45%;transform:translate(-50%,10px);border:1px solid #ffffff27;border-radius:99px;padding:8px 13px;background:#151719ed;font-size:12px;opacity:0;pointer-events:none;transition:.18s;white-space:nowrap}
 .toast.show{opacity:1;transform:translate(-50%,0)}
-.overlay{position:absolute;z-index:11;inset:0;background:#0506078c;display:flex;align-items:flex-end;padding:0 var(--safe);opacity:0;pointer-events:none;transition:.18s}
+.overlay{position:absolute;z-index:11;inset:0;background:#0506078c;display:flex;align-items:flex-end;padding:0;opacity:0;pointer-events:none;transition:.18s}
 .overlay.open{opacity:1;pointer-events:auto}
-.overlay-card{width:100%;padding:22px 27px 24px;border:1px solid #ffffff25;border-bottom:0;border-radius:19px 19px 0 0;background:linear-gradient(150deg,#26292cf7,#141618fb);transform:translateY(28px);transition:.2s}
+.overlay-card{width:100%;padding:22px var(--safe) 24px;border:1px solid #ffffff25;border-bottom:0;border-radius:19px 19px 0 0;background:linear-gradient(150deg,#26292cf7,#141618fb);transform:translateY(28px);transition:.2s}
 .overlay.open .overlay-card{transform:none}
 .overlay-content{display:flex;align-items:center;justify-content:space-between;gap:24px}
+.overlay-media{display:flex;align-items:center;gap:clamp(10px,2vw,24px)}
+.overlay-media img{width:clamp(86px,17vw,196px);aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+#exitTitle{display:block;margin-bottom:5px;font-size:clamp(11px,1.45vw,18px)}
 .overlay h2{font-size:clamp(18px,2vw,25px);margin:0 0 6px}
 .overlay p{color:#c4c2be;margin:0;font-size:clamp(11px,1vw,14px)}
 .overlay-actions{display:flex;gap:10px}
-.overlay button{height:45px;min-width:120px;padding:0 18px;border-radius:99px;font:inherit}
+.overlay button{height:45px;min-width:clamp(120px,13vw,165px);padding:0 18px;border-radius:99px;font:inherit}
 .helper,.note{max-width:1320px;margin:10px auto 0;color:#a9a8a3;font-size:11px}
 .helper{display:flex;justify-content:space-between;gap:15px}
 .helper b{color:#e9e7e2}
@@ -114,7 +127,7 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
 }
 
 .popup-head{flex:none}
-.menu-item:hover:not(:focus){background:#ffffff16}
+.menu-item:hover:not(:focus,.selected,[role=switch]){background:#ffffff16}
 .menu-item:focus .meta{color:#4a4c4d}
 .network{transition:opacity .22s}
 .popup{transform-origin:var(--anchor-x) 100%;transform:translateY(10px) scale(.94)}
@@ -180,10 +193,10 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
 <aside class="popup" id="popup" aria-labelledby="popupTitle" inert>
 <div class="popup-head">
 <button class="popup-back" id="popupBack" hidden aria-label="返回上一级">‹</button><h2 class="popup-title" id="popupTitle">更多</h2></div><div class="popup-list" id="popupList"></div></aside>
-<div class="overlay" id="overlay" role="dialog" aria-label="退出播放" inert><div class="overlay-card"><div class="overlay-content"><div><h2>退出播放？</h2><p>返回详情页，之后可以从上次进度继续观看。</p></div>
+<div class="overlay" id="overlay" role="dialog" aria-label="退出播放" inert><div class="overlay-card"><div class="overlay-content"><div class="overlay-media"><img src="../../feature/home/src/test/resources/art/art0.jpg" alt=""><div><h2>退出播放？</h2><strong id="exitTitle"></strong><p>当前进度已保存，下次可以从这里继续看</p></div></div>
 <div class="overlay-actions">
-<button id="overlayCancel">继续观看</button>
-<button id="overlayConfirm">退出播放</button></div></div></div></div><div class="toast" id="toast" role="status"></div></div>
+<button id="overlayConfirm">退出</button>
+<button id="overlayCancel">取消</button></div></div></div></div><div class="toast" id="toast" role="status"></div></div>
 </section>
 <div class="helper"><div><b>遥控器</b>　方向键移动焦点　OK 打开 / 选择　Back 逐层返回</div><div><span class="key">←</span><span class="key">→</span>移动控件 / 调整进度</div></div>
 <div class="note">打开“更多”可调整倍速、比例和双向步长。片源、播放参数与网速均为示例数据。</div>
@@ -233,7 +246,7 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
   };
   const branch = child => ({ label: titles[child], value: state[child], child });
   const options = values => values.map(label => ({ label }));
-  const toggle = (key, label) => ({ label, value: state[key] ? '已开启' : '已关闭', toggle: key });
+  const toggle = (key, label) => ({ label, toggle: key });
   function rows(page) {
     switch (page) {
       case 'more': return ['speed', 'scale', 'seekBack', 'seekForward', 'episodes', 'advanced'].map(branch);
@@ -248,7 +261,7 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
       case 'captions': return [...options(['关闭字幕', '简体中文', '繁體中文', 'English']), branch('subtitleSettings')];
       case 'subtitleSettings': return [branch('subtitleSize'), branch('subtitleDelay')];
       case 'subtitleSize': return options(['小', '标准', '大', '特大']);
-      case 'audioSettings': return [branch('audioDelay'), toggle('passthrough', '音频直通')];
+      case 'audioSettings': return [toggle('passthrough', '音频直通'), branch('audioDelay')];
       case 'audioDelay': case 'subtitleDelay': return options(['-200 ms', '-100 ms', '0 ms', '+100 ms', '+200 ms']);
       case 'audio': return [
         ...Object.entries(versions[state.versions].audio).map(([label, value]) => ({ label, value })),
@@ -312,6 +325,7 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
       badge.hidden = badge.dataset.format !== version.format;
     }
     $('#atmos').hidden = !/atmos/i.test(version.audio[state.audio]);
+    $('#exitTitle').textContent = 'SILVER HARBOR · S02E' + String(episode + 1).padStart(2, '0');
     $('.episode').textContent = '第 2 季 · 第 ' + (episode + 1) + ' 集　' + episodes[episode];
     $('[data-control=previous]').disabled = episode === 0;
     $('[data-control=next]').disabled = episode === episodes.length - 1;
@@ -352,12 +366,17 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
       const selected = row.toggle ? state[row.toggle] : page === 'episodes' ? episode === row.index : state[page] === row.label;
       button.className = 'menu-item';
       if (row.child) button.dataset.child = row.child;
-      else button.setAttribute('aria-pressed', String(selected));
-      if (selected) button.classList.add('selected');
+      else if (row.toggle) {
+        button.setAttribute('role', 'switch');
+        button.setAttribute('aria-checked', String(selected));
+      } else {
+        button.setAttribute('aria-pressed', String(selected));
+        if (selected) button.classList.add('selected');
+      }
       const name = document.createElement('span'), detail = document.createElement('span');
       name.textContent = row.label;
       detail.className = 'meta';
-      detail.textContent = [row.value, row.child ? '›' : selected ? '✓' : ''].filter(Boolean).join('　');
+      if (!row.toggle) detail.textContent = [row.value, row.child ? '›' : selected ? '✓' : ''].filter(Boolean).join('　');
       button.append(name, detail);
       button.onclick = () => {
         if (row.child) {
@@ -475,7 +494,9 @@ body{margin:0;background:#0a0b0d;color:var(--paper);min-height:100vh;display:fle
     if (!exit.inert) return move([...exit.querySelectorAll('button')], delta);
     if (anchor) {
       if (!horizontal) move([...list.children], delta);
-      else if (!event.repeat && key === 'ArrowLeft') back();
+      else if (focused.getAttribute('role') === 'switch') {
+        if (!event.repeat && (focused.getAttribute('aria-checked') === 'true') !== (delta > 0)) focused.click();
+      } else if (!event.repeat && key === 'ArrowLeft') back();
       else if (!event.repeat && focused.dataset.child) focused.click();
       return;
     }

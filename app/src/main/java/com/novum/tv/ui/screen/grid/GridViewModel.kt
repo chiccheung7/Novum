@@ -95,6 +95,8 @@ class GridViewModel @Inject constructor(
     private var loadJob: Job? = null
     /** 请求序号：旧请求即使没有被及时取消，也不允许写回状态。 */
     private var requestSeq = 0
+    // Contains only IDs in the published list. A failed silent refresh leaves both unchanged.
+    private var displayedIds = hashSetOf<String>()
     private var hasFavoritesResumed = false
 
     /**
@@ -129,7 +131,7 @@ class GridViewModel @Inject constructor(
     }
 
     /**
-     * 切换排序并重新加载第一页，媒体库、收藏和搜索均响应。
+     * 媒体库和收藏切换排序时重载第一页，搜索保持关键词顺序。
      * 首次选择排序档按该档的默认方向（[SortOption.ascending]：片名升序、年份/评分降序），
      * 再次点按同档时翻转方向。
      *
@@ -185,9 +187,6 @@ class GridViewModel @Inject constructor(
 
     private fun reset(source: GridSource) {
         this.source = source
-        startIndex = 0
-        total = 0
-        more = null
         load(reset = true)
     }
 
@@ -209,12 +208,14 @@ class GridViewModel @Inject constructor(
             startIndex = 0
             total = 0
             more = null
+            displayedIds = hashSetOf()
             _totalCount.value = 0
             _state.value = UiState.Loading
         }
         loadJob = viewModelScope.launch {
             var cursor = start
             val existing = if (reset) emptyList() else currentItems()
+            val ids = if (reset) hashSetOf() else displayedIds
             try {
                 while (true) {
                     when (val result = fetch(current, cursor)) {
@@ -222,16 +223,22 @@ class GridViewModel @Inject constructor(
                             if (seq != requestSeq) return@launch
                             val page = result.value
                             // 缺少 ID 的条目也占用服务器偏移；只有原始空页才代表已到末尾。
-                            val next = if (page.receivedCount == 0 && page.hasMore == null) page.total
-                                else cursor + page.receivedCount
-                            val hasMore = page.hasMore ?: (next < page.total)
-                            val merged = (existing + page.items).distinctBy { it.id }
-                            // 全部被过滤或与已有卡片重复时，UI 没有新卡片触发下一次分页。
-                            // 在同一请求内越过这类页面，直到有可显示的内容或到达末尾。
-                            if (merged.size == existing.size && hasMore && next > cursor) {
+                            val next = (cursor.toLong() + page.receivedCount.coerceAtLeast(0))
+                                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            val hasMore = next > cursor && (page.hasMore ?: (next < page.total))
+                            // Only hash the incoming page. Until it adds a new ID the set is unchanged,
+                            // so skipping a duplicate page cannot leak state if the next fetch fails.
+                            val additions = page.items.filter { ids.add(it.id) }
+                            if (additions.isEmpty() && hasMore) {
                                 cursor = next
                                 continue
                             }
+                            val merged = when {
+                                additions.isEmpty() -> existing
+                                existing.isEmpty() -> additions
+                                else -> existing + additions
+                            }
+                            displayedIds = ids
                             total = page.total
                             more = hasMore
                             startIndex = next

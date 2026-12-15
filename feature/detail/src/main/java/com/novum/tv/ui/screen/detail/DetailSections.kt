@@ -2,7 +2,6 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
@@ -179,23 +178,33 @@ internal fun EpisodeStrip(
             val seasonLabel = selectedSeason?.let { seasonDisplayName(it) }
             val unplayedLabel = selectedSeason?.unplayedCount?.takeIf { it > 0 }
                 ?.let { stringResource(R.string.detail_season_unplayed, it) }
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                itemVerticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.detail_episodes),
-                    style = NovumType.Section,
-                    color = NovumPalette.Paper,
-                    modifier = Modifier.testTag("episode-strip-heading"),
-                )
+                // 未看集数在左侧标题区按需换行，右侧选季入口不随数字长度移动。
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
+                ) {
+                    Text(
+                        text = stringResource(R.string.detail_episodes),
+                        style = NovumType.Section,
+                        color = NovumPalette.Paper,
+                        modifier = Modifier.testTag("episode-strip-heading"),
+                    )
+                    unplayedLabel?.let { label ->
+                        Text(text = label, style = NovumType.Caption, color = NovumPalette.PaperMuted)
+                    }
+                }
                 if (selectedSeason != null) {
                     NovumButton(
                         onClick = onOpenSeasonMenu,
                         modifier = Modifier
-                            .widthIn(max = headingWidth)
+                            .widthIn(max = headingWidth * 0.55f)
                             .onSizeChanged { seasonSelectorHeight = with(density) { it.height.toDp() } }
                             .testTag("detail-season-selector")
                             .then(if (seasonFocus != null) Modifier.focusRequester(seasonFocus) else Modifier)
@@ -214,11 +223,6 @@ internal fun EpisodeStrip(
                             modifier = Modifier.size(16.dp),
                         )
                     }
-                }
-                // A viewing count is metadata, not part of the changing season action.
-                // A separate FlowRow item wraps without squeezing the label or chevron.
-                unplayedLabel?.let { label ->
-                    Text(text = label, style = NovumType.Caption, color = NovumPalette.PaperMuted)
                 }
             }
         }
@@ -262,18 +266,22 @@ internal fun EpisodeStrip(
             top = NovumFocusTokens.bleed(cardWidth),
             bottom = NovumFocusTokens.bleed(cardWidth),
         )
-        val stripListState = rememberLazyListState()
-        // 进场定位「当前集」——滚到该卡；锚点为 null（切季/全部看完）不滚。
-        // 分集晚到时按位置补滚；观看进度更新不能把用户滚回进场集。
-        // scrollToItem 会将锚点贴到视口物理左缘；再补回 SafeHorizontal，使其停在静止对齐线上。
-        val alignPx = with(LocalDensity.current) { NovumDimens.SafeHorizontal.roundToPx() }
-        val anchorIndex = episodes.indexOfFirst { it.id == anchorEpisodeId }
+        // 没有 NextUp 时，第一未看集也可能远在首屏之外。初次布局就挂载当前集的焦点节点。
+        val initialIndex = remember {
+            val targetId = selectedEpisodeId ?: anchorEpisodeId ?: firstUnplayedId
+            episodes.indexOfFirst { it.id == targetId }.coerceAtLeast(0)
+        }
+        val stripListState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+        val anchorIndex = remember(episodes, anchorEpisodeId) {
+            if (anchorEpisodeId == null) -1 else episodes.indexOfFirst { it.id == anchorEpisodeId }
+        }
         LaunchedEffect(anchorEpisodeId, anchorIndex) {
-            if (anchorIndex >= 0) {
-                runCatching {
-                    stripListState.scrollToItem(anchorIndex)
-                    stripListState.scrollBy(-alignPx.toFloat())
-                }
+            // 分集晚到才补滚。选集、切季和返回页面有各自的焦点目标，不能被旧锚点覆盖。
+            if (anchorIndex >= 0 && focusedEpisodeId == null && !requestFirstUnplayedFocus && !requestContextFocus &&
+                (selectedEpisodeId == null || selectedEpisodeId == anchorEpisodeId) &&
+                stripListState.layoutInfo.visibleItemsInfo.none { it.index == anchorIndex }
+            ) {
+                stripListState.scrollToItem(anchorIndex)
             }
         }
         // 第一未看集可能在几十集之后，必须先滚到它，等 LazyRow 挂载焦点节点再索焦。

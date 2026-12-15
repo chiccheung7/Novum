@@ -37,7 +37,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
-import com.novum.tv.ui.component.NovumIconButton
+import com.novum.tv.ui.component.NovumFavoriteButton
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.novumButtonBorder
 import com.novum.tv.ui.component.novumButtonColors
@@ -158,15 +158,13 @@ internal fun HeroSection(
                             Spacer(Modifier.width(8.dp))
                             Text(stringResource(R.string.home_hero_detail), style = NovumType.ButtonLg, maxLines = 1)
                         }
-                        NovumIconButton(
-                            icon = if (entry.isFavorite) NovumIcons.Check else NovumIcons.Add,
+                        NovumFavoriteButton(
                             contentDescription = stringResource(
                                 if (entry.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite,
                             ),
                             onClick = { onFavorite(entry) },
                             selected = entry.isFavorite,
                             size = 40.dp,
-                            iconSize = 22.dp,
                             modifier = Modifier.focusRequester(favorite).focusProperties {
                                 left = detail
                                 right = if (pageCount > 1) indicator else FocusRequester.Cancel

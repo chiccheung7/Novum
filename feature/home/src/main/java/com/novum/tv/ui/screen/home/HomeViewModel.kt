@@ -22,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /**
  * 首页 ViewModel。
@@ -56,6 +58,7 @@ class HomeViewModel @Inject constructor(
 
     private var feedJob: Job? = null
     private var feedRequest = 0
+    private val logoRequests = Semaphore(2)
     private val pendingFavorites = mutableSetOf<String>()
     private val favoritesDuringRefresh = mutableMapOf<String, Boolean>()
     private val favoriteResults = Channel<NovumResult<Boolean>>(Channel.BUFFERED)
@@ -88,6 +91,11 @@ class HomeViewModel @Inject constructor(
     fun refresh() {
         if (_feed.value !is UiState.Success) return
         requestFeed(silent = true)
+    }
+
+    /** 请求归卡片的组合生命周期所有，限制并行数以免挤占主海报和背景图片的带宽。 */
+    suspend fun resumeLogo(entry: HomeEntry): String? = logoRequests.withPermit {
+        runCatchingSuspend { repository.resumeLogo(entry) }.getOrNull()?.takeIf(String::isNotBlank)
     }
 
     /** A repeated D-pad confirmation must not submit a second change while the first is pending. */

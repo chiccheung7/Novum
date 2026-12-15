@@ -452,6 +452,7 @@ fun PlayerScreen(
             else -> if (plan != null) {
                 PlayerStage(
                     player = player,
+                    playbackItemId = viewModel.itemId,
                     videoOutput = playback.second,
                     watchPartyAvailable = !viewModel.isExternalCast && viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
                     watchPartyActive = !viewModel.isExternalCast && party.room != null,

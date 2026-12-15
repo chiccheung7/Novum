@@ -108,6 +108,50 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
+    fun resumeKeepsALogoFromADuplicateNextUpEpisodeOrAlreadyFetchedHero() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"e1","item_type":"episode","media_id":"show","title":"E1"},
+                    {"item_id":"movie","item_type":"movie","title":"Film"}],
+                    "next_up":[{"item_id":"e2","item_type":"episode","media_id":"show","title":"E2","series_logo_url":"/show.png"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") -> """{"logo_url":"/movie.png"}"""
+            request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val repository = fixture.repository()
+        val feed = (repository.feed() as NovumResult.Success).value
+        val entries = feed.resume!!.items
+        assertEquals(listOf("E1", "Film"), entries.map { it.title })
+        assertEquals(listOf("https://access.example/show.png", "https://access.example/movie.png"), entries.map { it.logoUrl })
+        assertEquals(entries.last().logoUrl, feed.hero.first().logoUrl)
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/tv/show") })
+    }
+
+    @Test
+    fun visibleResumeCardsShareMovieAndSeriesLookupsIncludingMissingImagesAndResetOnLineChange() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"e1","item_type":"episode","media_id":"show","title":"E1"},
+                    {"item_id":"other","item_type":"movie","title":"Film"}],"next_up":[]}"""
+            request.url.encodedPath.endsWith("/library/collections") -> """{"items":[]}"""
+            request.url.encodedPath.endsWith("/tv/show") -> """{"logo_url":"/show.png"}"""
+            request.url.encodedPath.endsWith("/movies/other") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val repository = fixture.repository()
+        val entries = (repository.feed() as NovumResult.Success).value.resume!!.items
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/tv/show") })
+        val results = List(5) { async { repository.resumeLogo(entries.first()) } }.map { it.await() }
+        assertTrue(results.all { it == "https://access.example/show.png" })
+        repeat(2) { assertNull(repository.resumeLogo(entries.last())) }
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/tv/show") })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/movies/other") })
+        fixture.sessions.setUhdAccessLine(fixture.sessions.capture(), "https://next.example")
+        assertEquals("https://next.example/show.png", repository.resumeLogo(entries.first()))
+        assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/assets") || it.url.encodedPath.endsWith("/credits") })
+    }
+
+    @Test
     fun unavailableLibraryDoesNotHideOtherRowsOrContinueWatching() = runBlocking {
         val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith("/broken/items")) 503 else 200 }) { request ->
             when {

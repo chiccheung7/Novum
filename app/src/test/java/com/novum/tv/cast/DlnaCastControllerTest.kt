@@ -2,6 +2,10 @@ package com.novum.tv.cast
 
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.cast.CastTransportState
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,6 +20,27 @@ import org.robolectric.annotation.Config
 class DlnaCastControllerTest {
     private fun receiver() = DlnaCastController(ApplicationProvider.getApplicationContext()).apply {
         setMedia("http://192.168.1.45:9000/movie.mp4", "Movie", "video/mp4")
+    }
+
+    @Test
+    fun uiIgnoresRoutineProgressButStillGetsRemoteSeekAndStop() = runTest {
+        val controller = receiver()
+        val positions = mutableListOf<Long?>()
+        val model = CastViewModel(controller)
+        backgroundScope.launch { model.activeSession.collect { positions.add(it?.positionMs) } }
+        yield()
+        controller.play()
+        yield()
+        repeat(10) { tick ->
+            controller.updatePlayer(requireNotNull(controller.session.value), (tick + 1) * 1000L, 60000L, true)
+            yield()
+        }
+        assertEquals(10_000L, controller.session.value?.positionMs)
+        controller.seek(25_000L)
+        yield()
+        controller.stop()
+        yield()
+        assertEquals(listOf(null, 0L, 25_000L, null), positions)
     }
 
     @Test

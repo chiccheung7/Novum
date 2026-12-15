@@ -350,6 +350,7 @@ private fun ToolRow(
             }) {
                 PlayerControlIconButton(
                     icon = tool.icon,
+                    selected = menuAnchor == tool.item && menuContent != null,
                     label = stringResource(tool.labelRes),
                     interactive = interactive,
                     allowWhenHidden = false,
@@ -492,6 +493,7 @@ private fun PlayerControlIconButton(
     requester: FocusRequester,
     onFocused: () -> Unit,
     onActivate: () -> Unit,
+    selected: Boolean = false,
     buttonSize: Dp = 48.dp,
     iconSize: Dp = 22.dp,
     focusLeft: FocusRequester? = null,
@@ -502,6 +504,7 @@ private fun PlayerControlIconButton(
     NovumIconButton(
         icon = icon,
         contentDescription = label,
+        selected = selected,
         onClick = onActivate,
         modifier = Modifier
             .focusRequester(requester)

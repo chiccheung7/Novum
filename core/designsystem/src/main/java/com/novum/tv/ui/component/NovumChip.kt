@@ -1,6 +1,5 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -19,7 +18,7 @@ import com.novum.tv.ui.theme.NovumType
 /**
  * 单选芯片：供筛选/排序条与播放器设置抽屉 tab 共用。
  *
- * 选中用浅底，聚焦用白底黑字，按下用浅灰。
+ * 选中用深银灰底，聚焦用白底黑字，按下用浅灰。
  * 由官方 TV FilterChip 提供聚焦、点击和选中语义；Pill 形状与配色由主题参数提供。
  * 不缩放，焦点反馈由底色表达。
  *
@@ -39,7 +38,6 @@ fun NovumChip(
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
 ) {
-    val outline = Border(BorderStroke(1.dp, NovumPalette.ControlOutline), shape = NovumShapes.Pill)
     FilterChip(
         selected = selected,
         onClick = onClick,
@@ -55,22 +53,22 @@ fun NovumChip(
         shape = FilterChipDefaults.shape(shape = NovumShapes.Pill),
         colors = FilterChipDefaults.colors(
             containerColor = NovumPalette.Glass,
-            contentColor = NovumPalette.Paper,
+            contentColor = NovumPalette.ControlLabel,
             selectedContainerColor = NovumPalette.RowSelected,
-            selectedContentColor = NovumPalette.Paper,
+            selectedContentColor = NovumPalette.Accent,
             focusedContainerColor = NovumPalette.Paper,
-            focusedContentColor = NovumPalette.Ink,
-            focusedSelectedContainerColor = NovumPalette.Paper,
-            focusedSelectedContentColor = NovumPalette.Ink,
+            focusedContentColor = NovumPalette.ControlInk,
+            focusedSelectedContainerColor = NovumPalette.Accent,
+            focusedSelectedContentColor = NovumPalette.SelectedInk,
             pressedContainerColor = NovumPalette.PaperPressed,
-            pressedContentColor = NovumPalette.Ink,
+            pressedContentColor = NovumPalette.ControlInk,
             pressedSelectedContainerColor = NovumPalette.PaperPressed,
-            pressedSelectedContentColor = NovumPalette.Ink,
+            pressedSelectedContentColor = NovumPalette.ControlInk,
         ),
         scale = FilterChipDefaults.scale(focusedScale = 1f),
         border = FilterChipDefaults.border(
-            border = outline,
-            selectedBorder = outline,
+            border = Border.None,
+            selectedBorder = Border.None,
             focusedBorder = Border.None,
             focusedSelectedBorder = Border.None,
         ),

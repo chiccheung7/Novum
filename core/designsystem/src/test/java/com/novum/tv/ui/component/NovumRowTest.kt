@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -60,6 +62,28 @@ class NovumRowTest {
         composeRule.onNodeWithText("继续观看").assertIsDisplayed()
         composeRule.onNodeWithText("共 3 部").assertIsDisplayed()
         composeRule.onNodeWithText("第一张").assertIsDisplayed()
+    }
+
+    @Test
+    fun pixelScrollInsideTheSameWindowDoesNotResolveImageUrlsAgain() {
+        val calls = AtomicInteger()
+        val entries = (0..30).toList()
+        val resolve: (Int) -> String? = { calls.incrementAndGet(); null }
+        composeRule.setContent {
+            NovumTheme {
+                NovumRow(elements = entries, key = { it }, prefetchUrl = resolve) { _, item ->
+                    Text("片目$item", Modifier.size(220.dp, 160.dp))
+                }
+            }
+        }
+        composeRule.waitUntil(5_000) { calls.get() >= 6 }
+        val before = calls.get()
+        val list = composeRule.onNode(hasScrollToIndexAction())
+        list.performSemanticsAction(SemanticsActions.ScrollBy) { it(4f, 0f) }
+        composeRule.waitForIdle()
+        assertEquals(before, calls.get())
+        list.performScrollToIndex(15)
+        composeRule.waitUntil(5_000) { calls.get() > before }
     }
 
     @OptIn(DelicateCoilApi::class)

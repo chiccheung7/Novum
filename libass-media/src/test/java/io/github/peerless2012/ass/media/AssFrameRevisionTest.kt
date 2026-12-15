@@ -2,6 +2,7 @@ package io.github.peerless2012.ass.media
 
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import io.github.peerless2012.ass.media.widget.AssDrawQueue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,6 +15,39 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class AssFrameRevisionTest {
+    @Test fun repeatedTicksAreSkippedButPausedRefreshDelayAndClockResetStillDraw() {
+        val handler = AssHandler()
+        try {
+            handler.setClockEnabled(true)
+            val requests = mutableListOf<Long>()
+            handler.frameCallback = requests::add
+            repeat(100) { handler.videoTime = 1_000_000L }
+            assertEquals(listOf(1_000_000L), requests)
+            handler.requestRender()
+            handler.resetClock(1_000_000L)
+            handler.subtitleDelayUs = 100_000L
+            handler.videoTime = 1_000_000L
+            handler.videoTime = 1_000_001L
+            assertEquals(listOf(1_000_000L, 1_000_000L, 1_000_000L, 900_000L, 900_001L), requests)
+        } finally {
+            handler.release()
+        }
+    }
+
+    @Test fun drawQueueKeepsOnePendingMessageAndAllowsRefreshWhileDrawing() {
+        var messages = 0
+        val queue = AssDrawQueue { messages++ }
+        repeat(100) { queue.request(it.toLong()) }
+        assertEquals(1, messages)
+        assertEquals(99L, queue.beginDraw())
+        // A newly arrived cue at the same time still needs to reach the display.
+        queue.request(99L)
+        assertEquals(2, messages)
+        queue.request(0L)
+        assertEquals(2, messages)
+        assertEquals(0L, queue.beginDraw())
+    }
+
     @Test fun ordinaryPlaybackTicksDoNotInvalidateAnInFlightFrame() {
         val handler = AssHandler()
         handler.setClockEnabled(true)

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsNotFocused
@@ -33,7 +35,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import kotlin.math.roundToInt
 
-/** Native TV controls must keep a visible idle outline and a clean rounded exterior. */
+/** Idle controls have a continuous silver fill, with no bright rim outside the rounded shape. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -82,27 +84,29 @@ class NovumPillOutlineTest {
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
             try {
                 view.draw(Canvas(bitmap))
-                // TV Surface draws its border on a separate layer. Validate the
-                // visible curve rather than requiring identical antialias pixels
-                // for IconButton, FilterChip and Button.
+                val fill = Color.red(NovumPalette.Glass.compositeOver(NovumPalette.Ink).toArgb())
                 val cornerSize = (32f * density).roundToInt()
                 val innerRadius = 28f * density
                 (controls + ("hero" to reference)).forEach { (name, bounds) ->
-                    var visibleOutlinePixels = 0
+                    var checked = 0
                     for (y in 0 until cornerSize) {
                         for (x in 0 until cornerSize) {
                             val dx = cornerSize - x - 0.5f
                             val dy = cornerSize - y - 0.5f
-                            if (dx * dx + dy * dy < innerRadius * innerRadius) continue
+                            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                            if (distance < innerRadius) continue
                             val pixel = bitmap.getPixel(bounds.left.roundToInt() + x, bounds.top.roundToInt() + y)
-                            val radius = cornerSize.toFloat()
-                            if (dx * dx + dy * dy > (radius + 2f * density) * (radius + 2f * density)) {
-                                assertTrue("$name must not paint outside its rounded corner", Color.red(pixel) < 10)
+                            val red = Color.red(pixel)
+                            assertTrue("$name has an idle outline at $x,$y", red <= fill + 1)
+                            if (distance > cornerSize + 2f * density) {
+                                assertTrue("$name must not paint outside its rounded corner", red < 10)
+                            } else if (distance < cornerSize - 1f * density) {
+                                assertTrue("$name must retain its silver fill at $x,$y (red=$red)", red >= fill - 1)
+                                checked++
                             }
-                            if (Color.red(pixel) > 60) visibleOutlinePixels++
                         }
                     }
-                    assertTrue("$name must retain its idle curve at density $density", visibleOutlinePixels > (cornerSize * density).roundToInt())
+                    assertTrue("$name must retain its idle curve at density $density", checked > cornerSize)
                 }
             } finally {
                 bitmap.recycle()

@@ -25,6 +25,23 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Coalesce pending clock ticks without removing/reposting GL messages on every tick. */
+internal class AssDrawQueue(private val enqueue: () -> Unit) {
+    private val pending = AtomicBoolean(false)
+    @Volatile private var latestTimeUs = 0L
+
+    fun request(timeUs: Long) {
+        latestTimeUs = timeUs
+        if (pending.compareAndSet(false, true)) enqueue()
+    }
+
+    fun beginDraw(): Long {
+        // Clear before drawing so that a cue or seek arriving during the draw gets another pass.
+        pending.set(false)
+        return latestTimeUs
+    }
+}
+
 /**
  * Transparent TextureView that renders the native ASS overlay on its own GL thread.
  * Created programmatically with the active media session's handler; XML inflation cannot supply it.
@@ -103,6 +120,7 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
         private val MSG_RELEASE = 4
 
         private lateinit var handler: Handler
+        private val draws = AssDrawQueue { handler.sendEmptyMessage(MSG_DRAW) }
         private val closing = AtomicBoolean(false)
         private var disposed = false
 
@@ -119,8 +137,7 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
 
         fun requestRender(presentationTimeUs: Long) {
             if (closing.get() || !::handler.isInitialized) return
-            handler.removeMessages(MSG_DRAW)
-            handler.obtainMessage(MSG_DRAW, presentationTimeUs).sendToTarget()
+            draws.request(presentationTimeUs)
         }
 
         fun onSurfaceSizeChanged(width: Int, height: Int) {
@@ -141,7 +158,7 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
             try {
                 when (msg.what) {
                     MSG_INIT -> initInternal()
-                    MSG_DRAW -> drawInternal(msg.obj as Long)
+                    MSG_DRAW -> drawInternal(draws.beginDraw())
                     MSG_SURFACE_SIZE_CHANGED -> sizeChangedInternal(width, height)
                     MSG_RELEASE -> releaseInternal()
                 }
@@ -189,7 +206,7 @@ class AssSubtitleTextureView : TextureView, AssSubtitleRender, TextureView.Surfa
                 // and an empty next frame must still clear the previously presented pixels.
                 assHandler.invalidateRenderCache()
                 render.invalidateFrame()
-                requestRender(presentationTimeUs)
+                assHandler.refreshFrame()
                 return
             }
             // All swaps/clears run serially on this GL thread. Never hold the native state lock

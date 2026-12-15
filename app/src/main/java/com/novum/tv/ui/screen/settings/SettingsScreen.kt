@@ -51,7 +51,7 @@ import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.model.DanmuArea
 import com.novum.tv.ui.component.LocalNovumTabNavigation
-import com.novum.tv.ui.component.NovumNoScrollDeadZone
+import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumConfirmDialog
 import com.novum.tv.ui.component.NovumStateView
@@ -193,7 +193,11 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(0.32f),
                     )
                     Box(
-                        Modifier.weight(1f).fillMaxHeight().focusRequester(detailFocus)
+                        Modifier.weight(1f).fillMaxHeight()
+                            .then(when (selectedSection) {
+                                SettingsSection.Playback, SettingsSection.Subtitle -> Modifier
+                                else -> Modifier.focusRequester(detailFocus)
+                            })
                             .onFocusChanged { contentHasFocus = it.hasFocus }
                             .onKeyEvent { event ->
                                 // Text fields can use Left for the cursor. Preference controls leave it to this pane.
@@ -211,6 +215,7 @@ fun SettingsScreen(
                                 pinnedLineLabel = currentLineName,
                                 onOpenLinePicker = { linePickerViewModel.refresh(); linePickerOpen = true },
                                 contentHasFocus = contentHasFocus,
+                                detailFocus = detailFocus,
                             )
                         }
                         }
@@ -293,6 +298,7 @@ private fun SectionContent(
     pinnedLineLabel: String,
     onOpenLinePicker: () -> Unit,
     contentHasFocus: Boolean,
+    detailFocus: FocusRequester,
 ) {
     val scrollState = rememberScrollState()
     var confirmLogout by remember { mutableStateOf(false) }
@@ -311,15 +317,14 @@ private fun SectionContent(
     // CompositionLocal 只能在组合期读取，协程里用这个局部引用发消息
     val toastSink = LocalNovumToast.current
 
-    // 设置页没有缩放卡片，死区只会吞掉"把最后一行滚完整"的小修正：
-    // 作用域内关闭死区，顶/底行不再停在半截
-    NovumNoScrollDeadZone {
+    // 焦点目标只有行尾控件，滚动时还要留出行内边距，让同一行的标签完整可见。
+    NovumFocusScrollScope(focusMargin = 12.dp, deadZone = 0.dp) {
         SettingsDetailLayout { contentModifier ->
             Column(
                 modifier = contentModifier
                     .focusRestorer().focusGroup()
                     .verticalScroll(scrollState)
-                    .padding(bottom = 24.dp),
+                    .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 when (section) {
@@ -367,6 +372,27 @@ private fun SectionContent(
                     }
 
                     SettingsSection.Playback -> {
+                        // A focus group can choose a wider selector instead of the first compact switch.
+                        val castReceiver = com.novum.tv.cast.LocalCastReceiver.current
+                        castReceiver?.let { receiver ->
+                            SettingsSwitchRow(
+                                text = stringResource(R.string.cast_receiver_option),
+                                checked = receiver.enabled,
+                                onCheckedChange = receiver.onChange,
+                                modifier = Modifier.focusRequester(detailFocus),
+                            )
+                        }
+                        SettingsSwitchRow(
+                            text = stringResource(R.string.settings_audio_passthrough),
+                            checked = settings.audioPassthrough,
+                            onCheckedChange = viewModel::setAudioPassthrough,
+                            modifier = if (castReceiver == null) Modifier.focusRequester(detailFocus) else Modifier,
+                        )
+                        SettingsSwitchRow(
+                            text = stringResource(R.string.settings_auto_skip_markers),
+                            checked = settings.autoSkipMarkers,
+                            onCheckedChange = viewModel::setAutoSkipMarkers,
+                        )
                         // 线路和 DLNA 均属于播放配置，网络分区只保留测速。
                         if (viewModel.supportsLinePicker) SettingsRow(
                             label = stringResource(R.string.settings_playback_line),
@@ -376,26 +402,9 @@ private fun SectionContent(
                             onAction = onOpenLinePicker,
                             opensList = true,
                         )
-                        com.novum.tv.cast.LocalCastReceiver.current?.let { receiver ->
-                            SettingsSwitchRow(
-                                text = stringResource(R.string.cast_receiver_option),
-                                checked = receiver.enabled,
-                                onCheckedChange = receiver.onChange,
-                            )
-                        }
                         PreferenceRow(
                             stringResource(R.string.settings_pref_quality), QUALITY_OPTIONS,
                             settings.versionStrategy, viewModel::setVersionStrategy,
-                        )
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.settings_audio_passthrough),
-                            checked = settings.audioPassthrough,
-                            onCheckedChange = viewModel::setAudioPassthrough,
-                        )
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.settings_auto_skip_markers),
-                            checked = settings.autoSkipMarkers,
-                            onCheckedChange = viewModel::setAutoSkipMarkers,
                         )
                         SettingsChoiceRow(
                             label = stringResource(R.string.settings_seek_back_step),
@@ -416,6 +425,17 @@ private fun SectionContent(
                     }
 
                     SettingsSection.Subtitle -> {
+                        SettingsSwitchRow(
+                            text = stringResource(R.string.settings_subtitle_default),
+                            checked = settings.subtitleEnabledByDefault,
+                            onCheckedChange = viewModel::setSubtitleEnabled,
+                            modifier = Modifier.focusRequester(detailFocus),
+                        )
+                        SettingsSwitchRow(
+                            text = stringResource(R.string.danmu_enabled),
+                            checked = settings.danmuEnabled,
+                            onCheckedChange = viewModel::setDanmuEnabled,
+                        )
                         PreferenceRow(
                             stringResource(R.string.settings_pref_subtitle), SUBTITLE_LANG_OPTIONS,
                             settings.subtitleLanguage, viewModel::setSubtitleLanguage,
@@ -423,11 +443,6 @@ private fun SectionContent(
                         PreferenceRow(
                             stringResource(R.string.settings_pref_audio), AUDIO_LANG_OPTIONS,
                             settings.audioLanguage, viewModel::setAudioLanguage,
-                        )
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.settings_subtitle_default),
-                            checked = settings.subtitleEnabledByDefault,
-                            onCheckedChange = viewModel::setSubtitleEnabled,
                         )
                         SettingsChoiceRow(
                             label = stringResource(R.string.settings_subtitle_size),
@@ -444,11 +459,6 @@ private fun SectionContent(
                             ),
                             selectedIndex = settings.subtitleWeight,
                             onSelect = viewModel::setSubtitleWeightLevel,
-                        )
-                        SettingsSwitchRow(
-                            text = stringResource(R.string.danmu_enabled),
-                            checked = settings.danmuEnabled,
-                            onCheckedChange = viewModel::setDanmuEnabled,
                         )
                         if (settings.danmuEnabled) {
                             SettingsChoiceRow(

@@ -54,6 +54,7 @@ internal fun HomeSectionRow(
     showProgress: Boolean,
     showRating: Boolean,
     firstFocus: FocusRequester?,
+    resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
     onEntryClick: (HomeEntry) -> Unit,
 ) {
     // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存
@@ -73,6 +74,14 @@ internal fun HomeSectionRow(
         prefetchUrl = { it.imageUrl ?: it.posterUrl },
         prefetchSize = prefetchSize,
     ) { index, entry ->
+        // 只为懒列表已组合且缺图的续播卡补查。离开首页或卡片换片即取消。
+        val logo = entry.logoUrl?.takeIf(String::isNotBlank)
+        var resolvedLogo by remember(entry.id, entry.seriesId, logo) { mutableStateOf<String?>(null) }
+        if (logo == null && resolvedLogo == null && resolveResumeLogo != null) {
+            LaunchedEffect(entry.id, entry.seriesId) {
+                resolvedLogo = resolveResumeLogo(entry)
+            }
+        }
         // 图下两行卡文——第一行作品标题、第二行剧集
         // SxxExx · 分集标题 / 电影 年份 · 总时长（数据层 subtitle 已按此拼好）
         EntryCard(
@@ -80,6 +89,7 @@ internal fun HomeSectionRow(
             width = cardWidth,
             showProgress = showProgress,
             showRating = showRating,
+            logoUrl = logo ?: resolvedLogo,
             onClick = { onEntryClick(entry) },
             modifier = firstFocus?.takeIf { index == 0 }?.let { Modifier.focusRequester(it) }
                 ?: Modifier,
@@ -199,6 +209,7 @@ private fun EntryCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     usePoster: Boolean = false,
+    logoUrl: String? = null,
     /** 副标题覆盖（分库行用「发行年份 · 题材」）；null = 用 entry.subtitle。 */
     subtitleOverride: String? = null,
 ) {
@@ -213,15 +224,14 @@ private fun EntryCard(
         badge = if (showProgress && entry.isNextUp) {
             stringResource(R.string.home_next_up)
         } else {
-            entry.rating?.takeIf { it > 0f }?.let {
+            entry.rating?.takeIf { showRating && it > 0f }?.let {
                 String.format(java.util.Locale.US, "%.1f", it)
             }
-                .takeIf { showRating }
         },
         imageUrl = if (usePoster) entry.posterUrl ?: entry.imageUrl else entry.imageUrl ?: entry.posterUrl,
         // 继续观看行（16:9）卡图左上角挂所属剧集 clearlogo
         // 分库行海报卡不挂（只针对继续观看行）
-        logoUrl = if (usePoster) null else entry.logoUrl,
+        logoUrl = logoUrl,
         progress = entry.progress.takeIf { showProgress },
         progressText = remaining,
         width = width,

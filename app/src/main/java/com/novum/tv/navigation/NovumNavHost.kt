@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -86,8 +87,9 @@ fun NovumNavHost(
     var retainedSearchCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
 
     val currentEntry by navController.currentBackStackEntryAsState()
-    val castSession by castViewModel.session.collectAsState()
-    val activeCast = castSession?.takeIf { it.started }
+    val activeCast by castViewModel.activeSession.collectAsStateWithLifecycle(
+        initialValue = remember(castViewModel) { castViewModel.session.value?.takeIf { it.started } },
+    )
     LaunchedEffect(activeCast?.id, currentEntry?.id) {
         val entry = navController.currentBackStackEntry ?: return@LaunchedEffect
         val currentPlayer = if (entry.destination.hasRoute<PlayerRoute>()) entry.toRoute<PlayerRoute>() else null

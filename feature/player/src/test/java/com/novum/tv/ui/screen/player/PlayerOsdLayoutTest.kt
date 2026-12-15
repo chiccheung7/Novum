@@ -192,6 +192,36 @@ class PlayerOsdLayoutTest {
     }
 
     @Test
+    fun anchoredMenuKeepsEachFocusedRowVisibleWhenScrollingInBothDirections() {
+        val rows = (1..10).map { PlayerOsdMenuOption("Track $it", selected = it == 1) {} }
+        compose.setContent {
+            NovumTheme {
+                PlayerOsdAnchoredMenu(
+                    content = PlayerOsdMenuContent(PlayerOsdMenuPage.Audio, "音轨", rows),
+                    anchorTop = 300.dp,
+                    onBack = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        fun checkRow(index: Int) {
+            compose.waitForIdle()
+            val row = compose.onNodeWithText("Track $index").assertIsFocused().fetchSemanticsNode()
+            val list = compose.onNodeWithTag("player-osd-list").fetchSemanticsNode().boundsInRoot
+            assertTrue("Track $index clipped", row.boundsInRoot.height >= row.size.height - 1f)
+            assertTrue("Track $index touches edge", row.boundsInRoot.top > list.top && row.boundsInRoot.bottom < list.bottom)
+        }
+        checkRow(1)
+        for (direction in listOf(1, -1)) {
+            val key = if (direction == 1) NativeKeyEvent.KEYCODE_DPAD_DOWN else NativeKeyEvent.KEYCODE_DPAD_UP
+            for (index in if (direction == 1) 1..9 else 10 downTo 2) {
+                compose.onNodeWithText("Track $index").performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, key)))
+                checkRow(index + direction)
+            }
+        }
+    }
+
+    @Test
     fun quickMenusOpenAboveTheIconAndStayInsideTheTvSafeArea() {
         val provider = AboveAnchorPopupPositionProvider(Density(2f))
         val window = androidx.compose.ui.unit.IntSize(1920, 1080)

@@ -1,10 +1,15 @@
 package com.novum.tv.ui.component
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -13,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -29,6 +35,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumPalette
@@ -91,7 +98,7 @@ fun NovumSwitchInline(
             color = NovumPalette.Paper,
             modifier = Modifier.weight(1f, fill = false),
         )
-        SwitchControl(text, checked, onCheckedChange, focusRequester, onFocused)
+        NovumSwitchControl(text, checked, onCheckedChange, focusRequester = focusRequester, onFocused = onFocused)
     }
 }
 
@@ -123,35 +130,43 @@ private fun SwitchRow(
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(16.dp))
-        SwitchControl(text, checked, onCheckedChange, focusRequester, onFocused, consumeAtBoundary, enabled)
+        NovumSwitchControl(
+            text, checked, onCheckedChange,
+            focusRequester = focusRequester, onFocused = onFocused,
+            consumeAtBoundary = consumeAtBoundary, enabled = enabled,
+        )
     }
 }
 
 /** 唯一的布尔交互目标：焦点、命名、checked 状态与遥控按键均归属开关本体。 */
 @Composable
-private fun SwitchControl(
+fun NovumSwitchControl(
     text: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    focusRequester: FocusRequester?,
-    onFocused: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onFocused: ((Boolean) -> Unit)? = null,
     consumeAtBoundary: Boolean = false,
     enabled: Boolean = true,
+    directionalKeys: Boolean = true,
 ) {
     val stateText = stringResource(if (checked) R.string.settings_state_on else R.string.settings_state_off)
+    val thumb = animateFloatAsState(if (checked) 1f else 0f, tween(130), label = "switchThumb")
     NovumButton(
         onClick = { if (enabled) onCheckedChange(!checked) },
-        idle = if (checked) NovumPalette.RowSelected else NovumPalette.Glass,
+        selected = checked,
         enabled = enabled,
         centerContent = true,
+        contentPadding = PaddingValues(8.dp),
         scale = ButtonDefaults.scale(focusedScale = 1f, pressedScale = 1f),
-        modifier = Modifier
-            .width(120.dp)
+        modifier = modifier
+            .width(72.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { onFocused?.invoke(it.isFocused) }
             .focusProperties { canFocus = enabled }
             .onPreviewKeyEvent { event ->
-                if (!enabled) return@onPreviewKeyEvent false
+                if (!enabled || !directionalKeys) return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     // 左=关、右=开：方向语义固定，长按/连按不会来回抖。
@@ -175,6 +190,11 @@ private fun SwitchControl(
                 stateDescription = stateText
             },
     ) {
-        Text(stateText, style = NovumType.ButtonLg)
+        val tint = LocalContentColor.current
+        Canvas(Modifier.size(56.dp, 28.dp)) {
+            val radius = size.height / 2f
+            val x = radius + (size.width - size.height) * thumb.value
+            drawCircle(tint, radius, center = Offset(x, radius))
+        }
     }
 }

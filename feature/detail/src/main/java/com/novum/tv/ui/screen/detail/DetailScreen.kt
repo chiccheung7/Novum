@@ -169,7 +169,7 @@ private fun DetailBody(
     onMarkSeasonPlayed: (Boolean) -> Unit,
     onSelectSeason: (String) -> Unit,
     onRetryEpisodes: () -> Unit,
-    onRememberVersion: (String) -> Unit,
+    onRememberVersion: (targetId: String, sourceId: String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     castListState: androidx.compose.foundation.lazy.LazyListState,
     castReturn: DetailCastReturnState,
@@ -549,8 +549,7 @@ private fun DetailBody(
                             episodesFailed = state.episodesFailed,
                             episodesLoading = state.episodesLoading,
                             firstUnplayedId = firstUnplayedId,
-                            anchorEpisodeId = state.currentEpisodeId
-                                ?: state.episodes.firstOrNull { it.progressRatio != null }?.id,
+                            anchorEpisodeId = state.currentEpisodeId ?: state.playTargetEpisode?.id,
                             selectedEpisodeId = currentEpisode?.id,
                             logoUrl = data.logoUrl,
                             episodeFocus = episodeFocus,
@@ -646,7 +645,7 @@ private fun DetailBody(
                 selectedId = state.rememberedMediaSourceId,
                 onSelect = { sourceId ->
                     versionPickOpen = false
-                    onRememberVersion(sourceId)
+                    onRememberVersion(versionPickTargetId, sourceId)
                     onPlay(versionPickTargetId, versionPickAtMs, sourceId)
                 },
                 onDismiss = { versionPickOpen = false },

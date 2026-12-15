@@ -6,6 +6,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +26,7 @@ import androidx.tv.material3.ListItem
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
+import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumTabScrollBinding
 import com.novum.tv.ui.component.novumListItemBorder
@@ -52,37 +54,39 @@ internal fun SettingsCategoryHub(
     val entrySection = remember { selectedSection }
     NovumInitialFocus(sectionFocusers.getValue(entrySection))
 
-    Column(
-        modifier.fillMaxHeight().verticalScroll(scrollState).focusGroup(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        sections.forEach { section ->
-            ListItem(
-                selected = selectedSection == section,
-                onClick = {
-                    if (!runCatching { contentFocus.requestFocus() }.getOrDefault(false)) {
-                        focusManager.moveFocus(FocusDirection.Right)
-                    }
-                },
-                headlineContent = {
-                    Text(
-                        stringResource(section.labelRes),
-                        style = NovumType.BodyStrong,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                },
-                trailingContent = {
-                    Icon(section.icon(), contentDescription = null, modifier = Modifier.size(20.dp))
-                },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
-                    .focusRequester(sectionFocusers.getValue(section))
-                    .focusProperties { right = contentFocus }
-                    .onFocusChanged { if (it.isFocused) onSectionFocused(section) },
-                shape = ListItemDefaults.shape(shape = NovumShapes.Card),
-                scale = ListItemDefaults.scale(focusedScale = 1f),
-                colors = novumListItemColors(),
-                border = novumListItemBorder(),
-            )
+    NovumFocusScrollScope(focusMargin = 8.dp, deadZone = 0.dp) {
+        Column(
+            modifier.fillMaxHeight().verticalScroll(scrollState).padding(vertical = 8.dp).focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            sections.forEach { section ->
+                ListItem(
+                    selected = selectedSection == section,
+                    onClick = {
+                        if (!runCatching { contentFocus.requestFocus() }.getOrDefault(false)) {
+                            focusManager.moveFocus(FocusDirection.Right)
+                        }
+                    },
+                    headlineContent = {
+                        Text(
+                            stringResource(section.labelRes),
+                            style = NovumType.BodyStrong,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    trailingContent = {
+                        Icon(section.icon(), contentDescription = null, modifier = Modifier.size(20.dp))
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                        .focusRequester(sectionFocusers.getValue(section))
+                        .focusProperties { right = contentFocus }
+                        .onFocusChanged { if (it.isFocused) onSectionFocused(section) },
+                    shape = ListItemDefaults.shape(shape = NovumShapes.Card),
+                    scale = ListItemDefaults.scale(focusedScale = 1f),
+                    colors = novumListItemColors(),
+                    border = novumListItemBorder(),
+                )
+            }
         }
     }
 }

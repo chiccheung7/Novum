@@ -49,16 +49,16 @@ class NovumButtonContrastTest {
         }
         composeRule.mainClock.advanceTimeBy(500)
         composeRule.onNodeWithTag("other").assertIsFocused()
-        composeRule.runOnIdle { assertEquals(NovumPalette.Paper, labelColor) }
+        composeRule.runOnIdle { assertEquals(NovumPalette.ControlLabel, labelColor) }
 
         repeat(2) {
             composeRule.runOnIdle { retryFocus.requestFocus() }
             composeRule.mainClock.advanceTimeBy(500)
             composeRule.onNodeWithTag("retry").assertIsFocused()
-            composeRule.runOnIdle { assertEquals(NovumPalette.Ink, labelColor) }
+            composeRule.runOnIdle { assertEquals(NovumPalette.ControlInk, labelColor) }
             composeRule.runOnIdle { otherFocus.requestFocus() }
             composeRule.mainClock.advanceTimeBy(500)
-            composeRule.runOnIdle { assertEquals(NovumPalette.Paper, labelColor) }
+            composeRule.runOnIdle { assertEquals(NovumPalette.ControlLabel, labelColor) }
         }
     }
 

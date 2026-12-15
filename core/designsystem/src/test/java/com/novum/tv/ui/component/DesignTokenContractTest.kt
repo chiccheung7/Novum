@@ -1,5 +1,6 @@
 package com.novum.tv.ui.component
 
+import androidx.compose.ui.graphics.toArgb
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,14 +18,18 @@ class DesignTokenContractTest {
 
     @Test
     fun customControlsPrioritizeDisabledThenPressedThenFocusedOverSelection() = with(NovumPalette) {
-        assertEquals(0.62f, Glass.alpha, 0.002f)
+        assertEquals(0x17FFFFFFL, Glass.toArgb().toLong())
+        assertEquals(0x0BFFFFFFL, controlBackground(false, false, false, listItem = true).toArgb().toLong())
         assertEquals(Glass, controlBackground(false, false, false))
-        assertEquals(RowSelected, controlBackground(false, false, true))
-        assertEquals(Paper, controlContent(false, false))
-        assertEquals(Paper, controlBackground(true, false, true))
+        assertEquals(0xFF404147.toInt(), controlBackground(false, false, true).toArgb())
+        assertEquals(ControlLabel, controlContent(false, false))
+        assertEquals(Accent, controlContent(false, false, selected = true))
+        assertEquals(Paper, controlBackground(true, false, false))
+        assertEquals(Accent, controlBackground(true, false, true))
         assertEquals(PaperPressed, controlBackground(true, true, true))
-        assertEquals(Ink, controlContent(true, false))
-        assertEquals(Ink, controlContent(false, true))
+        assertEquals(ControlInk, controlContent(true, false))
+        assertEquals(SelectedInk, controlContent(true, false, selected = true))
+        assertEquals(ControlInk, controlContent(false, true))
         assertEquals(GlassDisabled, controlBackground(true, true, true, enabled = false))
         assertEquals(PaperFaint, controlContent(true, true, enabled = false))
     }
@@ -90,7 +95,7 @@ class DesignTokenContractTest {
             }
         }
         assertTrue(
-            "白系半透明色只许用语义令牌（Glass/GlassDeep/GlassDisabled/PanelOverlay/ControlOutline）：\n" +
+            "白系半透明色只许用语义令牌（Glass/GlassDeep/GlassDisabled/PanelOverlay/ListIdle）：\n" +
                 offenders.joinToString("\n"),
             offenders.isEmpty(),
         )

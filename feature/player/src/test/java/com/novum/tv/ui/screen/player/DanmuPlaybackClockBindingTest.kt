@@ -123,6 +123,7 @@ class DanmuPlaybackClockBindingTest {
             player.playbackState = Player.STATE_READY
             player.positionMs = 1_015L
             player.events(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_IS_PLAYING_CHANGED)
+            runCurrent()
             frames.sendFrame(ms(96))
             runCurrent()
             assertEquals(1_015L, positions.last())
@@ -133,6 +134,38 @@ class DanmuPlaybackClockBindingTest {
         } finally {
             binding.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun pausedTimelineSleepsUntilASeekOrPlaybackChangeAndDetachesCleanly() = runTest {
+        val player = ClockPlayer().apply { playWhenReady = false }
+        val frames = BroadcastFrameClock()
+        val positions = mutableListOf<Long>()
+        val binding = launch(frames) { trackDanmuPlaybackPosition(player.player, positions::add) }
+        try {
+            runCurrent()
+            frames.sendFrame(0L)
+            runCurrent()
+            repeat(60) { frames.sendFrame(ms(16L * (it + 1))); runCurrent() }
+            assertEquals(listOf(0L), positions)
+            player.positionMs = 4_000L
+            player.events(Player.EVENT_POSITION_DISCONTINUITY)
+            runCurrent()
+            frames.sendFrame(ms(1_000L))
+            runCurrent()
+            assertEquals(listOf(0L, 4_000L), positions)
+            player.playWhenReady = true
+            player.events(Player.EVENT_IS_PLAYING_CHANGED)
+            runCurrent()
+            frames.sendFrame(ms(1_016L))
+            runCurrent()
+            frames.sendFrame(ms(1_032L))
+            runCurrent()
+            assertEquals(4_016L, positions.last())
+        } finally {
+            binding.cancelAndJoin()
+        }
+        assertTrue(player.listeners.isEmpty())
     }
 
     @Test
@@ -203,7 +236,6 @@ class DanmuPlaybackClockBindingTest {
         val listeners = mutableSetOf<Player.Listener>()
         val player: Player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
             when (method.name) {
-                "getCurrentMediaItem" -> null
                 "getCurrentPosition" -> positionMs
                 "isPlaying" -> playWhenReady && playbackState == Player.STATE_READY
                 "getPlaybackParameters" -> PlaybackParameters(speed)

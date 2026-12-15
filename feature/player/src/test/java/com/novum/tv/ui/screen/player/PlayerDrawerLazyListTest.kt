@@ -54,8 +54,16 @@ class PlayerDrawerLazyListTest {
             compose.onNodeWithText(label(index + 1)).assertIsFocused()
         }
         assertTrue(compose.onAllNodes(hasText("Bulk", substring = true)).fetchSemanticsNodes().size < 40)
-        compose.onNodeWithTag("player-drawer-list").performScrollToKey("ep-1000")
-        compose.onNodeWithText(label(1_000)).assertExists()
+        for (index in listOf(1_000, 1)) {
+            compose.onNodeWithTag("player-drawer-list").performScrollToKey("ep-$index")
+            val option = compose.onNodeWithText(label(index))
+            option.performSemanticsAction(SemanticsActions.RequestFocus)
+            compose.waitForIdle()
+            val node = option.assertIsFocused().fetchSemanticsNode()
+            val viewport = compose.onNodeWithTag("player-drawer-list").fetchSemanticsNode().boundsInRoot
+            assertTrue(node.boundsInRoot.height >= node.size.height - 1f)
+            assertTrue(node.boundsInRoot.top > viewport.top && node.boundsInRoot.bottom < viewport.bottom)
+        }
     }
 
     private fun label(index: Int) = drawerEpisodeLabel(1, index, "Bulk $index")

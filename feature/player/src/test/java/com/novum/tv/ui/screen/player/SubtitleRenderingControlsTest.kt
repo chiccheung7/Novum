@@ -16,10 +16,12 @@ import android.text.style.TextAppearanceSpan
 import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import android.view.View
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.text.Cue
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import androidx.test.core.app.ApplicationProvider
+import com.novum.tv.ui.theme.NovumType
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,6 +35,48 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SubtitleRenderingControlsTest {
+    @Test fun allSizesKeepSingleAndBilingualDialogueAboveTheLetterbox() {
+        val view = subtitleView()
+        for (aspect in listOf(16f / 9f, 1.85f, 2.39f, 2.76f)) {
+            val bar = bottomLetterboxHeight(960f, 540f, aspect, VideoScaleMode.Fit)
+            val fraction = subtitleIdleBottom(540.dp, bar.dp) / 540.dp
+            for (size in NovumType.SubtitleSizes) {
+                for (text in listOf("Dialogue", "中文字幕\nEnglish dialogue")) {
+                    val cue = Cue.Builder().setText(text).build()
+                    val bitmap = render(view, listOf(cue), fontPx = size.value, bottomFraction = fraction)
+                    val bounds = pixels(bitmap)
+                    bitmap.recycle()
+                    assertTrue("$aspect / $size / $text", bounds.maxY < 540f - bar - 10f)
+                    assertTrue("$aspect / $size / $text", bounds.minY > bar)
+                }
+            }
+        }
+    }
+
+    @Test fun horizontalPositionAloneStillUsesTheSafeBottom() {
+        val cue = Cue.Builder().setText("Left").setPosition(0.25f).build()
+        assertTrue(usesDefaultSubtitlePosition(cue))
+        assertFalse(usesDefaultSubtitlePosition(cue.buildUpon().setLine(0.8f, Cue.LINE_TYPE_FRACTION).build()))
+        assertFalse(usesDefaultSubtitlePosition(cue.buildUpon().setVerticalType(Cue.VERTICAL_TYPE_RL).build()))
+    }
+
+    @Test fun rightSideDialogueWrapsUpwardWithoutChangingItsHorizontalAnchor() {
+        val view = subtitleView()
+        val bar = bottomLetterboxHeight(960f, 540f, 2.39f, VideoScaleMode.Fit)
+        val fraction = subtitleIdleBottom(540.dp, bar.dp) / 540.dp
+        val cue = Cue.Builder().setText("Long dialogue near the right edge of the picture")
+            .setPosition(0.65f).setPositionAnchor(Cue.ANCHOR_TYPE_START).build()
+        for (size in NovumType.SubtitleSizes) {
+            val bitmap = render(view, listOf(cue), fontPx = size.value, bottomFraction = fraction)
+            val bounds = pixels(bitmap)
+            bitmap.recycle()
+            assertTrue("$size left", bounds.minX >= 620)
+            assertTrue("$size bottom", bounds.maxY < 540f - bar - 10f)
+            assertTrue("$size top", bounds.minY > bar)
+        }
+        assertEquals(Cue.DIMEN_UNSET, cue.size, 0f)
+    }
+
     @Test fun liveSizeControlOverridesBothCueAndSpanSizes() {
         val source = SpannableString("SUBTITLE SIZE").apply {
             setSpan(AbsoluteSizeSpan(90), 0, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

@@ -2,11 +2,25 @@ package com.novum.tv.ui.screen.settings
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -15,7 +29,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.performTextInput
@@ -51,11 +64,10 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class UhdTeamNavigationTest {
     @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+    private val passwordStarted = CountDownLatch(1)
+    private val finishPassword = CountDownLatch(1)
 
-    @Test
-    fun returningToTheMemberListDuringASaveIsPreservedWhenTheSaveFinishes() {
-        val passwordStarted = CountDownLatch(1)
-        val finishPassword = CountDownLatch(1)
+    private fun withTeam(test: (UhdTeamViewModel) -> Unit) {
         val credentials = TeamCredentialStore(MemoryPreferences(), FixtureCipher())
         runBlocking { credentials.saveVerified("https://management.example", "fixture-key") }
         val http = OkHttpClient.Builder().addInterceptor { chain ->
@@ -81,6 +93,79 @@ class UhdTeamNavigationTest {
             )
         }
         try {
+            test(model)
+        } finally {
+            finishPassword.countDown()
+            http.dispatcher.cancelAll()
+        }
+    }
+
+    @Test
+    fun returningFromSidebarKeepsTheSelectedMemberFilterFocused() = withTeam { model ->
+        composeRule.setContent {
+            val sidebar = remember { SettingsSection.entries.associateWith { FocusRequester() } }
+            val entry = remember { FocusRequester() }
+            val last = remember { mutableStateOf<FocusRequester?>(null) }
+            val inPane = remember { mutableStateOf(false) }
+            NovumTheme {
+                Row(Modifier.fillMaxSize()) {
+                    SettingsCategoryHub(
+                        nativeFeaturesAvailable = true, selectedSection = SettingsSection.Team,
+                        sectionFocusers = sidebar, onSectionFocused = {},
+                        contentFocus = last.value ?: entry, modifier = Modifier.fillMaxWidth(0.32f),
+                    )
+                    CompositionLocalProvider(LocalSettingsFocus provides last) {
+                        Column(
+                            Modifier.weight(1f).focusRequester(entry)
+                                .onFocusChanged { inPane.value = it.hasFocus }
+                                .onKeyEvent {
+                                    it.type == KeyEventType.KeyDown && it.key == Key.DirectionLeft &&
+                                        sidebar.getValue(SettingsSection.Team).requestFocus()
+                                }.focusGroup().verticalScroll(rememberScrollState()),
+                        ) { UhdTeamSettings(viewModel = model, allowInitialFocus = inPane.value) }
+                    }
+                }
+            }
+        }
+        waitForOverview(model)
+        val team = composeRule.onNodeWithText("团队管理")
+        team.assertIsFocused()
+        openMemberList(model)
+        val filter = composeRule.onNodeWithContentDescription("到期筛选")
+        filter.performScrollTo().performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        team.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
+        filter.assertIsFocused().assertIsDisplayed()
+    }
+
+    private fun waitForOverview(model: UhdTeamViewModel) {
+        composeRule.waitUntil(5_000) {
+            composeRule.runOnIdle {
+                assertNull(model.state.value.error)
+                model.state.value.team != null && !model.state.value.loading
+            }
+        }
+    }
+
+    private fun openMemberList(model: UhdTeamViewModel) {
+        composeRule.onNodeWithText("成员列表").performScrollTo()
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("团队成员").assertExists()
+        composeRule.waitUntil(5_000) {
+            composeRule.runOnIdle {
+                assertNull(model.state.value.error)
+                model.state.value.members.isNotEmpty() && !model.state.value.loading
+            }
+        }
+        composeRule.onNodeWithText("返回").assertIsFocused()
+    }
+
+    @Test
+    fun returningToTheMemberListDuringASaveIsPreservedWhenTheSaveFinishes() {
+        withTeam { model ->
             composeRule.setContent {
                 NovumTheme {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -88,12 +173,7 @@ class UhdTeamNavigationTest {
                     }
                 }
             }
-            composeRule.waitUntil(5_000) {
-                composeRule.runOnIdle {
-                    assertNull(model.state.value.error)
-                    model.state.value.team != null && !model.state.value.loading
-                }
-            }
+            waitForOverview(model)
             composeRule.onNodeWithText("成员数量").assertIsDisplayed()
             composeRule.onNodeWithText("1").assertIsDisplayed()
             composeRule.onNodeWithText("剩余流量").assertIsDisplayed()
@@ -102,16 +182,7 @@ class UhdTeamNavigationTest {
             composeRule.onNodeWithText(formatAccountDateTime("2099-12-31T23:59:59+08:00")).assertIsDisplayed()
             composeRule.onNodeWithText("已占用成员名额").assertDoesNotExist()
             composeRule.onNodeWithText("团队当期流量").assertDoesNotExist()
-            composeRule.onNodeWithText("成员列表").performScrollTo()
-                .performSemanticsAction(SemanticsActions.RequestFocus)
-                .performSemanticsAction(SemanticsActions.OnClick)
-            composeRule.waitUntil(5_000) {
-                composeRule.runOnIdle {
-                    assertNull(model.state.value.error)
-                    model.state.value.members.isNotEmpty() && !model.state.value.loading
-                }
-            }
-            composeRule.onNodeWithText("返回").assertIsFocused()
+            openMemberList(model)
             composeRule.onNodeWithContentDescription("fixture-member").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
             composeRule.waitUntil(5_000) {
                 composeRule.runOnIdle {
@@ -153,9 +224,6 @@ class UhdTeamNavigationTest {
             composeRule.onNodeWithText("团队成员").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithText("成员详情").assertDoesNotExist()
             composeRule.onNodeWithText("返回").assertIsFocused()
-        } finally {
-            finishPassword.countDown()
-            http.dispatcher.cancelAll()
         }
     }
 
