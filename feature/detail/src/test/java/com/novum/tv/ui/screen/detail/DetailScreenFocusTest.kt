@@ -331,13 +331,13 @@ class DetailScreenFocusTest {
         }
 
         composeRule.waitUntil(timeoutMillis = 5_000) { pendingLogoStarted.isCompleted }
-        composeRule.onNodeWithText("测试剧集").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("测试剧集").assertExists()
+        composeRule.onNodeWithTag("detail-content-title").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail-preview-logo").assertExists()
 
         pendingLogoGate.complete(Unit)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("测试剧集").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("测试剧集").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-content-title").assertDoesNotExist()
+        composeRule.onNodeWithTag("detail-preview-logo").assertIsDisplayed()
     }
 
     @Test
@@ -522,6 +522,7 @@ class DetailScreenFocusTest {
                 }
             }
         }
+        if (uiScale == 1f) savePreview("detail-series-information-template")
         composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
@@ -545,13 +546,31 @@ class DetailScreenFocusTest {
         val titleBounds = titleNode.getUnclippedBoundsInRoot()
         assertTrue("聚焦后两行卡文及缩放底边都必须完整可见", titleBounds.bottom <= host.bottom)
         assertTrue("卡文不得被下一张卡覆盖", titleBounds.left >= host.left && titleBounds.right <= host.right)
+        val artwork = composeRule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
+        assertTrue("卡图及焦点上缘必须完整可见", artwork.top >= heading.bottom && artwork.bottom <= titleBounds.top)
+        assertTrue("小窗口仍需保留长标题的卡片宽度", titleBounds.right - titleBounds.left >= 279.dp)
+        if (uiScale == 1f) {
+            assertEquals("标准电视画布保持16比9卡图", 16f / 9f,
+                (artwork.right - artwork.left).value / (artwork.bottom - artwork.top).value, .02f)
+        }
 
-        // The content-details hero scrolls away instead of taking height from the episodes.
-        // The complete selected title remains on the focused episode card.
+        val preview = composeRule.onNodeWithTag("detail-episode-preview").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("选集预览必须完整可见", preview.top >= host.top && preview.bottom <= heading.top)
+        savePreview("detail-series-episodes-${(uiScale * 100).toInt()}")
+        composeRule.onNodeWithTag("detail-episode-preview-title").assertTextEquals("1 · 2　" + longTitle)
         composeRule.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithText("播放 S01E02").assertIsFocused()
+        // Reverse while the animated descent is still running. The cancelled
+        // navigation must never focus the season selector after the Up press.
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithText("播放 S01E02").performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("播放 S01E02").assertIsFocused().assertIsDisplayed()
     }
 
     @Test
@@ -633,7 +652,7 @@ class DetailScreenFocusTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun episodeBrowseScrollsPastTheContentDetailsHeroAndRestoresTheSelectedCardOnReentry() {
+    fun episodeBrowseKeepsSelectedInformationVisibleAndRestoresTheSelectedCardOnReentry() {
         val episodes = listOf(
             Episode("first", "第一集", 1, 1, false, 0L, 45, "fixture://first", overview = "第一集简介"),
             Episode("second", "第二集", 1, 2, true, 0L, 42, "fixture://second", overview = "第二集简介"),
@@ -682,6 +701,8 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused().assertIsDisplayed()
+        composeRule.onNodeWithTag("detail-episode-preview-title").assertIsDisplayed().assertTextEquals("1 · 2　第二集")
+        composeRule.onNodeWithTag("detail-episode-preview-overview").assertIsDisplayed().assertTextEquals("第二集简介")
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
         val secondPixel = backdropPixel()

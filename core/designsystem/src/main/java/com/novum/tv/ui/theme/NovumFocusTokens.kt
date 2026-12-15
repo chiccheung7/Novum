@@ -10,7 +10,7 @@ object NovumFocusTokens {
     const val CardScale = 1.05f
 
     /** 按钮聚焦缩放。 */
-    const val ButtonScale = 1.1f
+    const val ButtonScale = 1.06f
     const val CompactButtonScale = 1.05f
     const val WideButtonScale = 1.025f
     val OutlineWidth = 2.dp

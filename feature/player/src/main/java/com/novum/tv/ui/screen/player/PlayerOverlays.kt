@@ -38,6 +38,8 @@ import android.text.SpannableStringBuilder
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
@@ -273,12 +275,16 @@ internal fun BufferingIndicator(
                     .graphicsLayer { rotationZ = angle.value }
                     .semantics { contentDescription = description },
             ) {
+                val stroke = 3.dp.toPx()
+                val inset = stroke / 2f + 1.dp.toPx()
                 drawArc(
                     color = NovumPalette.Paper.copy(alpha = BUFFERING_ALPHA),
                     startAngle = 0f,
                     sweepAngle = 270f,
                     useCenter = false,
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - inset * 2, size.height - inset * 2),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
             }
         }

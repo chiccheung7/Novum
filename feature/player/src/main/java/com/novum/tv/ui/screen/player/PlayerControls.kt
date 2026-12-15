@@ -564,15 +564,15 @@ private fun SeekButton(
         contentPadding = PaddingValues(0.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(34.dp))
+            Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
             val density = LocalDensity.current
             Text(
                 text = seconds.toString(),
                 modifier = Modifier.offset(y = 1.dp),
                 fontFamily = FontFamily.Default,
                 fontWeight = FontWeight.Bold,
-                fontSize = with(density) { 12.dp.toSp() },
-                lineHeight = with(density) { 14.dp.toSp() },
+                fontSize = with(density) { 10.dp.toSp() },
+                lineHeight = with(density) { 12.dp.toSp() },
                 maxLines = 1,
             )
         }

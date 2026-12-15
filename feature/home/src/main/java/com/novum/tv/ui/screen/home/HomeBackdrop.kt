@@ -68,7 +68,9 @@ internal fun FullScreenBackdrop(
     val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Box(
-            modifier = Modifier.fillMaxWidth().height(adaptiveHeroInfoZoneHeight(height) + 76.dp)
+            // A stable full-height canvas preserves the artwork composition while
+            // the content moves. A short banner crops away a third of 16:9 images.
+            modifier = Modifier.fillMaxWidth().height(height)
                 .graphicsLayer {
                     alpha = 1f - progress.value.second
                     translationY = -progress.value.first * driftPx
@@ -192,7 +194,7 @@ internal fun backdropProgress(
         }
         val rowsPastFirstContent = (first.index - FIRST_CONTENT_ROW_INDEX) + withinRow
         val g = HERO_EXIT_DISSOLVE +
-            (1f - HERO_EXIT_DISSOLVE) * rowsPastFirstContent.coerceIn(0f, 1f)
+            (1f - HERO_EXIT_DISSOLVE) * smoothHeroProgress(rowsPastFirstContent)
         return 1f to g
     }
     return visibleHeroBackdropProgress(
@@ -214,29 +216,35 @@ internal fun visibleHeroBackdropProgress(
     //   在 T 处 f=0 且连续，hero 完全离场时仍恰好 f=1（满视差）。
     //   代价：视差起步滞后 T（16dp），远小于一行的行程，不可感知。
     val scrolled = (heroRestTopPx - heroTop).coerceAtLeast(0f)
-    val span = (heroRestBottomPx - backdropDeadZonePx).coerceAtLeast(1f)
-    val f = ((scrolled - backdropDeadZonePx) / span).coerceIn(0f, 1f)
+    val heroHeight = (heroRestBottomPx - heroRestTopPx).coerceAtLeast(1f)
+    val span = (heroHeight - backdropDeadZonePx).coerceAtLeast(1f)
+    val f = smoothHeroProgress((scrolled - backdropDeadZonePx) / span)
     // 溶解：Hero 滚过自身高度（正好完全离场）时到 HERO_EXIT_DISSOLVE，
     // 与下方「Hero 已离场」分支在边界处衔接，不跳变
-    val heroHeight = (heroRestBottomPx - heroRestTopPx).coerceAtLeast(1f)
-    val g = (scrolled / heroHeight).coerceIn(0f, 1f) * HERO_EXIT_DISSOLVE
+    val g = smoothHeroProgress(scrolled / heroHeight) * HERO_EXIT_DISSOLVE
     return f to g
+}
+
+/** Position drives all layers together, with zero velocity at the handoff points. */
+internal fun smoothHeroProgress(value: Float): Float {
+    val t = value.coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }
 
 /** The bottom ends exactly in the page color above the continue-watching row. */
 private val BACKDROP_VERTICAL_MASK = Brush.verticalGradient(
-    0f to NovumPalette.Ink.copy(alpha = 0.7f),
-    0.35f to Color.Transparent,
-    0.72f to NovumPalette.Ink.copy(alpha = 0.25f),
+    0f to NovumPalette.Ink.copy(alpha = 0.55f),
+    0.28f to Color.Transparent,
+    0.66f to NovumPalette.Ink.copy(alpha = 0.2f),
     1f to NovumPalette.Ink,
 )
 
 /** Keep the left content column independent from the brightness of the artwork. */
 private val BACKDROP_HORIZONTAL_MASK = Brush.horizontalGradient(
-    0f to NovumPalette.Ink.copy(alpha = 0.90f),
-    0.28f to NovumPalette.Ink.copy(alpha = 0.67f),
-    0.48f to NovumPalette.Ink.copy(alpha = 0.42f),
-    0.68f to NovumPalette.Ink.copy(alpha = 0.1f),
+    0f to NovumPalette.Ink.copy(alpha = 0.86f),
+    0.25f to NovumPalette.Ink.copy(alpha = 0.64f),
+    0.46f to NovumPalette.Ink.copy(alpha = 0.28f),
+    0.62f to NovumPalette.Ink.copy(alpha = 0.04f),
     1f to Color.Transparent,
 )
 

@@ -9,7 +9,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -219,6 +222,69 @@ class PlayerModalCompletionTest {
         assertEquals(listOf("next"), advanced)
         assertEquals(0, completed())
     }
+
+    @Test fun everyToolRegainsRemoteFocusAfterItsPopupOutlivesTheAutoHideTimeout() = withStage { _, _, _ ->
+        for (label in listOf("字幕", "音轨", "弹幕", "版本", "更多")) {
+            val tool = compose.onNodeWithContentDescription(label)
+            tool.performSemanticsAction(SemanticsActions.RequestFocus)
+            settle()
+            tool.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
+            settle()
+            compose.mainClock.advanceTimeBy(6_000L)
+            compose.waitForIdle()
+            focusedPopupRow().assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+            settle()
+            compose.onNodeWithTag("player-osd-list").assertDoesNotExist()
+            tool.assertIsDisplayed().assertIsFocused()
+        }
+    }
+
+    @Test fun nestedMenuReturnsToItsInvokingParentRowAndThenToTheOriginalTool() = withStage { _, _, _ ->
+        val tool = compose.onNodeWithContentDescription("更多")
+        tool.performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        tool.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithText("播放倍速").assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)))
+        settle()
+        val parentRow = compose.onNodeWithText("画面比例")
+        parentRow.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT)))
+        settle()
+        compose.mainClock.advanceTimeBy(6_000L)
+        compose.waitForIdle()
+        focusedPopupRow().assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+        settle()
+        parentRow.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+            NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_LEFT)))
+        settle()
+        compose.onNodeWithTag("player-osd-list").assertDoesNotExist()
+        tool.assertIsFocused()
+    }
+
+    @Test fun choosingAnOptionInANestedMenuRestoresTheOriginalTool() = withStage { _, _, _ ->
+        val tool = compose.onNodeWithContentDescription("更多")
+        tool.performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        tool.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithText("播放倍速").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        focusedPopupRow().assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithTag("player-osd-list").assertDoesNotExist()
+        tool.assertIsFocused()
+    }
+
+    // Popup has its own Android window. The activity retains a focused node in its
+    // own semantics tree while the popup window receives the remote key events.
+    private fun focusedPopupRow() = compose.onNode(
+        isFocused() and hasAnyAncestor(hasTestTag("player-osd-list")),
+    )
 
     private fun openOsdEpisodes() {
         compose.onNodeWithContentDescription("更多").performSemanticsAction(SemanticsActions.OnClick)

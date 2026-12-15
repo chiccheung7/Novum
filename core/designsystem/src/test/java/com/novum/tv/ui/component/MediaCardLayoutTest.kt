@@ -15,7 +15,7 @@ class MediaCardLayoutTest {
 
     @Test
     fun landscapeRowsKeepThe960CanvasTargetWithoutChangingPosterRows() {
-        assertEquals(228f, mediaRowCardWidth(844.dp, LANDSCAPE_ASPECT).value, EPSILON)
+        assertEquals(280f, mediaRowCardWidth(844.dp, LANDSCAPE_ASPECT).value, EPSILON)
         assertTrue(mediaRowCardWidth(844.dp, LANDSCAPE_ASPECT) > mediaCardWidth(844.dp, 210.dp))
         assertEquals(mediaCardWidth(844.dp), mediaRowCardWidth(844.dp, POSTER_ASPECT))
         assertEquals(200.dp, mediaRowCardWidth(200.dp, LANDSCAPE_ASPECT))

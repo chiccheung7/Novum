@@ -13,7 +13,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import com.novum.tv.ui.component.mediaGridCardWidth
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.stringResource
@@ -54,6 +53,7 @@ internal fun HomeSectionRow(
     showProgress: Boolean,
     showRating: Boolean,
     firstFocus: FocusRequester?,
+    upFocus: FocusRequester? = null,
     resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
     onEntryClick: (HomeEntry) -> Unit,
 ) {
@@ -91,8 +91,9 @@ internal fun HomeSectionRow(
             showRating = showRating,
             logoUrl = logo ?: resolvedLogo,
             onClick = { onEntryClick(entry) },
-            modifier = firstFocus?.takeIf { index == 0 }?.let { Modifier.focusRequester(it) }
-                ?: Modifier,
+            modifier = Modifier
+                .then(firstFocus?.takeIf { index == 0 }?.let { Modifier.focusRequester(it) } ?: Modifier)
+                .then(upFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier),
         )
     }
 }
@@ -242,15 +243,13 @@ private fun EntryCard(
     )
 }
 
-/** Keep four full cards in the TV safe area. Enlarged UI falls back to fewer columns. */
-internal fun homeResumeColumns(width: Dp) = when {
-    width < 320.dp -> 1
-    width < 500.dp -> 2
-    width < 720.dp -> 3
-    else -> 4
-}
+/** Match episode cards instead of shrinking four resume cards into the first screen. */
+internal fun homeResumeCardWidth(width: Dp) = NovumDimens.CardWidth.coerceAtMost(width.coerceAtLeast(1.dp))
 
-internal fun homeResumeCardWidth(width: Dp) = mediaGridCardWidth(width, homeResumeColumns(width))
+/** Skeleton includes the trailing peek that indicates horizontal browsing. */
+internal fun homeResumeColumns(width: Dp): Int = kotlin.math.ceil(
+    (width + NovumDimens.CardGap).value / (homeResumeCardWidth(width) + NovumDimens.CardGap).value,
+).toInt().coerceAtLeast(1)
 
 @Composable
 private fun rowTitle(): String = stringResource(R.string.home_row_resume)

@@ -19,7 +19,10 @@ PLAYER = "feature/player/build/reports/ui-preview/"
 GROUPS = [
     ("home", "首页", [("home", "推荐影片", HOME + "home-feature.png"),
                               ("home-nav", "顶部导航", HOME + "home-navigation.png"),
-                              ("home-indicator", "轮播焦点切换", HOME + "home-indicator.png")]),
+                              ("home-indicator", "轮播焦点切换", HOME + "home-indicator.png"),
+                              ("home-transition", "页面下移过渡", HOME + "home-scroll-transition.png"),
+                              ("home-resume", "继续观看焦点", HOME + "home-resume-focused.png"),
+                              ("home-return", "返回主视觉", HOME + "home-returned-to-feature.png")]),
     ("libraries", "媒体库", [("libraries", "媒体库列表", APP + "current-libraries.png")]),
     ("grid", "分类列表", [("grid", "分类作品", APP + "current-grid.png")]),
     ("favorites", "收藏", [("favorites", "收藏作品", APP + "current-favorites.png")]),
@@ -34,7 +37,10 @@ GROUPS = [
                                 ("search-category", "搜索范围弹窗", APP + "current-search-category.png")]),
     ("detail", "作品详情", [("detail", "详情首屏", DETAIL + "detail-content-template.png"),
                                      ("detail-cast", "演职员", DETAIL + "detail-cast-template.png"),
-                                     ("detail-return", "返回原演员卡", DETAIL + "detail-cast-restored.png")]),
+                                     ("detail-return", "返回原演员卡", DETAIL + "detail-cast-restored.png"),
+                                     ("detail-series", "剧集首屏", DETAIL + "detail-series-information-template.png"),
+                                     ("detail-episodes", "选集信息与横卡", DETAIL + "detail-series-episodes-100.png"),
+                                     ("detail-episodes-large", "150% 界面选集", DETAIL + "detail-series-episodes-150.png")]),
     ("person", "演职员作品", [("person", "作品列表", APP + "current-person.png")]),
     ("player", "播放器", [("player", "日常 OSD", PLAYER + "player-osd-960.png"),
                                   *[("player-" + key, label, PLAYER + "player-current-" + key + ".png")
@@ -67,7 +73,8 @@ GROUPS = [
 
 # These pairs show different scroll positions of the same screen. Keep scrolling
 # in the gallery toolbar so read-only labels never become fake app controls.
-SCROLL_PAIRS = [("settings-network", "settings-network-readings"),
+SCROLL_PAIRS = [("home", "home-resume"), ("detail-series", "detail-episodes"),
+                ("settings-network", "settings-network-readings"),
                 ("team", "team-actions"), ("team-members-filters", "team-members")]
 
 NAV = {"首页": "home", "媒体库": "libraries", "收藏": "favorites", "日历": "calendar",
@@ -125,7 +132,7 @@ def target_for(state: str, label: str, previous: str | None, navigation: bool = 
         if "播放" in label: return "player"
         if any(role in label for role in (" · 饰 ", " · 导演", " · 编剧")):
             return "detail-cast" if state == "detail" else "person"
-    if state in ("home", "home-nav", "home-indicator"):
+    if state == "home" or state.startswith("home-"):
         if "播放" in label: return "player"
         if primary == "查看全部": return "grid"
         if label.startswith("推荐第 "): return None

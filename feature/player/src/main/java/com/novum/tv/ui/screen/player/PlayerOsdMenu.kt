@@ -72,8 +72,11 @@ internal data class PlayerOsdMenuState(
     val restoreIndex: Int? = null,
     val episodeId: String? = null,
     val versionId: String? = null,
+    val restoreKey: String? = null,
 ) {
-    fun push(child: PlayerOsdMenuPage, index: Int) = copy(page = child, parent = copy(restoreIndex = index), restoreIndex = null)
+    fun push(child: PlayerOsdMenuPage, index: Int, key: String? = null) = copy(
+        page = child, parent = copy(restoreIndex = index, restoreKey = key), restoreIndex = null, restoreKey = null,
+    )
 }
 
 internal data class PlayerOsdMenuOption(
@@ -84,6 +87,7 @@ internal data class PlayerOsdMenuOption(
     val opensPage: Boolean = false,
     val checked: Boolean? = null,
     val onDetails: (() -> Unit)? = null,
+    val key: String = label,
     val onClick: () -> Unit,
 )
 
@@ -92,8 +96,15 @@ internal data class PlayerOsdMenuContent(
     val title: String,
     val options: List<PlayerOsdMenuOption> = emptyList(),
     val restoreIndex: Int? = null,
+    val restoreKey: String? = null,
     val settings: (@Composable (FocusRequester) -> Unit)? = null,
 )
+
+internal fun initialOsdOption(rows: List<PlayerOsdMenuOption>, restoreKey: String?, restoreIndex: Int?): Int =
+    rows.indexOfFirst { it.enabled && it.key == restoreKey }.takeIf { it >= 0 }
+        ?: restoreIndex?.takeIf { rows.getOrNull(it)?.enabled == true }
+        ?: rows.indexOfFirst { it.enabled && it.selected }.takeIf { it >= 0 }
+        ?: rows.indexOfFirst { it.enabled }.coerceAtLeast(0)
 
 /** 以工具按钮为锚点，子列表共用同一窗口。 */
 @Composable
@@ -107,9 +118,7 @@ internal fun PlayerOsdAnchoredMenu(
     val rows = if (content.settings != null || content.options.any { it.enabled }) content.options else {
         content.options + PlayerOsdMenuOption(stringResource(R.string.info_dialog_close), onClick = onBack)
     }
-    val initial = content.restoreIndex?.takeIf { rows.getOrNull(it)?.enabled == true }
-        ?: rows.indexOfFirst { it.enabled && it.selected }.takeIf { it >= 0 }
-        ?: rows.indexOfFirst { it.enabled }.coerceAtLeast(0)
+    val initial = initialOsdOption(rows, content.restoreKey, content.restoreIndex)
     Popup(
         popupPositionProvider = remember(density) { AboveAnchorPopupPositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -154,7 +163,7 @@ internal fun PlayerOsdAnchoredMenu(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )
             }
-            key(content.page, initial) {
+            key(content.page) {
                 val initialFocus = remember { FocusRequester() }
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
                 NovumInitialFocus(initialFocus)
@@ -171,7 +180,7 @@ internal fun PlayerOsdAnchoredMenu(
                         contentPadding = PaddingValues(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        itemsIndexed(rows) { index, option ->
+                        itemsIndexed(rows, key = { _, option -> option.key }) { index, option ->
                             val requester = initialFocus.takeIf { index == initial }
                             if (option.checked != null) {
                                 NovumSwitchRow(

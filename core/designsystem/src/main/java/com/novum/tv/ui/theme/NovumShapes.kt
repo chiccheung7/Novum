@@ -13,10 +13,10 @@ object NovumShapes {
     val Badge = RoundedCornerShape(4.dp)
 
     /** 横版卡片（16:9，规范 corner.landscape 10u）。 */
-    val Card = RoundedCornerShape(7.dp)
+    val Card = RoundedCornerShape(10.dp)
 
     /** 竖版海报卡（2:3，规范 corner.poster 8u）。 */
-    val PosterCard = RoundedCornerShape(4.dp)
+    val PosterCard = RoundedCornerShape(8.dp)
 
     /** 大卡片 / 浮层（规范 corner.modal 20u）。 */
     val Large = RoundedCornerShape(14.dp)

@@ -34,7 +34,7 @@ import com.novum.tv.ui.component.NovumSkeletonCardGrid
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.NovumTabScrollBinding
 import com.novum.tv.ui.component.mediaGridCardWidth
-import com.novum.tv.ui.component.mediaGridColumnsForMinimumWidth
+import com.novum.tv.ui.component.mediaGridColumns
 import com.novum.tv.ui.component.novumTabScrollBottomInset
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
@@ -110,12 +110,11 @@ internal fun LibraryGrid(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val gap = NovumDimens.CardGap
         val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
-        val columns = mediaGridColumnsForMinimumWidth(
+        val columns = mediaGridColumns(
             contentWidth = contentWidth.value,
             preferredWidth = NovumDimens.CardWidth.value,
             gap = gap.value,
-            maxColumns = LIBRARY_GRID_MAX_COLUMNS,
-        )
+        ).coerceAtMost(LIBRARY_GRID_MAX_COLUMNS)
         val cardWidth = mediaGridCardWidth(contentWidth, columns, gap)
         // 标准卡实际高度（16:9 图区 + 文字区）→ 出血
         val cardHeight = cardWidth / LANDSCAPE_ASPECT + NovumDimens.CardTextBlockMaxHeight(1)

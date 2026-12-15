@@ -44,6 +44,7 @@ import com.novum.tv.model.HomeEntry
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
+import com.novum.tv.ui.theme.NovumFocusTokens
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -146,8 +147,11 @@ class HomeActionVisualTest {
             // Semantics bounds measure layout. The focus ring and scale are drawn outside it.
             val centerY = play.center.y.toInt()
             val edge = (1..15).map { android.graphics.Color.red(bitmap.getPixel(play.left.toInt() - it, centerY)) }
+            val expansion = kotlin.math.floor(play.width * (NovumFocusTokens.ButtonScale - 1f) / 2f).toInt()
             assertTrue("Focused primary should expand with a separated thin ring $edge",
-                edge.take(5).all { it > 190 } && edge.drop(7).count { it >= 100 } in 1..2)
+                edge.take(expansion).all { it > 190 } &&
+                    edge.drop(expansion + 1).count { it >= 100 } in 1..2 &&
+                    edge.drop(expansion).any { it < 80 })
             val output = RepoPaths.root.resolve("build/reports/ui-preview/hero-play-actions.png")
             val directory = requireNotNull(output.parentFile)
             assertTrue(directory.isDirectory || directory.mkdirs())

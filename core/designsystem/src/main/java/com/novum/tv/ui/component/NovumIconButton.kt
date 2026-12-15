@@ -82,7 +82,7 @@ fun NovumIconButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            modifier = Modifier.size(iconSize ?: size * 0.4f),
+            modifier = Modifier.size(iconSize ?: minOf(22.dp, size * 0.46f)),
         )
     }
 }

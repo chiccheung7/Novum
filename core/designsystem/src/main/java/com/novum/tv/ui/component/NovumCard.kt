@@ -330,8 +330,8 @@ private fun CardImageLayer(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(CARD_LOGO_PADDING)
-                    .height(CARD_LOGO_HEIGHT)
-                    .aspectRatio(CARD_LOGO_ASPECT),
+                    .fillMaxWidth(0.6f)
+                    .height(CARD_LOGO_HEIGHT),
             )
         }
         if (progress != null && progress > 0f) {
@@ -404,11 +404,11 @@ private fun CardImageLayer(
 /** 图标角标尺寸（与文案角标胶囊等高）。 */
 private val BADGE_ICON_SIZE = 16.dp
 
-/** 卡图左上角 clearlogo 高度（小图位，与角标同量级、不喧宾夺主）。 */
-private val CARD_LOGO_HEIGHT = 28.dp
+/** 字标独立于右上角状态角标，按卡宽分配空间并完整适配。 */
+private val CARD_LOGO_HEIGHT = 38.dp
 
 /** 上下过渡遮罩带高度：覆盖 logo、进度和剩余时间。 */
-private val CARD_SCRIM_BAND = 48.dp
+private val CARD_SCRIM_BAND = 64.dp
 
 /** 顶部遮罩：上缘压暗并向下淡出，保证 clearlogo 和角标可读。 */
 private val CARD_TOP_SCRIM = Brush.verticalGradient(
@@ -421,9 +421,6 @@ private val CARD_BOTTOM_SCRIM = Brush.verticalGradient(
     0f to Color.Transparent,
     1f to Color.Black.copy(alpha = 0.70f),
 )
-
-/** clearlogo 容器比例：与首页顶栏/详情页信息区同款 3.2:1。 */
-private const val CARD_LOGO_ASPECT = 3.2f
 
 /** clearlogo 距图区边缘留白。 */
 private val CARD_LOGO_PADDING = 8.dp

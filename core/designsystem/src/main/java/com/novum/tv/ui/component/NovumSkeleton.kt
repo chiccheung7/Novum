@@ -108,12 +108,11 @@ fun NovumSkeletonCardGrid(
         val (cardWidth, columns) = when {
             isPoster -> mediaCardWidth(contentWidth) to mediaGridColumns(contentWidth.value)
             maxColumns != null -> {
-                val count = mediaGridColumnsForMinimumWidth(
+                val count = mediaGridColumns(
                     contentWidth = contentWidth.value,
                     preferredWidth = NovumDimens.CardWidth.value,
                     gap = NovumDimens.CardGap.value,
-                    maxColumns = maxColumns,
-                )
+                ).coerceAtMost(maxColumns)
                 mediaGridCardWidth(contentWidth, count) to count
             }
             else -> {

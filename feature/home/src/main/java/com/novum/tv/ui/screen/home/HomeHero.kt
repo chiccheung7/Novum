@@ -50,9 +50,9 @@ import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /** The space below the feature holds a complete landscape row and both caption lines. */
-internal val HOME_HERO_CONTENT_WIDTH = 432.dp
-internal val HOME_HERO_BOTTOM = 6.dp
-internal val HOME_ROW_GAP = 12.dp
+internal val HOME_HERO_CONTENT_WIDTH = 408.dp
+internal val HOME_HERO_BOTTOM = 16.dp
+internal val HOME_ROW_GAP = 24.dp
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -256,7 +256,7 @@ private fun HeroAction(
     )
 }
 
-internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp = (windowHeight * 0.55f).coerceIn(284.dp, 600.dp)
+internal fun adaptiveHeroInfoZoneHeight(windowHeight: Dp): Dp = (windowHeight * 0.62f).coerceIn(300.dp, 680.dp)
 
 @Composable
 private fun formatRuntime(minutes: Int): String = when {

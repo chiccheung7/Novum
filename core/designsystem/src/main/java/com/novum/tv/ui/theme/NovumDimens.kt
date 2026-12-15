@@ -16,11 +16,11 @@ object NovumDimens {
     val OverlayPaddingHorizontal = 20.dp
     val OverlayPaddingVertical = 12.dp
     val SectionGap = 30.dp
-    val CardWidth = 228.dp
-    val PosterCardWidth = 135.dp
+    val CardWidth = 280.dp
+    val PosterCardWidth = 128.dp
     val CardImageToTextGap = 8.dp
     const val FocusScale = NovumFocusTokens.ButtonScale
-    val CardGap = 16.dp
+    val CardGap = 24.dp
     val FocusBleed = 12.dp
 
     /** 图下文字预算：卡名一行 + 元信息一行，或两行简介。 */

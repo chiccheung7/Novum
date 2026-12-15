@@ -38,4 +38,28 @@ class HomeBackdropGeometryTest {
         assertEquals(139f, bounds.first, 0.001f)
         assertEquals(0f to 0f, topProgress)
     }
+
+    @Test
+    fun backgroundHandoffReachesItsExitValueIndependentOfHeaderInset() {
+        val progress = visibleHeroBackdropProgress(-444f, 139f, 583f, 16f)
+        assertEquals(1f, progress.first, 0.001f)
+        assertEquals(HERO_EXIT_DISSOLVE, progress.second, 0.001f)
+    }
+
+    @Test
+    fun scrollingAndReversingUseTheSameContinuousPositionCurve() {
+        val forward = (0..444).map { offset ->
+            visibleHeroBackdropProgress(139f - offset, 139f, 583f, 16f)
+        }
+        val backward = (444 downTo 0).map { offset ->
+            visibleHeroBackdropProgress(139f - offset, 139f, 583f, 16f)
+        }
+        assertEquals(forward, backward.reversed())
+        assertEquals(1f to HERO_EXIT_DISSOLVE, forward.last())
+        forward.zipWithNext().forEach { (a, b) ->
+            assertTrue(b.first >= a.first && b.second >= a.second)
+            assertTrue("No frame may jump more than 1%", b.first - a.first < 0.01f)
+        }
+        assertEquals(0f, forward[16].first, 0.001f)
+    }
 }

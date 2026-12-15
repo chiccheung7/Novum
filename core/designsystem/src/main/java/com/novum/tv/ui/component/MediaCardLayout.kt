@@ -73,7 +73,7 @@ fun rememberMediaCardWidth(aspectRatio: Float = POSTER_ASPECT): Dp {
     }
 }
 
-/** 横卡行保留约一成的加宽，不再因四舍五入为四列而把新尺寸压回 271dp。 */
+/** 横卡行采用共享的目标卡宽，窄窗口最多占满内容区。 */
 fun mediaRowCardWidth(contentWidth: Dp, aspectRatio: Float): Dp =
     if (aspectRatio == POSTER_ASPECT) {
         mediaCardWidth(contentWidth)

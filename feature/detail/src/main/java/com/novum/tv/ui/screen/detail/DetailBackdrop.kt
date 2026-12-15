@@ -116,8 +116,8 @@ internal val DETAIL_BACKGROUND = Brush.horizontalGradient(
 
 private val TEXT_MASK = Brush.horizontalGradient(
     0f to NovumPalette.InkElevated.copy(alpha = .88f),
-    .38f to NovumPalette.InkElevated.copy(alpha = .79f),
-    .56f to NovumPalette.InkElevated.copy(alpha = .69f),
+    .38f to NovumPalette.InkElevated.copy(alpha = .74f),
+    .56f to NovumPalette.InkElevated.copy(alpha = .34f),
     .8f to NovumPalette.InkElevated.copy(alpha = .10f),
     1f to NovumPalette.InkElevated.copy(alpha = .04f),
 )

@@ -26,7 +26,7 @@ async function main() {
     const data = JSON.parse(await frame.locator('#novum-current-data').textContent());
     assert.equal(data.groups.length, 13, 'All 13 page groups are available');
     const states = data.groups.flatMap(group => group.states.map(state => ({ ...state, groupId: group.id })));
-    assert.equal(states.length, 56, 'All 56 current page states are available');
+    assert.equal(states.length, 62, 'All 62 current page states are available');
     for (const [groupId, id] of [['home', 'home-indicator'], ['settings', 'settings-home-order']]) {
       assert.ok(states.some(state => state.id === id && state.groupId === groupId), 'Missing preview ' + id);
     }

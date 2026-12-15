@@ -135,18 +135,22 @@ internal fun EpisodeStrip(
     onPreviewActiveChanged: (Boolean) -> Unit = {},
     showOverviewOnCards: Boolean = true,
     availableHeight: Dp? = null,
+    preview: (@Composable () -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     var headingHeight by remember { mutableStateOf(56.dp) }
+    var previewHeight by remember { mutableStateOf(0.dp) }
     val preferredCardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
     val titleHeight = with(density) { NovumType.CardTitle.lineHeight.toDp() } * 2
     val subtitleHeight = if (showOverviewOnCards) with(density) { NovumType.Caption.lineHeight.toDp() } * 2 else 0.dp
-    // Budget the complete focused card, including its two text lines and scale bleed.
-    // The 16:9 artwork gives up width on enlarged UI before either text line is clipped.
-    val cardWidth = availableHeight?.let {
-        minOf(preferredCardWidth, ((it - headingHeight - titleHeight - subtitleHeight -
-            NovumDimens.CardImageToTextGap - 12.dp) / (1f / LANDSCAPE_ASPECT + 0.1f)).coerceAtLeast(80.dp))
-    } ?: preferredCardWidth
+    // Keep enough width for two readable title lines. Short viewports crop the
+    // artwork vertically so the preview, heading and complete card stay visible.
+    val cardWidth = preferredCardWidth
+    val imageHeight = availableHeight?.let {
+        minOf(cardWidth / LANDSCAPE_ASPECT, (it - previewHeight - headingHeight - titleHeight - subtitleHeight -
+            NovumDimens.CardImageToTextGap - NovumFocusTokens.bleed(cardWidth) * 2).coerceAtLeast(1.dp))
+    } ?: (cardWidth / LANDSCAPE_ASPECT)
+    val cardAspectRatio = cardWidth / imageHeight
     val sectionVisibility = remember { BringIntoViewRequester() }
     var focusedEpisodeId by remember { mutableStateOf<String?>(null) }
     var seasonHasFocus by remember { mutableStateOf(false) }
@@ -154,7 +158,7 @@ internal fun EpisodeStrip(
     val seasonFocusBleed = NovumFocusTokens.bleed(seasonSelectorHeight, NovumFocusTokens.ButtonScale)
         .coerceAtLeast(NovumDimens.FocusBleed)
     val episodeUpFocus = if (selectedSeason != null && seasonFocus != null) seasonFocus else upFocus
-    LaunchedEffect(focusedEpisodeId, seasonHasFocus, cardWidth, headingHeight) {
+    LaunchedEffect(focusedEpisodeId, seasonHasFocus, imageHeight, headingHeight, previewHeight) {
         if (focusedEpisodeId != null || seasonHasFocus) {
             // Wait for both the new preview and the height-constrained card to measure.
             withFrameNanos { }
@@ -162,6 +166,9 @@ internal fun EpisodeStrip(
         }
     }
     Column(Modifier.bringIntoViewRequester(sectionVisibility).testTag("episode-strip")) {
+        if (preview != null) Box(Modifier.fillMaxWidth().onSizeChanged {
+            previewHeight = with(density) { it.height.toDp() }
+        }) { preview() }
         BoxWithConstraints(
             modifier = Modifier.fillMaxWidth().onSizeChanged {
                 headingHeight = with(density) { it.height.toDp() }
@@ -231,7 +238,7 @@ internal fun EpisodeStrip(
                 modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.FocusBleed),
                 horizontalArrangement = Arrangement.spacedBy(NovumDimens.CardGap),
             ) {
-                repeat(3) { NovumSkeletonCard(width = cardWidth, aspectRatio = LANDSCAPE_ASPECT) }
+                repeat(3) { NovumSkeletonCard(width = cardWidth, aspectRatio = cardAspectRatio) }
             }
         } else if (episodesEmpty) {
             Text(
@@ -342,6 +349,7 @@ internal fun EpisodeStrip(
                     EpisodeCard(
                         episode = episode,
                         width = cardWidth,
+                        aspectRatio = cardAspectRatio,
                         logoUrl = logoUrl,
                         showOverview = showOverviewOnCards,
                         // 页面根据当前选中集决定切换语境或起播。
@@ -390,8 +398,8 @@ internal fun EpisodeStrip(
  * 分集卡使用 [NovumCard] 的标准卡样式。
  *
  * 四处：
- * **卡文两行** = 「S01E03 · 集标题」/ 分集简介（**两行**省略）——剧集详情页
- *   信息块恒为剧集内容后，分集标题与简介只在卡下方展示
+ * **卡文两行**展示「S01E03 · 集标题」。详情页将简介放在选集区顶部预览中，
+ *   独立调用时可按需在卡下继续展示简介。
  * **卡图左上角**挂剧集 clearlogo（同剧共用），图上的文字标题不叠加
  * **卡图右上角**眼睛表示未看，绿色实心对勾表示已看。
  * **聚焦**由卡片标准描边表示；有进度的集显示进度条与剩余时长。
@@ -401,6 +409,7 @@ internal fun EpisodeStrip(
 private fun EpisodeCard(
     episode: Episode,
     width: Dp,
+    aspectRatio: Float,
     logoUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -426,6 +435,7 @@ private fun EpisodeCard(
         titleMaxLines = 2,
         alignTextStart = true,
         width = width,
+        aspectRatio = aspectRatio,
         // 未看眼睛、已看绿勾：形状和颜色均区分状态。
         badge = null,
         badgeIcon = if (episode.played) NovumIcons.CheckFilled else NovumIcons.Eye,

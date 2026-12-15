@@ -48,6 +48,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -680,26 +683,29 @@ internal fun PlayerStage(
         label = "playerControlsAlpha",
     )
 
-    // 自动隐藏：有交互就重置计时；焦点停在进度条上时不收起（用户正在调进度）
-    LaunchedEffect(controlsVisible, peeked, interactionTick, focusedItem, osdMenuState, versionPickEpisode) {
+    val windowInfo = LocalWindowInfo.current
+    val inputModeManager = LocalInputModeManager.current
+    var restoringFocus by remember { mutableStateOf(false) }
+    // 自动隐藏从窗口焦点交还、操作入口恢复之后开始计时。
+    LaunchedEffect(controlsVisible, peeked, interactionTick, focusedItem, osdMenuState, versionPickEpisode,
+        restoringFocus, windowInfo.isWindowFocused) {
         if (!controlsVisible && !peeked) return@LaunchedEffect
         if (osdMenuState != null || versionPickEpisode != null) return@LaunchedEffect
+        if (restoringFocus || !windowInfo.isWindowFocused) return@LaunchedEffect
         if (controlsVisible && focusedItem == ControlItem.Progress) return@LaunchedEffect
         delay(if (controlsVisible) CONTROLS_HIDE_MS else CONTROLS_PEEK_MS)
         controlsVisible = false
         peeked = false
     }
 
+    // 统一管理弹层关闭后的焦点，避免根节点和片尾浮钮在同一帧争抢焦点。
     fun requestPlayerFocus(requester: FocusRequester) {
-        try { requester.requestFocus() } catch (_: Throwable) {
-            // A queued handoff can outlive its focus target when the player UI changes.
-        }
+        runCatching { requester.requestFocus() }
     }
 
-    // 统一管理弹层关闭后的焦点，避免根节点和片尾浮钮在同一帧争抢焦点。
     val dialogVisible = playbackFailed || confirmExit || versionPickEpisode != null
     LaunchedEffect(player, controlsVisible, focusedItem, dialogVisible, drawerVisible, osdMenuState,
-        nextEpisodeFocusWindow, peeked) {
+        nextEpisodeFocusWindow, peeked, windowInfo.isWindowFocused) {
         if (drawerVisible || osdMenuState != null || dialogVisible) return@LaunchedEffect
         withFrameNanos { }
         val requester = when {
@@ -708,7 +714,24 @@ internal fun PlayerStage(
             nextEpisodeFocusWindow && !peeked -> nextEpisodeRequester
             else -> rootRequester
         }
-        requestPlayerFocus(requester)
+        restoringFocus = true
+        try {
+            // Popup removal and Android window focus restoration can span several frames.
+            repeat(30) {
+                withFrameNanos { }
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+                if (windowInfo.isWindowFocused && runCatching { requester.requestFocus() }.getOrDefault(false)) {
+                    interactionTick++
+                    return@LaunchedEffect
+                }
+            }
+            if (controlsVisible && windowInfo.isWindowFocused) {
+                focusedItem = ControlItem.PlayPause
+                requestPlayerFocus(requesters.getValue(ControlItem.PlayPause))
+            }
+        } finally {
+            restoringFocus = false
+        }
     }
 
     /**
@@ -827,11 +850,13 @@ internal fun PlayerStage(
             interactionTick++
         }
         fun menu(title: String, rows: List<PlayerOsdMenuOption>) =
-            PlayerOsdMenuContent(state.page, title, rows, state.restoreIndex)
+            PlayerOsdMenuContent(state.page, title, rows, state.restoreIndex, restoreKey = state.restoreKey)
 
         fun MutableList<PlayerOsdMenuOption>.child(label: String, page: PlayerOsdMenuPage, value: String? = null) {
             val index = size
-            add(PlayerOsdMenuOption(label, value, opensPage = true) { osdMenuState = state.push(page, index) })
+            add(PlayerOsdMenuOption(label, value, opensPage = true, key = page.name) {
+                osdMenuState = state.push(page, index, page.name)
+            })
         }
 
         @Composable
@@ -925,7 +950,7 @@ internal fun PlayerStage(
                 val text = state.page == PlayerOsdMenuPage.Subtitles
                 val tracks = if (text) textTracks.takeIf { list -> list.any { it.id != TEXT_OFF_ID } }.orEmpty() else audioTracks
                 val rows = tracks.map { option ->
-                    PlayerOsdMenuOption(option.label, option.codec, option.selected, option.supported) {
+                    PlayerOsdMenuOption(option.label, option.codec, option.selected, option.supported, key = option.id) {
                         if (selectManualTrack(player, option, text) { onRememberTrack(option, text) }) closeMenu()
                     }
                 }.toMutableList()
@@ -990,7 +1015,8 @@ internal fun PlayerStage(
                     PlayerOsdMenuOption(
                         version.displayLine(titlePrefix = prefix),
                         selected = selected, enabled = !versionSwitching,
-                        onDetails = { osdMenuState = state.push(PlayerOsdMenuPage.VersionDetails, index).copy(versionId = version.sourceId) },
+                        key = version.sourceId,
+                        onDetails = { osdMenuState = state.push(PlayerOsdMenuPage.VersionDetails, index, version.sourceId).copy(versionId = version.sourceId) },
                     ) {
                         closeMenu()
                         if (timelineLockedLive) notice = partyControlLocked
@@ -1019,9 +1045,10 @@ internal fun PlayerStage(
                     value = episode.runtimeMinutes?.let { stringResource(R.string.detail_minutes, it) },
                     selected = episode.id == currentEpisodeId,
                     opensPage = askVersion,
+                    key = episode.id,
                 ) {
                     if (askVersion && !timelineLockedLive) {
-                        osdMenuState = state.push(PlayerOsdMenuPage.EpisodeVersions, index).copy(episodeId = episode.id)
+                        osdMenuState = state.push(PlayerOsdMenuPage.EpisodeVersions, index, episode.id).copy(episodeId = episode.id)
                     } else {
                         closeMenu()
                         chooseEpisode(episode.id)

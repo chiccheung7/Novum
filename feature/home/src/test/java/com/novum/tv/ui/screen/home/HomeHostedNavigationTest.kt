@@ -82,7 +82,8 @@ class HomeHostedNavigationTest {
 
     @Test
     @OptIn(DelicateCoilApi::class)
-    fun fourResumeCardsFitUnderTheHeroAndUpReachesTheHeader() {
+    fun cinematicHomeKeepsLargeResumeCardsAndUpReachesTheHeader() {
+        val listState = LazyListState()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val original = SingletonImageLoader.get(context)
         val titles = listOf("末班列车", "风的边界", "山林之声", "远星计划")
@@ -135,20 +136,24 @@ class HomeHostedNavigationTest {
                 NovumTheme {
                     HomeNavigationFixture {
                         HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
-                            isPageVisible = false, onFavorite = { entry, _ -> favoriteId = entry.id })
+                            isPageVisible = false, listState = listState,
+                            onFavorite = { entry, _ -> favoriteId = entry.id })
                     }
                 }
             }
             val play = composeRule.onNodeWithText("立即播放")
             play.assertIsFocused()
-            composeRule.waitUntil(5_000) { loaded.containsAll(art.keys) && loaded.containsAll(logos.keys) }
+            composeRule.waitUntil(5_000) { loaded.containsAll(listOf(
+                "fixture://art0", "fixture://art1", "fixture://art2",
+                "fixture://clearlogo0", "fixture://clearlogo1",
+            )) }
             composeRule.mainClock.advanceTimeBy(800L)
-            titles.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
-            val last = composeRule.onNodeWithText("剩余 92 分钟", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
-            val image = composeRule.onNodeWithContentDescription(titles.last()).getUnclippedBoundsInRoot()
+            titles.take(2).forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+            val last = composeRule.onNodeWithText("剩余 70 分钟", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            val image = composeRule.onNodeWithContentDescription(titles.first()).getUnclippedBoundsInRoot()
             assertTrue("Time must sit inside the image above the progress bar", last.left >= image.left &&
                 last.top >= image.top && last.right <= image.right && last.bottom <= image.bottom - 9.dp)
-            assertTrue("The title must fit without scrolling", composeRule.onNodeWithText(titles.last()).getUnclippedBoundsInRoot().bottom <= 524.dp)
+            assertTrue("Resume cards must retain the shared landscape size", image.right - image.left >= 280.dp)
             savePreview("home-feature.png")
             play.performKeyInput { pressKey(Key.DirectionUp) }
             composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()
@@ -169,6 +174,21 @@ class HomeHostedNavigationTest {
             composeRule.onNodeWithContentDescription("推荐第 2 页，共 2 页").assertIsFocused()
                 .performKeyInput { pressKey(Key.DirectionCenter) }
             play.assertIsFocused()
+            composeRule.runOnIdle { runBlocking { listState.scrollToItem(0, 100) } }
+            composeRule.waitForIdle()
+            savePreview("home-scroll-transition.png")
+            composeRule.onNodeWithContentDescription(titles.first())
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+            val focusedCard = composeRule.onNodeWithContentDescription(titles.first())
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Focused resume card and caption must be fully inside the viewport", focusedCard.top >= 0.dp && focusedCard.bottom <= 540.dp)
+            composeRule.onNodeWithText(titles.first()).assertIsDisplayed()
+            savePreview("home-resume-focused.png")
+            composeRule.runOnIdle { runBlocking { listState.scrollToItem(0) } }
+            play.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+            savePreview("home-returned-to-feature.png")
         } finally {
             SingletonImageLoader.setUnsafe(original)
             loader.shutdown()

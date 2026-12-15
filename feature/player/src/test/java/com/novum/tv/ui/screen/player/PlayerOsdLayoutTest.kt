@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -59,6 +60,45 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PlayerOsdLayoutTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun bufferingArcHasClearPixelsAroundEveryRotatedEdge() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            NovumTheme {
+                Box(Modifier.fillMaxSize().background(NovumPalette.Ink)) {
+                    BufferingIndicator(true, Modifier.testTag("buffering-bounds"))
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(320)
+        val bounds = compose.onNodeWithTag("buffering-bounds").fetchSemanticsNode().boundsInRoot
+        val density = compose.density.density
+        assertEquals(36f * density, bounds.width, 1f)
+        assertEquals(36f * density, bounds.height, 1f)
+        repeat(4) {
+            compose.mainClock.advanceTimeBy(210)
+            compose.waitForIdle()
+            val bitmap = compose.onNodeWithTag("buffering-bounds").captureToImage().asAndroidBitmap()
+            // The full arc, rounded end caps and antialiasing must fit inside its bounds.
+            val background = bitmap.getPixel(0, 0)
+            var paintedPixels = 0
+            for (y in 1 until bitmap.height - 1) {
+                for (x in 1 until bitmap.width - 1) {
+                    if (bitmap.getPixel(x, y) != background) paintedPixels++
+                }
+            }
+            assertTrue("The rotating buffering arc must actually be drawn", paintedPixels > bitmap.width)
+            for (x in 0 until bitmap.width) {
+                assertEquals(background, bitmap.getPixel(x, 0))
+                assertEquals(background, bitmap.getPixel(x, bitmap.height - 1))
+            }
+            for (y in 0 until bitmap.height) {
+                assertEquals(background, bitmap.getPixel(0, y))
+                assertEquals(background, bitmap.getPixel(bitmap.width - 1, y))
+            }
+        }
+    }
 
     @Test
     fun playbackInfoToolsTimelineAndCenteredTransportUseTheNewTvLayout() {

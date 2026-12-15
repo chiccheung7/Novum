@@ -381,10 +381,15 @@ fun HomeContent(
             backdropProgressState.value.let { (f, g) -> f >= 1f && g >= 1f }
         }
     }
+    val heroAtRest by remember(backdropProgressState) {
+        derivedStateOf { backdropProgressState.value.first == 0f }
+    }
 
     // Stop both the timer and speculative requests while only the library rows are visible.
     val heroVisible = isPageVisible && !backdropGone && displayEntry != null
-    if (heroVisible) {
+    // Keep the scene stable throughout downward browsing and the reverse trip.
+    // Resume the carousel only after the feature has returned to its resting position.
+    if (heroVisible && heroAtRest) {
         PrefetchHeroBackdrops(pages, activePage)
         LaunchedEffect(pages, activePage, heroActionsHaveFocus, choosingHeroPage, heroRotateIdleMs) {
             if (pages.size < 2 || choosingHeroPage) return@LaunchedEffect
@@ -418,7 +423,9 @@ fun HomeContent(
     ) {
         // ---- 背景层：Hero 存在即常驻，自管理视差/变暗/溶解；滚深处整组
         //      alpha=0 时停止渲染（回顶自动恢复）----
-        if (!backdropGone && presented != null) {
+        // Keep the completed painter mounted while browsing. Returning upwards must
+        // reveal the same frame without a new image request or an empty crossfade.
+        if (presented != null) {
             FullScreenBackdrop(
                 entry = presented,
                 progress = backdropProgressState,
@@ -487,6 +494,7 @@ fun HomeContent(
                         showProgress = true,
                         showRating = false,
                         firstFocus = firstFocus.takeIf { fallbackToResume },
+                        upFocus = firstFocus.takeIf { presented != null },
                         resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
                         // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
                         // 电影条目照旧走普通详情

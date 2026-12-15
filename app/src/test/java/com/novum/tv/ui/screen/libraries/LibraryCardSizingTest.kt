@@ -36,7 +36,7 @@ class LibraryCardSizingTest {
     fun directoryFillsThreeLandscapeCardsAcrossThePageAndLoadingCardsMatch() {
         val loading = mutableStateOf(false)
         mount(960.dp, loading)
-        composeRule.onNodeWithContentDescription("测试库1").assertIsDisplayed().assertWidthIsEqualTo(270.667.dp)
+        composeRule.onNodeWithContentDescription("测试库1").assertIsDisplayed().assertWidthIsEqualTo(265.333.dp)
         val first = composeRule.onNodeWithContentDescription("测试库1").fetchSemanticsNode().boundsInRoot
         val third = composeRule.onNodeWithContentDescription("测试库3").fetchSemanticsNode().boundsInRoot
         val fourth = composeRule.onNodeWithContentDescription("测试库4").fetchSemanticsNode().boundsInRoot
@@ -46,7 +46,7 @@ class LibraryCardSizingTest {
         assertTrue("第四张卡应进入下一行", fourth.top > first.top)
 
         composeRule.runOnIdle { loading.value = true }
-        composeRule.onNodeWithTag("media-skeleton-card-0").assertIsDisplayed().assertWidthIsEqualTo(270.667.dp)
+        composeRule.onNodeWithTag("media-skeleton-card-0").assertIsDisplayed().assertWidthIsEqualTo(265.333.dp)
         val skeletonFirst = composeRule.onNodeWithTag("media-skeleton-card-0").fetchSemanticsNode().boundsInRoot
         val skeletonFourth = composeRule.onNodeWithTag("media-skeleton-card-3").fetchSemanticsNode().boundsInRoot
         assertEquals("加载与完成态首卡对齐", first.left, skeletonFirst.left, 1f)

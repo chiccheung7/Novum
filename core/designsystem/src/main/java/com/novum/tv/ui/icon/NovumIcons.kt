@@ -73,9 +73,12 @@ object NovumIcons {
     /** 播放（实心三角）。 */
     val Play: ImageVector by lazy {
         filled("novum_play") {
-            moveTo(8f, 5f)
-            lineTo(19f, 12f)
-            lineTo(8f, 19f)
+            moveTo(8f, 5.5f)
+            quadTo(8f, 4.7f, 8.8f, 5.2f)
+            lineTo(18.7f, 11.3f)
+            quadTo(19.8f, 12f, 18.7f, 12.7f)
+            lineTo(8.8f, 18.8f)
+            quadTo(8f, 19.3f, 8f, 18.5f)
             close()
         }
     }
@@ -128,10 +131,15 @@ object NovumIcons {
     /** 字幕（画框 + 两行字幕）。 */
     val Subtitle: ImageVector by lazy {
         stroked("novum_subtitle") {
-            moveTo(3.4f, 5.6f)
-            lineTo(20.6f, 5.6f)
-            lineTo(20.6f, 18.4f)
-            lineTo(3.4f, 18.4f)
+            moveTo(6f, 5.5f)
+            lineTo(18f, 5.5f)
+            quadTo(21f, 5.5f, 21f, 8.5f)
+            lineTo(21f, 15.5f)
+            quadTo(21f, 18.5f, 18f, 18.5f)
+            lineTo(6f, 18.5f)
+            quadTo(3f, 18.5f, 3f, 15.5f)
+            lineTo(3f, 8.5f)
+            quadTo(3f, 5.5f, 6f, 5.5f)
             close()
             moveTo(7f, 11.2f)
             lineTo(17f, 11.2f)

@@ -6,7 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -72,6 +72,7 @@ import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -342,6 +343,14 @@ private fun DetailBody(
     // 电影页翻页前的焦点探测
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    var navigationJob by remember { mutableStateOf<Job?>(null) }
+    var navigationDirection by remember { mutableStateOf<Key?>(null) }
+    fun navigate(direction: Key, action: suspend () -> Unit) {
+        if (navigationJob?.isActive == true && navigationDirection == direction) return
+        navigationJob?.cancel()
+        navigationDirection = direction
+        navigationJob = scope.launch { action() }
+    }
     // 分集双列行：切季后焦点要落到第一未看集（无则第一集）
     val firstUnplayedId = remember(state.episodes) {
         (state.episodes.firstOrNull { !it.played } ?: state.episodes.firstOrNull())?.id
@@ -362,17 +371,22 @@ private fun DetailBody(
                 if (event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
+                if ((event.key == Key.DirectionUp || event.key == Key.DirectionDown) &&
+                    navigationJob?.isActive == true && navigationDirection != event.key) {
+                    navigationJob?.cancel()
+                    restoreEpisodeFocus = false
+                }
                 when (event.key) {
                     // 焦点优先：先 moveFocus 探测；成功则消费（防双动作）。
                     // 失败时统一翻页滚动兜底。
                     Key.DirectionDown -> {
                         if (data.isSeries && informationHasFocus && (hasSeasonSelector || currentEpisode != null)) {
                             val target = if (hasSeasonSelector) seasonFocus else contextEpisodeFocus
-                            scope.launch {
-                                listState.scrollToItem(1)
+                            navigate(Key.DirectionDown) {
+                                listState.animateScrollToItem(1)
                                 repeat(4) {
                                     withFrameNanos { }
-                                    if (runCatching { target.requestFocus() }.getOrDefault(false)) return@launch
+                                    if (runCatching { target.requestFocus() }.getOrDefault(false)) return@navigate
                                 }
                             }
                             return@onPreviewKeyEvent true
@@ -380,11 +394,11 @@ private fun DetailBody(
                         if ((data.isSeries && episodeSectionHasFocus && episodePreviewActive ||
                                 !data.isSeries && informationHasFocus) &&
                             cast.any { it.id != null }) {
-                            scope.launch {
-                                listState.scrollToItem(if (data.isSeries) 2 else 1)
+                            navigate(Key.DirectionDown) {
+                                listState.animateScrollToItem(if (data.isSeries) 2 else 1)
                                 repeat(3) {
                                     withFrameNanos { }
-                                    if (runCatching { castFocus.requestFocus() }.getOrDefault(false)) return@launch
+                                    if (runCatching { castFocus.requestFocus() }.getOrDefault(false)) return@navigate
                                 }
                             }
                             return@onPreviewKeyEvent true
@@ -393,25 +407,25 @@ private fun DetailBody(
                         val moved = focusManager.moveFocus(FocusDirection.Down)
                         if (moved) return@onPreviewKeyEvent true
                         if (!listState.canScrollForward) return@onPreviewKeyEvent false
-                        scope.launch { listState.scrollBy(scrollStepPx.toFloat()) }
+                        navigate(Key.DirectionDown) { listState.animateScrollBy(scrollStepPx.toFloat()) }
                         true
                     }
 
                     Key.DirectionUp -> {
                         if (data.isSeries && castHasFocus && currentEpisode != null) {
                             restoreEpisodeFocus = true
-                            scope.launch {
-                                listState.scrollToItem(1)
+                            navigate(Key.DirectionUp) {
+                                listState.animateScrollToItem(1)
                             }
                             return@onPreviewKeyEvent true
                         }
                         if ((!data.isSeries && castHasFocus) ||
                             (data.isSeries && episodeSectionHasFocus && (!episodePreviewActive || !hasSeasonSelector))) {
-                            scope.launch {
-                                listState.scrollToItem(0)
+                            navigate(Key.DirectionUp) {
+                                listState.animateScrollToItem(0)
                                 repeat(4) {
                                     withFrameNanos { }
-                                    if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) return@launch
+                                    if (runCatching { playFocus.requestFocus() }.getOrDefault(false)) return@navigate
                                 }
                             }
                             return@onPreviewKeyEvent true
@@ -419,7 +433,7 @@ private fun DetailBody(
                         val moved = focusManager.moveFocus(FocusDirection.Up)
                         if (moved) return@onPreviewKeyEvent true
                         if (!listState.canScrollBackward) return@onPreviewKeyEvent false
-                        scope.launch { listState.scrollBy(-scrollStepPx.toFloat()) }
+                        navigate(Key.DirectionUp) { listState.animateScrollBy(-scrollStepPx.toFloat()) }
                         true
                     }
 
@@ -573,8 +587,15 @@ private fun DetailBody(
                             onRetry = onRetryEpisodes,
                             upFocus = playFocus,
                             onPreviewActiveChanged = { episodePreviewActive = it },
-                            showOverviewOnCards = true,
+                            showOverviewOnCards = false,
                             availableHeight = episodeHeightBudget,
+                            preview = {
+                                EpisodeBrowsePreview(
+                                    title = data.title,
+                                    episode = currentEpisode,
+                                    tight = detailViewportHeight < 440.dp,
+                                )
+                            },
                         )
                     }
                 }
@@ -689,6 +710,30 @@ private const val ASK_STRATEGY = "ask"
 
 /** 详情页翻页步长：约半屏，保证每按一次都能看到新的整段内容。 */
 private val DETAIL_SCROLL_STEP = 340.dp
+
+/** The preview and episodes share one reveal rectangle, so moving between cards
+ * never scrolls the information they update above the viewport. */
+@Composable
+private fun EpisodeBrowsePreview(title: String, episode: Episode?, tight: Boolean) {
+    Column(
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (tight) 90.dp else 110.dp).testTag("detail-episode-preview")
+            .padding(horizontal = NovumDimens.SafeHorizontal, vertical = 12.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(title, style = NovumType.CardTitle, color = NovumPalette.PaperMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        episode?.let {
+            Text("%d · %d　%s".format(it.seasonIndex, it.index, it.title), style = NovumType.BodyStrong, color = NovumPalette.Paper,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("detail-episode-preview-title"))
+            it.overview?.takeIf(String::isNotBlank)?.let { overview ->
+                Text(overview, style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
+                    maxLines = if (tight) 1 else 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("detail-episode-preview-overview"))
+            }
+        }
+    }
+}
 
 
 /** Content-details template: title, metadata, short synopsis, then the quick actions. */

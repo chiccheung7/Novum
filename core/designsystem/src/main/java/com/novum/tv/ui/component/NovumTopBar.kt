@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Tab
 import androidx.tv.material3.TabDefaults
 import androidx.tv.material3.TabRow
-import androidx.tv.material3.TabRowDefaults
 import androidx.tv.material3.Text
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,6 +55,7 @@ import kotlinx.coroutines.launch
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumType
 
 /** The header and page content share one focus owner and one scroll position. */
@@ -211,25 +211,22 @@ fun NovumTopBar(
             containerColor = Color.Transparent,
             contentColor = NovumPalette.Paper,
             separator = { Spacer(Modifier.width(4.dp)) },
-            indicator = { positions, hasFocus ->
-                val indicatedTab = if (hasFocus) latestRequestedTab else current
-                positions.getOrNull(tabs.indexOf(indicatedTab))?.let { position ->
-                    // The stock spring follows ordinary presses. During a held
-                    // key the capsule follows actual focus in the same frame,
-                    // instead of leaving a white trail across intermediate tabs.
-                    key(if (repeatNavigation) latestRequestedTab else null) {
-                        TabRowDefaults.PillIndicator(
-                            currentTabPosition = position,
-                            doesTabRowHaveFocus = hasFocus,
-                            activeColor = if (indicatedTab == current) NovumPalette.Accent else NovumPalette.Paper,
-                            inactiveColor = NovumPalette.RowSelected,
-                        )
-                    }
-                }
-            },
+            // Each capsule owns its focus surface. A travelling indicator can
+            // arrive after Tab has already inverted its text colour.
+            indicator = { _, _ -> },
         ) {
             tabs.forEachIndexed { index, target ->
                 key(target) {
+                    var focused by remember { mutableStateOf(false) }
+                    // Switch the two colours in one composition. Interpolating
+                    // opposing colours passes through a low-contrast midpoint
+                    // and leaves fading capsules behind held directional keys.
+                    val background = when {
+                        focused -> NovumPalette.Paper
+                        current == target -> NovumPalette.RowSelected
+                        else -> Color.Transparent
+                    }
+                    val foreground = if (focused) NovumPalette.ControlInk else NovumPalette.ControlLabel
                     val label = when (target) {
                         NovumNavTab.Home -> stringResource(R.string.top_nav_home)
                         NovumNavTab.Libraries -> stringResource(R.string.library_title)
@@ -289,6 +286,7 @@ fun NovumTopBar(
                         },
                         modifier = Modifier
                             .heightIn(min = tabHeight)
+                            .onFocusChanged { focused = it.isFocused }
                             .focusRequester(tabFocus.getValue(target))
                             .focusRequester(
                                 if (current == target && selectedTabFocus != null) selectedTabFocus
@@ -316,17 +314,20 @@ fun NovumTopBar(
                             contentColor = NovumPalette.ControlLabel,
                             inactiveContentColor = NovumPalette.ControlLabel,
                             selectedContentColor = NovumPalette.Accent,
-                            focusedContentColor = NovumPalette.ControlInk,
-                            focusedSelectedContentColor = NovumPalette.SelectedInk,
+                            focusedContentColor = NovumPalette.ControlLabel,
+                            focusedSelectedContentColor = NovumPalette.ControlLabel,
                         ),
                     ) {
                         Box(
-                            modifier = Modifier.height(tabHeight).padding(horizontal = 14.dp),
+                            modifier = Modifier.height(tabHeight)
+                                .background(background, NovumShapes.Pill)
+                                .padding(horizontal = 14.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = label,
                                 style = NovumType.Button,
+                                color = foreground,
                                 maxLines = 1,
                             )
                         }
