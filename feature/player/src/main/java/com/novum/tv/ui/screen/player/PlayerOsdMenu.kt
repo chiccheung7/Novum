@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -163,7 +164,7 @@ internal fun PlayerOsdAnchoredMenu(
                         Box(viewport) { content.settings.invoke(initialFocus) }
                         return@NovumFocusScrollScope
                     }
-                    var focusedIndex by remember { mutableStateOf(initial) }
+                    var focusedIndex by remember { mutableIntStateOf(initial) }
                     LazyColumn(
                         state = listState,
                         modifier = viewport,
