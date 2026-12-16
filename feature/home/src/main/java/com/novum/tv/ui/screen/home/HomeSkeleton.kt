@@ -73,7 +73,9 @@ fun HomeSkeleton(modifier: Modifier = Modifier) {
                     NovumSkeletonBlock(width = 144.dp, height = 28.dp)
                     Row(
                         modifier = Modifier.padding(vertical = NovumDimens.FocusBleed),
-                        horizontalArrangement = Arrangement.spacedBy(NovumDimens.CardGap),
+                        horizontalArrangement = Arrangement.spacedBy(
+                            if (aspect == POSTER_ASPECT) NovumDimens.CardGap else HOME_RESUME_CARD_GAP,
+                        ),
                     ) {
                         val poster = aspect == POSTER_ASPECT
                         val columns = if (poster) mediaGridColumns(contentWidth.value) else homeResumeColumns(contentWidth)

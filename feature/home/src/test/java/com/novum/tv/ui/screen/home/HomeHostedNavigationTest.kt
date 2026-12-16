@@ -82,7 +82,7 @@ class HomeHostedNavigationTest {
 
     @Test
     @OptIn(DelicateCoilApi::class)
-    fun cinematicHomeKeepsLargeResumeCardsAndUpReachesTheHeader() {
+    fun cinematicHomeRestoresFourResumeCardsAndUpReachesTheHeader() {
         val listState = LazyListState()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val original = SingletonImageLoader.get(context)
@@ -148,12 +148,16 @@ class HomeHostedNavigationTest {
                 "fixture://clearlogo0", "fixture://clearlogo1",
             )) }
             composeRule.mainClock.advanceTimeBy(800L)
-            titles.take(2).forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
+            titles.forEach { composeRule.onNodeWithContentDescription(it).assertIsDisplayed() }
             val last = composeRule.onNodeWithText("剩余 70 分钟", useUnmergedTree = true).getUnclippedBoundsInRoot()
             val image = composeRule.onNodeWithContentDescription(titles.first()).getUnclippedBoundsInRoot()
             assertTrue("Time must sit inside the image above the progress bar", last.left >= image.left &&
                 last.top >= image.top && last.right <= image.right && last.bottom <= image.bottom - 9.dp)
-            assertTrue("Resume cards must retain the shared landscape size", image.right - image.left >= 280.dp)
+            assertEquals("Resume cards restore the v0.3.0 size", 199f,
+                (image.right - image.left).value, .5f)
+            val fourth = composeRule.onNodeWithContentDescription(titles.last()).getUnclippedBoundsInRoot()
+            assertEquals("All four cards share one row", image.top.value, fourth.top.value, .5f)
+            assertEquals("The fourth card ends at the safe area", 902f, fourth.right.value, .5f)
             savePreview("home-feature.png")
             play.performKeyInput { pressKey(Key.DirectionUp) }
             composeRule.onNodeWithContentDescription("首页").assertIsFocused().assertIsDisplayed()

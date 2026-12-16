@@ -30,6 +30,7 @@ import com.novum.tv.ui.component.POSTER_ASPECT
 import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumRow
 import com.novum.tv.ui.component.cardRequestSize
+import com.novum.tv.ui.component.mediaGridCardWidth
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.theme.NovumDimens
 
@@ -70,6 +71,7 @@ internal fun HomeSectionRow(
         title = rowTitle(),
         // 卡片可见边缘统一落在 [NovumDimens.SafeHorizontal] 对齐线上（出血留在 padding 内）
         edgePadding = NovumDimens.SafeHorizontal,
+        itemSpacing = HOME_RESUME_CARD_GAP,
         // 与 EntryCard 选图同口径：预取的图 = 显示的图
         prefetchUrl = { it.imageUrl ?: it.posterUrl },
         prefetchSize = prefetchSize,
@@ -243,13 +245,18 @@ private fun EntryCard(
     )
 }
 
-/** Match episode cards instead of shrinking four resume cards into the first screen. */
-internal fun homeResumeCardWidth(width: Dp) = NovumDimens.CardWidth.coerceAtMost(width.coerceAtLeast(1.dp))
+/** Preserve the v0.3.0 resume layout without changing other landscape rows. */
+internal val HOME_RESUME_CARD_GAP = 16.dp
 
-/** Skeleton includes the trailing peek that indicates horizontal browsing. */
-internal fun homeResumeColumns(width: Dp): Int = kotlin.math.ceil(
-    (width + NovumDimens.CardGap).value / (homeResumeCardWidth(width) + NovumDimens.CardGap).value,
-).toInt().coerceAtLeast(1)
+internal fun homeResumeColumns(width: Dp) = when {
+    width < 320.dp -> 1
+    width < 500.dp -> 2
+    width < 720.dp -> 3
+    else -> 4
+}
+
+internal fun homeResumeCardWidth(width: Dp) =
+    mediaGridCardWidth(width, homeResumeColumns(width), HOME_RESUME_CARD_GAP)
 
 @Composable
 private fun rowTitle(): String = stringResource(R.string.home_row_resume)

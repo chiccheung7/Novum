@@ -548,16 +548,20 @@ class DetailScreenFocusTest {
         assertTrue("卡文不得被下一张卡覆盖", titleBounds.left >= host.left && titleBounds.right <= host.right)
         val artwork = composeRule.onNodeWithContentDescription(label).getUnclippedBoundsInRoot()
         assertTrue("卡图及焦点上缘必须完整可见", artwork.top >= heading.bottom && artwork.bottom <= titleBounds.top)
-        assertTrue("小窗口仍需保留长标题的卡片宽度", titleBounds.right - titleBounds.left >= 279.dp)
-        if (uiScale == 1f) {
-            assertEquals("标准电视画布保持16比9卡图", 16f / 9f,
-                (artwork.right - artwork.left).value / (artwork.bottom - artwork.top).value, .02f)
-        }
-
-        val preview = composeRule.onNodeWithTag("detail-episode-preview").assertIsDisplayed().getUnclippedBoundsInRoot()
-        assertTrue("选集预览必须完整可见", preview.top >= host.top && preview.bottom <= heading.top)
+        assertEquals("各级界面缩放均保持16比9卡图", 16f / 9f,
+            (artwork.right - artwork.left).value / (artwork.bottom - artwork.top).value, .02f)
+        composeRule.onNodeWithTag("detail-episode-preview").assertDoesNotExist()
+        val overview = composeRule.onNode(
+            hasText("第二集简介。".repeat(20)) and hasAnyAncestor(hasTestTag("episode-strip")),
+            useUnmergedTree = true,
+        ).assertIsDisplayed()
+        val overviewLayouts = mutableListOf<TextLayoutResult>()
+        overview.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(overviewLayouts) }
+        assertEquals("卡下简介保留两行", 2, overviewLayouts.single().lineCount)
+        val overviewBounds = overview.getUnclippedBoundsInRoot()
+        assertTrue("简介应位于集标题下方", overviewBounds.top >= titleBounds.bottom)
+        assertTrue("两行简介必须完整留在电视画布内", overviewBounds.bottom <= host.bottom)
         savePreview("detail-series-episodes-${(uiScale * 100).toInt()}")
-        composeRule.onNodeWithTag("detail-episode-preview-title").assertTextEquals("1 · 2　" + longTitle)
         composeRule.onNodeWithContentDescription(label).performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionUp) }
@@ -652,7 +656,7 @@ class DetailScreenFocusTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun episodeBrowseKeepsSelectedInformationVisibleAndRestoresTheSelectedCardOnReentry() {
+    fun episodeBrowseScrollsPastTheContentDetailsHeroAndRestoresTheSelectedCardOnReentry() {
         val episodes = listOf(
             Episode("first", "第一集", 1, 1, false, 0L, 45, "fixture://first", overview = "第一集简介"),
             Episode("second", "第二集", 1, 2, true, 0L, 42, "fixture://second", overview = "第二集简介"),
@@ -701,8 +705,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused().assertIsDisplayed()
-        composeRule.onNodeWithTag("detail-episode-preview-title").assertIsDisplayed().assertTextEquals("1 · 2　第二集")
-        composeRule.onNodeWithTag("detail-episode-preview-overview").assertIsDisplayed().assertTextEquals("第二集简介")
+        composeRule.onNodeWithTag("detail-episode-preview").assertDoesNotExist()
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
         val secondPixel = backdropPixel()

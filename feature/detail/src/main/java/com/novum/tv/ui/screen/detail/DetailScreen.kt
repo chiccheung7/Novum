@@ -587,15 +587,8 @@ private fun DetailBody(
                             onRetry = onRetryEpisodes,
                             upFocus = playFocus,
                             onPreviewActiveChanged = { episodePreviewActive = it },
-                            showOverviewOnCards = false,
+                            showOverviewOnCards = true,
                             availableHeight = episodeHeightBudget,
-                            preview = {
-                                EpisodeBrowsePreview(
-                                    title = data.title,
-                                    episode = currentEpisode,
-                                    tight = detailViewportHeight < 440.dp,
-                                )
-                            },
                         )
                     }
                 }
@@ -710,30 +703,6 @@ private const val ASK_STRATEGY = "ask"
 
 /** 详情页翻页步长：约半屏，保证每按一次都能看到新的整段内容。 */
 private val DETAIL_SCROLL_STEP = 340.dp
-
-/** The preview and episodes share one reveal rectangle, so moving between cards
- * never scrolls the information they update above the viewport. */
-@Composable
-private fun EpisodeBrowsePreview(title: String, episode: Episode?, tight: Boolean) {
-    Column(
-        modifier = Modifier.fillMaxWidth().heightIn(min = if (tight) 90.dp else 110.dp).testTag("detail-episode-preview")
-            .padding(horizontal = NovumDimens.SafeHorizontal, vertical = 12.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(title, style = NovumType.CardTitle, color = NovumPalette.PaperMuted,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-        episode?.let {
-            Text("%d · %d　%s".format(it.seasonIndex, it.index, it.title), style = NovumType.BodyStrong, color = NovumPalette.Paper,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("detail-episode-preview-title"))
-            it.overview?.takeIf(String::isNotBlank)?.let { overview ->
-                Text(overview, style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
-                    maxLines = if (tight) 1 else 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("detail-episode-preview-overview"))
-            }
-        }
-    }
-}
 
 
 /** Content-details template: title, metadata, short synopsis, then the quick actions. */
