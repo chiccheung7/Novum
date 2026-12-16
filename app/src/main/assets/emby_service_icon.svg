@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Geometric redraw of the Emby service mark for small TV controls.
+     Reference https://emby.media/android-chrome-192x192.png.
+     The Emby trademark belongs to its owner and identifies the connection target. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+  <path fill="#52B54B" d="M90,0 L134,44 L141,37 L192,90 L149,134 L156,141 L101,192 L58,149 L51,156 L0,103 L44,59 L37,52 Z"/>
+  <path fill="#FFFFFF" d="M74,60 L136,96 L74,132 Z"/>
+</svg>

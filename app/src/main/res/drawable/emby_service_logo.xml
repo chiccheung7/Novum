@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from assets/emby_service_icon.svg by tools/brand/generate-service-logos.py. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="32dp" android:height="32dp"
+    android:viewportWidth="192" android:viewportHeight="192">
+    <path android:pathData="M90,0 L134,44 L141,37 L192,90 L149,134 L156,141 L101,192 L58,149 L51,156 L0,103 L44,59 L37,52 Z"
+        android:fillColor="#52B54B" />
+    <path android:pathData="M74,60 L136,96 L74,132 Z"
+        android:fillColor="#FFFFFF" />
+</vector>

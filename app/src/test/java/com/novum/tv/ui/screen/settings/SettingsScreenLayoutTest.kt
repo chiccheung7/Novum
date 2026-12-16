@@ -25,8 +25,10 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -107,6 +109,48 @@ class SettingsScreenLayoutTest {
         savePreview("current-settings-danmaku.png")
         selectSection("关于")
         savePreview("current-settings-about.png")
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun scrollingEitherSettingsPaneKeepsTheNavigationTabsFixed() {
+        showSettings(width = 640, height = 360, includeNavigation = true,
+            startSection = null, snapshot = AppSettings(danmuEnabled = true))
+        val header = composeRule.onNodeWithContentDescription("设置").assertIsDisplayed()
+        header.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        val headerBounds = header.fetchSemanticsNode().boundsInRoot
+        val account = composeRule.onNode(hasText("账户信息") and hasClickAction()).assertIsFocused()
+        val accountTop = account.getUnclippedBoundsInRoot().top
+        fun assertHeaderFixed() {
+            header.assertIsDisplayed()
+            val bounds = header.fetchSemanticsNode().boundsInRoot
+            assertEquals("The settings tab keeps its top position", headerBounds.top, bounds.top, 0.5f)
+            assertEquals("The settings tab remains completely visible", headerBounds.height, bounds.height, 0.5f)
+        }
+        listOf("首页与外观", "播放设置", "字幕与弹幕", "关于").forEach { label ->
+            composeRule.onNode(hasClickAction() and isFocused())
+                .performKeyInput { pressKey(Key.DirectionDown) }
+            composeRule.onNode(hasText(label) and hasClickAction()).assertIsFocused().assertIsDisplayed()
+            assertHeaderFixed()
+        }
+        assertTrue("The sidebar itself must scroll to reveal its last category",
+            account.getUnclippedBoundsInRoot().top < accountTop)
+        composeRule.onNode(hasText("关于") and hasClickAction())
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNode(hasText("字幕与弹幕") and hasClickAction()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("默认开启字幕").assertIsFocused()
+            .performKeyInput { repeat(10) { pressKey(Key.DirectionDown) } }
+        composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
+        assertHeaderFixed()
+        composeRule.onNodeWithContentDescription("密度").performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNode(hasText("字幕与弹幕") and hasClickAction()).assertIsFocused()
+            .performKeyInput { repeat(3) { pressKey(Key.DirectionUp) } }
+        account.assertIsFocused().assertIsDisplayed()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        header.assertIsFocused().assertIsDisplayed()
+        assertHeaderFixed()
     }
 
     @Test
@@ -636,7 +680,7 @@ class SettingsScreenLayoutTest {
                             CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
                                 SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines,
                                     modifier = Modifier.fillMaxSize().novumTabContentFocus())
-                                NovumBrowseHeader(NovumNavTab.Settings, {}, nativeFeaturesAvailable = true)
+                                NovumBrowseHeader(NovumNavTab.Settings, {}, nativeFeaturesAvailable = viewModel.nativeFeaturesAvailable)
                             }
                         } else {
                             SettingsScreen(onBack, onLoggedOut, viewModel = viewModel, linePickerViewModel = lines)

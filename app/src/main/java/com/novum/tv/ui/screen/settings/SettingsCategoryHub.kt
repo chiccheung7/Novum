@@ -28,7 +28,6 @@ import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumInitialFocus
-import com.novum.tv.ui.component.NovumTabScrollBinding
 import com.novum.tv.ui.component.novumListItemBorder
 import com.novum.tv.ui.component.novumListItemColors
 import com.novum.tv.ui.icon.NovumIcons
@@ -50,7 +49,8 @@ internal fun SettingsCategoryHub(
     }
     val focusManager = LocalFocusManager.current
     val scrollState = rememberScrollState()
-    NovumTabScrollBinding(scrollState)
+    // This pane scrolls independently below the persistent navigation row.
+    // Binding its offset to the browse header would move the tabs with the sidebar.
     val entrySection = remember { selectedSection }
     NovumInitialFocus(sectionFocusers.getValue(entrySection))
 

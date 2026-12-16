@@ -16,4 +16,4 @@ node tools/brand/generate.cjs
 
 ## 服务标识
 
-登录页使用三个服务的官方标识。[Jellyfin 图标](https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/SVG/icon-transparent.svg) 由 Jellyfin 贡献者创作，按 [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt) 分发，仅将 SVG 等比例导出为透明 PNG，保留原色。Emby 图标来自 [Emby 官网](https://emby.media/android-chrome-192x192.png)，UHDNow 图标来自 [UHDNow 官网](https://uhdnow.com/pwa/v1/icon-512.png)。这些商标只用于说明连接目标，不属于 Novum 许可，也不表示服务方背书。
+登录页使用三个服务的矢量标识。[Jellyfin 图标](https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/SVG/icon-transparent.svg) 由 Jellyfin 贡献者创作，按 [CC BY-SA 4.0](licenses/CC-BY-SA-4.0.txt) 分发，保留原始 SVG 路径与渐变。Emby 参考 [Emby 官网图标](https://emby.media/android-chrome-192x192.png) 重绘几何轮廓，UHDNow 参考 [UHDNow 官网图标](https://uhdnow.com/pwa/v1/icon-512.png) 重绘 U 字与播放符号，省略小尺寸下难以辨认的纹理和细高光。后两者为项目内的矢量重绘。母版存放在 `app/src/main/assets/*_service_icon.svg`，运行 `python tools/brand/generate-service-logos.py` 生成 Android VectorDrawable，直接用于登录页并随界面比例缩放。这些商标只用于说明连接目标，不属于 Novum 许可，也不表示服务方背书。
