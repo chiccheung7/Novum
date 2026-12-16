@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -67,6 +69,7 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.Episode
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopMediaRepository
@@ -180,6 +183,185 @@ class DetailScreenFocusTest {
     }
 
     @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun defaultEpisodeOverviewOpensItsCompleteTextWhenTheSeriesHasNoOverview() {
+        val overview = "未寄出的信让邮差重返故乡，第一集的完整简介应在默认播放目标尚未手动选中时也能阅读。"
+        val episode = Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = overview)
+        val viewModel = mountSeriesFixture(series().copy(overview = null), listOf(episode))
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals("默认入口未设置手动选集语境", null, viewModel.state.value.episodeContextId)
+            assertEquals("e1", viewModel.state.value.currentEpisode?.id)
+        }
+        composeRule.onNodeWithTag("detail-preview-overview").assertDoesNotExist()
+        val action = composeRule.onNodeWithContentDescription("展开简介").assertIsDisplayed()
+        action.performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("剧情简介").assertIsDisplayed()
+        composeRule.onNodeWithText("S01E01 · 第一集\n$overview").assertIsDisplayed()
+        composeRule.onNodeWithText("关闭").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        action.assertIsFocused()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun expandedSeriesOverviewRetainsBothFullSummariesAndFollowsTheSelectedEpisode() {
+        val seriesOverview = "灯塔重新亮起后，邮差踏上寻找旧友的旅程。".repeat(30)
+        val secondOverview = "第二集里他发现了新的线索，并继续调查岛上的秘密。".repeat(30)
+        val episodes = listOf(
+            Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = "第一集专属简介"),
+            Episode("e2", "第二集", 1, 2, false, 0L, 45, null, overview = secondOverview),
+        )
+        mountSeriesFixture(series().copy(overview = seriesOverview), episodes)
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals(seriesOverview)
+        val action = composeRule.onNodeWithContentDescription("展开简介").assertIsDisplayed()
+        action.performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        val expected = "测试剧集\n$seriesOverview\n\nS01E02 · 第二集\n$secondOverview"
+        val body = composeRule.onNodeWithText(expected).assertIsDisplayed()
+        val initialRange = body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("两种长简介的全文需要可滚动正文", initialRange.maxValue() > 0f)
+        composeRule.onNodeWithText("关闭").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        assertTrue("遥控器下键可以继续阅读当前集的完整简介",
+            body.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value() > 0f)
+        body.assertTextEquals(expected)
+        composeRule.onNodeWithText("关闭").performKeyInput { pressKey(Key.DirectionCenter) }
+        action.assertIsFocused()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun fullSeriesMetadataAndAllPlaybackActionsFitWithTheCompleteEpisodeCardOnTheFirstScreen() {
+        val versions = listOf(
+            MediaVersionOption("source-4k", resolution = "4K", dynamicRange = "HDR10", bitrate = "45 Mbps"),
+            MediaVersionOption("source-hd", resolution = "1080p", dynamicRange = "SDR", bitrate = "12 Mbps"),
+        )
+        val title = "表面心连心背后玩脑筋的全新旅程"
+        val episodeOverview = "邮差带着新的线索重返灯塔，寻找失踪多年的朋友。".repeat(12)
+        val episodes = listOf(Episode(
+            "e1", title, 1, 1, false, 90_000L, 45, "fixture://first", overview = episodeOverview,
+            audioFormat = "EAC3", audioProfile = "Dolby Atmos", versions = versions,
+        ))
+        mountSeriesFixture(
+            series().copy(
+                year = 2026, rating = 8.6f, officialRating = "TV-MA", resolution = "4K",
+                status = "Continuing", genres = listOf("剧情", "悬疑"),
+                videoFormats = listOf("Dolby Vision", "HDR10"), audioFormat = "AC3",
+                overview = "剧集简介", logoUrl = "fixture://series-logo", backdropUrl = "fixture://series",
+            ),
+            episodes,
+            seasons = listOf(Season("season", "第一季", 1, 1), Season("season-2", "第二季", 2, 1)),
+        )
+        assertSeriesFirstScreen("播放 S01E01", "detail-preview-logo")
+        composeRule.onNodeWithTag("detail-preview-title")
+            .assertTextEquals("2026 · 剧集 · TV-MA · 4K · 45 分钟 · 8.6 · 2 季 · 连载中")
+        composeRule.onNodeWithTag("detail-preview-meta")
+            .assertTextEquals("剧情 · 悬疑 · Dolby Vision · HDR10 · Dolby Atmos · E-AC3")
+        listOf("detail-preview-title", "detail-preview-meta").forEach { tag ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse("实际元信息不能被两行上限截掉", layouts.single().hasVisualOverflow)
+        }
+        val host = composeRule.onNodeWithTag("detail-test-host").getUnclippedBoundsInRoot()
+        val play = composeRule.onNodeWithText("播放 S01E01").assertIsFocused().getUnclippedBoundsInRoot()
+        listOf("从头播放", "收藏", "标为已看", "展开简介", "选择版本").forEach { description ->
+            val bounds = composeRule.onNodeWithContentDescription(description).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$description 与播放按钮同行完整可用",
+                bounds.left >= host.left && bounds.right <= host.right &&
+                    bounds.top >= host.top && bounds.bottom <= host.bottom)
+            assertEquals("所有动作应留在同一行", (play.top + play.bottom).value / 2f,
+                (bounds.top + bounds.bottom).value / 2f, 1f)
+        }
+        val before = seriesFirstScreenBounds("播放 S01E01", "detail-preview-logo")
+        composeRule.onNodeWithText("播放 S01E01").performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        val cardLabel = "S01E01 · $title"
+        composeRule.onNodeWithContentDescription(cardLabel).assertIsFocused().assertIsDisplayed()
+        assertSeriesFirstScreenUnmoved(before, "播放 S01E01", "detail-preview-logo")
+        listOf(cardLabel, episodeOverview).forEach { label ->
+            val node = composeRule.onNode(hasText(label) and hasAnyAncestor(hasTestTag("episode-strip")), useUnmergedTree = true)
+                .assertIsDisplayed()
+            val bounds = node.getUnclippedBoundsInRoot()
+            assertTrue("完整集标题和两行简介均在首屏内", bounds.top >= host.top && bounds.bottom <= host.bottom)
+            val layouts = mutableListOf<TextLayoutResult>()
+            node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("卡下信息继续保留两行", 2, layouts.single().lineCount)
+            if (label == cardLabel) assertFalse("两行长标题必须完整", layouts.single().hasVisualOverflow)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun oversizedInformationFallsBackToScrollingForEpisodeFocusAndCancelsItWhenDirectionReverses() {
+        val episode = Episode(
+            "e1", "第一集", 1, 1, false, 90_000L, 45, null,
+            overview = "邮差重新踏上寻找灯塔的旅程。".repeat(10),
+            audioFormat = "EAC3", audioProfile = "Dolby Atmos",
+            versions = listOf(MediaVersionOption("source-4k", label = "4K HDR"), MediaVersionOption("source-hd", label = "1080p")),
+        )
+        mountSeriesFixture(
+            series().copy(
+                title = "寻找远方灯塔和失落信件的漫长旅程", year = 2026, rating = 8.6f, officialRating = "TV-MA",
+                resolution = "4K", status = "Continuing", genres = listOf("剧情", "悬疑"),
+                videoFormats = listOf("Dolby Vision", "HDR10"), overview = "剧集简介".repeat(20),
+            ),
+            episodes = listOf(episode),
+            seasons = listOf(Season("season", "第一季", 1, 1), Season("season-2", "第二季", 2, 1)),
+            hostWidth = 400.dp, hostHeight = 224.dp, fontScale = 2f,
+        )
+        val host = composeRule.onNodeWithTag("detail-test-host").getUnclippedBoundsInRoot()
+        val information = composeRule.onNodeWithTag("detail-content-hero").getUnclippedBoundsInRoot()
+        assertTrue("此用例应确实覆盖主信息高于整个视口的兜底场景",
+            information.bottom - information.top > host.bottom - host.top)
+        val play = composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+        fun returnToUncomposedStrip() {
+            // Keep the original focus but move the tall lazy item back to its start.
+            // The target must be absent, otherwise this would only exercise direct focus.
+            composeRule.onNodeWithTag("detail-series-content")
+                .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -10_000f) }
+            composeRule.waitForIdle()
+            play.assertIsFocused()
+            composeRule.onAllNodes(hasTestTag("detail-season-selector")).assertCountEquals(0)
+        }
+        returnToUncomposedStrip()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail-season-selector").assertIsFocused().assertIsDisplayed()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsFocused().assertIsDisplayed()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        play.assertIsFocused().assertIsDisplayed()
+        returnToUncomposedStrip()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.mainClock.advanceTimeBy(32)
+        play.assertIsFocused()
+        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(600)
+        play.assertIsFocused()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
     fun loadingArtworkAllowsEpisodeNavigationAndMetadataOmitsViewingProgress() {
         val episodes = listOf(
             Episode("e1", "第一集", 1, 1, false, 60_000L, 45, "fixture://pending-series-logo", overview = null),
@@ -188,7 +370,7 @@ class DetailScreenFocusTest {
         )
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String) = NovumResult.Success(
-                series().copy(year = 2026, childCount = 10, unplayedCount = 3, audioFormat = "EAC3"),
+                series().copy(year = 2026, childCount = 10, unplayedCount = 3, audioFormat = "EAC3", overview = "剧集简介"),
             )
             override suspend fun seasons(seriesId: String) = NovumResult.Success(
                 listOf(Season("season", "第一季", 1, 10, unplayedCount = 3)),
@@ -203,26 +385,39 @@ class DetailScreenFocusTest {
         )
         var playedId: String? = null
         composeRule.setContent {
-            NovumTheme {
-                DetailScreen(onBack = {}, onPlay = { id, _, _ -> playedId = id },
-                    onOpenPerson = { _, _ -> }, viewModel = viewModel)
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(960.dp, 540.dp).testTag("detail-test-host")) {
+                        DetailScreen(onBack = {}, onPlay = { id, _, _ -> playedId = id },
+                            onOpenPerson = { _, _ -> }, viewModel = viewModel)
+                    }
+                }
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail-preview-title").assertTextEquals("2026 · 剧集 · 45 分钟")
         composeRule.onNodeWithTag("detail-preview-meta").assertTextEquals("E-AC3")
         composeRule.onNodeWithText("已看 7/10 集", substring = true).assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
+        assertSeriesFirstScreen("播放 S01E01", "detail-content-title")
+        val firstScreen = seriesFirstScreenBounds("播放 S01E01", "detail-content-title")
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsFocused()
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E01", "detail-content-title")
         composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
         composeRule.onNodeWithContentDescription("S01E01 · 第一集")
-            .performKeyInput { pressKey(Key.DirectionRight); pressKey(Key.DirectionRight) }
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E02", "detail-content-title")
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集")
+            .performKeyInput { pressKey(Key.DirectionRight) }
         val third = composeRule.onNodeWithContentDescription("S01E03 · 第三集")
             .assertIsFocused().assertIsDisplayed()
         composeRule.runOnIdle {
             assertEquals("e3", viewModel.state.value.currentEpisode?.id)
             assertTrue("快速切集也应让图片让出导航时间", NovumFastNav.isActive())
         }
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E03", "detail-content-title")
         pendingLogoGate.complete(Unit)
         composeRule.waitForIdle()
         third.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
@@ -578,15 +773,32 @@ class DetailScreenFocusTest {
                 }
             }
         }
-        if (uiScale == 1f) savePreview("detail-series-information-template")
+        composeRule.waitForIdle()
+        val firstScreen = if (uiScale == 1f) {
+            assertSeriesFirstScreen("播放 S01E01", "detail-preview-logo")
+            val host = composeRule.onNodeWithTag("detail-test-host").getUnclippedBoundsInRoot()
+            val firstCard = composeRule.onNodeWithContentDescription("S01E01 · 第一集")
+                .assertIsDisplayed().getUnclippedBoundsInRoot()
+            val firstOverview = composeRule.onNode(
+                hasText("第一集简介") and hasAnyAncestor(hasTestTag("episode-strip")), useUnmergedTree = true,
+            ).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("首焦仍在播放按钮时，首集卡图和卡下简介已完整显示",
+                firstCard.top >= host.top && firstOverview.bottom <= host.bottom)
+            savePreview("detail-series-information-template")
+            seriesFirstScreenBounds("播放 S01E01", "detail-preview-logo")
+        } else null
         composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionDown) }
+        if (firstScreen != null) assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E01", "detail-preview-logo")
+        composeRule.onNodeWithTag("detail-season-selector").performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onNodeWithContentDescription("S01E01 · 第一集")
-            .assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
+            .assertIsFocused()
+        if (firstScreen != null) assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E01", "detail-preview-logo")
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.onNodeWithContentDescription(label).assertIsFocused()
         composeRule.mainClock.advanceTimeBy(600)
+        if (firstScreen != null) assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E02", "detail-preview-logo")
 
         val host = composeRule.onNodeWithTag("detail-test-host").getUnclippedBoundsInRoot()
         val heading = composeRule.onNodeWithTag("episode-strip-heading").assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -622,7 +834,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithText("播放 S01E02").assertIsFocused()
-        // Reverse while the animated descent is still running. The cancelled
+        // Reverse before the Down navigation has settled. The cancelled
         // navigation must never focus the season selector after the Up press.
         composeRule.mainClock.autoAdvance = false
         composeRule.onNodeWithText("播放 S01E02").performKeyInput { pressKey(Key.DirectionDown) }
@@ -664,7 +876,7 @@ class DetailScreenFocusTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 NovumTheme {
-                    Box(Modifier.requiredSize(960.dp, 540.dp)) {
+                    Box(Modifier.requiredSize(960.dp, 540.dp).testTag("detail-test-host")) {
                         DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = viewModel)
                     }
                 }
@@ -673,6 +885,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         val selector = composeRule.onNodeWithTag("detail-season-selector").assertIsFocused()
+        assertSeriesFirstScreen("播放 S01E01", "detail-preview-logo")
         val heading = composeRule.onNodeWithTag("episode-strip-heading").getUnclippedBoundsInRoot()
         val button = selector.getUnclippedBoundsInRoot()
         assertTrue("选季入口应靠右，给标题和未看集数留出空间", button.left > 480.dp && button.left > heading.right)
@@ -691,6 +904,8 @@ class DetailScreenFocusTest {
         composeRule.waitForIdle()
         val episode = composeRule.onNodeWithContentDescription("S02E20 · 第 20 集")
             .assertIsFocused().assertIsDisplayed()
+        assertSeriesFirstScreen("播放 S02E20", "detail-preview-logo")
+        val secondSeasonFirstScreen = seriesFirstScreenBounds("播放 S02E20", "detail-preview-logo")
         episode.performKeyInput { pressKey(Key.DirectionUp) }
         selector.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithText("播放 S02E20").assertIsFocused()
@@ -700,6 +915,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithTag("detail-cast:6").assertIsFocused().assertIsDisplayed()
             .performKeyInput { pressKey(Key.DirectionUp) }
         episode.assertIsFocused().assertIsDisplayed()
+        assertSeriesFirstScreenUnmoved(secondSeasonFirstScreen, "播放 S02E20", "detail-preview-logo")
         // Reveal both neighbouring sections for the gap measurement; the D-pad
         // assertions above already verify the complete episode-focus viewport.
         composeRule.onNodeWithTag("detail-series-content")
@@ -712,7 +928,7 @@ class DetailScreenFocusTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun episodeBrowseScrollsPastTheContentDetailsHeroAndRestoresTheSelectedCardOnReentry() {
+    fun episodeBrowseKeepsMainInformationVisibleAndRestoresTheSelectedCardOnReentry() {
         val episodes = listOf(
             Episode("first", "第一集", 1, 1, false, 0L, 45, "fixture://first", overview = "第一集简介"),
             Episode("second", "第二集", 1, 2, true, 0L, 42, "fixture://second", overview = "第二集简介"),
@@ -744,9 +960,13 @@ class DetailScreenFocusTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
-            .performSemanticsAction(SemanticsActions.RequestFocus)
+        assertSeriesFirstScreen("播放 S01E01", "detail-content-title")
+        val firstScreen = seriesFirstScreenBounds("播放 S01E01", "detail-content-title")
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsFocused()
         composeRule.waitForIdle()
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E01", "detail-content-title")
         composeRule.onNode(hasText("第一集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("episode-strip-heading").assertIsDisplayed()
@@ -761,6 +981,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused().assertIsDisplayed()
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E02", "detail-content-title")
         composeRule.onNodeWithTag("detail-episode-preview").assertDoesNotExist()
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
@@ -769,7 +990,7 @@ class DetailScreenFocusTest {
         val card = composeRule.onNodeWithContentDescription("S01E02 · 第二集").fetchSemanticsNode().boundsInRoot
         val host = composeRule.onNodeWithTag("detail-test-host").fetchSemanticsNode().boundsInRoot
         val heading = composeRule.onNodeWithTag("episode-strip-heading").fetchSemanticsNode().boundsInRoot
-        assertTrue("选集行使用完整可滚动内容区域", heading.top >= host.top && heading.bottom < card.top)
+        assertTrue("选集标题与完整卡片应在主信息下方同屏显示", heading.top >= host.top && heading.bottom < card.top)
         assertTrue("整张卡及放大底边必须留在540画布内", card.bottom + card.height * 0.05f < host.bottom)
         composeRule.runOnIdle { assertEquals(null, playedId) }
 
@@ -781,6 +1002,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("播放 S01E02").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+        assertSeriesFirstScreenUnmoved(firstScreen, "播放 S01E02", "detail-content-title")
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").performKeyInput { pressKey(Key.DirectionCenter) }
@@ -836,6 +1058,69 @@ class DetailScreenFocusTest {
         composeRule.runOnIdle {
             assertEquals("一次返回就应交给主页导航", 1, backCalls)
             assertEquals("返回不应先重置当前集", "ep-2", viewModel.state.value.episodeContextId)
+        }
+    }
+
+    private fun mountSeriesFixture(
+        detail: MediaDetail,
+        episodes: List<Episode>,
+        seasons: List<Season> = listOf(Season("season", "第一季", 1, episodes.size)),
+        hostWidth: Dp = 960.dp,
+        hostHeight: Dp = 540.dp,
+        fontScale: Float = 1f,
+    ): DetailViewModel {
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(detail)
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(seasons)
+            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(episodes)
+        }
+        val model = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to detail.id)),
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+                NovumTheme {
+                    Box(Modifier.requiredSize(hostWidth, hostHeight).testTag("detail-test-host")) {
+                        DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = model)
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        return model
+    }
+
+    private fun seriesFirstScreenBounds(playLabel: String, identityTag: String): Map<String, DpRect> = buildMap {
+        listOf(identityTag, "detail-preview-title", "detail-preview-overview", "episode-strip-heading").forEach { tag ->
+            put(tag, composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot())
+        }
+        put("play", composeRule.onNodeWithText(playLabel).assertIsDisplayed().getUnclippedBoundsInRoot())
+    }
+
+    private fun assertSeriesFirstScreen(playLabel: String, identityTag: String) {
+        composeRule.waitForIdle()
+        val host = composeRule.onNodeWithTag("detail-test-host").getUnclippedBoundsInRoot()
+        seriesFirstScreenBounds(playLabel, identityTag).forEach { (part, bounds) ->
+            assertTrue("$part 必须完整留在首屏，不能只露出一部分",
+                bounds.left >= host.left && bounds.right <= host.right &&
+                    bounds.top >= host.top && bounds.bottom <= host.bottom)
+        }
+        composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("剧集简介")
+    }
+
+    private fun assertSeriesFirstScreenUnmoved(
+        before: Map<String, DpRect>,
+        playLabel: String,
+        identityTag: String,
+    ) {
+        assertSeriesFirstScreen(playLabel, identityTag)
+        val after = seriesFirstScreenBounds(playLabel, identityTag)
+        before.forEach { (part, bounds) ->
+            assertEquals("选季与左右选集不能把 $part 向上推出首屏", bounds.top.value, after.getValue(part).top.value, 1f)
+            assertEquals("选季与左右选集不能改变 $part 的纵向布局", bounds.bottom.value, after.getValue(part).bottom.value, 1f)
         }
     }
 

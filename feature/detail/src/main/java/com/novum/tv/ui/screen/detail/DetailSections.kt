@@ -135,10 +135,12 @@ internal fun EpisodeStrip(
     onPreviewActiveChanged: (Boolean) -> Unit = {},
     showOverviewOnCards: Boolean = true,
     availableHeight: Dp? = null,
+    maxCardWidth: Dp? = null,
 ) {
     val density = LocalDensity.current
     var headingHeight by remember { mutableStateOf(56.dp) }
-    val preferredCardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
+    val sharedCardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
+    val preferredCardWidth = maxCardWidth?.let { minOf(it, sharedCardWidth) } ?: sharedCardWidth
     val titleHeight = with(density) { NovumType.CardTitle.lineHeight.toDp() } * 2
     val subtitleHeight = if (showOverviewOnCards) with(density) { NovumType.Caption.lineHeight.toDp() } * 2 else 0.dp
     // Budget the complete focused card, including its two text lines and scale bleed.
