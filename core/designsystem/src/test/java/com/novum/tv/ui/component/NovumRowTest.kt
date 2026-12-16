@@ -123,7 +123,7 @@ class NovumRowTest {
                     }
                 }
             }
-            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 6 }
+            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 2 }
             composeRule.runOnIdle { mounted.value = false }
             // waitUntil polls external work; first let Compose apply the removal.
             composeRule.waitForIdle()
@@ -177,12 +177,12 @@ class NovumRowTest {
                     }
                 }
             }
-            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 6 }
+            composeRule.waitUntil(timeoutMillis = 5_000) { started.get() >= 2 }
             val initial = started.get()
             composeRule.runOnIdle { generation.intValue++ }
             composeRule.onNodeWithText("generation:1").assertIsDisplayed()
             composeRule.runOnIdle {
-                assertTrue(initial >= 6)
+                assertEquals(2, initial)
                 assertEquals("A label/focus recomposition must keep in-flight prefetch requests alive", 0, cancelled.get())
                 assertEquals(initial, started.get())
             }
@@ -220,14 +220,14 @@ class NovumRowTest {
                     }
                 }
             }
-            composeRule.waitUntil(5_000) { started.get() >= 6 }
+            composeRule.waitUntil(5_000) { started.get() >= 2 }
             listOf(20, 40, 60, 80).forEach { index ->
                 val previous = started.get()
                 composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(index)
-                composeRule.waitUntil(5_000) { started.get() >= previous + 6 }
-                assertTrue("Only the six look-ahead images may stay in flight: ${active.get()}", active.get() <= 6)
+                composeRule.waitUntil(5_000) { started.get() >= previous + 2 }
+                assertTrue("Only two look-ahead images may stay in flight: ${active.get()}", active.get() <= 2)
             }
-            assertEquals("Scanning a long row must not accumulate background requests", 6, maximum.get())
+            assertEquals("Scanning a long row must not accumulate background requests", 2, maximum.get())
         } finally {
             SingletonImageLoader.setUnsafe(originalLoader)
             imageLoader.shutdown()

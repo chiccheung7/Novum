@@ -73,7 +73,7 @@ import kotlinx.coroutines.launch
  * @param edgePadding 行标题与内容共用的水平边缘；用于对齐卡片和行标题。
  * @param prefetchUrl 方向性预取的图址提取器；
  *   null = 不预取。可见区间向后预取 [PREFETCH_AHEAD] 张，图在焦点到达前就绪
- *   （磁盘 + 内存缓存），网络与解码离开焦点关键路径。
+ *   （磁盘 + 内存缓存）。所有行与网格共用两个预取许可，避免多区块同时争抢解码。
  * @param prefetchSize 预取解码尺寸（像素）；传 [cardRequestSize] 算出的标准卡
  *   显示尺寸——与显示同键，预取直接命中内存缓存（尺寸配对）。null =
  *   按原图解码（仅暖磁盘，内存缓存打不中）。

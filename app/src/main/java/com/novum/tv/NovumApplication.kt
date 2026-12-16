@@ -4,6 +4,7 @@ import android.app.Application
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
+import coil3.bitmapFactoryMaxParallelism
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
@@ -41,7 +42,8 @@ class NovumApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
-            .decoderCoroutineContext(Dispatchers.IO.limitedParallelism(DECODE_CONCURRENCY))
+            .decoderCoroutineContext(Dispatchers.Default.limitedParallelism(DECODE_CONCURRENCY))
+            .bitmapFactoryMaxParallelism(DECODE_CONCURRENCY)
             // 显式配置缓存：TV 内存远小于手机，内存缓存压到 20%；
             // 磁盘缓存给到 256MB，海报密度高、翻页频繁，默认值偏小
             .memoryCache {
@@ -91,8 +93,8 @@ class NovumApplication : Application(), SingletonImageLoader.Factory {
         /** 图片磁盘缓存上限：256MB。 */
         const val DISK_CACHE_BYTES = 256L * 1024 * 1024
 
-        /** 图片解码调度并行度；取数另由 Fetcher 限流。 */
-        const val DECODE_CONCURRENCY = 4
+        /** 解码是 CPU 工作。限制同时解码数，为主线程与 RenderThread 保留执行空间。 */
+        const val DECODE_CONCURRENCY = 2
     }
 }
 

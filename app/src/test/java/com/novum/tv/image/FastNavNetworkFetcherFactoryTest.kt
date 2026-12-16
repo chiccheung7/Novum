@@ -9,8 +9,12 @@ import coil3.annotation.DelicateCoilApi
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.decode.DataSource
+import coil3.decode.DecodeResult
+import coil3.decode.Decoder
+import coil3.decode.ImageSource
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
+import coil3.fetch.SourceFetchResult
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.Options
@@ -25,6 +29,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.Buffer
+import okio.FileSystem
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -121,6 +129,93 @@ class FastNavNetworkFetcherFactoryTest {
             next.cancelAndJoin()
             assertEquals(0, active)
         } finally { loader.shutdown() }
+    }
+
+    @Test
+    fun responseArrivingDuringNavigationWaitsBeforeCoilDecodesIt() = runTest {
+        val responseReady = CompletableDeferred<Unit>()
+        val navigationEnded = CompletableDeferred<Unit>()
+        var navigating = false
+        var decoded = false
+        val source = TrackingImageSource()
+        val gate = FastNavNetworkFetcherFactory(
+            Fetcher.Factory<Uri> { _, _, _ -> Fetcher {
+                responseReady.await()
+                SourceFetchResult(source.imageSource, "image/png", DataSource.NETWORK)
+            } },
+            awaitIdle = { if (navigating) navigationEnded.await() },
+        )
+        val loader = loader(gate)
+        try {
+            val request = ImageRequest.Builder(context).data("https://example.test/late-response.png")
+                .size(16, 16)
+                .decoderFactory(Decoder.Factory { _, _, _ -> Decoder {
+                    decoded = true
+                    DecodeResult(Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).asImage(), false)
+                } })
+                .build()
+            val pending = async { loader.execute(request) }
+            runCurrent()
+            navigating = true
+            responseReady.complete(Unit)
+            runCurrent()
+            assertFalse("An in-flight download must not begin decoding during key repeats", decoded)
+            assertFalse(source.closed)
+            navigationEnded.complete(Unit)
+            assertTrue(pending.await() is SuccessResult)
+            assertTrue(decoded)
+            assertTrue("Coil closes the response after decoding", source.closed)
+        } finally { loader.shutdown() }
+    }
+
+    @Test
+    fun cancellingAResponseWaitingForNavigationClosesItsSourceAndReleasesThePermit() = runTest {
+        var waits = 0
+        var fetches = 0
+        val handoffReached = CompletableDeferred<Unit>()
+        val source = TrackingImageSource()
+        val gate = FastNavNetworkFetcherFactory(
+            Fetcher.Factory<Uri> { _, _, _ -> Fetcher {
+                fetches++
+                SourceFetchResult(source.imageSource, "image/png", DataSource.DISK)
+            } },
+            awaitIdle = {
+                waits++
+                if (waits == 3) {
+                    handoffReached.complete(Unit)
+                    awaitCancellation()
+                }
+            },
+            concurrency = 1,
+        )
+        val loader = loader(gate)
+        try {
+            val pending = async {
+                gate.create("https://example.test/disk-hit.png".toUri(), Options(context), loader)!!.fetch()
+            }
+            handoffReached.await()
+            assertEquals(1, fetches)
+            assertFalse(source.closed)
+            pending.cancelAndJoin()
+            assertTrue("An unclaimed disk snapshot must be released on cancellation", source.closed)
+            val next = gate.create("https://example.test/next.png".toUri(), Options(context), loader)!!.fetch()
+            assertTrue(next is SourceFetchResult)
+            assertEquals(2, fetches)
+            (next as SourceFetchResult).source.close()
+        } finally { loader.shutdown() }
+    }
+
+    private class TrackingImageSource {
+        var closed = false
+        val imageSource = ImageSource(
+            source = object : ForwardingSource(Buffer()) {
+                override fun close() {
+                    closed = true
+                    super.close()
+                }
+            }.buffer(),
+            fileSystem = FileSystem.SYSTEM,
+        )
     }
 
     private fun loader(gate: FastNavNetworkFetcherFactory) = ImageLoader.Builder(context)

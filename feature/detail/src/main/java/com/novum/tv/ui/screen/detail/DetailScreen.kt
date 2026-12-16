@@ -64,6 +64,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumImage
+import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumScrollableInfoDialog
 import com.novum.tv.ui.component.NovumSkeletonDetail
@@ -370,6 +371,11 @@ private fun DetailBody(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
+                }
+                if (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
+                    event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
+                    if (event.nativeKeyEvent.repeatCount == 0) NovumFastNav.onNavKeyDown()
+                    else NovumFastNav.poke()
                 }
                 if ((event.key == Key.DirectionUp || event.key == Key.DirectionDown) &&
                     navigationJob?.isActive == true && navigationDirection != event.key) {
@@ -742,8 +748,6 @@ private fun ContentDetailsInfo(
         val metadata = episode?.let(::episodeDisplayTitle) ?: detailMetaParts(
             data,
             seasonCount = state.seasons.size,
-            watchedEpisodeCount = state.watchedEpisodeCount,
-            totalEpisodeCount = state.totalEpisodeCount,
         ).filter(String::isNotBlank).joinToString(" · ")
         if (metadata.isNotBlank()) {
             Spacer(Modifier.height(if (compact) 8.dp else NovumDimens.TextBlockGap))
@@ -792,26 +796,12 @@ private fun ContentDetailsInfo(
 internal fun episodeDisplayTitle(episode: Episode): String =
     "S%02dE%02d · %s".format(episode.seasonIndex, episode.index, episode.title)
 
-/** 当前分集元信息，优先提供时长和观看状态。 */
+/** 当前分集元信息提供时长和音轨格式。 */
 @Composable
 private fun episodeMetaParts(episode: Episode): List<String> = buildList {
     episode.runtimeMinutes?.takeIf { it > 0 }?.let {
         add(stringResource(R.string.detail_minutes, it))
     }
-    episode.progressRatio?.let { progress ->
-        episode.runtimeMinutes?.let { runtime ->
-            add(
-                stringResource(
-                    R.string.detail_episode_remaining,
-                    ((runtime * (1f - progress)).toInt()).coerceAtLeast(1),
-                ),
-            )
-        }
-    } ?: add(
-        stringResource(
-            if (episode.played) R.string.detail_episode_played else R.string.detail_episode_unplayed,
-        ),
-    )
     episode.audioProfile?.let(::add)
     episode.audioFormat?.let(::audioBadgeLabel)?.let(::add)
 }

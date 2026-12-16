@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -322,17 +323,16 @@ private fun CardImageLayer(
         }
         // 左上角显示所属剧集的 clearlogo，不额外叠加文字标题。
         if (logoUrl != null) {
-            NovumImage(
-                url = logoUrl,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.TopStart,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(CARD_LOGO_PADDING)
-                    .fillMaxWidth(0.6f)
-                    .height(CARD_LOGO_HEIGHT),
-            )
+            Box(Modifier.align(Alignment.TopStart).padding(CARD_LOGO_PADDING)) {
+                NovumImage(
+                    url = logoUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.TopStart,
+                    modifier = Modifier.fillMaxWidth(0.46f).height(CARD_LOGO_HEIGHT)
+                        .testTag("card-clearlogo"),
+                )
+            }
         }
         if (progress != null && progress > 0f) {
             Box(
@@ -405,7 +405,7 @@ private fun CardImageLayer(
 private val BADGE_ICON_SIZE = 16.dp
 
 /** 字标独立于右上角状态角标，按卡宽分配空间并完整适配。 */
-private val CARD_LOGO_HEIGHT = 38.dp
+private val CARD_LOGO_HEIGHT = 28.dp
 
 /** 上下过渡遮罩带高度：覆盖 logo、进度和剩余时间。 */
 private val CARD_SCRIM_BAND = 64.dp

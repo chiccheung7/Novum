@@ -75,6 +75,7 @@ import com.novum.tv.testing.RecordingToastSink
 import com.novum.tv.testing.RepoPaths
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.ui.component.NovumFastNav
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
@@ -176,6 +177,61 @@ class DetailScreenFocusTest {
         mountMovieOverview("简短剧情介绍。")
         composeRule.onNodeWithText("立即播放").assertIsDisplayed()
         composeRule.onNodeWithText("展开简介").assertDoesNotExist()
+    }
+
+    @Test
+    fun loadingArtworkAllowsEpisodeNavigationAndMetadataOmitsViewingProgress() {
+        val episodes = listOf(
+            Episode("e1", "第一集", 1, 1, false, 60_000L, 45, "fixture://pending-series-logo", overview = null),
+            Episode("e2", "第二集", 1, 2, false, 120_000L, 45, "fixture://pending-series-logo", overview = null),
+            Episode("e3", "第三集", 1, 3, false, 0L, 45, "fixture://pending-series-logo", overview = null),
+        )
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(
+                series().copy(year = 2026, childCount = 10, unplayedCount = 3, audioFormat = "EAC3"),
+            )
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(
+                listOf(Season("season", "第一季", 1, 10, unplayedCount = 3)),
+            )
+            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(episodes)
+        }
+        val viewModel = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        var playedId: String? = null
+        composeRule.setContent {
+            NovumTheme {
+                DetailScreen(onBack = {}, onPlay = { id, _, _ -> playedId = id },
+                    onOpenPerson = { _, _ -> }, viewModel = viewModel)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail-preview-title").assertTextEquals("2026 · 剧集 · 45 分钟")
+        composeRule.onNodeWithTag("detail-preview-meta").assertTextEquals("E-AC3")
+        composeRule.onNodeWithText("已看 7/10 集", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
+            .performKeyInput { pressKey(Key.DirectionRight); pressKey(Key.DirectionRight) }
+        val third = composeRule.onNodeWithContentDescription("S01E03 · 第三集")
+            .assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals("e3", viewModel.state.value.currentEpisode?.id)
+            assertTrue("快速切集也应让图片让出导航时间", NovumFastNav.isActive())
+        }
+        pendingLogoGate.complete(Unit)
+        composeRule.waitForIdle()
+        third.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithTag("detail-preview-meta").assertTextEquals("E-AC3")
+        composeRule.onNodeWithText("播放 S01E02").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals("e2", playedId) }
     }
 
     @Test

@@ -390,7 +390,12 @@ fun HomeContent(
     // Keep the scene stable throughout downward browsing and the reverse trip.
     // Resume the carousel only after the feature has returned to its resting position.
     if (heroVisible && heroAtRest) {
-        PrefetchHeroBackdrops(pages, activePage)
+        // Start speculative full-screen decodes after the visible image has finished
+        // its handoff. Startup otherwise loads three large backdrops together with
+        // the visible cards, competing for decode memory and the first texture uploads.
+        if (settledBackdropUrl == currentBackdropUrl) {
+            PrefetchHeroBackdrops(pages, activePage)
+        }
         LaunchedEffect(pages, activePage, heroActionsHaveFocus, choosingHeroPage, heroRotateIdleMs) {
             if (pages.size < 2 || choosingHeroPage) return@LaunchedEffect
             snapshotFlow { interactionTick }.collectLatest {

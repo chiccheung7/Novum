@@ -4,13 +4,14 @@ import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.Uri
 import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import com.novum.tv.ui.component.NovumFastNav
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-/** Gate cache misses after Coil has checked memory, without duplicating its cache-key rules. */
+/** Keep image fetching and the hand-off to decoding outside a rapid navigation window. */
 internal class FastNavNetworkFetcherFactory(
     private val delegate: Fetcher.Factory<Uri>,
     private val awaitIdle: suspend () -> Unit = ::awaitFastNavigation,
@@ -25,7 +26,19 @@ internal class FastNavNetworkFetcherFactory(
             permits.withPermit {
                 // Another key repeat can start while this request is queued for a permit.
                 awaitIdle()
-                fetcher.fetch()
+                val result = fetcher.fetch()
+                try {
+                    // Navigation can begin while the request is downloading. A response
+                    // arriving now must not start bitmap decoding in the middle of a key burst.
+                    // Disk-cache results use this same hand-off. Memory hits never reach here.
+                    awaitIdle()
+                    result
+                } catch (error: Throwable) {
+                    // Coil owns the source only after we return it. Release a response that
+                    // was cancelled while waiting, without hiding the original cancellation.
+                    if (result is SourceFetchResult) runCatching { result.source.close() }
+                    throw error
+                }
             }
         }
     }

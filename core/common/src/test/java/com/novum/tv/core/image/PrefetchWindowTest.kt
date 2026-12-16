@@ -51,7 +51,7 @@ class PrefetchWindowTest {
     }
 
     @Test
-    fun longTraversalKeepsOnlySixOutstandingRequests() = runTest {
+    fun longTraversalCancelsQueuedImagesWithoutExceedingTheSharedBudget() = runTest {
         val windows = MutableStateFlow(emptyList<String>())
         val active = mutableSetOf<String>()
         var maximum = 0
@@ -65,12 +65,37 @@ class PrefetchWindowTest {
         repeat(1_000) { start ->
             windows.value = (start until start + 6).map(Int::toString)
             runCurrent()
-            assertEquals(6, active.size)
+            assertEquals(setOf(start.toString(), (start + 1).toString()), active)
         }
-        assertEquals(6, maximum)
+        assertEquals(2, maximum)
         windows.value = emptyList()
         runCurrent()
         assertTrue(active.isEmpty())
         collector.cancelAndJoin()
+    }
+
+    @Test
+    fun concurrentRowsAndGridsShareTheSameTwoPrefetchPermits() = runTest {
+        val active = mutableSetOf<String>()
+        var maximum = 0
+        val collectors = (0 until 3).map { row ->
+            backgroundScope.launch {
+                MutableStateFlow((0 until 6).map { "$row-$it" }).collectPrefetchWindow { url ->
+                    active += url
+                    maximum = maxOf(maximum, active.size)
+                    try { awaitCancellation() } finally { active -= url }
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(2, active.size)
+        assertTrue(active.all { it.startsWith("0-") })
+        collectors.first().cancelAndJoin()
+        runCurrent()
+        assertEquals(2, active.size)
+        assertTrue(active.all { it.startsWith("1-") })
+        collectors.drop(1).forEach { it.cancelAndJoin() }
+        assertTrue(active.isEmpty())
+        assertEquals(2, maximum)
     }
 }

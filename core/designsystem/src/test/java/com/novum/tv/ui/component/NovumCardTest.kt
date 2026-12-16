@@ -19,6 +19,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
@@ -88,6 +89,32 @@ class NovumCardTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("焦点测试").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun resumeAndEpisodeLogosStaySmallAndInsideTheArtworkWhenFocused() {
+        composeRule.setContent {
+            NovumTheme {
+                Row(Modifier.padding(28.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+                    NovumCard("继续观看", width = 199.dp, logoUrl = "fixture://resume-logo")
+                    NovumCard("选集", width = 280.dp, logoUrl = "fixture://episode-logo")
+                }
+            }
+        }
+        for (title in listOf("继续观看", "选集")) {
+            composeRule.onNodeWithContentDescription(title)
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+            val card = composeRule.onNodeWithContentDescription(title).fetchSemanticsNode().boundsInRoot
+            val logo = composeRule.onAllNodesWithTag("card-clearlogo", useUnmergedTree = true)
+                .fetchSemanticsNodes().map { it.boundsInRoot }
+                .single { it.center.x > card.left && it.center.x < card.right }
+            assertTrue("$title 字标不占满卡片上沿 card=$card logo=$logo", logo.width < card.width * .5f)
+            assertTrue("$title 聚焦放大后字标仍保持紧凑 card=$card logo=$logo", logo.height <= 31f)
+            assertTrue("$title 字标四周保留图内留白",
+                logo.left > card.left && logo.top > card.top && logo.right < card.right && logo.bottom < card.bottom)
+        }
     }
 
     @Test

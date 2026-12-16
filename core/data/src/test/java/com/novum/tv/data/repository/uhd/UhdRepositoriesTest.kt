@@ -204,7 +204,7 @@ class UhdRepositoriesTest {
             request.url.encodedPath.endsWith("/library/calendar/items") -> """{"items":[]}"""
             else -> error("Unexpected native endpoint: ${request.url.encodedPath}")
         } }
-        val features = UhdFeaturesRepository(fixture.client, fixture.sessions, fixture.libraryModes)
+        val features = fixture.features()
         assertTrue(features.librarySettings() is NovumResult.Success)
         assertTrue(features.calendar(1) is NovumResult.Success)
 
@@ -659,6 +659,7 @@ class UhdRepositoriesTest {
         }
         fun media(io: CoroutineDispatcher = Dispatchers.Unconfined) =
             UhdMediaRepository(client, sessions, libraryModes, dispatchers(io), FakeMediaStrings, FakeSettingsRepository(), playbackSync)
+        fun features() = UhdFeaturesRepository(client, sessions, libraryModes, dispatchers)
         private val lineProbe = LineProbe(object : EmbyApiProvider {
             override fun api(baseUrl: String): EmbyApi = error("Native lines must not query Emby")
         }, sessions, NoopNovumLogger, client)

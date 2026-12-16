@@ -273,15 +273,11 @@ internal fun ActionRow(
  *
  * @param data 详情数据。
  * @param seasonCount 季数；仅剧集且大于 1 时展示。
- * @param watchedEpisodeCount 全剧已看集数；null = 数据不全不展示。
- * @param totalEpisodeCount 全剧总集数；与 [watchedEpisodeCount] 成对出现。
  */
 @Composable
 internal fun detailMetaParts(
     data: MediaDetail,
     seasonCount: Int,
-    watchedEpisodeCount: Int? = null,
-    totalEpisodeCount: Int? = null,
 ): List<String> {
     val typeLabel = when (data.type) {
         "Movie" -> stringResource(R.string.home_entry_movie)
@@ -305,17 +301,9 @@ internal fun detailMetaParts(
     val seasons = seasonCount
         .takeIf { it > 1 }
         ?.let { stringResource(R.string.detail_seasons_count, it) }
-    // 全剧已看聚合：两数齐全才展示，避免编造分母。
-    val watched = if (watchedEpisodeCount != null && totalEpisodeCount != null && totalEpisodeCount > 0) {
-        stringResource(R.string.detail_watched_progress, watchedEpisodeCount, totalEpisodeCount)
-    } else {
-        null
-    }
     return listOfNotNull(
         data.year?.toString(),
         typeLabel,
-        // 已看聚合紧跟类型：元信息行是单行省略，靠后会被截掉，这里优先保证可见。
-        watched,
         data.officialRating,
         data.resolution,
         runtime,
