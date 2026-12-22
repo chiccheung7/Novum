@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,10 +34,11 @@ internal fun usesLibassSubtitles(sessionAvailable: Boolean, assSelected: Boolean
     sessionAvailable && assSelected
 
 /** Native font scaling retains the author's relative font sizes and bilingual line order. */
-internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(1, 4)) {
-    1 -> 0.8f
-    3 -> 1.25f
-    4 -> 1.5f
+internal fun libassFontScale(sizeLevel: Int): Float = when (sizeLevel.coerceIn(0, 4)) {
+    0 -> 0.7f
+    1 -> 0.85f
+    3 -> 1.23f
+    4 -> 1.54f
     else -> 1f
 }
 
@@ -61,9 +63,12 @@ internal fun LibassSubtitleLayer(
     subtitleDelayMs: Long,
     videoAspectRatio: Float?,
     scaleMode: VideoScaleMode,
+    weightLevel: Int = 1,
+    primaryLanguage: String = "",
     modifier: Modifier = Modifier,
 ) {
     val failed by session.renderingFailed.collectAsStateWithLifecycle()
+    val dialogueCues by session.dialogueCues.collectAsStateWithLifecycle()
     LaunchedEffect(session, sizeLevel) { session.setFontScale(libassFontScale(sizeLevel)) }
     LaunchedEffect(session, subtitleDelayMs) { session.setSubtitleDelayMs(subtitleDelayMs) }
     val lift = animateDpAsState(
@@ -88,6 +93,19 @@ internal fun LibassSubtitleLayer(
         } else {
             LibassRenderFailureHint(Modifier.align(Alignment.TopCenter).padding(horizontal = 32.dp, vertical = 96.dp))
         }
+        // Ordinary bottom dialogue is extracted before it reaches libass and shares Media3's
+        // measured black-bar placement, bilingual styling, font controls and user offsets.
+        SubtitleLayer(
+            cues = dialogueCues,
+            sizeLevel = sizeLevel,
+            offsetLevel = offsetLevel,
+            controlsShown = controlsShown,
+            videoAspectRatio = videoAspectRatio,
+            scaleMode = scaleMode,
+            modifier = Modifier.fillMaxSize(),
+            weightLevel = weightLevel,
+            primaryLanguage = primaryLanguage,
+        )
     }
 }
 

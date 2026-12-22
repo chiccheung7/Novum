@@ -213,7 +213,7 @@ fun SettingsScreen(
                                 section = selectedSection, settings = current.data, viewModel = viewModel,
                                 sessionLabel = sessionLabel, loggingOut = loggingOut, onLoggedOut = onLoggedOut,
                                 pinnedLineLabel = currentLineName,
-                                onOpenLinePicker = { linePickerViewModel.refresh(); linePickerOpen = true },
+                                onOpenLinePicker = { linePickerViewModel.ensureLoaded(); linePickerOpen = true },
                                 contentHasFocus = contentHasFocus,
                                 detailFocus = detailFocus,
                             )
@@ -446,8 +446,8 @@ private fun SectionContent(
                         )
                         SettingsChoiceRow(
                             label = stringResource(R.string.settings_subtitle_size),
-                            options = (1..4).map { stringResource(it.labelRes()) },
-                            selectedIndex = settings.subtitleSize - 1,
+                            options = (0..4).map { stringResource(it.labelRes()) },
+                            selectedIndex = settings.subtitleSize,
                             onSelect = viewModel::setSubtitleSizeLevel,
                         )
                         SettingsChoiceRow(
@@ -475,7 +475,7 @@ private fun SectionContent(
                             )
                             SettingsChoiceRow(
                                 label = stringResource(R.string.danmu_size),
-                                options = (1..3).map { stringResource(it.labelRes()) },
+                                options = (0..4).map { stringResource(it.labelRes()) },
                                 selectedIndex = settings.danmuSize - 1,
                                 onSelect = viewModel::setDanmuSizeLevel,
                             )

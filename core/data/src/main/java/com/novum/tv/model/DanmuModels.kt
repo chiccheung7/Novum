@@ -19,14 +19,15 @@ enum class DanmuArea(val fraction: Float) {
 /**
  * 弹幕字号档位（倍率作用于 20dp 基准字高）。
  *
- * 档位整体上移过一档：实机 3 米距离下 20dp 的弹幕偏小，25dp（原「大」）
- * 才是舒服的默认值——默认档 [DanmuConfig.size] 仍是 Medium，
- * 但 Medium 现在等于原来的 Large；想更小可以往 [Small] 调，想更大有 [Large]。
+ * 五档字号以现有「小」字号为中档基准。中档保持原有小字号的视觉尺寸，
+ * 两侧各提供两档细分调节，避免电视观看距离下弹幕压迫画面。
  */
 enum class DanmuSize(val scale: Float) {
-    Small(1f),
-    Medium(1.25f),
-    Large(1.5f),
+    Smaller(0.78f),
+    Small(0.9f),
+    Medium(1f),
+    Large(1.16f),
+    Larger(1.34f),
 }
 
 /** 弹幕滚动速度档位（滚动弹幕横穿画面的时长倍率，越小越快）。 */

@@ -7,8 +7,10 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -118,12 +120,20 @@ fun NovumOptionListDialog(
                 .padding(horizontal = 24.dp, vertical = NovumDimens.SafeVertical),
             contentAlignment = Alignment.Center,
         ) {
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .width(width)
-                    .novumGlassPanel()
-                    .padding(vertical = 12.dp),
+                    .fillMaxWidth(),
             ) {
+                Column(
+                    modifier = Modifier
+                        .width(width)
+                        // Keep the whole panel inside the dialog safe area. Without an
+                        // explicit bound, a long season list can extend below the
+                        // window even though its inner list is scrollable.
+                        .heightIn(max = maxHeight)
+                        .novumGlassPanel()
+                        .padding(vertical = 12.dp),
+                ) {
                 Text(
                     text = title,
                     style = NovumType.Section,
@@ -192,12 +202,13 @@ fun NovumOptionListDialog(
                         )
                     }
                 }
-                if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
-                    NovumButton(
-                        onClick = { detailsIndex = focusedIndex },
-                        modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Text(stringResource(R.string.version_details_action))
+                    if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
+                        NovumButton(
+                            onClick = { detailsIndex = focusedIndex },
+                            modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(stringResource(R.string.version_details_action))
+                        }
                     }
                 }
             }

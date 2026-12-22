@@ -93,6 +93,7 @@ class LineProbe @Inject constructor(
 
     /**
      * 取线路列表：手动锁线置顶（且不被 exclude 过滤），其余按延迟升序。
+     * [onDiscovered] 在目录发现完成后回调一次，适合先渲染线路列表，再等待延迟探测。
      *
      * @param excludeBaseUrl 需要排除的线路（换线重试时排除刚失败的那条；
      *   仅在未手动锁线时生效——锁定的线路用户点名要用的，不给自动换线让位）。
@@ -104,6 +105,7 @@ class LineProbe @Inject constructor(
         pinnedLine: String? = null,
         pinnedLineCleartextConfirmed: Boolean = false,
         includeUnapprovedHttp: Boolean = false,
+        onDiscovered: ((List<ServerLine>) -> Unit)? = null,
     ): List<ServerLine> {
         val owner = sessionHolder.capture()
         return withContext(Dispatchers.IO) {
@@ -112,7 +114,7 @@ class LineProbe @Inject constructor(
             sessionHolder.setPinnedLineCleartextPermission(pinnedLine, key, pinnedLineCleartextConfirmed)
             val now = System.currentTimeMillis()
             val cached = cache[key]?.takeIf { it.isFresh(owner, now) }?.lines
-            val base = cached ?: probe(owner)
+            val base = cached?.also { onDiscovered?.invoke(it) } ?: probe(owner, onDiscovered)
             if (sessionHolder.capture() !== owner) return@withContext emptyList()
             if (cached == null && owner.serviceKind != ServiceKind.UhdNow) cache[key] = CacheEntry(now, owner, base)
             val eligible = if (includeUnapprovedHttp) base else base.filter {
@@ -194,21 +196,32 @@ class LineProbe @Inject constructor(
     }
 
     /** 发现线路并测量 API 响应时间。 */
-    private suspend fun probe(owner: SessionSnapshot): List<ServerLine> {
+    private suspend fun probe(
+        owner: SessionSnapshot,
+        onDiscovered: ((List<ServerLine>) -> Unit)? = null,
+    ): List<ServerLine> {
         if (owner.serviceKind == ServiceKind.UhdNow) {
             if (uhdClient == null) return emptyList()
-            return rankUhdDomains(owner, discoverUhdDomains(owner))
+            val directory = discoverUhdDomains(owner)
+            onDiscovered?.invoke(directory.entries.map { it.line })
+            return rankUhdDomains(owner, directory)
         }
         val server = owner.server
         if (owner.serviceKind == ServiceKind.Jellyfin) {
-            return listOf(ServerLine(server.trimEnd('/'), Long.MAX_VALUE))
+            return listOf(ServerLine(server.trimEnd('/'), Long.MAX_VALUE)).also { onDiscovered?.invoke(it) }
         }
         val discovered = runCatchingSuspend {
             linesFromJson(clients.api(server, owner).serverDomains(), server)
         }.getOrElse {
             logger.w("LineProbe", "ServerDomains 不可用，退化为单线路")
             listOf(ServerLine(server.trimEnd('/'), 0L))
+        }.ifEmpty {
+            // Some compatible Emby endpoints return an empty object while the
+            // current server remains perfectly usable. Treat that response as
+            // a single current route instead of exposing an empty picker.
+            listOf(ServerLine(server.trimEnd('/'), 0L))
         }
+        onDiscovered?.invoke(discovered.map { it.copy(latencyMs = Long.MAX_VALUE) })
         if (discovered.size == 1) {
             // 单线路无需为了排序额外联网；0 是发现阶段的占位值，不能当作实测最快。
             return discovered.map { it.copy(latencyMs = Long.MAX_VALUE) }

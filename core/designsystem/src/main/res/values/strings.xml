@@ -286,10 +286,11 @@
     <string name="settings_state_off">关</string>
 
     <!-- 字幕字号 -->
+    <string name="subtitle_size_smaller">较小</string>
     <string name="subtitle_size_small">小</string>
     <string name="subtitle_size_medium">中</string>
-    <string name="subtitle_size_large">大</string>
-    <string name="subtitle_size_xlarge">超大</string>
+    <string name="subtitle_size_large">较大</string>
+    <string name="subtitle_size_xlarge">大</string>
 
 
     <!-- 全局 Toast -->

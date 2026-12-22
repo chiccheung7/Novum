@@ -10,6 +10,8 @@ import android.text.style.StyleSpan
 import android.text.style.TextAppearanceSpan
 import android.text.style.TypefaceSpan
 import androidx.media3.common.text.Cue
+import androidx.compose.ui.graphics.toArgb
+import com.novum.tv.ui.theme.NovumPalette
 import java.util.Locale
 import kotlin.math.abs
 
@@ -74,8 +76,17 @@ private fun styleBilingualRows(text: Spanned, primaryLanguage: String): CharSequ
             if (index > 0) append('\n')
             val from = length
             append(row)
-            if (script != primary) setSpan(RelativeSizeSpan(SECONDARY_SUBTITLE_SCALE), from, length,
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (script != primary) {
+                // Each row is appended independently so removing its source colour cannot
+                // affect the primary-language row copied from the same cue.
+                getSpans(from, length, ForegroundColorSpan::class.java).forEach(::removeSpan)
+                setSpan(RelativeSizeSpan(SECONDARY_SUBTITLE_SCALE), from, length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                // Apply after the source spans so secondary dialogue shares the detail
+                // genre row's colour and opacity even when the file specifies a colour.
+                setSpan(ForegroundColorSpan(NovumPalette.PaperFaint.toArgb()), from, length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
     }
 }

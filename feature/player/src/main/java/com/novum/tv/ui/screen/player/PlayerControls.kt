@@ -302,10 +302,16 @@ private fun NetworkSpeedLabel(readSpeed: () -> String?) {
     Text(
         text = speed,
         style = NovumType.Caption,
-        color = NovumPalette.Paper,
+        // Keep the passive readout on the same neutral control surface as the
+        // idle playback buttons. The old deep glass fill made this pill look
+        // like a separate diagnostic panel in the upper corner.
+        color = NovumPalette.controlContent(focused = false, pressed = false),
         maxLines = 1,
         modifier = Modifier.padding(start = 16.dp)
-            .background(NovumPalette.GlassDeep, NovumShapes.Pill)
+            .background(
+                NovumPalette.controlBackground(focused = false, pressed = false, selected = false),
+                NovumShapes.Pill,
+            )
             .padding(horizontal = 12.dp, vertical = 5.dp),
     )
 }

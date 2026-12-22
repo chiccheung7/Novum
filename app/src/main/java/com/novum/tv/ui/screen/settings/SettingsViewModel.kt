@@ -45,6 +45,7 @@ internal val UI_SCALE_STEPS = listOf(0.85f, 1f, 1.15f, 1.3f, 1.5f)
  * 字幕字号档位 → 文案资源。Toast 与行内值共用，保证两处说法一致。
  */
 internal fun Int.labelRes(): Int = when (this) {
+    0 -> R.string.subtitle_size_smaller
     1 -> R.string.subtitle_size_small
     3 -> R.string.subtitle_size_large
     4 -> R.string.subtitle_size_xlarge
@@ -193,9 +194,9 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(uiScale = next) }
     }
 
-    /** 字幕字号档位（0 起，对应 subtitleSize 1–4）。 */
+    /** 字幕字号档位（0 起，对应五档字幕字号）。 */
     fun setSubtitleSizeLevel(level: Int) {
-        val next = (level + 1).coerceIn(MIN_SUBTITLE_SIZE, MAX_SUBTITLE_SIZE)
+        val next = level.coerceIn(MIN_SUBTITLE_SIZE, MAX_SUBTITLE_SIZE)
         update { it.copy(subtitleSize = next) }
     }
 
@@ -221,9 +222,9 @@ class SettingsViewModel @Inject constructor(
         update { it.copy(danmuArea = area) }
     }
 
-    /** 弹幕字号档位（0 起，对应 danmuSize 1–3）。 */
+    /** 弹幕字号档位（0 起，对应 danmuSize 1–5）。 */
     fun setDanmuSizeLevel(level: Int) {
-        update { it.copy(danmuSize = (level + 1).coerceIn(1, 3)) }
+        update { it.copy(danmuSize = (level + 1).coerceIn(1, 5)) }
     }
 
     /** 弹幕速度档位（0 起，对应 danmuSpeed 1–3）。 */
@@ -285,7 +286,7 @@ class SettingsViewModel @Inject constructor(
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
-        const val MIN_SUBTITLE_SIZE = 1
+        const val MIN_SUBTITLE_SIZE = 0
         const val MAX_SUBTITLE_SIZE = 4
 
         /** 退出登录日志标签。 */

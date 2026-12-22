@@ -138,15 +138,19 @@ class SubtitleCueTest {
         val frame = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(frame))
         val redRows = mutableSetOf<Int>()
-        val greenRows = mutableSetOf<Int>()
+        val secondaryRows = mutableSetOf<Int>()
         for (y in 0 until frame.height) for (x in 0 until frame.width) {
             val pixel = frame.getPixel(x, y)
             if (Color.red(pixel) > 160 && Color.green(pixel) < 100 && Color.blue(pixel) < 100) redRows += y
-            if (Color.green(pixel) > 160 && Color.red(pixel) < 100 && Color.blue(pixel) < 100) greenRows += y
+            // SubtitleView composites the translucent secondary colour onto the black
+            // surface before exposing pixels, so inspect the resulting light-gray glyph
+            // rather than the source span's alpha channel.
+            if (Color.red(pixel) in 130..220 && Color.green(pixel) in 130..220 &&
+                Color.blue(pixel) in 130..220) secondaryRows += y
         }
         assertTrue("ASS-like first row must be rendered", redRows.isNotEmpty())
-        assertTrue("ASS-like second row must be rendered", greenRows.isNotEmpty())
-        assertTrue("ASS-like bilingual rows must not overlap", redRows.max() < greenRows.min())
+        assertTrue("ASS-like secondary row must use the translucent metadata colour", secondaryRows.isNotEmpty())
+        assertTrue("ASS-like bilingual rows must not overlap", redRows.max() < secondaryRows.min())
     }
 
     @Test fun positionedCuesAtDifferentLocationsRemainIndependent() {

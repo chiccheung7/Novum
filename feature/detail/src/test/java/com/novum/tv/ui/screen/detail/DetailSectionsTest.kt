@@ -36,6 +36,7 @@ import com.novum.tv.model.CastMember
 import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumPalette
+import com.novum.tv.ui.theme.NovumType
 import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -97,7 +98,7 @@ class DetailSectionsTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun castUsesJetStreamPortraitCardsAndLeftAlignedCredits() {
+    fun compactCastCardsKeepPortraitsAndBothCreditsAligned() {
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(1f)) {
                 NovumTheme {
@@ -114,20 +115,31 @@ class DetailSectionsTest {
                 }
             }
         }
-        // JetStream's 144dp list slot includes 20dp after the 124dp ClassicCard.
+        // The 120dp list slot includes 16dp after the compact 104dp card.
         val card = composeRule.onNodeWithTag("detail-cast:0")
-            .assertWidthIsEqualTo(124.dp).assertHeightIsEqualTo(223.2.dp)
+            .assertWidthIsEqualTo(104.dp).assertHeightIsEqualTo(187.2.dp)
         card.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
         val image = composeRule.onNodeWithTag("detail-cast-image:person-1", useUnmergedTree = true)
             .getUnclippedBoundsInRoot()
         val name = composeRule.onNodeWithText("张三", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val role = composeRule.onNodeWithText("主角", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        assertEquals("Portrait artwork fills the card width", 124f, (image.right - image.left).value, 1f)
-        assertEquals("The image retains JetStream's 72.5% height", 223.2f * .725f,
+        assertEquals("Portrait artwork fills the card width", 104f, (image.right - image.left).value, 1f)
+        assertEquals("The image retains 72.5% of the card height", 187.2f * .725f,
             (image.bottom - image.top).value, 1f)
-        assertEquals("Name and role share the 12dp text inset", image.left.value + 12f, name.left.value, 1f)
+        assertEquals("Name and role share the 10dp text inset", image.left.value + 10f, name.left.value, 1f)
         assertEquals(name.left.value, role.left.value, 1f)
         assertTrue("Name and role remain below the portrait", name.top > image.bottom && role.top >= name.bottom)
+        val nextImage = composeRule.onNodeWithTag("detail-cast-image:person-2", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        assertTrue("Cards keep a 16dp layout gap with the focused card's scale bleed",
+            (nextImage.left - image.right).value in 16f..20f)
+        mapOf("张三" to NovumType.Caption, "主角" to NovumType.Label).forEach { (label, style) ->
+            val layouts = mutableListOf<TextLayoutResult>()
+            composeRule.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertEquals("Compact credits use the shared text scale", style.fontSize, layouts.single().layoutInput.style.fontSize)
+            assertFalse("Both credit lines remain complete", layouts.single().hasVisualOverflow)
+        }
     }
 
     @Test
@@ -353,7 +365,7 @@ class DetailSectionsTest {
     }
 
     @Test
-    fun episodeStripKeepsOnlyTheCardOverviewAndSeasonSelectorBesideTheHeading() {
+    fun episodeStripOmitsTheCardOverviewAndKeepsTheSeasonSelectorBesideTheHeading() {
         var seasonMenuOpened = false
         composeRule.setContent {
             NovumTheme {
@@ -388,7 +400,7 @@ class DetailSectionsTest {
         }
 
         composeRule.onAllNodesWithText("这是完整的分集简介，不应受卡片两行省略限制。")
-            .assertCountEquals(1)
+            .assertCountEquals(0)
         composeRule.onNodeWithText("当前集").assertDoesNotExist()
         composeRule.onNodeWithText("3%", substring = true).assertDoesNotExist()
         composeRule.onNodeWithContentDescription("未看", useUnmergedTree = true).assertExists()

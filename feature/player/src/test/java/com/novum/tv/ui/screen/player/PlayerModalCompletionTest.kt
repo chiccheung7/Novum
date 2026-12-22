@@ -181,6 +181,33 @@ class PlayerModalCompletionTest {
         assertEquals(listOf("next"), advanced)
     }
 
+    @Test fun floatingNextEpisodeIsFocusableAcrossItsWindowAndRegainsFocusAfterControlsHide() =
+        withStage(nextEpisodeId = "next") { player, _, advanced ->
+            // Hide the initially visible controls, then enter the visible window
+            // with 30 seconds remaining, outside the 10-second autoplay window.
+            compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0)))
+            settle()
+            compose.runOnIdle { player.positionMs = 30_000L }
+            settle()
+
+            val next = compose.onNodeWithText("下一集")
+            next.assertIsDisplayed().assertIsFocused().assertHasClickAction()
+            assertTrue("The 10-second autoplay countdown must not advance at 30 seconds", advanced.isEmpty())
+
+            // Moving up reveals controls. When they auto-hide, focus should return
+            // to the still-visible floating action rather than the player root.
+            compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP, 0)))
+            settle()
+            compose.onNodeWithContentDescription("暂停").assertIsFocused()
+            compose.mainClock.advanceTimeBy(5_100L)
+            compose.waitForIdle()
+            settle()
+            next.assertIsDisplayed().assertIsFocused()
+            assertTrue(advanced.isEmpty())
+        }
+
     @Test fun choosingAnotherEpisodeAfterPlaybackEndsSuppressesAutomaticNext() = withStage(
         nextEpisodeId = "next", episodes = season,
     ) { player, completed, advanced ->

@@ -184,7 +184,7 @@ internal fun UhdSpeedTestSettings(
         state, viewModel::toggle, viewModel::selectSize,
         pickerState = pickerState,
         playbackLineName = playbackLine.displayLabel,
-        onLoadLines = linePicker::refresh,
+        onLoadLines = linePicker::ensureLoaded,
         onSelectLine = viewModel::selectLine,
     )
 }

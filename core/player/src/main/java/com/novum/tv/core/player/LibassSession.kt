@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -31,9 +32,12 @@ class LibassSession private constructor(val handler: AssHandler) {
     private var closed = false
     private val failed = MutableStateFlow(false)
     val renderingFailed: StateFlow<Boolean> = failed.asStateFlow()
+    private val _dialogueCues = MutableStateFlow<List<Cue>>(emptyList())
+    val dialogueCues: StateFlow<List<Cue>> = _dialogueCues.asStateFlow()
 
     init {
         handler.renderErrorCallback = { failed.value = true }
+        handler.dialogueUpdateCallback = { _dialogueCues.value = it }
     }
 
     /** Reuse the authenticated media DataSource for both embedded and external subtitles. */
@@ -82,6 +86,8 @@ class LibassSession private constructor(val handler: AssHandler) {
         if (closed) return
         closed = true
         synchronized(sessions) { sessions.remove(player) }
+        _dialogueCues.value = emptyList()
+        handler.dialogueUpdateCallback = null
         handler.release()
     }
 

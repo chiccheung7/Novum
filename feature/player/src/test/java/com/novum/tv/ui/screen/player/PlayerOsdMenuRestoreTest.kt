@@ -63,6 +63,52 @@ class PlayerOsdMenuRestoreTest {
         assertEquals(2, initialOsdOption(rows, restoredParent.restoreKey, restoredParent.restoreIndex))
     }
 
+    @Test fun consecutiveBackPressesRestoreFocusAtEveryNestedListLevel() {
+        val state = mutableStateOf(PlayerOsdMenuState(ControlItem.More, PlayerOsdMenuPage.More))
+        compose.setContent {
+            NovumTheme {
+                val current = state.value
+                val rows = when (current.page) {
+                    PlayerOsdMenuPage.More -> listOf(
+                        PlayerOsdMenuOption("Advanced", opensPage = true, key = "advanced") {
+                            state.value = current.push(PlayerOsdMenuPage.Advanced, 0, "advanced")
+                        },
+                    )
+                    PlayerOsdMenuPage.Advanced -> listOf(
+                        PlayerOsdMenuOption("Overview", opensPage = true, key = "overview") {
+                            state.value = current.push(PlayerOsdMenuPage.Overview, 0, "overview")
+                        },
+                    )
+                    else -> listOf(option("Leaf"))
+                }
+                PlayerOsdAnchoredMenu(
+                    content = PlayerOsdMenuContent(
+                        current.page, "Settings", rows, current.restoreIndex,
+                        restoreKey = current.restoreKey, focusEpoch = current.focusEpoch,
+                    ),
+                    anchorTop = 300.dp,
+                    onBack = { state.value = current.parentForBack() ?: current },
+                    onDismiss = {},
+                )
+            }
+        }
+
+        compose.onNodeWithText("Advanced").assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
+        compose.onNodeWithText("Overview").assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
+        compose.onNodeWithText("Leaf").assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_BACK))
+        compose.onNodeWithText("Overview").assertIsFocused()
+        compose.onNodeWithText("Overview").performKeyPress(key(NativeKeyEvent.KEYCODE_BACK))
+        compose.onNodeWithText("Advanced").assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test fun backingOutAdvancesTheParentFocusEpoch() {
+        val root = PlayerOsdMenuState(ControlItem.More, PlayerOsdMenuPage.More)
+        val child = root.push(PlayerOsdMenuPage.Advanced, 2, "advanced")
+
+        assertEquals("advanced", child.parentForBack()?.restoreKey)
+        assertEquals(1, child.parentForBack()?.focusEpoch)
+    }
+
     @Test fun unavailableRestoreTargetFallsBackToVisibleSelectedRow() {
         val rows = listOf(option("removed", enabled = false), option("current", selected = true))
         assertEquals(1, initialOsdOption(rows, "removed", 0))
@@ -70,4 +116,6 @@ class PlayerOsdMenuRestoreTest {
 
     private fun option(id: String, enabled: Boolean = true, selected: Boolean = false) =
         PlayerOsdMenuOption(id, enabled = enabled, selected = selected, key = id) {}
+
+    private fun key(code: Int) = KeyEvent(NativeKeyEvent(0, 0, NativeKeyEvent.ACTION_DOWN, code, 0))
 }

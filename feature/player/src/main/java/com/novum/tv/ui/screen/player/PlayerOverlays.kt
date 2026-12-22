@@ -76,7 +76,7 @@ internal fun SubtitleLayer(
     primaryLanguage: String = "",
 ) {
     if (cues.isEmpty()) return
-    // 字幕四档入字阶表：档位值唯一来源 NovumType.SubtitleSizes
+    // 字幕五档入字阶表：档位值唯一来源 NovumType.SubtitleSizes
     val fontSize = NovumType.subtitleSize(sizeLevel)
     val density = LocalDensity.current
     val fontPx = with(density) { fontSize.toPx() }
@@ -102,28 +102,67 @@ internal fun SubtitleLayer(
     BoxWithConstraints(modifier = modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         val viewport = videoViewport(maxWidth.value, maxHeight.value, videoAspectRatio, scaleMode)
         val letterbox = viewport.bottomLetterboxHeight(maxHeight.value).dp
-        val idleBottom = subtitleIdleBottom(maxHeight, letterbox)
-        // Snap the anchor to a changed video rectangle. Only animate manual/OSD movement,
-        // so a late VideoSize never sweeps the default subtitle across the letterbox edge.
-        val lift = animateDpAsState(
-            targetValue = subtitleLift(idleBottom, offsetLevel, controlsShown),
-            animationSpec = tween(SUBTITLE_SHIFT_MS),
-            label = "subtitleLift",
-        )
+        val defaultLayerWidthPx = with(density) { minOf(maxWidth, viewport.width.dp).roundToPx() }
+        val viewportWidthPx = with(density) { viewport.width.dp.roundToPx() }
+        val screenHeightPx = with(density) { maxHeight.roundToPx() }
+        val positionedDefaults = remember(defaultCues, defaultLayerWidthPx, screenHeightPx, letterbox,
+            offsetLevel, controlsShown, fontPx, typeface, primaryLanguage) {
+            positionDefaultSubtitleCues(
+                cues = defaultCues,
+                viewportWidthPx = defaultLayerWidthPx,
+                screenHeightPx = screenHeightPx,
+                fontPx = fontPx,
+                typeface = typeface,
+                letterboxPx = with(density) { letterbox.toPx() },
+                offsetLevel = offsetLevel,
+                controlsShown = controlsShown,
+                density = density.density,
+                primaryLanguage = primaryLanguage,
+            )
+        }
         if (defaultCues.isNotEmpty()) {
-            NativeSubtitleView(defaultCues, captionStyle, fontPx,
-                (idleBottom / maxHeight.coerceAtLeast(1.dp)).coerceIn(0f, 0.9f),
-                Modifier.requiredSize(minOf(maxWidth, viewport.width.dp), maxHeight)
-                    .graphicsLayer { translationY = -lift.value.toPx() }, primaryLanguage)
+            NativeSubtitleView(positionedDefaults, captionStyle, fontPx, 0f,
+                Modifier.requiredSize(minOf(maxWidth, viewport.width.dp), maxHeight), primaryLanguage)
         }
         if (positionedCues.isNotEmpty()) {
             // SSA gives ordinary dialogue an explicit line too. Translate those lines together
             // instead of clearing coordinates: distinct authored rows must not collapse again.
-            val shiftedCues = shiftPositionedSubtitleCues(positionedCues,
-                lift.value.value / viewport.height.coerceAtLeast(1f),
-                lineHeightFraction = fontPx * 1.5f / (viewport.height * density.density).coerceAtLeast(1f))
-            NativeSubtitleView(shiftedCues, captionStyle, fontPx, 0f,
-                Modifier.requiredSize(viewport.width.dp, viewport.height.dp), primaryLanguage)
+            val bottomDialogue = remember(positionedCues) { positionedCues.filter(::isBottomSubtitleDialogue) }
+            val authored = remember(positionedCues) { positionedCues.filterNot(::isBottomSubtitleDialogue) }
+            if (bottomDialogue.isNotEmpty()) {
+                val dialogue = remember(bottomDialogue, viewportWidthPx, screenHeightPx, viewport.height,
+                    letterbox, offsetLevel, controlsShown, fontPx, typeface, primaryLanguage, density.density) {
+                    positionBottomSubtitleCues(
+                        cues = bottomDialogue,
+                        viewportWidthPx = viewportWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        fontPx = fontPx,
+                        typeface = typeface,
+                        viewportHeightPx = with(density) { viewport.height.dp.toPx() },
+                        letterboxPx = with(density) { letterbox.toPx() },
+                        offsetLevel = offsetLevel,
+                        controlsShown = controlsShown,
+                        density = density.density,
+                        primaryLanguage = primaryLanguage,
+                    )
+                }
+                NativeSubtitleView(dialogue, captionStyle, fontPx, 0f,
+                    Modifier.requiredSize(viewport.width.dp, viewport.height.dp), primaryLanguage)
+            }
+            if (authored.isNotEmpty()) {
+                // Keep author-positioned signs, vertical captions and bitmap subtitles at their source coordinates.
+                val idleBottom = subtitleIdleBottom(maxHeight, letterbox)
+                val lift = animateDpAsState(
+                    targetValue = subtitleLift(idleBottom, offsetLevel, controlsShown),
+                    animationSpec = tween(SUBTITLE_SHIFT_MS),
+                    label = "subtitleLift",
+                )
+                val shiftedCues = shiftPositionedSubtitleCues(authored,
+                    lift.value.value / viewport.height.coerceAtLeast(1f),
+                    lineHeightFraction = fontPx * 1.5f / (viewport.height * density.density).coerceAtLeast(1f))
+                NativeSubtitleView(shiftedCues, captionStyle, fontPx, 0f,
+                    Modifier.requiredSize(viewport.width.dp, viewport.height.dp), primaryLanguage)
+            }
         }
     }
 }
@@ -137,7 +176,7 @@ internal fun usesDefaultSubtitlePosition(cue: Cue): Boolean = cue.bitmap == null
  * Leave authored widths, vertical positions, and bitmaps alone.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private fun fitUnboundedSubtitle(cue: Cue): Cue {
+internal fun fitUnboundedSubtitle(cue: Cue): Cue {
     if (cue.position !in 0f..1f || cue.size != Cue.DIMEN_UNSET || !usesDefaultSubtitlePosition(cue)) return cue
     val available = when (cue.positionAnchor) {
         Cue.ANCHOR_TYPE_END -> return cue

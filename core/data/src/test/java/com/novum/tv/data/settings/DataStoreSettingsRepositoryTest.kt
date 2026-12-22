@@ -377,8 +377,21 @@ class DataStoreSettingsRepositoryTest {
         assertEquals("透明度默认 0.7", 0.7f, settings.danmuOpacity)
         assertEquals("密度默认 0.7", 0.7f, settings.danmuDensity)
         assertEquals("默认上半屏", DanmuArea.Half, settings.danmuArea)
-        assertEquals("默认中号字", 2, settings.danmuSize)
+        assertEquals("默认中号字", 3, settings.danmuSize)
         assertEquals("默认标准速", 2, settings.danmuSpeed)
+    }
+
+    @Test
+    fun legacyThreeStepDanmuSizesKeepTheirVisualMeaningAfterUpgrade() = runTest {
+        val key = intPreferencesKey("danmu_size")
+        val dataStore = createDataStore()
+        listOf(1 to 3, 2 to 4, 3 to 5).forEach { (legacy, current) ->
+            dataStore.edit { it[key] = legacy }
+
+            val settings = DataStoreSettingsRepository(dataStore).settings.first()
+
+            assertEquals("legacy size $legacy", current, settings.danmuSize)
+        }
     }
 
     @Test
@@ -433,7 +446,7 @@ class DataStoreSettingsRepositoryTest {
         val settings = repository.settings.first()
         assertEquals("透明度上限 1", 1f, settings.danmuOpacity)
         assertEquals("密度下限 0.1", 0.1f, settings.danmuDensity)
-        assertEquals("字号档位收敛 1–3", 3, settings.danmuSize)
+        assertEquals("字号档位收敛 1–5", 5, settings.danmuSize)
         assertEquals("速度档位收敛 1–3", 1, settings.danmuSpeed)
     }
 

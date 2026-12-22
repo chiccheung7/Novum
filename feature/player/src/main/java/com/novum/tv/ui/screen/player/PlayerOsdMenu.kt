@@ -73,11 +73,17 @@ internal data class PlayerOsdMenuState(
     val episodeId: String? = null,
     val versionId: String? = null,
     val restoreKey: String? = null,
+    /** Incremented whenever Back returns to this page so its focus target is retried. */
+    val focusEpoch: Int = 0,
 ) {
     fun push(child: PlayerOsdMenuPage, index: Int, key: String? = null) = copy(
         page = child, parent = copy(restoreIndex = index, restoreKey = key), restoreIndex = null, restoreKey = null,
     )
 }
+
+/** Return to the invoking page and force its saved focus target to be requested again. */
+internal fun PlayerOsdMenuState.parentForBack(): PlayerOsdMenuState? =
+    parent?.let { it.copy(focusEpoch = it.focusEpoch + 1) }
 
 internal data class PlayerOsdMenuOption(
     val label: String,
@@ -97,6 +103,7 @@ internal data class PlayerOsdMenuContent(
     val options: List<PlayerOsdMenuOption> = emptyList(),
     val restoreIndex: Int? = null,
     val restoreKey: String? = null,
+    val focusEpoch: Int = 0,
     val settings: (@Composable (FocusRequester) -> Unit)? = null,
 )
 
@@ -163,10 +170,13 @@ internal fun PlayerOsdAnchoredMenu(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )
             }
-            key(content.page) {
+            key(content.page, content.focusEpoch) {
                 val initialFocus = remember { FocusRequester() }
                 val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
-                NovumInitialFocus(initialFocus)
+                // A popup can survive the child-page transition while Android is
+                // handing its window focus back. Retrying with an epoch makes the
+                // restored parent row focusable before the next Back press arrives.
+                NovumInitialFocus(initialFocus, key = content.focusEpoch)
                 NovumFocusScrollScope(focusMargin = 6.dp, deadZone = 0.dp) {
                     val viewport = Modifier.weight(1f, fill = false).testTag("player-osd-list")
                     if (content.settings != null) {

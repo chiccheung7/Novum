@@ -9,11 +9,16 @@ import com.novum.tv.testing.NoopNovumLogger
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
@@ -22,6 +27,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LineProbeSessionTest {
+    @Test
+    fun discoveredRoutesArePublishedBeforeLatencyRequestsFinish() = runTest {
+        ProbeServer(204, holdRequests = true).use { server ->
+            val origin = server.httpUrl.substringBefore("/untrusted")
+            val holder = SessionHolder().apply { update(sessionAt(server.httpUrl)) }
+            val api = object : EmbyApiStub() {
+                override suspend fun serverDomains(): JsonElement = Json.parseToJsonElement(
+                    """{"ok":true,"data":[{"name":"线路 A","url":"$origin/a"},{"name":"线路 B","url":"$origin/b"}]}""",
+                )
+            }
+            val probe = LineProbe(provider(api), holder, NoopNovumLogger)
+            val discovered = CompletableFuture<List<ServerLine>>()
+            val probing = async(Dispatchers.IO) { probe.lines(onDiscovered = { discovered.complete(it) }) }
+
+            try {
+                val early = withContext(Dispatchers.IO) { discovered.get(3, TimeUnit.SECONDS) }
+                assertEquals(3, early.size)
+                assertTrue(early.all { it.latencyMs == Long.MAX_VALUE })
+                assertTrue("At least one latency request should be in flight",
+                    withContext(Dispatchers.IO) { server.requestEntered.await(3, TimeUnit.SECONDS) })
+                assertTrue("The picker can render while latency requests are pending", !probing.isCompleted)
+            } finally {
+                server.releaseRequests.countDown()
+            }
+
+            assertTrue(probing.await().all { it.latencyMs in 1 until Long.MAX_VALUE })
+        }
+    }
+
     @Test
     fun fastHttpErrorsAndRedirectsAreNotHealthyApiLatencySamples() = runTest {
         listOf(302, 401, 403, 404, 500).forEach { status ->
@@ -137,8 +171,10 @@ class LineProbeSessionTest {
     }
 }
 
-private class ProbeServer(private val status: Int = 204) : AutoCloseable {
+private class ProbeServer(private val status: Int = 204, private val holdRequests: Boolean = false) : AutoCloseable {
     val requests = CopyOnWriteArrayList<String>()
+    val requestEntered = CountDownLatch(1)
+    val releaseRequests = CountDownLatch(1)
     private val requestExecutor = Executors.newCachedThreadPool { task ->
         Thread(task, "line-probe-test-server").apply { isDaemon = true }
     }
@@ -155,6 +191,10 @@ private class ProbeServer(private val status: Int = 204) : AutoCloseable {
     private fun respond(exchange: HttpExchange) {
         try {
             requests += exchange.requestMethod
+            if (holdRequests) {
+                requestEntered.countDown()
+                releaseRequests.await(3, TimeUnit.SECONDS)
+            }
             exchange.sendResponseHeaders(status, -1L)
         } finally {
             exchange.close()

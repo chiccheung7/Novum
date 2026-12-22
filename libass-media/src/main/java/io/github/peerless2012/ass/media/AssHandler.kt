@@ -9,6 +9,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
 import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -44,7 +45,15 @@ class AssHandler(
     private var fontBudget = AssFontBudget()
     private val pendingFonts = mutableListOf<Pair<String, ByteArray>>()
     private val availableTracks = linkedMapOf<String, AssTrack>()
+    private val dialogueRouters = linkedMapOf<AssTrack, AssDialogueRouter>()
     private var selectedFormat: Format? = null
+    @Volatile var dialogueUpdateCallback: ((List<Cue>) -> Unit)? = null
+        set(value) {
+            field = value
+            value?.invoke(dialogueCues)
+        }
+    @Volatile var dialogueCues: List<Cue> = emptyList()
+        private set
 
     @Volatile var render: AssRender? = null
         private set
@@ -190,6 +199,10 @@ class AssHandler(
         val now = videoTime
         val timestamp = if (released || !clockEnabled || now == C.TIME_UNSET) C.TIME_UNSET
             else subtractSaturated(now, subtitleDelayUs)
+        dialogueCues = if (timestamp == C.TIME_UNSET) emptyList() else synchronized(stateLock) {
+            dialogueRouters[track]?.cuesAt(timestamp / 1_000L).orEmpty()
+        }
+        dialogueUpdateCallback?.invoke(dialogueCues)
         frameCallback?.invoke(timestamp)
     }
 
@@ -282,13 +295,16 @@ class AssHandler(
         pendingFonts.clear()
         val newTrack = ass.createTrack()
         try {
-            AssHeaderParser.parse(format, true).takeIf { it.isNotEmpty() }?.let { newTrack.readBuffer(it) }
+            val header = AssHeaderParser.parse(format, true).decodeToString()
+            header.takeIf { it.isNotEmpty() }?.let { newTrack.readBuffer(it.toByteArray()) }
+            dialogueRouters[newTrack] = AssDialogueRouter(header)
             availableTracks[key] = newTrack
             if (render == null) recreateRendererLocked()
             selectTrackLocked()
             newTrack
         } catch (failure: Throwable) {
             newTrack.release()
+            dialogueRouters.remove(newTrack)?.clear()
             availableTracks.remove(key)
             throw failure
         }
@@ -333,7 +349,10 @@ class AssHandler(
         synchronized(stateLock) {
             if (released || target == null || target !in availableTracks.values || target.released ||
                 duration <= 0 || offset < 0 || length < 0 || offset > data.size - length) return
-            target.readChunk(start, duration, data, offset, length)
+            val chunk = data.decodeToString(offset, offset + length)
+            if (dialogueRouters[target]?.routeChunk(start, duration, chunk) != true) {
+                target.readChunk(start, duration, data, offset, length)
+            }
         }
         refreshFrame()
     }
@@ -344,7 +363,11 @@ class AssHandler(
                 offset < 0 || length < 0 || offset > data.size - length) return
             frameRevision.invalidate()
             target.clearEvent()
-            target.readBuffer(data, offset, length)
+            val source = data.decodeToString(offset, offset + length)
+            val router = dialogueRouters.getOrPut(target) {
+                AssDialogueRouter(source.substringBefore("[Events]", missingDelimiterValue = source))
+            }
+            target.readBuffer(router.routeFullFile(source).toByteArray())
         }
         refreshFrame()
     }
@@ -357,8 +380,12 @@ class AssHandler(
         track = null
         availableTracks.values.forEach { it.release() }
         availableTracks.clear()
+        dialogueRouters.values.forEach(AssDialogueRouter::clear)
+        dialogueRouters.clear()
         pendingFonts.clear()
         selectedFormat = null
+        dialogueCues = emptyList()
+        dialogueUpdateCallback = null
         renderErrorReported = false
         library?.release()
         library = null

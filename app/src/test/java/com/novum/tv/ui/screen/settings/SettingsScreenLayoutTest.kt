@@ -629,6 +629,30 @@ class SettingsScreenLayoutTest {
         assertColor("当前线路", NovumPalette.ControlInk)
     }
 
+    @Test
+    fun categoryLabelsAndIconsStayVerticallyCenteredInsideEachRow() {
+        showSettings(includeNavigation = true, session = previewSession())
+        val sections = listOf(
+            "账户信息" to "Account",
+            "首页与外观" to "Appearance",
+            "播放设置" to "Playback",
+            "字幕与弹幕" to "Subtitle",
+            "关于" to "About",
+        )
+        sections.forEach { (label, key) ->
+            val row = sidebarBounds(label)
+            val text = composeRule.onNodeWithText(label).fetchSemanticsNode().boundsInRoot
+            val icon = composeRule.onNodeWithTag("settings-section-icon-$key", useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot
+            val rowCenter = (row.top + row.bottom) / 2f
+            val textCenter = (text.top + text.bottom) / 2f
+            val iconCenter = (icon.top + icon.bottom) / 2f
+            assertEquals("$label text must be centered in its row", rowCenter, textCenter, 1.5f)
+            assertEquals("$label icon must be centered in its row", rowCenter, iconCenter, 1.5f)
+            assertEquals("$label text and icon must share a center line", textCenter, iconCenter, 1.5f)
+        }
+    }
+
     private fun showSettings(
         snapshot: AppSettings = AppSettings(),
         onBack: () -> Unit = {},

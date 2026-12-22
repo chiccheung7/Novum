@@ -60,7 +60,7 @@ import kotlinx.coroutines.ensureActive
  * @param title 顶部标题（剧集显示「剧名 · 集名」）。
  * @param subtitle 播放方式描述，在抽屉的画质 tab 展示。
  * @param subtitlesEnabled 设置里的「默认开启字幕」，决定外挂字幕是否默认选中。
- * @param subtitleSize 字幕字号档位（1 小 – 4 超大），驱动字幕层字号。
+ * @param subtitleSize 字幕字号档位（0 较小 – 4 大），驱动字幕层字号。
  * @param subtitleWeight 字幕粗细（0 细、1 标准、2 粗）。
  */
 data class PlayerUiState(
@@ -276,7 +276,7 @@ class PlayerViewModel @Inject constructor(
      * （[com.novum.tv.ui.screen.player.SubtitleLayer] 响应式跟随）并持久化（跨片记忆）。
      */
     fun setSubtitleSize(level: Int) {
-        val coerced = level.coerceIn(1, 4)
+        val coerced = level.coerceIn(0, 4)
         subtitleSizeAdopted = true
         _state.update { it.copy(subtitleSize = coerced) }
         viewModelScope.launch {
@@ -515,9 +515,11 @@ class PlayerViewModel @Inject constructor(
                         danmuDensity = next.density,
                         danmuArea = next.area,
                         danmuSize = when (next.size) {
-                            DanmuSize.Small -> 1
-                            DanmuSize.Large -> 3
-                            else -> 2
+                            DanmuSize.Smaller -> 1
+                            DanmuSize.Small -> 2
+                            DanmuSize.Medium -> 3
+                            DanmuSize.Large -> 4
+                            DanmuSize.Larger -> 5
                         },
                         danmuSpeed = when (next.speed) {
                             DanmuSpeed.Slow -> 1
@@ -788,7 +790,7 @@ class PlayerViewModel @Inject constructor(
                     val subtitleSize = if (subtitleSizeAdopted) {
                         _state.value.subtitleSize
                     } else {
-                        (snapshot?.subtitleSize ?: 2).coerceIn(1, 4)
+                        (snapshot?.subtitleSize ?: 2).coerceIn(0, 4)
                     }
                     val subtitleWeight = if (subtitleWeightAdopted) {
                         _state.value.subtitleWeight

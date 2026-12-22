@@ -2,18 +2,25 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.runtime.LaunchedEffect
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -46,6 +53,42 @@ class DetailDialogsTest {
 
         composeRule.onNodeWithText("第 20 季").assertIsDisplayed().assertIsFocused()
         composeRule.onNodeWithText("选择季").assertIsDisplayed()
+    }
+
+    @Test
+    fun scrollingSeasonMenuToTheLastRowKeepsItFullyVisible() {
+        composeRule.setContent {
+            val inputMode = LocalInputModeManager.current
+            LaunchedEffect(inputMode) { inputMode.requestInputMode(InputMode.Keyboard) }
+            NovumTheme {
+                SeasonMenuDialog(
+                    seasons = (1..24).map {
+                        Season(id = "s$it", name = "Season $it", index = it, episodeCount = 10, unplayedCount = 10)
+                    },
+                    selectedSeasonId = "s1",
+                    onSelect = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.runOnUiThread {
+            ShadowDialog.getLatestDialog().window!!.decorView.dispatchWindowFocusChanged(true)
+        }
+        composeRule.waitForIdle()
+
+        (1 until 24).forEach { previousSeason ->
+            composeRule.onNodeWithText("第 $previousSeason 季").assertIsFocused()
+                .performKeyInput { pressKey(Key.DirectionDown) }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithText("第 24 季").assertIsFocused().assertIsDisplayed()
+        val scrollViewport = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+            .getUnclippedBoundsInRoot()
+        val lastSeason = composeRule.onNodeWithText("第 24 季").getUnclippedBoundsInRoot()
+        assertTrue("末季行应完整显示在列表视口内",
+            lastSeason.top >= scrollViewport.top && lastSeason.bottom <= scrollViewport.bottom)
+        composeRule.onNodeWithText("第 24 季").performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("第 23 季").assertIsFocused().assertIsDisplayed()
     }
 
     @Test

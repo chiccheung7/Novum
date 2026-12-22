@@ -85,9 +85,8 @@ import com.novum.tv.ui.theme.NovumType
  *
  * 加载失败时显示内联重试；本季无分集时显示明确提示，焦点留在本区域。
  *
- * 沉浸式详情页把简介放在固定预览区，卡片保留集号、画面、观看状态；按 OK 起播。
- * 独立调用时可通过 showOverviewOnCards 保留卡下的简短简介。
- * 卡文显示集号与标题，以及分集简介；卡图左上角显示剧集 clearlogo。
+ * 简介统一放在详情信息区与完整简介弹层，卡片保留集号、画面、观看状态；按 OK 起播。
+ * 卡文仅显示两行集号与标题；卡图左上角显示剧集 clearlogo。
  * 右上角以绿色对勾标记已看；已看卡片压暗，焦点由卡片描边表达。
  *
  * @param episodes 当前季的分集。
@@ -133,7 +132,6 @@ internal fun EpisodeStrip(
     requestContextFocus: Boolean = false,
     onContextFocused: () -> Unit = {},
     onPreviewActiveChanged: (Boolean) -> Unit = {},
-    showOverviewOnCards: Boolean = true,
     availableHeight: Dp? = null,
     maxCardWidth: Dp? = null,
 ) {
@@ -142,11 +140,10 @@ internal fun EpisodeStrip(
     val sharedCardWidth = rememberMediaCardWidth(LANDSCAPE_ASPECT)
     val preferredCardWidth = maxCardWidth?.let { minOf(it, sharedCardWidth) } ?: sharedCardWidth
     val titleHeight = with(density) { NovumType.CardTitle.lineHeight.toDp() } * 2
-    val subtitleHeight = if (showOverviewOnCards) with(density) { NovumType.Caption.lineHeight.toDp() } * 2 else 0.dp
     // Budget the complete focused card, including its two text lines and scale bleed.
     // The 16:9 artwork gives up width on enlarged UI before either text line is clipped.
     val cardWidth = availableHeight?.let {
-        minOf(preferredCardWidth, ((it - headingHeight - titleHeight - subtitleHeight -
+        minOf(preferredCardWidth, ((it - headingHeight - titleHeight -
             NovumDimens.CardImageToTextGap - 12.dp) / (1f / LANDSCAPE_ASPECT + 0.1f)).coerceAtLeast(80.dp))
     } ?: preferredCardWidth
     val sectionVisibility = remember { BringIntoViewRequester() }
@@ -345,7 +342,6 @@ internal fun EpisodeStrip(
                         episode = episode,
                         width = cardWidth,
                         logoUrl = logoUrl,
-                        showOverview = showOverviewOnCards,
                         // 页面根据当前选中集决定切换语境或起播。
                         onClick = { onCardClick(episode.id) },
                         // 焦点落到卡上即刷新该集信息，图标与背景随当前集更新。
@@ -392,12 +388,11 @@ internal fun EpisodeStrip(
  * 分集卡使用 [NovumCard] 的标准卡样式。
  *
  * 四处：
- * **卡文两行** = 「S01E03 · 集标题」/ 分集简介（**两行**省略）——剧集详情页
- *   信息块恒为剧集内容后，分集标题与简介只在卡下方展示
+ * **卡文两行** = 「S01E03 · 集标题」，完整分集简介统一从简介按钮展开。
  * **卡图左上角**挂剧集 clearlogo（同剧共用），图上的文字标题不叠加
  * **卡图右上角**眼睛表示未看，绿色实心对勾表示已看。
  * **聚焦**由卡片标准描边表示；有进度的集显示进度条与剩余时长。
- *   已看分集仅剧照降亮度，集标题与简介保留可读性。
+ *   已看分集仅剧照降亮度，集标题保留可读性。
  */
 @Composable
 private fun EpisodeCard(
@@ -406,7 +401,6 @@ private fun EpisodeCard(
     logoUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    showOverview: Boolean = true,
 ) {
     val runtime = episode.runtimeMinutes
     val progress = episode.progressRatio
@@ -422,9 +416,7 @@ private fun EpisodeCard(
     NovumCard(
         // 集号 + 集标题（卡文行 1）；元信息（时长/状态）改由角标与进度表达
         title = episodeDisplayTitle(episode),
-        // 分集简介（卡文行 2，两行省略）
-        subtitle = episode.overview,
-        showSubtitle = showOverview,
+        showSubtitle = false,
         titleMaxLines = 2,
         alignTextStart = true,
         width = width,
@@ -442,10 +434,6 @@ private fun EpisodeCard(
         // 未看完的集在卡底画进度条（与首页继续观看行同款 3dp 白条）
         progress = progress,
         progressText = remainingText,
-        subtitleMaxLines = EPISODE_OVERVIEW_LINES,
-        // 简介保持可读字号，但亮度低于集标题；已看仅压暗剧照，不压暗文字。
-        subtitleStyle = NovumType.Caption,
-        subtitleColor = NovumPalette.PaperMuted,
         imageAlpha = if (episode.played) 0.55f else 1f,
         onClick = onClick,
         modifier = modifier,
@@ -468,23 +456,22 @@ internal fun CastRow(
     val creditKeys = remember(cast) { castCreditKeys(cast) }
     val density = LocalDensity.current
     val fontScale = density.fontScale.coerceAtLeast(1f)
-    // Keep JetStream's 144dp card at the normal TV text scale. A small width
-    // increase at large scales gives long role labels room without changing the
-    // card's portrait proportions or shrinking it to an unreadable thumbnail.
+    // Compact portraits retain the shared card proportions. Give large system
+    // text a little extra width while reserving its measured line boxes below.
     val cardWidth = CAST_CARD_WIDTH + 12.dp * (fontScale - 1f).coerceAtMost(2f)
     val textMeasurer = rememberTextMeasurer()
     // Chinese fallback glyphs can exceed Inter's requested line box at large
     // font scales. Reserve the measured lines, not just the token lineHeight.
     val creditHeightPx = remember(cast, textMeasurer, density.density, fontScale) {
         val nameHeight = cast.maxOfOrNull {
-            textMeasurer.measure(it.name, style = NovumType.CardTitle, maxLines = 1).size.height
+            textMeasurer.measure(it.name, style = NovumType.Caption, maxLines = 1).size.height
         } ?: 0
         val roleHeight = cast.maxOfOrNull {
-            textMeasurer.measure(it.role.orEmpty(), style = NovumType.Caption, maxLines = 1).size.height
+            textMeasurer.measure(it.role.orEmpty(), style = NovumType.Label, maxLines = 1).size.height
         } ?: 0
         nameHeight + roleHeight
     }
-    val textHeight = with(density) { creditHeightPx.toDp() } + 14.dp
+    val textHeight = with(density) { creditHeightPx.toDp() } + 12.dp
     val normalHeight = cardWidth / CAST_CARD_ASPECT
     val headingHeight = with(density) { NovumType.Section.lineHeight.toDp() }
     val cardHeight = availableHeight?.let {
@@ -591,7 +578,7 @@ private fun CastAvatar(
                 ) {
                     if (!imageLoaded) {
                         Icon(NovumIcons.Person, contentDescription = null,
-                            modifier = Modifier.size(40.dp), tint = NovumPalette.PaperMuted)
+                            modifier = Modifier.size(32.dp), tint = NovumPalette.PaperMuted)
                     }
                     NovumImage(
                         url = member.imageUrl,
@@ -606,8 +593,8 @@ private fun CastAvatar(
             title = {
                 Text(
                     text = member.name,
-                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 12.dp, end = 12.dp),
-                    style = NovumType.CardTitle,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 10.dp, end = 10.dp),
+                    style = NovumType.Caption,
                     color = NovumPalette.Paper,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -617,8 +604,8 @@ private fun CastAvatar(
                 member.role?.takeIf(String::isNotBlank)?.let { role ->
                     Text(
                         text = role,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        style = NovumType.Caption,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                        style = NovumType.Label,
                         color = NovumPalette.PaperFaint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -629,13 +616,10 @@ private fun CastAvatar(
     }
 }
 
-/** 分集简介在卡文里的行数（一行太少，给两行）。 */
-private const val EPISODE_OVERVIEW_LINES = 2
-
-/** JetStream CastAndCrewList uses the 144dp classic portrait-card width. */
-private val CAST_CARD_WIDTH = 124.dp
-private val CAST_CARD_GAP = 20.dp
-private val CAST_CARD_BOTTOM_GAP = 16.dp
+/** Compact portrait cards leave more room for adjacent cast members. */
+private val CAST_CARD_WIDTH = 104.dp
+private val CAST_CARD_GAP = 16.dp
+private val CAST_CARD_BOTTOM_GAP = 12.dp
 private val CAST_CARD_ASPECT = 1f / 1.8f
 private const val CAST_IMAGE_FRACTION = .725f
-private val CAST_TITLE_TO_ROW = 16.dp
+private val CAST_TITLE_TO_ROW = NovumDimens.TitleToRow

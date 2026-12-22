@@ -119,13 +119,13 @@ object NovumType {
     val LoginBrand = TextStyle(fontFamily = NovumFontFamily, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
 
     /**
-     * 播放页字幕档位：20 / 26 / 32 / 40sp。
+     * 播放页字幕档位：18 / 22 / 26 / 32 / 40sp。
      *
      * 档位值由本表提供；SubtitleLayer 按字号 × 1.35 计算行高。
      */
-    val SubtitleSizes: List<TextUnit> = listOf(20.sp, 26.sp, 32.sp, 40.sp)
+    val SubtitleSizes: List<TextUnit> = listOf(18.sp, 22.sp, 26.sp, 32.sp, 40.sp)
 
-    /** 字幕档位取值：[sizeLevel] 1–4，越界钳到最近档（SubtitleLayer 唯一消费）。 */
+    /** 字幕档位取值：[sizeLevel] 0–4，越界钳到最近档（SubtitleLayer 唯一消费）。 */
     fun subtitleSize(sizeLevel: Int): TextUnit =
-        SubtitleSizes[(sizeLevel - 1).coerceIn(0, SubtitleSizes.lastIndex)]
+        SubtitleSizes[sizeLevel.coerceIn(0, SubtitleSizes.lastIndex)]
 }

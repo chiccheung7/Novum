@@ -25,10 +25,11 @@ class LibassSubtitleRoutingTest {
     @Test
     fun standardSizePreservesAuthorsScaleAndOtherSizesScaleBothLanguagesTogether() {
         assertEquals(1f, libassFontScale(2), 0f)
-        assertEquals(0.8f, libassFontScale(1), 0f)
-        assertEquals(1.25f, libassFontScale(3), 0f)
-        assertEquals(1.5f, libassFontScale(4), 0f)
-        assertEquals(0.8f, libassFontScale(Int.MIN_VALUE), 0f)
-        assertEquals(1.5f, libassFontScale(Int.MAX_VALUE), 0f)
+        assertEquals(0.7f, libassFontScale(0), 0f)
+        assertEquals(0.85f, libassFontScale(1), 0f)
+        assertEquals(1.23f, libassFontScale(3), 0f)
+        assertEquals(1.54f, libassFontScale(4), 0f)
+        assertEquals(0.7f, libassFontScale(Int.MIN_VALUE), 0f)
+        assertEquals(1.54f, libassFontScale(Int.MAX_VALUE), 0f)
     }
 }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,6 +52,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -466,11 +466,11 @@ private fun DetailBody(
             else maxHeight - NovumDimens.SafeVertical
         val textWidth = if (compact) maxWidth else minOf(maxWidth * .5f, 560.dp)
         val detailViewportHeight = maxHeight
-        val episodeGap = 16.dp
+        val episodeGap = 12.dp
         val episodeHeightBudget = (maxHeight - informationHeight - episodeGap - NovumDimens.FocusBleed)
             // Enlarged UI and long text can require scrolling. Keep the card text
             // readable instead of shrinking the artwork into a narrow thumbnail.
-            .coerceAtLeast(minOf(300.dp, maxHeight - NovumDimens.RowGap))
+            .coerceAtLeast(minOf(240.dp, maxHeight - NovumDimens.RowGap))
         DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact)
 
         val information: @Composable (Modifier) -> Unit = { infoModifier ->
@@ -501,41 +501,20 @@ private fun DetailBody(
                         add("${episodeDisplayTitle(checkNotNull(currentEpisode))}\n$episodeOverview")
                     }.joinToString("\n\n")
                 } else infoOverview.orEmpty()
-                if (data.isSeries) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ContentDetailsInfo(
-                            data = data, state = state, episode = currentEpisode, overview = null,
-                            compact = true, seriesHeader = true,
-                            modifier = Modifier.weight(1.3f),
-                            onOverviewOverflowChanged = {},
-                        )
-                        if (!infoOverview.isNullOrBlank()) {
-                            Text(
-                                text = infoOverview,
-                                style = NovumType.Synopsis,
-                                color = NovumPalette.PaperMuted,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                onTextLayout = { overviewOverflows = it.hasVisualOverflow },
-                                modifier = Modifier.weight(.7f).testTag("detail-preview-overview"),
-                            )
-                        }
-                    }
-                } else ContentDetailsInfo(
+                ContentDetailsInfo(
                     data = data,
                     state = state,
-                    episode = previewEpisode,
+                    episode = if (data.isSeries) currentEpisode else previewEpisode,
                     overview = infoOverview,
-                    compact = compact,
-                    modifier = Modifier.widthIn(max = textWidth),
+                    compact = data.isSeries || compact,
+                    seriesHeader = data.isSeries,
+                    modifier = if (data.isSeries) Modifier else Modifier.widthIn(max = textWidth),
+                    overviewWidth = textWidth,
                     onOverviewOverflowChanged = {
                         overviewOverflows = it
                     },
                 )
-                Spacer(modifier = Modifier.height(if (data.isSeries) 12.dp else if (compact) 16.dp else 24.dp))
+                Spacer(modifier = Modifier.height(if (data.isSeries || compact) 16.dp else 24.dp))
                 Box {
                     // 单一操作行：播放/已看目标 = 当前集
                     // （选中集或默认目标集），电影 = 条目自身
@@ -641,7 +620,6 @@ private fun DetailBody(
                             onRetry = onRetryEpisodes,
                             upFocus = playFocus,
                             onPreviewActiveChanged = { episodePreviewActive = it },
-                            showOverviewOnCards = true,
                             availableHeight = episodeHeightBudget,
                             maxCardWidth = 240.dp,
                         )
@@ -773,6 +751,7 @@ private fun ContentDetailsInfo(
     modifier: Modifier,
     onOverviewOverflowChanged: (Boolean) -> Unit,
     seriesHeader: Boolean = false,
+    overviewWidth: Dp? = null,
 ) {
     var logoFailed by remember(data.logoUrl) { mutableStateOf(false) }
     val showLogo = !data.logoUrl.isNullOrBlank() && !logoFailed
@@ -840,12 +819,13 @@ private fun ContentDetailsInfo(
             Spacer(Modifier.height(if (compact) NovumDimens.TextBlockGap else 16.dp))
             Text(
                 text = overview,
-                style = if (compact) NovumType.Synopsis else NovumType.Body,
-                color = NovumPalette.PaperMuted,
+                style = if (seriesHeader) NovumType.Caption else if (compact) NovumType.Synopsis else NovumType.Body,
+                color = NovumPalette.PaperFaint,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 onTextLayout = { onOverviewOverflowChanged(it.hasVisualOverflow) },
-                modifier = Modifier.fillMaxWidth().testTag("detail-preview-overview"),
+                modifier = Modifier.then(overviewWidth?.let { Modifier.widthIn(max = it) } ?: Modifier)
+                    .fillMaxWidth().testTag("detail-preview-overview"),
             )
         }
     }

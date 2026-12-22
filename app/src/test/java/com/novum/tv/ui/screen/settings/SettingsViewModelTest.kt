@@ -201,7 +201,7 @@ class SettingsViewModelTest {
         viewModel.uiState.test {
             awaitSuccess()
             viewModel.setSubtitleSizeLevel(0)
-            assertEquals(1, awaitSuccess().data.subtitleSize)
+            assertEquals(0, awaitSuccess().data.subtitleSize)
             cancelAndIgnoreRemainingEvents()
         }
     }

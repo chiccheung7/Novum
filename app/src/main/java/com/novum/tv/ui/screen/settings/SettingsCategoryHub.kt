@@ -2,16 +2,19 @@ package com.novum.tv.ui.screen.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -19,6 +22,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -68,14 +72,26 @@ internal fun SettingsCategoryHub(
                         }
                     },
                     headlineContent = {
-                        Text(
-                            stringResource(section.labelRes),
-                            style = NovumType.BodyStrong,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    },
-                    trailingContent = {
-                        Icon(section.icon(), contentDescription = null, modifier = Modifier.size(20.dp))
+                        // Keep the label and icon in one centered row. The TV ListItem
+                        // slots use different baseline containers, which leaves the
+                        // trailing icon visibly high or low on some font scales.
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(60.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(section.labelRes),
+                                style = NovumType.BodyStrong,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(
+                                section.icon(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .testTag("settings-section-icon-${section.name}"),
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
                         .focusRequester(sectionFocusers.getValue(section))

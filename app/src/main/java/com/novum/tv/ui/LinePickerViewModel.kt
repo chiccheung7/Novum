@@ -27,7 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * 线路选择 ViewModel。
  *
- * 打开弹窗时拉取 /System/Ext/ServerDomains 并测速。选择线路后持久化 pinnedLineUrl/Name，
+ * 打开弹窗时优先复用线路缓存并立即展示已发现线路，延迟探测在后台更新。选择线路后持久化 pinnedLineUrl/Name，
  * 失效 LineProbe 缓存，下一次起播使用该媒体流域名；API 鉴权域不变，无需重新登录。
  */
 @HiltViewModel
@@ -75,16 +75,21 @@ class LinePickerViewModel @Inject constructor(
         loadLines(refreshLatency = false)
     }
 
-    /** Explicit picker opens and retries need fresh latency, even within the playback cache TTL. */
-    fun refresh() = loadLines(refreshLatency = true)
+    /** Explicit retries refresh latency, while keeping the last usable list on screen. */
+    fun refresh() = loadLines(refreshLatency = true, keepExisting = true)
 
-    private fun loadLines(refreshLatency: Boolean) {
+    private fun loadLines(refreshLatency: Boolean, keepExisting: Boolean = false) {
         val owner = LineOwner(sessionHolder.capture())
+        val sameSession = lineOwner.value.snapshot === owner.snapshot
+        if (sameSession && refreshJob?.isActive == true) return
+        val preserveExisting = keepExisting && sameSession && _lines.value != null
         refreshJob?.cancel()
         lineOwner.value = owner
         _failed.value = false
-        _lines.value = null
-        _currentUrl.value = null
+        if (!preserveExisting) {
+            _lines.value = null
+            _currentUrl.value = null
+        }
         refreshJob = viewModelScope.launch {
             if (!isCurrent(owner)) return@launch
             val accountKey = owner.snapshot.playbackPrefsNamespace()
@@ -107,6 +112,21 @@ class LinePickerViewModel @Inject constructor(
                     pinnedLine = pinnedLine,
                     pinnedLineCleartextConfirmed = pinnedSettings?.pinnedLineCleartextConfirmed == true,
                     includeUnapprovedHttp = true,
+                    onDiscovered = { discovered ->
+                        if (isCurrent(owner) && _lines.value == null) {
+                            val discoveredState = linePickerResult(discovered, sessionHolder::isCleartextAllowed)
+                            // Until probe completion, server order is not a measured
+                            // automatic choice. The pinned row can still be marked.
+                            // A single unpinned route is already definitive and should
+                            // expose its current marker with the first fast render.
+                            _currentUrl.value = if (pinnedLine == null && discovered.size == 1) {
+                                discoveredState.currentUrl
+                            } else {
+                                null
+                            }
+                            _lines.value = discoveredState.lines
+                        }
+                    },
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -207,7 +227,10 @@ internal fun linePickerResult(probed: List<ServerLine>, isAllowed: (String) -> B
                 cleartextNeedsConfirmation = line.baseUrl.startsWith("http://") && !isAllowed(line.baseUrl),
             )
         }
-    return LinePickerState(lines = options, currentUrl = options.firstOrNull { lineKey(it.baseUrl) == resolvedKey }?.baseUrl)
+    return LinePickerState(
+        lines = options,
+        currentUrl = options.firstOrNull { lineKey(it.baseUrl) == resolvedKey }?.baseUrl,
+    )
 }
 
 /** 当前锁定线路（持久化快照的 UI 投影）。 */

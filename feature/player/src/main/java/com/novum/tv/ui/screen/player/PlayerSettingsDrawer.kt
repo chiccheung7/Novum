@@ -826,6 +826,7 @@ internal fun SubtitleSettings(
             label = stringResource(R.string.settings_subtitle_size),
             value = stringResource(
                 when (subtitleSize) {
+                    0 -> R.string.subtitle_size_smaller
                     1 -> R.string.subtitle_size_small
                     3 -> R.string.subtitle_size_large
                     4 -> R.string.subtitle_size_xlarge
@@ -833,11 +834,11 @@ internal fun SubtitleSettings(
                 },
             ),
             selected = subtitleSize != 2,
-            onClick = { onSubtitleSizeChanged(if (subtitleSize >= 4) 1 else subtitleSize + 1) },
-            onStep = { dir -> onSubtitleSizeChanged((subtitleSize + dir).coerceIn(1, 4)) },
+            onClick = { onSubtitleSizeChanged(if (subtitleSize >= 4) 0 else subtitleSize + 1) },
+            onStep = { dir -> onSubtitleSizeChanged((subtitleSize + dir).coerceIn(0, 4)) },
             onAdjustFocus = onAdjustFocus,
-            segmentCount = 4,
-            segmentLevel = subtitleSize - 1,
+            segmentCount = 5,
+            segmentLevel = subtitleSize,
         )
     }
     if (!bitmapSubtitle && !libassActive) {
@@ -961,13 +962,15 @@ private fun DanmakuSettings(
         segmentCount = 10,
         segmentLevel = (config.opacity * 10).roundToInt() - 1,
     )
-    // 字号：小 / 中 / 大（复用字幕字号文案）
+    // 字号：较小 / 小 / 中 / 较大 / 大（复用字幕字号文案）
     DrawerRow(
         label = stringResource(R.string.danmu_size),
         value = stringResource(
             when (config.size) {
+                DanmuSize.Smaller -> R.string.subtitle_size_smaller
                 DanmuSize.Small -> R.string.subtitle_size_small
                 DanmuSize.Large -> R.string.subtitle_size_large
+                DanmuSize.Larger -> R.string.subtitle_size_xlarge
                 else -> R.string.subtitle_size_medium
             },
         ),
@@ -975,7 +978,7 @@ private fun DanmakuSettings(
         onClick = { actions?.updateConfig { it.copy(size = it.size.next()) } },
         onStep = { dir -> actions?.updateConfig { it.copy(size = it.size.stepped(dir)) } },
         onAdjustFocus = onAdjustFocus,
-        segmentCount = 3,
+        segmentCount = 5,
         segmentLevel = config.size.ordinal,
     )
     // 密度：10%–100%，步进 10%

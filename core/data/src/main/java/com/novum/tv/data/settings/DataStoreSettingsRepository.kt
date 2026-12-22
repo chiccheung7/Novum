@@ -83,6 +83,7 @@ class DataStoreSettingsRepository @Inject constructor(
             preferences[SettingsKeys.DanmuArea] = next.danmuArea.name
             preferences.remove(SettingsKeys.LegacyDanmuAreaFull)
             preferences[SettingsKeys.DanmuSize] = next.danmuSize
+            preferences[SettingsKeys.DanmuSizeSchemaVersion] = DANMU_SIZE_SCHEMA_VERSION
             preferences[SettingsKeys.DanmuSpeed] = next.danmuSpeed
             preferences[SettingsKeys.UiScale] = next.uiScale
             preferences[SettingsKeys.HomeHeroSourceId] = next.homeHeroSourceId
@@ -130,6 +131,7 @@ private object SettingsKeys {
     val DanmuArea = stringPreferencesKey("danmu_area")
     val LegacyDanmuAreaFull = booleanPreferencesKey("danmu_area_full")
     val DanmuSize = intPreferencesKey("danmu_size")
+    val DanmuSizeSchemaVersion = intPreferencesKey("danmu_size_schema_version")
     val DanmuSpeed = intPreferencesKey("danmu_speed")
     val UiScale = floatPreferencesKey("ui_scale")
     val HomeHeroSourceId = stringPreferencesKey("home_hero_source_id")
@@ -140,6 +142,16 @@ private object SettingsKeys {
 /** 把持久化层数据映射为不可变设置快照，缺失键回落到默认值。 */
 private fun Preferences.toAppSettings(): AppSettings {
     val defaults = AppSettings()
+    val storedDanmuSize = this[SettingsKeys.DanmuSize]
+    val danmuSize = when {
+        storedDanmuSize == null -> defaults.danmuSize
+        this[SettingsKeys.DanmuSizeSchemaVersion] == null && storedDanmuSize in 1..3 ->
+            // 0.2.x used 1=小, 2=中, 3=大. The new medium intentionally
+            // matches the old small size, so retain each saved choice as closely
+            // as possible by mapping old levels to the same or next larger step.
+            storedDanmuSize + 2
+        else -> storedDanmuSize
+    }
     return AppSettings(
         frameRateMatching = this[SettingsKeys.FrameRateMatching] ?: defaults.frameRateMatching,
         parallelBuffering = true,
@@ -175,7 +187,7 @@ private fun Preferences.toAppSettings(): AppSettings {
         danmuDensity = this[SettingsKeys.DanmuDensity] ?: defaults.danmuDensity,
         danmuArea = DanmuArea.entries.firstOrNull { it.name == this[SettingsKeys.DanmuArea] }
             ?: if (this[SettingsKeys.LegacyDanmuAreaFull] == true) DanmuArea.Full else defaults.danmuArea,
-        danmuSize = this[SettingsKeys.DanmuSize] ?: defaults.danmuSize,
+        danmuSize = danmuSize,
         danmuSpeed = this[SettingsKeys.DanmuSpeed] ?: defaults.danmuSpeed,
         uiScale = this[SettingsKeys.UiScale] ?: defaults.uiScale,
         homeHeroSourceId = this[SettingsKeys.HomeHeroSourceId] ?: defaults.homeHeroSourceId,
@@ -183,11 +195,13 @@ private fun Preferences.toAppSettings(): AppSettings {
     ).sanitized()
 }
 
+private const val DANMU_SIZE_SCHEMA_VERSION = 2
+
 /** 读写都收敛设置，避免旧数据或非有限浮点值传入渲染配置。 */
 private fun AppSettings.sanitized(): AppSettings {
     val defaults = AppSettings()
     return copy(
-        subtitleSize = subtitleSize.coerceIn(1, 4),
+        subtitleSize = subtitleSize.coerceIn(0, 4),
         subtitleWeight = subtitleWeight.coerceIn(0, 2),
         subtitleOffsetLevel = subtitleOffsetLevel.coerceIn(0, 4),
         skipIntroSeconds = skipIntroSeconds.coerceIn(15, 600),
@@ -198,7 +212,7 @@ private fun AppSettings.sanitized(): AppSettings {
         } else defaults.playbackSpeed,
         danmuOpacity = if (danmuOpacity.isFinite()) danmuOpacity.coerceIn(0.1f, 1f) else defaults.danmuOpacity,
         danmuDensity = if (danmuDensity.isFinite()) danmuDensity.coerceIn(0.1f, 1f) else defaults.danmuDensity,
-        danmuSize = danmuSize.coerceIn(1, 3),
+        danmuSize = danmuSize.coerceIn(1, 5),
         danmuSpeed = danmuSpeed.coerceIn(1, 3),
         uiScale = if (uiScale.isFinite()) uiScale.coerceIn(0.7f, 1.6f) else defaults.uiScale,
     )

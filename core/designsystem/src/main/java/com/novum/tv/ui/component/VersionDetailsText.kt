@@ -26,7 +26,11 @@ fun versionDetailsText(
     }
     val unavailable = stringResource(R.string.version_details_unavailable)
     return buildList {
-        fun line(name: String, value: String?) { if (!value.isNullOrBlank()) add("$name：$value") }
+        fun line(name: String, value: String?) {
+            if (!value.isNullOrBlank()) {
+                add("$name：${formatVersionDetailValue(name, value)}")
+            }
+        }
         line(nameLabel, label)
         line(videoLabel, listOfNotNull(
             if (width != null && height != null) "${width}×${height}" else resolution,
@@ -44,4 +48,19 @@ fun versionDetailsText(
         line(audioLabel, audioDetails.takeIf { it.isNotEmpty() }?.joinToString("\n"))
         line(subtitleLabel, subtitleDetails.takeIf { it.isNotEmpty() }?.joinToString("\n"))
     }.joinToString("\n\n").ifBlank { unavailable }
+}
+
+/**
+ * Keep wrapped audio/subtitle entries under the first value instead of
+ * restarting them at the left edge of the detail dialog.
+ *
+ * Ideographic spaces are used because these labels are Chinese and the TV
+ * font gives them the same advance as the label glyphs. The helper is pure so
+ * the alignment contract can be tested without composing the dialog.
+ */
+internal fun formatVersionDetailValue(label: String, value: String): String {
+    val continuationIndent = "　".repeat(label.codePointCount(0, label.length) + 1)
+    return value.lineSequence().mapIndexed { index, line ->
+        if (index == 0) line else continuationIndent + line
+    }.joinToString("\n")
 }

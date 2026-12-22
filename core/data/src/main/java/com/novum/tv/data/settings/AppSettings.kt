@@ -14,7 +14,7 @@ import com.novum.tv.model.DanmuSpeed
  * @param audioPassthrough 音频直通：交给电视/功放解码杜比与 DTS。
  * @param subtitleEnabledByDefault 播放时自动开启字幕。
  * @param subtitleLanguage 字幕语言（BCP-47，空串表示跟随媒体默认轨）。
- * @param subtitleSize 字幕字号档位，1=小 2=中 3=大 4=超大。
+ * @param subtitleSize 字幕字号档位，0=较小 1=小 2=中 3=较大 4=大。
  * @param subtitleWeight 字幕粗细，0=细 1=标准 2=粗。
  * @param subtitleOffsetLevel 字幕高度档位：0 居中，1/2 上移，3/4 下移。
  * @param audioLanguage 音轨语言偏好（空串表示自动选最高规格）。
@@ -37,7 +37,7 @@ import com.novum.tv.model.DanmuSpeed
  * @param danmuOpacity 弹幕不透明度（0.1–1）。
  * @param danmuDensity 弹幕密度（0.1–1，超出部分按比例丢弃）。
  * @param danmuArea 弹幕显示区域：顶部四分之一屏、上半屏或全屏。
- * @param danmuSize 弹幕字号档位：1=小 2=中 3=大。
+ * @param danmuSize 弹幕字号档位：1=较小 2=小 3=中 4=较大 5=大。
  * @param danmuSpeed 弹幕滚动速度档位：1=慢 2=标准 3=快。
  * @param uiScale 界面大小档位（1 = 按 1280×720dp 设计画布原样）；>1 元素更大。
  */
@@ -77,8 +77,8 @@ data class AppSettings(
     val danmuDensity: Float = 0.7f,
     /** 弹幕显示区域，默认上半屏。 */
     val danmuArea: DanmuArea = DanmuArea.Half,
-    /** 弹幕字号档位：1=小 2=中 3=大，实际尺寸由 [DanmuSize] 定义。 */
-    val danmuSize: Int = 2,
+    /** 弹幕字号档位：1=较小 2=小 3=中 4=较大 5=大，实际尺寸由 [DanmuSize] 定义。 */
+    val danmuSize: Int = 3,
     /** 弹幕滚动速度档位：1=慢 2=标准 3=快。 */
     val danmuSpeed: Int = 2,
     /**
@@ -112,8 +112,10 @@ fun AppSettings.danmuConfig(): DanmuConfig = DanmuConfig(
     area = danmuArea,
     opacity = danmuOpacity,
     size = when (danmuSize) {
-        1 -> DanmuSize.Small
-        3 -> DanmuSize.Large
+        1 -> DanmuSize.Smaller
+        2 -> DanmuSize.Small
+        4 -> DanmuSize.Large
+        5 -> DanmuSize.Larger
         else -> DanmuSize.Medium
     },
     density = danmuDensity,

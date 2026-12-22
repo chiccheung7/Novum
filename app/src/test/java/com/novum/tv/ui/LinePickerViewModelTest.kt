@@ -221,6 +221,41 @@ class LinePickerViewModelTest {
     }
 
     @Test
+    fun refreshKeepsTheLastListVisibleAndCoalescesWhileProbeIsRunning() = runTest {
+        val holder = SessionHolder().apply { update(session()) }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val provider = object : EmbyApiProvider {
+            override fun api(baseUrl: String): EmbyApi = object : EmbyApiStub() {
+                override suspend fun serverDomains(): JsonElement {
+                    if (++calls == 2) {
+                        entered.complete(Unit)
+                        release.await()
+                    }
+                    return JsonObject(emptyMap())
+                }
+            }
+        }
+        val viewModel = viewModel(FakeSettingsRepository(), holder, provider)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
+        viewModel.ensureLoaded()
+        viewModel.pickerState.first { it.showList }
+
+        viewModel.refresh()
+        runCurrent()
+        entered.await()
+        org.junit.Assert.assertTrue("The previous list stays usable while latency refreshes", viewModel.pickerState.value.showList)
+        viewModel.refresh()
+        runCurrent()
+        assertEquals(2, calls)
+
+        release.complete(Unit)
+        viewModel.pickerState.first { it.showList }
+        assertEquals(2, calls)
+    }
+
+    @Test
     fun aNewAccountReplacesTheSameViewModelsCachedDirectoryAndPinnedProjection() = runTest {
         val holder = SessionHolder().apply { update(session()) }
         val settings = FakeSettingsRepository(pinnedSettings(holder))

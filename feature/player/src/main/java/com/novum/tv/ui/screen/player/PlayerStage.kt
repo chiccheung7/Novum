@@ -354,7 +354,10 @@ internal fun PlayerStage(
     val showNextEpisode = nextEpisodeId != null && !nextEpisodeDismissed && nearEpisodeEnd
     val nextEpisodeFocusWindow by remember(showNextEpisode) {
         derivedStateOf {
-            showNextEpisode && duration.longValue - position.longValue in 1..AUTO_NEXT_COUNTDOWN_MS
+            // The floating action is available for the full 60-second visibility
+            // window. Keep its focus timing aligned with that window, while the
+            // independent automatic-advance countdown remains at 10 seconds.
+            showNextEpisode && duration.longValue - position.longValue in 1..NEXT_EPISODE_WINDOW_MS
         }
     }
 
@@ -819,7 +822,7 @@ internal fun PlayerStage(
 
     fun backOsdMenu() {
         val state = osdMenuState ?: return
-        osdMenuState = state.parent
+        osdMenuState = state.parentForBack()
         interactionTick++
     }
 
@@ -850,7 +853,10 @@ internal fun PlayerStage(
             interactionTick++
         }
         fun menu(title: String, rows: List<PlayerOsdMenuOption>) =
-            PlayerOsdMenuContent(state.page, title, rows, state.restoreIndex, restoreKey = state.restoreKey)
+            PlayerOsdMenuContent(
+                state.page, title, rows, state.restoreIndex,
+                restoreKey = state.restoreKey, focusEpoch = state.focusEpoch,
+            )
 
         fun MutableList<PlayerOsdMenuOption>.child(label: String, page: PlayerOsdMenuPage, value: String? = null) {
             val index = size
@@ -886,7 +892,9 @@ internal fun PlayerStage(
                 if (watchPartyAvailable) rows.child(stringResource(R.string.party_title), PlayerOsdMenuPage.WatchParty)
                 menu(stringResource(R.string.player_osd_advanced_settings), rows)
             }
-            PlayerOsdMenuPage.Playback -> PlayerOsdMenuContent(state.page, stringResource(R.string.player_drawer_title)) { focus ->
+            PlayerOsdMenuPage.Playback -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.player_drawer_title), focusEpoch = state.focusEpoch,
+            ) { focus ->
                 PlayerOsdSettingsList {
                     playbackSettings?.let {
                         PlaybackSettingsTab(
@@ -906,12 +914,16 @@ internal fun PlayerStage(
                     )
                 }
             }
-            PlayerOsdMenuPage.Overview -> PlayerOsdMenuContent(state.page, stringResource(R.string.player_drawer_overview)) { focus ->
+            PlayerOsdMenuPage.Overview -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.player_drawer_overview), focusEpoch = state.focusEpoch,
+            ) { focus ->
                 PlayerOsdSettingsList(readingFocus = focus) {
                     OverviewTab(title, episodes.firstOrNull { it.id == currentEpisodeId }, overview)
                 }
             }
-            PlayerOsdMenuPage.WatchParty -> PlayerOsdMenuContent(state.page, stringResource(R.string.party_title)) { focus ->
+            PlayerOsdMenuPage.WatchParty -> PlayerOsdMenuContent(
+                state.page, stringResource(R.string.party_title), focusEpoch = state.focusEpoch,
+            ) { focus ->
                 PlayerOsdSettingsList {
                     WatchPartyPanel(
                         createAssetId = activePlan.mediaSourceId,
@@ -962,6 +974,7 @@ internal fun PlayerStage(
             }
             PlayerOsdMenuPage.SubtitleSettings -> PlayerOsdMenuContent(
                 state.page, stringResource(R.string.player_osd_subtitle_settings),
+                focusEpoch = state.focusEpoch,
             ) { focus ->
                 PlayerOsdSettingsList {
                     SubtitleSettings(
@@ -973,6 +986,7 @@ internal fun PlayerStage(
             }
             PlayerOsdMenuPage.AudioSettings -> PlayerOsdMenuContent(
                 state.page, stringResource(R.string.player_osd_audio_settings),
+                focusEpoch = state.focusEpoch,
             ) { focus ->
                 PlayerOsdSettingsList {
                     AudioSettings(
@@ -999,6 +1013,7 @@ internal fun PlayerStage(
             }
             PlayerOsdMenuPage.DanmakuSettings -> PlayerOsdMenuContent(
                 state.page, stringResource(R.string.player_osd_danmu_settings),
+                focusEpoch = state.focusEpoch,
             ) { focus ->
                 var manualSearch by remember { mutableStateOf(false) }
                 LazyColumn(contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1027,6 +1042,7 @@ internal fun PlayerStage(
             }
             PlayerOsdMenuPage.VersionDetails -> PlayerOsdMenuContent(
                 state.page, stringResource(R.string.version_details_title),
+                focusEpoch = state.focusEpoch,
             ) { focus ->
                 val choices = if (state.episodeId == null) versions else episodes.firstOrNull { it.id == state.episodeId }?.versions.orEmpty()
                 PlayerOsdSettingsList(readingFocus = focus) {
@@ -1100,11 +1116,12 @@ internal fun PlayerStage(
                 focusedItem = ControlItem.More
             }
 
-            // 浮钮聚焦时 Back = 收起浮钮（本集不再弹出；片尾仍有自动退出兜底），
-            // 不弹退出确认
+            // 浮钮聚焦时 Back 继续进入退出确认，避免用户先隐藏控制条后
+            // 因自动落焦到浮钮而需要额外按一次 Back。
             nextEpisodeFocused -> {
                 nextEpisodeDismissed = true
                 requestPlayerFocus(rootRequester)
+                confirmExit = true
             }
 
             controlsVisible || peeked -> {
@@ -1285,6 +1302,8 @@ internal fun PlayerStage(
                 subtitleDelayMs = subtitleDelayMs,
                 videoAspectRatio = videoAspectRatio,
                 scaleMode = scaleMode,
+                weightLevel = subtitleWeight,
+                primaryLanguage = preferredSubtitleLanguage,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
