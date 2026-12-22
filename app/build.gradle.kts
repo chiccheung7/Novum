@@ -112,9 +112,10 @@ android {
         abortOnError = true
         checkDependencies = true
         warningsAsErrors = true
-        // Toolchain versions are pinned in the version catalog; newer-version
-        // notices are informational and do not validate this combination.
-        disable += "AndroidGradlePluginVersion"
+        // Toolchain and library versions are pinned as a tested combination,
+        // including the Media3 FFmpeg native extension. Update availability is
+        // reviewed separately from source correctness and security diagnostics.
+        disable += setOf("AndroidGradlePluginVersion", "GradleDependency")
         // API 24–25 仍需要 legacy launcher PNG。
         disable += "IconLauncherShape"
     }

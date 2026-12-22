@@ -260,17 +260,42 @@ class LinePickerViewModelTest {
         val holder = SessionHolder().apply { update(session()) }
         val settings = FakeSettingsRepository(pinnedSettings(holder))
         val calls = CopyOnWriteArrayList<String>()
-        val viewModel = viewModel(settings, holder, recordingProvider(calls))
+        val newAccountEntered = CompletableDeferred<Unit>()
+        val releaseNewAccount = CompletableDeferred<Unit>()
+        val provider = object : EmbyApiProvider {
+            override fun api(baseUrl: String): EmbyApi = error("A captured session is required")
+            override fun api(baseUrl: String, session: SessionSnapshot): EmbyApi {
+                calls += session.userId
+                return object : EmbyApiStub() {
+                    override suspend fun serverDomains(): JsonElement {
+                        if (session.userId == "user-b") {
+                            newAccountEntered.complete(Unit)
+                            releaseNewAccount.await()
+                        }
+                        return JsonObject(emptyMap())
+                    }
+                }
+            }
+        }
+        val viewModel = viewModel(settings, holder, provider)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
         collectPinned(viewModel)
         viewModel.ensureLoaded()
-        assertEquals(option.baseUrl, viewModel.pickerState.first { it.showList }.currentUrl)
+        // Discovery can show the server before the completed result adds the pinned route.
+        val original = viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
+        assertEquals(listOf(option.baseUrl, "https://server-a.example"), original.lines?.map { it.baseUrl })
         assertEquals(option.baseUrl, viewModel.pinned.first { it.isPinned }.url)
 
         // Same server and unchanged DataStore flow: only the captured account changed.
         holder.update(session(userId = "user-b"))
         viewModel.ensureLoaded()
-        val loaded = viewModel.pickerState.first { it.showList && it.currentUrl != option.baseUrl }
+        newAccountEntered.await()
+        val loading = viewModel.pickerState.first { it.lines == null }
+        assertNull(loading.currentUrl)
+        assertEquals(PinnedLine(), viewModel.pinned.first { !it.isPinned })
+
+        releaseNewAccount.complete(Unit)
+        val loaded = viewModel.pickerState.first { it.showList && it.currentUrl == "https://server-a.example" }
 
         assertEquals(listOf("user-a", "user-b"), calls)
         assertEquals(listOf("https://server-a.example"), loaded.lines?.map { it.baseUrl })

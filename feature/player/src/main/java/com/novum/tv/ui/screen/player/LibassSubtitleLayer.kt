@@ -63,9 +63,9 @@ internal fun LibassSubtitleLayer(
     subtitleDelayMs: Long,
     videoAspectRatio: Float?,
     scaleMode: VideoScaleMode,
+    modifier: Modifier = Modifier,
     weightLevel: Int = 1,
     primaryLanguage: String = "",
-    modifier: Modifier = Modifier,
 ) {
     val failed by session.renderingFailed.collectAsStateWithLifecycle()
     val dialogueCues by session.dialogueCues.collectAsStateWithLifecycle()
