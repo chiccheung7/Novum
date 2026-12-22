@@ -16,8 +16,10 @@ import java.util.Locale
 /** Plain bottom dialogue shares the SRT renderer. Author-positioned or animated events stay native. */
 @UnstableApi
 class AssDialogueRouter(header: String) {
-    private data class Style(val alignment: Int, val color: Int?, val bold: Boolean, val italic: Boolean,
-        val underline: Boolean, val strike: Boolean)
+    private data class Style(val alignment: Int, val angle: Double?, val color: Int?, val bold: Boolean, val italic: Boolean,
+        val underline: Boolean, val strike: Boolean) {
+        val isPlainBottom: Boolean get() = alignment == 2 && angle == 0.0
+    }
     private data class Dialogue(val start: Long, val end: Long, val layer: Int, val order: Int, val cue: Cue)
     private val styles = mutableMapOf<String, Style>()
     private val events = linkedMapOf<String, Dialogue>()
@@ -37,6 +39,7 @@ class AssDialogueRouter(header: String) {
         if (fields.size != 9 || duration <= 0) return false
         val order = fields[0].trim().toIntOrNull() ?: return false
         val layer = fields[1].trim().toIntOrNull() ?: return false
+        if (!hasDefaultEventMargins(fields[4], fields[5], fields[6])) return false
         val cue = dialogueCue(fields[2], fields[7], fields[8]) ?: return false
         put("chunk:$order:$start:$duration", Dialogue(start, saturatedEnd(start, duration), layer, order, cue))
         return true
@@ -63,7 +66,8 @@ class AssDialogueRouter(header: String) {
                             ?.let(fields::get).orEmpty()
                         val start = parseTime(value("start"))
                         val end = parseTime(value("end"))
-                        val cue = dialogueCue(value("style"), value("effect"), value("text"))
+                        val cue = if (hasDefaultEventMargins(value("marginl"), value("marginr"), value("marginv")))
+                            dialogueCue(value("style"), value("effect"), value("text")) else null
                         if (start != null && end != null && end > start && cue != null) {
                             val layer = value("layer").trim().toIntOrNull() ?: 0
                             put("file:$eventIndex", Dialogue(start, end, layer, eventIndex, cue))
@@ -143,8 +147,11 @@ class AssDialogueRouter(header: String) {
                     if (fields.size == styleFormat.size) {
                         fun value(name: String): String = styleFormat.indexOf(name).takeIf { it >= 0 }
                             ?.let(fields::get)?.trim().orEmpty()
+                        // Legacy SSA styles omit Angle. Invalid or nonzero ASS angles stay native.
+                        val angle = if ("angle" in styleFormat)
+                            value("angle").toDoubleOrNull()?.takeIf { it.isFinite() } else 0.0
                         styles[value("name").lowercase(Locale.ROOT)] = Style(
-                            value("alignment").toIntOrNull() ?: 0, parseColor(value("primarycolour")),
+                            value("alignment").toIntOrNull() ?: 0, angle, parseColor(value("primarycolour")),
                             value("bold").toIntOrNull()?.let { it != 0 } ?: false,
                             value("italic").toIntOrNull()?.let { it != 0 } ?: false,
                             value("underline").toIntOrNull()?.let { it != 0 } ?: false,
@@ -158,7 +165,7 @@ class AssDialogueRouter(header: String) {
 
     private fun dialogueCue(styleName: String, effect: String, source: String): Cue? {
         val initial = styles[styleName.trim().lowercase(Locale.ROOT)] ?: return null
-        if (initial.alignment != 2 || effect.isNotBlank()) return null
+        if (!initial.isPlainBottom || effect.isNotBlank()) return null
         var state = initial
         val output = SpannableStringBuilder()
         var cursor = 0
@@ -174,7 +181,7 @@ class AssDialogueRouter(header: String) {
                 state = when {
                     command.startsWith("fn") -> state
                     command.startsWith("r") -> (if (command.length == 1) initial
-                        else styles[command.drop(1).lowercase(Locale.ROOT)])?.takeIf { it.alignment == 2 } ?: return null
+                        else styles[command.drop(1).lowercase(Locale.ROOT)])?.takeIf { it.isPlainBottom } ?: return null
                     command.matches(ALIGNMENT_TAG) -> state
                     command.matches(BOOLEAN_TAG) -> {
                         val enabled = command.drop(1).toIntOrNull()?.let { it != 0 } ?: return null
@@ -207,6 +214,9 @@ class AssDialogueRouter(header: String) {
         if (output.isBlank()) return null
         return Cue.Builder().setText(SpannedString(output)).setTextAlignment(Layout.Alignment.ALIGN_CENTER).build()
     }
+
+    private fun hasDefaultEventMargins(left: String, right: String, vertical: String): Boolean =
+        left.trim().toIntOrNull() == 0 && right.trim().toIntOrNull() == 0 && vertical.trim().toIntOrNull() == 0
 
     private fun appendStyledText(output: SpannableStringBuilder, source: String, style: Style) {
         val from = output.length

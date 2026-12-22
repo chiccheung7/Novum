@@ -385,7 +385,6 @@ class AssHandler(
         pendingFonts.clear()
         selectedFormat = null
         dialogueCues = emptyList()
-        dialogueUpdateCallback = null
         renderErrorReported = false
         library?.release()
         library = null
@@ -405,6 +404,8 @@ class AssHandler(
             applicationHandler = null
             releaseMediaLocked()
         }
+        dialogueUpdateCallback?.invoke(emptyList())
+        dialogueUpdateCallback = null
         dispatch?.removeCallbacksAndMessages(null)
         if (owner != null) {
             if (Looper.myLooper() == owner.applicationLooper) owner.removeListener(this)

@@ -90,13 +90,16 @@ internal fun positionBottomSubtitleCues(
     if (viewportWidthPx <= 0 || screenHeightPx <= 0 || viewportHeightPx <= 0f || density <= 0f) return cues
     val styled = cues.map { withUserSubtitleStyle(it, primaryLanguage) }
     val heights = styled.map { measureSubtitleCueHeight(it, fontPx, typeface, viewportWidthPx) }
-    val top = styled.indices.minOfOrNull { letterboxPx + styled[it].line * viewportHeightPx - heights[it] } ?: return cues
-    val bottom = styled.maxOf { letterboxPx + it.line * viewportHeightPx }
+    // The centered video-sized view extends above the screen when Crop enlarges
+    // narrow video. Its origin can be negative even though no letterbox remains.
+    val viewportTopPx = (screenHeightPx - viewportHeightPx) / 2f
+    val top = styled.indices.minOfOrNull { viewportTopPx + styled[it].line * viewportHeightPx - heights[it] } ?: return cues
+    val bottom = styled.maxOf { viewportTopPx + it.line * viewportHeightPx }
     val placement = subtitlePlacement((screenHeightPx / density).dp, (letterboxPx / density).dp,
         ((bottom - top) / density).dp, offsetLevel, controlsShown)
     return styled.mapIndexed { index, cue ->
-        val originalTop = letterboxPx + cue.line * viewportHeightPx - heights[index]
-        cue.buildUpon().setLine((placement.top.value * density - letterboxPx + originalTop - top) / viewportHeightPx, Cue.LINE_TYPE_FRACTION)
+        val originalTop = viewportTopPx + cue.line * viewportHeightPx - heights[index]
+        cue.buildUpon().setLine((placement.top.value * density - viewportTopPx + originalTop - top) / viewportHeightPx, Cue.LINE_TYPE_FRACTION)
             .setLineAnchor(Cue.ANCHOR_TYPE_START).build()
     }
 }

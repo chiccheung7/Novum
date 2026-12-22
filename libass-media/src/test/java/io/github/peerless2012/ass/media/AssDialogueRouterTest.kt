@@ -89,6 +89,62 @@ class AssDialogueRouterTest {
         assertNull(router.cuesAt(1_000).firstOrNull())
     }
 
+    @Test fun nonzeroOrUnparseableStyleAnglesStayNativeInFilesAndChunks() {
+        for (angle in listOf("45", "-15", "0.0001", "invalid", "NaN", "Infinity", "")) {
+            val header = headerWithBottomAngle(angle)
+            assertStaysNativeInFilesAndChunks(header, "0,0,0", "angled dialogue", "angle '$angle'")
+        }
+    }
+
+    @Test fun nonzeroOrUnparseableEventMarginsStayNativeInFilesAndChunks() {
+        for (marginIndex in 0..2) {
+            for (margin in listOf("1", "-1", "invalid", "", "0.0", "2147483648")) {
+                val margins = MutableList(3) { "0" }.apply { this[marginIndex] = margin }.joinToString(",")
+                assertStaysNativeInFilesAndChunks(HEADER, margins, "positioned dialogue",
+                    "margin $marginIndex = '$margin'")
+            }
+        }
+    }
+
+    @Test fun resetToRotatedOrUnparseableStyleStaysNativeInFilesAndChunks() {
+        for (angle in listOf("30", "invalid")) {
+            val resetStyle = headerWithBottomAngle(angle).lineSequence()
+                .first { it.startsWith("Style: Bottom,") }.replace("Style: Bottom,", "Style: Reset,")
+            val header = HEADER.replace("[Events]", "$resetStyle\n[Events]")
+            assertStaysNativeInFilesAndChunks(header, "0,0,0", "{\\rReset}reset dialogue", "reset angle '$angle'")
+        }
+    }
+
+    @Test fun zeroStyleAngleAndZeroPaddedEventMarginsRemainRoutable() {
+        val header = headerWithBottomAngle("0.0")
+        val fileRouter = AssDialogueRouter(header)
+        val event = "Dialogue: 0,0:00:00.00,0:00:01.00,Bottom,,0000, 0 ,-0,,plain dialogue"
+        assertFalse(fileRouter.routeFullFile(header + event).contains(event))
+        assertEquals(listOf("plain dialogue"), fileRouter.cuesAt(500).map { it.text.toString() })
+
+        val chunkRouter = AssDialogueRouter(header)
+        assertTrue(chunkRouter.routeChunk(0, 1_000, "1,0,Bottom,,0000, 0 ,-0,,plain dialogue"))
+        assertEquals(listOf("plain dialogue"), chunkRouter.cuesAt(500).map { it.text.toString() })
+    }
+
+    private fun assertStaysNativeInFilesAndChunks(header: String, margins: String, text: String, message: String) {
+        val event = "Dialogue: 0,0:00:00.00,0:00:01.00,Bottom,,$margins,,$text"
+        val fileRouter = AssDialogueRouter(header)
+        assertTrue(message, fileRouter.routeFullFile(header + event).contains(event))
+        assertTrue(message, fileRouter.cuesAt(500).isEmpty())
+
+        val chunkRouter = AssDialogueRouter(header)
+        assertFalse(message, chunkRouter.routeChunk(0, 1_000, "1,0,Bottom,,$margins,,$text"))
+        assertTrue(message, chunkRouter.cuesAt(500).isEmpty())
+    }
+
+    private fun headerWithBottomAngle(angle: String): String = HEADER.lineSequence().joinToString("\n", postfix = "\n") { line ->
+        if (line.startsWith("Style: Bottom,")) {
+            line.substringAfter("Style: ").split(',').toMutableList().apply { this[14] = angle }
+                .joinToString(",", prefix = "Style: ")
+        } else line
+    }
+
     private companion object {
         val HEADER = """[Script Info]
 ScriptType: v4.00+
