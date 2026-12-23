@@ -80,10 +80,12 @@ class GridViewModel @Inject constructor(
     private val _totalCount = MutableStateFlow(0)
     val totalCount: StateFlow<Int> = _totalCount.asStateFlow()
 
-    // 默认按年份从新到旧；userSorted 为 true 后，同一标签再次点按才翻转方向。
+    private val _loadMoreFailed = MutableStateFlow(false)
+    val loadMoreFailed: StateFlow<Boolean> = _loadMoreFailed.asStateFlow()
+
+    // 默认按年份从新到旧，按下当前选中项即翻转箭头。
     private val _sortOption = MutableStateFlow(SortOption.Year)
     private val _sortDescending = MutableStateFlow(true)
-    private var userSorted = false
     val sortDescending: StateFlow<Boolean> = _sortDescending.asStateFlow()
     val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
 
@@ -132,22 +134,17 @@ class GridViewModel @Inject constructor(
 
     /**
      * 媒体库和收藏切换排序时重载第一页，搜索保持关键词顺序。
-     * 首次选择排序档按该档的默认方向（[SortOption.ascending]：片名升序、年份/评分降序），
-     * 再次点按同档时翻转方向。
+     * 切换排序项使用该项的默认方向，点按已选项翻转方向。
      *
      * @param option 目标排序。
      */
     fun setSortOption(option: SortOption) {
-        if (_sortOption.value == option && userSorted) {
-            // 同档再点（用户已主动排过序）：翻转升降
+        if (_sortOption.value == option) {
             _sortDescending.value = !_sortDescending.value
         } else {
-            // 换档首点，或首次点当前默认档：用该档默认方向——此前恒降序让「片名」
-            // 首点按 Z→A 排，而 SortOption.ascending 字段从未被消费
             _sortOption.value = option
             _sortDescending.value = !option.ascending
         }
-        userSorted = true
         when (val current = source) {
             is GridSource.Library -> reset(current)
             is GridSource.Favorites -> reset(current)
@@ -181,7 +178,14 @@ class GridViewModel @Inject constructor(
 
     /** 滚动接近底部时加载下一页。 */
     fun loadMore() {
-        if (loading || more == false || (more == null && startIndex >= total)) return
+        if (loading || _loadMoreFailed.value || more == false || (more == null && startIndex >= total)) return
+        load(reset = false)
+    }
+
+    // The footer changes the visible range. Only an explicit retry may resume paging after a failure.
+    fun retryLoadMore() {
+        if (loading || !_loadMoreFailed.value) return
+        _loadMoreFailed.value = false
         load(reset = false)
     }
 
@@ -209,6 +213,7 @@ class GridViewModel @Inject constructor(
             total = 0
             more = null
             displayedIds = hashSetOf()
+            _loadMoreFailed.value = false
             _totalCount.value = 0
             _state.value = UiState.Loading
         }
@@ -242,6 +247,7 @@ class GridViewModel @Inject constructor(
                             total = page.total
                             more = hasMore
                             startIndex = next
+                            _loadMoreFailed.value = false
                             _totalCount.value = if (page.totalIsExact) page.total else 0
                             _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
                         }
@@ -250,7 +256,7 @@ class GridViewModel @Inject constructor(
                             if (seq != requestSeq) return@launch
                             when {
                                 reset && !silent -> _state.value = UiState.Error(result.error)
-                                !reset -> _state.value = UiState.Success(currentItems())
+                                !reset -> _loadMoreFailed.value = true
                                 else -> Unit
                             }
                         }

@@ -25,8 +25,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.novum.tv.core.state.UiState
-import com.novum.tv.data.repository.UhdCalendar
-import com.novum.tv.data.repository.UhdCalendarEntry
 import com.novum.tv.model.MediaItem
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumNavTab
@@ -51,7 +49,7 @@ class CalendarScreenLayoutTest {
     @Test
     fun weekdaysAreVerticalAndSelectedDayKeepsFocusWhenResultsReload() {
         var selected by mutableIntStateOf(5)
-        var state by mutableStateOf<UiState<UhdCalendar>>(loadedCalendar())
+        var state by mutableStateOf<UiState<List<MediaItem>>>(loadedCalendar())
         rule.setContent {
             NovumTheme {
                 Box(Modifier.requiredSize(960.dp, 540.dp)) {
@@ -100,7 +98,7 @@ class CalendarScreenLayoutTest {
     @Test
     fun returningFromTheCalendarTabEntersTheNewlySelectedWeekdayAfterResultsReload() {
         var selected by mutableIntStateOf(1)
-        var state by mutableStateOf<UiState<UhdCalendar>>(loadedCalendar())
+        var state by mutableStateOf<UiState<List<MediaItem>>>(loadedCalendar())
         val navigation = NovumTabNavigationState().apply { active = true; retainHeaderFocus = true }
         rule.setContent {
             CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
@@ -144,8 +142,8 @@ class CalendarScreenLayoutTest {
         rule.onNodeWithTag("calendar-day-2").assertIsSelected().assertIsFocused()
     }
 
-    private fun loadedCalendar() = UiState.Success(UhdCalendar(emptyMap(), List(12) { index ->
-        UhdCalendarEntry(MediaItem(id = "$index", title = "作品 $index", subtitle = "2026-12-11",
-            year = 2026, rating = 8.0f, imageUrl = null, type = "Series"), "2026-12-11", false)
-    }))
+    private fun loadedCalendar() = UiState.Success(List(12) { index ->
+        MediaItem(id = "$index", title = "作品 $index", subtitle = "2026-12-11",
+            year = 2026, rating = 8.0f, imageUrl = null, type = "Series")
+    })
 }

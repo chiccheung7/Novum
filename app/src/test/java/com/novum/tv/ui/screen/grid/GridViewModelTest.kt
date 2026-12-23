@@ -63,16 +63,16 @@ class GridViewModelTest {
         viewModel.start(GridSource.Library(libraryId = "lib-1"))
         advanceUntilIdle()
 
-        // 首次点击默认年份档时保持降序。
+        // 默认已选年份降序，第一次确认即反转。
         viewModel.setSortOption(SortOption.Year)
         advanceUntilIdle()
         assertEquals("年份应传 PremiereDate", "PremiereDate", repository.calls.last().sortBy)
-        assertEquals("首次点击恒降序", false, repository.calls.last().ascending)
+        assertEquals(true, repository.calls.last().ascending)
+        assertEquals(false, viewModel.sortDescending.value)
 
-        // 再点同一档：翻转为升序
         viewModel.setSortOption(SortOption.Year)
         advanceUntilIdle()
-        assertEquals("同档再点翻升序", true, repository.calls.last().ascending)
+        assertEquals(false, repository.calls.last().ascending)
 
         // 换档（评分）：首次点击恒降序
         viewModel.setSortOption(SortOption.Rating)
@@ -125,13 +125,43 @@ class GridViewModelTest {
         viewModel.start(GridSource.Favorites())
         advanceUntilIdle()
 
-        // 收藏数据源同样响应排序重查。
+        viewModel.setSortOption(SortOption.Year)
+        advanceUntilIdle()
+        assertEquals(true, repository.calls.last().ascending)
         viewModel.setSortOption(SortOption.Rating)
         advanceUntilIdle()
 
-        assertEquals("收藏数据源应因排序重查", 2, repository.calls.size)
+        assertEquals("收藏数据源应因排序重查", 3, repository.calls.size)
         assertEquals("收藏仍走 IsFavorite", "IsFavorite", repository.calls.last().filters)
         assertEquals("评分排序生效", "CommunityRating", repository.calls.last().sortBy)
+    }
+
+    @Test
+    fun failedPageWaitsForExplicitRetryAndKeepsTheSameCursorAcrossSources() = runTest {
+        for (source in listOf(GridSource.Library("lib"), GridSource.Favorites(), GridSource.Search("电影"))) {
+            val repository = FakeGridRepository(total = 90)
+            val viewModel = GridViewModel(repository)
+            viewModel.start(source)
+            advanceUntilIdle()
+            val first = successItems(viewModel)
+            repository.response = { NovumResult.Failure(NovumError.NotFound()) }
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertTrue(viewModel.loadMoreFailed.value)
+            assertEquals(first, successItems(viewModel))
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(2, repository.calls.size)
+
+            repository.response = null
+            viewModel.retryLoadMore()
+            viewModel.retryLoadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 60), repository.calls.map { it.startIndex })
+            assertEquals(repository.calls[1], repository.calls[2])
+            assertEquals(false, viewModel.loadMoreFailed.value)
+            assertEquals(90, successItems(viewModel).distinctBy { it.id }.size)
+        }
     }
 
     @Test

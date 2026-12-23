@@ -26,7 +26,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -38,16 +40,20 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Text
 import coil3.SingletonImageLoader
 import coil3.request.ImageRequest
+import com.novum.tv.R
 import com.novum.tv.model.MediaItem
 import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.ui.theme.NovumDimens
@@ -70,6 +76,7 @@ import kotlinx.coroutines.launch
  * @param header 页头槽，非空时作为跨满整行的 item 0，随内容滚动。
  * @param onOpenDetail 点击条目时打开详情。
  * @param onLoadMore 滚动接近末尾时触发。
+ * @param onRetryLoadMore 翻页失败时传入重试动作，保留当前海报和滚动位置。
  * @param focusOnEnter 数据就绪后是否将焦点交给首卡；有其他初始焦点的宿主应传 false。
  */
 @Composable
@@ -82,10 +89,12 @@ fun PosterGrid(
     focusOnEnter: Boolean = true,
     onBack: (() -> Unit)? = null,
     contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
+    onRetryLoadMore: (() -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
     NovumTabScrollBinding(gridState)
     val firstFocus = remember { FocusRequester() }
+    var lastCardFocus by remember { mutableStateOf(firstFocus) }
     var focusedIndex by remember { mutableIntStateOf(-1) }
     var returnedToTopAfterBack by remember { mutableStateOf(false) }
     // A repeat key can arrive while LazyGrid is still animating the previous
@@ -298,10 +307,11 @@ fun PosterGrid(
                                 } else focusedIndex
                                 val currentContentIndex = currentLayoutIndex - headerOffset
                                 if (currentContentIndex < 0 ||
-                                    event.key == Key.DirectionUp && header != null && currentContentIndex < columns
+                                    event.key == Key.DirectionUp && header != null && currentContentIndex < columns ||
+                                    event.key == Key.DirectionDown && onRetryLoadMore != null &&
+                                        currentContentIndex / columns == items.lastIndex / columns
                                 ) {
-                                    // Header controls own their repeats, and the first row
-                                    // must be able to move up into those controls.
+                                    // Header and retry controls occupy separate full-width rows.
                                     navigationJob?.cancel()
                                     pendingNavigationIndex = null
                                     return@onPreviewKeyEvent false
@@ -415,6 +425,7 @@ fun PosterGrid(
                             .onFocusChanged {
                                 val layoutIndex = index + headerOffset
                                 if (it.hasFocus) {
+                                    lastCardFocus = itemRequester
                                     focusedIndex = layoutIndex
                                     if (suppressInitialFocus && !detailReturnPending) {
                                         // A refresh can remove the selected card while the tab bar has focus.
@@ -427,6 +438,20 @@ fun PosterGrid(
                             }
                             .focusRequester(itemRequester),
                     )
+                }
+                if (onRetryLoadMore != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        val focusManager = LocalFocusManager.current
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            NovumButton(onClick = {
+                                // Return focus before the retry removes its own button.
+                                if (!runCatching { lastCardFocus.requestFocus() }.getOrDefault(false)) {
+                                    focusManager.moveFocus(FocusDirection.Up)
+                                }
+                                onRetryLoadMore()
+                            }) { Text(stringResource(R.string.grid_retry_next_page)) }
+                        }
+                    }
                 }
             }
         }

@@ -197,21 +197,29 @@ class UhdRepositoriesTest {
             .map { it.url.queryParameter("mode") })
     }
 
-    @Test fun calendarUsesCachedAccountModeForBothEndpoints() = runBlocking {
+    @Test fun calendarOnlyRequestsTheSelectedDayWithCachedAccountMode() = runBlocking {
         val fixture = Fixture { request -> when {
             request.url.encodedPath.endsWith("/me/library") -> fixtureLibrary("anime")
-            request.url.encodedPath.endsWith("/library/calendar/days") -> "[]"
-            request.url.encodedPath.endsWith("/library/calendar/items") -> """{"items":[]}"""
+            request.url.encodedPath.endsWith("/library/calendar/items") -> """{"items":[
+                {"id":"show","type":"tv","schedule":{"air_date":"2026-12-11","estimated":true}}
+            ]}"""
             else -> error("Unexpected native endpoint: ${request.url.encodedPath}")
         } }
         val features = fixture.features()
         assertTrue(features.librarySettings() is NovumResult.Success)
-        assertTrue(features.calendar(1) is NovumResult.Success)
+        val selectedDays = listOf(5, 6, 7, 1)
+        selectedDays.forEach { day ->
+            val media = (features.calendar(day) as NovumResult.Success).value.single()
+            assertEquals("预计 · 2026-12-11", media.subtitle)
+        }
 
         assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/library") })
         val calendarRequests = fixture.requests.filter { it.url.encodedPath.contains("/library/calendar/") }
-        assertEquals(2, calendarRequests.size)
-        assertTrue(calendarRequests.all { it.url.queryParameter("mode") == "anime" })
+        assertEquals(selectedDays.map { it.toString() }, calendarRequests.map { it.url.queryParameter("weekday") })
+        calendarRequests.forEach { request ->
+            assertTrue(request.url.encodedPath.endsWith("/library/calendar/items"))
+            assertEquals("anime", request.url.queryParameter("mode"))
+        }
     }
 
     @Test fun providerRejectsAnOldNativeRouteAfterSwitchingToEmbyBeforeAnyRequest() = runBlocking {

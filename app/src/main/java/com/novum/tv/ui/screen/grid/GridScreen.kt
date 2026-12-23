@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -21,10 +22,13 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
+import com.novum.tv.R as AppR
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
+import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumChip
 import com.novum.tv.ui.component.NovumContentScaffold
+import com.novum.tv.ui.component.NovumInitialFocus
 import com.novum.tv.ui.component.NovumSkeletonPosterGrid
 import com.novum.tv.ui.component.NovumStateView
 import com.novum.tv.ui.component.PosterGrid
@@ -57,6 +61,7 @@ fun GridScreen(
     viewModel: GridViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val loadMoreFailed by viewModel.loadMoreFailed.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
     val sortDescending by viewModel.sortDescending.collectAsStateWithLifecycle()
@@ -85,7 +90,7 @@ fun GridScreen(
         contentHorizontalPadding = 0.dp,
         bottomPadding = 0.dp,
     ) {
-        // 页头内容（Success 态作为 header 槽传入；Loading/Empty 态直接铺）
+        // 内容页和加载骨架共用排序栏，空库仅保留标题和返回入口。
         @Composable
         fun GridHeader() {
             // 网格 contentPadding 已包含安全边距，页头不能重复添加，否则标题与卡片不对齐。
@@ -130,11 +135,24 @@ fun GridScreen(
                 },
             )
 
-            is UiState.Empty -> NovumStateView(
-                state = current,
-                onRetry = viewModel::retry,
-                emptyMessage = stringResource(R.string.library_empty),
-            )
+            is UiState.Empty -> {
+                val backFocus = remember { FocusRequester() }
+                NovumInitialFocus(backFocus)
+                Column(Modifier.fillMaxWidth().padding(horizontal = NovumDimens.SafeHorizontal)) {
+                    Text(title, style = NovumType.Title, color = NovumPalette.Paper,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(bottom = NovumDimens.SafeVertical),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(NovumDimens.RowGap, Alignment.CenterVertically),
+                    ) {
+                        Text(stringResource(R.string.library_empty), style = NovumType.Body, color = NovumPalette.PaperMuted)
+                        NovumButton(onClick = onBack, modifier = Modifier.focusRequester(backFocus)) {
+                            Text(stringResource(AppR.string.grid_return_to_libraries))
+                        }
+                    }
+                }
+            }
 
             is UiState.Error -> NovumStateView(
                 state = current,
@@ -146,6 +164,7 @@ fun GridScreen(
                 items = current.data,
                 onOpenDetail = onOpenDetail,
                 onLoadMore = viewModel::loadMore,
+                onRetryLoadMore = if (loadMoreFailed) viewModel::retryLoadMore else null,
                 focusOnEnter = !sortedInPage,
                 onBack = onBack,
                 header = {

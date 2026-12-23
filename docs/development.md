@@ -2,6 +2,21 @@
 
 安装 JDK 17、Android SDK Platform 37.1 和 Build Tools 36.0.0。将 `ANDROID_HOME` 指向 SDK，或在本机 `local.properties` 中填写 `sdk.dir`。使用项目自带的 Gradle Wrapper，依赖版本见[版本目录](../gradle/libs.versions.toml)。
 
+## 日常按范围测试
+
+使用 Python 3.11 或更高版本在仓库根目录运行以下命令。先加 `--list` 可以只查看模块和测试类数量。
+
+```powershell
+python tools/test-scope.py quick
+python tools/test-scope.py quick core/data core/network
+python tools/test-scope.py ui app
+python tools/test-scope.py ui feature/home feature/detail
+```
+
+- `quick` 默认根据 Git 暂存、未暂存和未跟踪的文件，运行直接改动模块的非 Compose 单元测试。改动公共构建配置、共享测试代码或无法确定范围时，检查所有模块。可以明确指定一个或多个模块。
+- `ui` 运行使用 Compose 测试 API 的界面测试，覆盖遥控焦点、布局、交互和截图。省略模块时运行所有界面测试。只用于检查三种弹窗材质的预览随 `ui app` 生成，直接调用 Gradle 时可加 `-Pnovum.dialogPreviews=true`。
+- 脚本按模块 `src/test` 下的 `*Test.kt` 文件和 `androidx.compose.ui.test` 导入分组，测试类名应与文件名一致。改动公共组件时请同时指定受影响的页面模块。提交前仍应运行下方完整检查，Gradle 会独立发现测试，不依赖分组脚本。
+
 ## 本地构建与检查
 
 在 Windows PowerShell 运行以下命令。Linux 或 macOS 将 `.\gradlew.bat` 换成 `./gradlew`，将 `python` 换成 `python3`。

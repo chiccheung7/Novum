@@ -10,6 +10,8 @@ import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
+import com.novum.tv.model.defaultPlaybackEpisode
+import com.novum.tv.model.defaultPlaybackSeason
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
@@ -173,17 +175,11 @@ class HomeViewModel @Inject constructor(
         val seasons = repository.seasons(seriesId)
         currentCoroutineContext().ensureActive()
         if (seasons is NovumResult.Failure) return seasons
-        val defaultSeason = seasons.valueOrNull().orEmpty().let { available ->
-            available.firstOrNull { (it.unplayedCount ?: 0) > 0 }
-                ?: available.firstOrNull { it.index > 0 }
-                ?: available.firstOrNull()
-        }
+        val defaultSeason = seasons.valueOrNull().orEmpty().defaultPlaybackSeason()
         val episodes = repository.episodes(seriesId, defaultSeason?.id)
         currentCoroutineContext().ensureActive()
         if (episodes is NovumResult.Failure) return episodes
-        val target = episodes.valueOrNull().orEmpty().let { available ->
-            available.firstOrNull { !it.played } ?: available.firstOrNull()
-        }
+        val target = episodes.valueOrNull().orEmpty().defaultPlaybackEpisode()
         return target?.let { NovumResult.Success(it.id) }
             ?: NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
     }

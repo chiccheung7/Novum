@@ -175,3 +175,10 @@ data class Episode(
             return (progressMs.toFloat() / totalMs).coerceIn(0f, 1f)
         }
 }
+
+/** 首页与详情页在没有手选季或续播提示时，优先选有未看集的季，再选第一常规季。 */
+fun List<Season>.defaultPlaybackSeason(): Season? =
+    firstOrNull { (it.unplayedCount ?: 0) > 0 } ?: firstOrNull { it.index > 0 } ?: firstOrNull()
+
+/** 手选集与续播提示优先于此兜底规则。全季已看完时从头重播。 */
+fun List<Episode>.defaultPlaybackEpisode(): Episode? = firstOrNull { !it.played } ?: firstOrNull()

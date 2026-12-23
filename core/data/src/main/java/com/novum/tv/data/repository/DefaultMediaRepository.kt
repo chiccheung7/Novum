@@ -244,6 +244,7 @@ class DefaultMediaRepository @Inject constructor(
                 clients.api(server, owner)
                     .episodes(seriesId = seriesId, userId = userId, seasonId = seasonId)
                     .Items
+                    .filter { it.canBelongToSeries(seriesId) }
                     .mapIndexedNotNull { index, dto -> dto.toEpisode(server, index, strings) }
                     // 服务端偶尔把同一集下发两次（多版本/虚拟集）：不去重会让
                     // 选集列表出现重复 key（LazyRow 直接崩溃），也会让集号跳号
@@ -307,23 +308,51 @@ class DefaultMediaRepository @Inject constructor(
                     limit = NEXTUP_HINT_LIMIT,
                     fields = EmbyApi.EPISODE_FIELDS,
                     seriesId = seriesId,
-                ).Items
-                val next = candidates.firstOrNull { dto -> dto.SeriesId == seriesId && dto.isUnfinishedForResume() }
-                    // 极简网关可能完全不下发 SeriesId（无从核对）：只有整批都缺该
-                    // 字段时才采信首条，避免把「有 SeriesId 但都不是本剧」当本剧
-                    ?: candidates
-                        .takeIf { list -> list.isNotEmpty() && list.all { it.SeriesId == null } }
-                        ?.firstOrNull { it.isUnfinishedForResume() }
+                ).Items.filter { it.canBelongToSeries(seriesId) && !it.isPlaybackComplete() }
+                val next = candidates.firstOrNull { it.SeriesId == seriesId }
+                    ?: api.confirmNextUp(seriesId, userId, candidates)
                 // NextUp 被网关忽略/为空时，回落到该剧最近的续播分集（同样按
                 // SeriesId 过滤，防止 ParentId 也被忽略）。仍无进度则返回 null。
                 val hint = next ?: api.resume(
                     uid = userId,
                     limit = RESUME_HINT_LIMIT,
                     parentId = seriesId,
-                ).Items.firstOrNull { dto -> dto.SeriesId == seriesId && dto.isUnfinishedForResume() }
+                ).Items.firstOrNull {
+                    it.SeriesId == seriesId && it.canBelongToSeries(seriesId) && !it.isPlaybackComplete()
+                }
                 hint?.let { dto -> dto.toEpisode(server, index = 0, strings = strings) }
             }
         }
+
+    // NextUp 可能既忽略 SeriesId 参数又省略响应中的 SeriesId。即使只有一条，
+    // 也要在本剧分集目录确认其 id 后才能直接起播。整批只查一次，不拉片源和简介。
+    private suspend fun EmbyApi.confirmNextUp(
+        seriesId: String,
+        userId: String,
+        candidates: List<ItemDto>,
+    ): ItemDto? {
+        if (candidates.isEmpty()) return null
+        // 候选季也可能属于别的剧，不能把它当作目录查询的过滤条件。
+        val directory = try {
+            episodes(seriesId, userId, fields = "SeriesId,SeasonId,ParentIndexNumber,UserData").Items
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error.toNovumError() is NovumError.Unauthorized) throw error
+            return null // 目录暂不可用时仍可尝试有明确剧集归属的 Resume。
+        }
+        for (hint in candidates) {
+            val match = directory.firstOrNull {
+                it.Id == hint.Id && it.canBelongToSeries(seriesId) && !it.isPlaybackComplete()
+            } ?: continue
+            return hint.copy(
+                SeriesId = seriesId,
+                SeasonId = match.SeasonId ?: hint.SeasonId,
+                ParentIndexNumber = match.ParentIndexNumber ?: hint.ParentIndexNumber,
+            )
+        }
+        return null
+    }
 
     override suspend fun setFavorite(itemId: String, favorite: Boolean): NovumResult<Boolean> =
         withItemMutation(itemId) { owner ->
@@ -466,14 +495,14 @@ class DefaultMediaRepository @Inject constructor(
 
                 // Some gateways return stale completed entries from Resume. Remove them
                 // before series deduplication, otherwise they hide a valid NextUp episode.
-                val resumeDtoItems = resumeItems.await().orEmpty().filter { it.isUnfinishedForResume() }
+                val resumeDtoItems = resumeItems.await().orEmpty().filterNot { it.isPlaybackComplete() }
                 // 正在续播的条目不占用 Hero 推荐位，避免重复展示。
                 val resumeIds = resumeDtoItems.mapNotNull { dto -> dto.Id }.toSet()
                 // 继续观看行合并 NextUp：播放中的集保留在行内，看完或追平的剧集由 NextUp 递补。
                 // 同一剧集只保留一张卡：
                 // 在看的优先，NextUp 条目按分集 id + 剧集 id 双重去重后追加行尾。
                 val resumeSeriesIds = resumeDtoItems.mapNotNull { dto -> dto.SeriesId }.toSet()
-                val nextUpDtoItems = nextUpItems.await().orEmpty().filter { it.isUnfinishedForResume() }
+                val nextUpDtoItems = nextUpItems.await().orEmpty().filterNot { it.isPlaybackComplete() }
                 val nextUpEntries = nextUpDtoItems
                     .filter { dto -> dto.Id !in resumeIds && dto.SeriesId !in resumeSeriesIds }
                     // 同剧集的多个 NextUp 只留首个；SeriesId 缺失时按分集 id 去重，
@@ -600,17 +629,9 @@ class DefaultMediaRepository @Inject constructor(
 
 private fun isNativeId(value: String?): Boolean = value?.startsWith("uhd.") == true
 
-/**
- * NextUp 条目是否适合放进「继续观看」行。
- *
- * NextUp 服务端偶尔会把已看完/已追平的剧集再次返回；这类条目没有可续播进度，
- * 放进继续观看行会出现「点进去没有进度」的空壳卡。UserData 缺失时不过滤，
- * 避免服务端精简字段导致所有 NextUp 被误杀。
- */
-private fun com.novum.tv.data.remote.emby.ItemDto.isUnfinishedForResume(): Boolean {
-    val data = UserData ?: return true
-    return !data.Played && data.PlayedPercentage < 100.0
-}
+private fun ItemDto.canBelongToSeries(seriesId: String): Boolean =
+    !Id.isNullOrBlank() && Id != seriesId && (SeriesId.isNullOrBlank() || SeriesId == seriesId) &&
+        (Type.isNullOrBlank() || Type.equals("Episode", ignoreCase = true))
 
 /** 日志标签。 */
 private const val TAG = "MediaRepo"

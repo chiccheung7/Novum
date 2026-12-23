@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="grid_retry_next_page">下一页加载失败，按确定重试</string>
+    <string name="grid_return_to_libraries">返回媒体库</string>
+</resources>

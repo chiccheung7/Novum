@@ -85,10 +85,6 @@ class UhdNowClient(
         return loginResult(post("login/code", buildJsonObject { put("code", code) }, identity(server, "")))
     }
 
-    suspend fun calendarDays(mode: String, identity: UhdIdentity = capture()): JsonArray =
-        get("library/calendar/days", mapOf("mode" to checkedLibraryMode(mode)), identity) as? JsonArray
-            ?: throw SerializationException("UHD calendar days missing")
-
     suspend fun calendarItems(weekday: Int, mode: String, identity: UhdIdentity = capture()): JsonObject {
         require(weekday in 1..7)
         return get("library/calendar/items", mapOf("weekday" to weekday.toString(), "mode" to checkedLibraryMode(mode)), identity).jsonObject

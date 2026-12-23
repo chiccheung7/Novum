@@ -51,7 +51,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential perl pkg-config yasm python3 \
     && rm -rf /var/lib/apt/lists/*
 RUN sdkmanager --sdk_root="${ANDROID_HOME}" "ndk;26.3.11579264" "cmake;3.22.1"
+# The SDK installer can leave executables at 0744. Builds run as novum.
+RUN find "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake" \
+    -type f -perm -0100 ! -perm -0001 -exec chmod a+x {} +
 CMD ["ffmpeg"]
 
 # Keep the lightweight stage as the default Docker build target.
 FROM android-base AS dev
+RUN find "$ANDROID_HOME/build-tools" "$ANDROID_HOME/platform-tools" \
+    -type f -perm -0100 ! -perm -0001 -exec chmod a+x {} +

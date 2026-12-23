@@ -337,44 +337,8 @@ class NovumLinePickerTest {
     }
 
     @Test
-    fun loadingStateShowsHint() {
-        composeRule.setContent {
-            NovumTheme {
-                NovumLinePickerPanel(
-                    lines = null,
-                    pinnedUrl = null,
-                    onSelectLine = {},
-                    loading = true,
-                    failed = false,
-                )
-            }
-        }
-
-        composeRule.onNodeWithText("正在获取线路…").assertIsDisplayed()
-    }
-
-    @Test
-    fun failedStateShowsHints() {
-        composeRule.setContent {
-            NovumTheme {
-                NovumLinePickerPanel(
-                    lines = null,
-                    pinnedUrl = null,
-                    onSelectLine = {},
-                    loading = false,
-                    failed = true,
-                )
-            }
-        }
-
-        composeRule.onNodeWithText("线路列表获取失败").assertIsDisplayed()
-        composeRule.onNodeWithText("将沿用当前服务器地址").assertIsDisplayed()
-        composeRule.onNodeWithText("重试").assertIsDisplayed()
-        composeRule.onNodeWithText("取消").assertIsDisplayed()
-    }
-
-    @Test
-    fun failedStateRetryIsReachable() {
+    fun unpinnedLoadingShowsFallbackAndOffersRetryAfterFailure() {
+        val loading = mutableStateOf(true)
         var retries = 0
         composeRule.setContent {
             NovumTheme {
@@ -382,15 +346,21 @@ class NovumLinePickerTest {
                     lines = null,
                     pinnedUrl = null,
                     onSelectLine = {},
-                    loading = false,
-                    failed = true,
+                    loading = loading.value,
+                    failed = !loading.value,
                     onRetry = { retries++ },
                 )
             }
         }
 
-        composeRule.onNodeWithText("重试").performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertTrue("失败态应提供可执行的重试动作", retries == 1) }
+        composeRule.onNodeWithText("正在获取线路…").assertIsDisplayed()
+        composeRule.runOnIdle { loading.value = false }
+        composeRule.onNodeWithText("正在获取线路…").assertDoesNotExist()
+        composeRule.onNodeWithText("线路列表获取失败").assertIsDisplayed()
+        composeRule.onNodeWithText("将沿用当前服务器地址").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").assertIsDisplayed()
+        composeRule.onNodeWithText("重试").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertEquals(1, retries) }
     }
 
     @Test

@@ -69,10 +69,7 @@ class UhdNowClientTest {
     @Test fun calendarUsesRawAuthorizationAndPassesTheAccountLibraryMode() = runBlocking {
         for (mode in listOf("normal", "anime")) {
             val requests = CopyOnWriteArrayList<Request>()
-            val client = client(requests) { request ->
-                if (request.url.encodedPath.endsWith("/calendar/days")) """{"ok":true,"data":[]}"""
-                else """{"ok":true,"data":{"items":[]}}"""
-            }
+            val client = client(requests) { """{"ok":true,"data":{"items":[]}}""" }
             val identity = client.identity("https://access.example", "fixture-credential")
             client.calendarItems(7, mode, identity)
             val request = requests.single()
@@ -82,10 +79,6 @@ class UhdNowClientTest {
             assertEquals(mode, request.url.queryParameter("mode"))
             assertEquals("no-store", request.header("Cache-Control"))
             assertFalse(request.url.toString().contains("fixture-credential"))
-
-            requests.clear()
-            client.calendarDays(mode, identity)
-            assertEquals(mode, requests.single().url.queryParameter("mode"))
         }
     }
 

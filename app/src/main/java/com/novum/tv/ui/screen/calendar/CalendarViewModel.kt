@@ -5,8 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.state.UiState
-import com.novum.tv.data.repository.UhdCalendar
 import com.novum.tv.data.repository.UhdFeaturesRepository
+import com.novum.tv.model.MediaItem
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.LocalDate
@@ -29,7 +29,7 @@ class CalendarViewModel @Inject constructor(
 ) : ViewModel() {
     val available: Boolean = repository.available
     val selected = savedState.getStateFlow("weekday", shanghaiToday().dayOfWeek.value)
-    private val mutable = MutableStateFlow<UiState<UhdCalendar>>(UiState.Loading)
+    private val mutable = MutableStateFlow<UiState<List<MediaItem>>>(UiState.Loading)
     val state = mutable.asStateFlow()
     private var job: Job? = null
     init { if (available) reload() }

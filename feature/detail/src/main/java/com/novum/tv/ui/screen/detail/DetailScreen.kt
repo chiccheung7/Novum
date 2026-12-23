@@ -65,6 +65,7 @@ import com.novum.tv.core.state.UiState
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.defaultPlaybackEpisode
 import com.novum.tv.ui.component.NovumImage
 import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.component.NovumInitialFocus
@@ -357,7 +358,7 @@ private fun DetailBody(
     }
     // 分集双列行：切季后焦点要落到第一未看集（无则第一集）
     val firstUnplayedId = remember(state.episodes) {
-        (state.episodes.firstOrNull { !it.played } ?: state.episodes.firstOrNull())?.id
+        state.episodes.defaultPlaybackEpisode()?.id
     }
     val scrollStepPx = with(LocalDensity.current) { DETAIL_SCROLL_STEP.roundToPx() }
     // 翻页配速摘除（全站无配速统一），repeat 逐发放行即时位移

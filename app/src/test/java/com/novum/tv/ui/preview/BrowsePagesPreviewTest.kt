@@ -31,8 +31,6 @@ import androidx.lifecycle.SavedStateHandle
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.MediaRepository
-import com.novum.tv.data.repository.UhdCalendar
-import com.novum.tv.data.repository.UhdCalendarEntry
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
@@ -237,7 +235,7 @@ class BrowsePagesPreviewTest {
         Grid("grid", null, "GridScreen + GridViewModel + offline MediaRepository"),
         Favorites("favorites", NovumNavTab.Favorites, "FavoritesScreen + GridViewModel + offline MediaRepository"),
         Person("person", null, "PersonScreen + PersonViewModel + offline MediaRepository"),
-        Calendar("calendar", NovumNavTab.Calendar, "CalendarContent production rendering body + offline UiState.Success<UhdCalendar>"),
+        Calendar("calendar", NovumNavTab.Calendar, "CalendarContent production rendering body + offline UiState.Success<List<MediaItem>>"),
     }
 
     private val titles = listOf("星海来信", "远山之旅", "雨后的城市", "第二次出发", "四季之间", "明日航线",
@@ -246,10 +244,10 @@ class BrowsePagesPreviewTest {
         id = "preview-movie-$index", title = title, type = "Movie", year = 2026 - index % 5,
         rating = 8.8f - index % 6 * .2f, imageUrl = null, subtitle = "${2026 - index % 5} · 剧情",
     ) }
-    private val calendar = UhdCalendar((1..7).associateWith { 6L }, listOf(
+    private val calendar = listOf(
         "城市漫游记", "山海之间", "沿途有光", "南风信笺", "街角咖啡馆", "漫长的周末",
-    ).mapIndexed { index, title -> UhdCalendarEntry(MediaItem(
+    ).mapIndexed { index, title -> MediaItem(
         id = "preview-series-$index", title = title, type = "Series", year = 2026, rating = 8.2f + index % 3 * .2f,
-        imageUrl = null, subtitle = "2026-12-13 · 更新至第${index + 3}集",
-    ), "2026-12-13", estimated = false) })
+        imageUrl = null, subtitle = "2026-12-13",
+    ) }
 }

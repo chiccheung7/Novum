@@ -53,6 +53,7 @@ fun FavoritesScreen(
     viewModel: GridViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val loadMoreFailed by viewModel.loadMoreFailed.collectAsStateWithLifecycle()
     val totalCount by viewModel.totalCount.collectAsStateWithLifecycle()
     // 排序：收藏页复用网格页 SortBar / GridViewModel 排序能力
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
@@ -131,6 +132,7 @@ fun FavoritesScreen(
                     items = current.data,
                     onOpenDetail = onOpenDetail,
                     onLoadMore = viewModel::loadMore,
+                    onRetryLoadMore = if (loadMoreFailed) viewModel::retryLoadMore else null,
                     // 初次进入落首卡；主动排序后保留排序芯片上的焦点。
                     focusOnEnter = !sortedInPage,
                 )

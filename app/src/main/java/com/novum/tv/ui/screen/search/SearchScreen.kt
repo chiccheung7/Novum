@@ -124,6 +124,7 @@ fun SearchScreen(
     var searchedCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
     var category by rememberSaveable { mutableStateOf(initialCategory) }
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val loadMoreFailed by viewModel.loadMoreFailed.collectAsStateWithLifecycle()
     val recentSearches by historyViewModel.recentSearches.collectAsStateWithLifecycle()
     val inputFocus = remember { FocusRequester() }
     val categoryFocus = remember { FocusRequester() }
@@ -336,6 +337,7 @@ fun SearchScreen(
                                     onOpenDetail(itemId)
                                 },
                                 onLoadMore = viewModel::loadMore,
+                                onRetryLoadMore = if (loadMoreFailed) viewModel::retryLoadMore else null,
                                 // 防抖结果不能打断正在输入或选择分类的遥控器焦点。
                                 focusOnEnter = false,
                             )

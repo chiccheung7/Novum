@@ -207,16 +207,19 @@ class LinePickerViewModelTest {
     fun explicitRefreshReprobesWithinThePlaybackCacheTtl() = runTest {
         val holder = SessionHolder().apply { update(session()) }
         val calls = CopyOnWriteArrayList<String>()
-        val viewModel = viewModel(FakeSettingsRepository(), holder, recordingProvider(calls))
+        val settings = FakeSettingsRepository(pinnedSettings(holder))
+        val viewModel = viewModel(settings, holder, recordingProvider(calls))
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
         viewModel.ensureLoaded()
-        viewModel.pickerState.first { it.showList }
+        // Discovery shows the server early. Only the completed probe adds the pinned route.
+        viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
         viewModel.ensureLoaded()
         runCurrent()
         assertEquals(1, calls.size)
+        // Make the refreshed result observable without invalidating the probe cache via select().
+        settings.update { AppSettings() }
         viewModel.refresh()
-        runCurrent()
-        viewModel.pickerState.first { it.showList }
+        viewModel.pickerState.first { it.showList && it.currentUrl == "https://server-a.example" }
         assertEquals(2, calls.size)
     }
 
@@ -237,21 +240,23 @@ class LinePickerViewModelTest {
                 }
             }
         }
-        val viewModel = viewModel(FakeSettingsRepository(), holder, provider)
+        val settings = FakeSettingsRepository(pinnedSettings(holder))
+        val viewModel = viewModel(settings, holder, provider)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
         viewModel.ensureLoaded()
-        viewModel.pickerState.first { it.showList }
+        val original = viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
 
+        settings.update { AppSettings() }
         viewModel.refresh()
         runCurrent()
         entered.await()
-        org.junit.Assert.assertTrue("The previous list stays usable while latency refreshes", viewModel.pickerState.value.showList)
+        assertEquals("The previous list stays usable while latency refreshes", original, viewModel.pickerState.value)
         viewModel.refresh()
         runCurrent()
         assertEquals(2, calls)
 
         release.complete(Unit)
-        viewModel.pickerState.first { it.showList }
+        viewModel.pickerState.first { it.showList && it.currentUrl == "https://server-a.example" }
         assertEquals(2, calls)
     }
 

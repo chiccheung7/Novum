@@ -46,10 +46,9 @@ class UhdFeaturesRepositoryTest {
                 .asCoroutineDispatcher().use { worker ->
                     queued.releaseTo(worker)
                     val calendar = (withTimeout(5_000) { load.await() } as NovumResult.Success).value
-                    assertEquals(1000, calendar.entries.size)
-                    assertEquals(1000L, calendar.counts[1])
-                    assertEquals(UhdMediaId.encode("tv", "show-999"), calendar.entries.last().media.id)
-                    assertEquals("https://fixture.example/poster/999", calendar.entries.last().media.imageUrl)
+                    assertEquals(1000, calendar.size)
+                    assertEquals(UhdMediaId.encode("tv", "show-999"), calendar.last().id)
+                    assertEquals("https://fixture.example/poster/999", calendar.last().imageUrl)
                     assertTrue(queued.threads.isNotEmpty())
                     assertEquals(setOf("fixture-calendar-worker"), queued.threads.toSet())
                 }
@@ -98,7 +97,6 @@ class UhdFeaturesRepositoryTest {
             val data = when {
                 request.url.encodedPath.endsWith("/me/library") ->
                     """{"collections":[],"preferences":{"mode":"normal","normal_collection_ids":null}}"""
-                request.url.encodedPath.endsWith("/calendar/days") -> """[{"weekday":1,"total":1000}]"""
                 request.url.encodedPath.endsWith("/calendar/items") -> """{"items":[$rows]}"""
                 else -> error("Unexpected feature endpoint")
             }

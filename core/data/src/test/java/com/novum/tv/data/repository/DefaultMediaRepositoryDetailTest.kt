@@ -171,15 +171,25 @@ class DefaultMediaRepositoryDetailTest {
     }
 
     @Test
-    fun seriesNextUpAcceptsSoleCandidateWithoutSeriesId() = runTest(dispatcher) {
-        // 极简网关完全不下发 SeriesId：无从核对，但整批都缺该字段时首条就是本剧的，
-        // 采信它比直接返回 null（详情页退回第一季）更符合实际
-        val repository = repository(NoSeriesIdNextUpApi())
+    fun seriesNextUpConfirmsUnscopedCandidatesInTheRequestedSeries() = runTest(dispatcher) {
+        // 同一季序号、相同集号都不能证明归属，只有本剧目录内的分集可从首页直接起播。
+        val api = NoSeriesIdNextUpApi(listOf("other-ep", "mine-ep"))
 
-        val hint = (repository.seriesNextUp("series-1") as NovumResult.Success).value
+        val hint = (repository(api).seriesNextUp("series-1") as NovumResult.Success).value
 
-        assertEquals("no-series-id-ep", hint?.id)
+        assertEquals("mine-ep", hint?.id)
         assertEquals("season-1", hint?.seasonId)
+        assertEquals(1, api.directoryReads)
+    }
+
+    @Test
+    fun soleUnverifiedNextUpFallsBackToConfirmedSeriesResume() = runTest(dispatcher) {
+        val api = NoSeriesIdNextUpApi(listOf("removed-ep"))
+
+        val hint = (repository(api).seriesNextUp("series-1") as NovumResult.Success).value
+
+        assertEquals("resume-ep", hint?.id)
+        assertEquals(1, api.directoryReads)
     }
 
     @Test
@@ -352,6 +362,14 @@ private class NoIdApi : EmbyApiStub() {
 
 /** NextUp 忽略 SeriesId：首条是别的剧集，第二条才是本剧。 */
 private class WrongSeriesNextUpApi : EmbyApiStub() {
+    override suspend fun episodes(
+        seriesId: String,
+        userId: String,
+        seasonId: String?,
+        limit: Int?,
+        fields: String,
+    ): QueryResultDto<ItemDto> = throw AssertionError("明确归属的 NextUp 不应再拉分集列表")
+
     override suspend fun nextUp(
         uid: String,
         limit: Int,
@@ -371,27 +389,38 @@ private class WrongSeriesNextUpApi : EmbyApiStub() {
     )
 }
 
-/** 极简网关：分集响应里没有 SeriesId 字段（无从核对归属）。 */
-private class NoSeriesIdNextUpApi : EmbyApiStub() {
+/** 网关忽略 NextUp 的剧集过滤，且不提供 SeriesId。 */
+private class NoSeriesIdNextUpApi(private val ids: List<String>) : ResumeFallbackApi() {
+    var directoryReads = 0
+
     override suspend fun nextUp(
         uid: String,
         limit: Int,
         fields: String,
         seriesId: String?,
     ): QueryResultDto<ItemDto> = QueryResultDto(
-        Items = listOf(
-            ItemDto(
-                Id = "no-series-id-ep",
-                SeasonId = "season-1",
-                ParentIndexNumber = 1,
-                IndexNumber = 2,
-            ),
-        ),
+        Items = ids.map { ItemDto(Id = it, SeasonId = "season-1", ParentIndexNumber = 1, IndexNumber = 2) },
     )
+
+    override suspend fun episodes(
+        seriesId: String,
+        userId: String,
+        seasonId: String?,
+        limit: Int?,
+        fields: String,
+    ): QueryResultDto<ItemDto> {
+        directoryReads++
+        assertEquals("series-1", seriesId)
+        assertEquals(null, seasonId) // 不能让 NextUp 提供的外剧季 ID 覆盖本剧目录。
+        return QueryResultDto(Items = listOf(
+            ItemDto(Id = "other-ep", SeriesId = "series-2"),
+            ItemDto(Id = "mine-ep", SeasonId = "season-1"),
+        ))
+    }
 }
 
 /** NextUp 只返回别的剧集；本剧的进度要从 Resume 回查。 */
-private class ResumeFallbackApi : EmbyApiStub() {
+private open class ResumeFallbackApi : EmbyApiStub() {
     override suspend fun nextUp(
         uid: String,
         limit: Int,

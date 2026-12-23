@@ -10,6 +10,7 @@ import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.remote.emby.UserDataUpdateDto
 import com.novum.tv.data.session.Session
+import com.novum.tv.model.defaultPlaybackEpisode
 import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.NoopNovumLogger
@@ -203,11 +204,22 @@ class SeasonPlaybackProgressTest {
 
     @Test
     fun staleServerProgressIsIgnoredForWatchedEpisodesButKeptForUnfinishedOnes() {
-        val dto = ItemDto(Id = "episode", UserData = UserDataDto(Played = true, PlaybackPositionTicks = 5_400_000_000L))
-
-        assertEquals(0L, dto.toEpisode("https://fixture.example", 0, FakeMediaStrings)?.progressMs)
-        assertEquals(540_000L, dto.copy(UserData = dto.UserData?.copy(Played = false))
-            .toEpisode("https://fixture.example", 0, FakeMediaStrings)?.progressMs)
+        val server = "https://fixture.example"
+        val data = UserDataDto(PlaybackPositionTicks = 5_400_000_000L, PlayedPercentage = 99.9)
+        val dto = ItemDto(Id = "episode", Type = "Episode", RunTimeTicks = 6_000_000_000L, UserData = data)
+        val next = requireNotNull(dto.copy(Id = "next").toEpisode(server, 1, FakeMediaStrings))
+        assertEquals(540_000L, next.progressMs)
+        for (completed in listOf(data.copy(Played = true), data.copy(PlayedPercentage = 100.0))) {
+            val watched = dto.copy(UserData = completed)
+            val first = requireNotNull(watched.toEpisode(server, 0, FakeMediaStrings))
+            assertTrue(first.played)
+            assertEquals(0L, first.progressMs)
+            assertEquals("next", listOf(first, next).defaultPlaybackEpisode()?.id)
+            assertEquals(0L, watched.toDetail(server, "episode", FakeMediaStrings).resumePositionMs)
+            val home = requireNotNull(watched.toHomeEntry(server, FakeMediaStrings))
+            assertTrue(home.isPlayed)
+            assertEquals(null, home.progress)
+        }
     }
 
     private fun repository(api: EmbyApi, holder: SessionHolder = activeHolder()): DefaultMediaRepository = DefaultMediaRepository(

@@ -4,49 +4,41 @@ import android.media.MediaCodecInfo.CodecProfileLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29])
 class HevcMain10SupportTest {
     @Test
-    @Config(sdk = [24])
-    fun android7RecognizesItsMain10ProfilesWithoutUsingNewerHdr10PlusMetadata() {
-        assertEquals(true, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain10))))
-        assertEquals(true, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain10HDR10))))
-        // Newer profile values supplied by an unusual vendor are not a public API24 capability.
-        assertEquals(false, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain10HDR10Plus))))
-    }
-
-    @Test
-    fun main10AndHdrProfilesConfirmTenBitHardwareSupport() {
-        listOf(
-            CodecProfileLevel.HEVCProfileMain10,
-            CodecProfileLevel.HEVCProfileMain10HDR10,
-            CodecProfileLevel.HEVCProfileMain10HDR10Plus,
-        ).forEach { profile ->
-            assertEquals(true, hevcMain10Support(listOf(setOf(profile))))
+    fun main10AndHdr10ProfilesConfirmTenBitHardwareSupportFromAndroid7() {
+        for (sdkInt in listOf(24, 29)) {
+            assertEquals(true, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain10)), sdkInt))
+            assertEquals(true, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain10HDR10)), sdkInt))
         }
     }
 
     @Test
+    fun hdr10PlusProfileOnlyCountsFromApi29EvenIfOlderVendorsReportIt() {
+        val profiles = listOf(setOf(CodecProfileLevel.HEVCProfileMain10HDR10Plus))
+        assertEquals(false, hevcMain10Support(profiles, sdkInt = 24))
+        assertEquals(false, hevcMain10Support(profiles, sdkInt = 28))
+        assertEquals(true, hevcMain10Support(profiles, sdkInt = 29))
+    }
+
+    @Test
     fun noHevcHardwareOrOnlyMainProfileIsNotTenBitSupport() {
-        assertEquals(false, hevcMain10Support(emptyList()))
-        assertEquals(false, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain))))
+        assertEquals(false, hevcMain10Support(emptyList(), sdkInt = 29))
+        assertEquals(false, hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain)), sdkInt = 29))
     }
 
     @Test
     fun unavailableOrEmptyVendorProfilesRemainUnknown() {
-        assertNull(hevcMain10Support(listOf(null)))
-        assertNull(hevcMain10Support(listOf(emptySet())))
-        assertNull(hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain), null)))
+        assertNull(hevcMain10Support(listOf(null), sdkInt = 29))
+        assertNull(hevcMain10Support(listOf(emptySet()), sdkInt = 29))
+        assertNull(hevcMain10Support(listOf(setOf(CodecProfileLevel.HEVCProfileMain), null), sdkInt = 29))
         assertNull(DeviceCapabilities().supportsHevcMain10)
     }
 
     @Test
     fun oneConfirmedHardwareDecoderWinsEvenWhenAnotherCannotBeInspected() {
-        assertEquals(true, hevcMain10Support(listOf(null, emptySet(), setOf(CodecProfileLevel.HEVCProfileMain10))))
+        val profiles = listOf(null, emptySet<Int>(), setOf(CodecProfileLevel.HEVCProfileMain10))
+        assertEquals(true, hevcMain10Support(profiles, sdkInt = 29))
     }
 }

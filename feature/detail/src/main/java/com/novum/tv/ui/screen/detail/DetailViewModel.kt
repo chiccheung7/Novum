@@ -19,6 +19,8 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
+import com.novum.tv.model.defaultPlaybackEpisode
+import com.novum.tv.model.defaultPlaybackSeason
 import com.novum.tv.navigation.DetailRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -127,8 +129,7 @@ data class DetailUiState(
         get() {
             val item = data ?: return null
             if (!item.isSeries) return item.id
-            val next = episodes.firstOrNull { !it.played } ?: episodes.firstOrNull()
-            return next?.id
+            return episodes.defaultPlaybackEpisode()?.id
         }
 
     /** 默认播放目标分集（剧集时：第一个未看完的，其次第一集）；电影为 null。 */
@@ -136,7 +137,7 @@ data class DetailUiState(
         get() {
             val item = data ?: return null
             if (!item.isSeries) return null
-            return episodes.firstOrNull { !it.played } ?: episodes.firstOrNull()
+            return episodes.defaultPlaybackEpisode()
         }
 
     /**
@@ -832,9 +833,7 @@ class DetailViewModel @Inject constructor(
                         seasons.firstOrNull { it.id == h.seasonId }
                             ?: seasons.firstOrNull { it.index == h.seasonIndex }
                     }
-                        ?: seasons.firstOrNull { (it.unplayedCount ?: 0) > 0 }
-                        ?: seasons.firstOrNull { it.index > 0 }
-                        ?: seasons.firstOrNull()
+                        ?: seasons.defaultPlaybackSeason()
                     if (restoredSeason == null) savedStateHandle.remove<String>(SELECTED_SEASON_KEY)
                     _state.update {
                         it.copy(seasons = seasons, selectedSeasonId = default?.id, episodesLoading = default != null)

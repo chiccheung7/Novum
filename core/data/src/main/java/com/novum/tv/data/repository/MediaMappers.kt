@@ -24,6 +24,9 @@ import java.util.Locale
  * 领域库/条目/季/集/演职员/版本，以及首页聚合条目（toHomeEntry）。
  */
 
+/** 有些网关只更新百分比。缺少观看数据时保留该条目作为未看候选。 */
+internal fun ItemDto.isPlaybackComplete(): Boolean = UserData?.let { it.Played || it.PlayedPercentage >= 100.0 } == true
+
 /** Emby View → 领域媒体库。 */
 internal fun ItemDto.toLibrary(server: String): MediaLibrary? {
     val id = Id ?: return null
@@ -310,7 +313,7 @@ private fun formatBitrate(bps: Long): String = when {
     val itemId = Id ?: fallbackId
     val userData = UserData
     // 已看条目的续播位置归零，避免继续观看状态残留。
-    val played = userData?.Played ?: false
+    val played = isPlaybackComplete()
     // 格式标志与首页 Hero 共用同一映射。
     val detailBadges = formatBadges()
     return MediaDetail(
@@ -420,6 +423,7 @@ internal fun ItemDto.toSeason(index: Int, strings: MediaStrings): Season? {
 internal fun ItemDto.toEpisode(server: String, index: Int, strings: MediaStrings): Episode? {
     val id = Id ?: return null
     val userData = UserData
+    val played = isPlaybackComplete()
     // 优先使用所属剧集的横版主视觉，依次回退到背景图、海报；缺失时使用分集图。
     val seriesWideUrl = SeriesId?.let { sid ->
         SeriesThumbImageTag?.let { tag ->
@@ -431,9 +435,9 @@ internal fun ItemDto.toEpisode(server: String, index: Int, strings: MediaStrings
         title = Name?.takeIf { it.isNotBlank() } ?: strings.episodeLabel(index + 1),
         seasonIndex = ParentIndexNumber ?: 1,
         index = IndexNumber ?: (index + 1),
-        played = userData?.Played ?: false,
+        played = played,
         // PlayedItems 接口可能保留旧的 PlaybackPositionTicks，已看状态优先，避免重进页面又出现进度条。
-        progressMs = if (userData?.Played == true) 0L else userData?.PlaybackPositionTicks?.let { it / TICKS_PER_MS } ?: 0L,
+        progressMs = if (played) 0L else userData?.PlaybackPositionTicks?.let { it / TICKS_PER_MS } ?: 0L,
         runtimeMinutes = RunTimeTicks?.let { (it / TICKS_PER_MINUTE).toInt() },
         imageUrl = ImageTags["Primary"]?.let {
             EmbyImages.primary(server = server, itemId = id, tag = it)
@@ -480,7 +484,8 @@ internal fun ItemDto.toHomeEntry(
     val userData = UserData
     val runtimeTicks = RunTimeTicks
     val positionTicks = userData?.PlaybackPositionTicks
-    val progress = if (userData?.Played != true && runtimeTicks != null && runtimeTicks > 0L &&
+    val played = isPlaybackComplete()
+    val progress = if (!played && runtimeTicks != null && runtimeTicks > 0L &&
         positionTicks != null && positionTicks > 0L
     ) {
         (positionTicks.toFloat() / runtimeTicks).coerceIn(0f, 1f)
@@ -578,7 +583,7 @@ internal fun ItemDto.toHomeEntry(
         progress = progress,
         remainingMinutes = remainingMinutes,
         isFavorite = userData?.IsFavorite ?: false,
-        isPlayed = userData?.Played ?: false,
+        isPlayed = played,
         officialRating = OfficialRating,
         runtimeMinutes = RunTimeTicks?.takeIf { it > 0 }?.let { (it / TICKS_PER_MINUTE).toInt() },
         genres = Genres.take(3),

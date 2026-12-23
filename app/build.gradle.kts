@@ -29,7 +29,7 @@ android {
         // navigation-compose 2.10.x 的 AAR 声明 minSdk 24，故下限锁 24（Android TV 7.0）
         minSdk = 24
         targetSdk = 37
-        versionCode = 54
+        versionCode = 55
         // 与 :core:network 的 BuildConfig.VERSION_NAME 同源（gradle/libs.versions.toml 的 novum）
         versionName = libs.versions.novum.get()
 
@@ -130,6 +130,13 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+// 仅在检查界面时生成三张弹窗材质预览。焦点与交互测试始终参与常规回归。
+if (providers.gradleProperty("novum.dialogPreviews").orNull != "true") {
+    tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+        exclude("**/DialogMaterialPreviewTest.class")
+    }
 }
 
 dependencies {

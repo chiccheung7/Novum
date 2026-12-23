@@ -36,7 +36,7 @@ import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
-import com.novum.tv.data.repository.UhdCalendar
+import com.novum.tv.model.MediaItem
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumInitialFocus
@@ -76,7 +76,7 @@ fun CalendarScreen(
 @Composable
 internal fun CalendarContent(
     selected: Int,
-    state: UiState<UhdCalendar>,
+    state: UiState<List<MediaItem>>,
     available: Boolean,
     onSelectDay: (Int) -> Unit,
     onRetry: () -> Unit,
@@ -145,11 +145,11 @@ internal fun CalendarContent(
                     ) {
                         when (val current = state) {
                             UiState.Loading -> NovumSkeletonPosterGrid(rows = 2, contentHorizontalPadding = 24.dp)
-                            is UiState.Success -> if (current.data.entries.isEmpty()) {
+                            is UiState.Success -> if (current.data.isEmpty()) {
                                 CalendarEmptyState()
                             } else {
                                 PosterGrid(
-                                    items = current.data.entries.map { it.media },
+                                    items = current.data,
                                     onOpenDetail = onOpenDetail,
                                     onLoadMore = {},
                                     modifier = Modifier.fillMaxSize(),

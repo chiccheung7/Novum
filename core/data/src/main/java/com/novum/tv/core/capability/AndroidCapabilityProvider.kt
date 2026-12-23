@@ -107,7 +107,10 @@ class AndroidCapabilityProvider @Inject constructor(
                 }
             }
         }
-        return VideoDecoderCapabilities(codecs.ifEmpty { setOf("h264") }, hevcMain10Support(hevcProfiles))
+        return VideoDecoderCapabilities(
+            codecs.ifEmpty { setOf("h264") },
+            hevcMain10Support(hevcProfiles, Build.VERSION.SDK_INT),
+        )
     }
 
     /** 读显示器 HDR 能力；设备没有 HDR 时返回 false。 */
@@ -171,11 +174,13 @@ private data class VideoDecoderCapabilities(
  * Only hardware HEVC decoders are passed here. Missing vendor profiles are unknown,
  * while no hardware HEVC decoder is a definite false. Any confirmed Main10 decoder wins.
  */
-internal fun hevcMain10Support(hardwareDecoderProfiles: List<Set<Int>?>): Boolean? {
+internal fun hevcMain10Support(hardwareDecoderProfiles: List<Set<Int>?>, sdkInt: Int): Boolean? {
     val main10Profiles = buildSet {
         add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10)
         add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (sdkInt >= Build.VERSION_CODES.Q) {
+            // The provider supplies SDK_INT. This profile ID is an inlined integer on the JVM.
+            @Suppress("InlinedApi")
             add(MediaCodecInfo.CodecProfileLevel.HEVCProfileMain10HDR10Plus)
         }
     }
