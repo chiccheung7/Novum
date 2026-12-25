@@ -5,13 +5,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
@@ -46,8 +41,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
@@ -64,7 +57,6 @@ import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.*
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumShapes
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumType
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -418,36 +410,15 @@ private fun LoginProtocolField(protocol: String, onClick: () -> Unit, modifier: 
 
 @Composable
 private fun LoginProtocolDialog(protocol: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
-    val first = remember { FocusRequester() }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        NovumInitialFocus(first)
-        Box(Modifier.fillMaxSize().background(NovumPalette.Scrim), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 340.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .background(NovumPalette.LoginSurface).padding(24.dp).selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.login_flow_protocol), Modifier.padding(bottom = 8.dp),
-                    style = NovumType.LoginChoice, color = NovumPalette.LoginForeground)
-                listOf("https", "http").forEach { item ->
-                    val selected = item == protocol
-                    val interactions = remember { MutableInteractionSource() }
-                    val focused by interactions.collectIsFocusedAsState()
-                    val pressed by interactions.collectIsPressedAsState()
-                    val content = NovumPalette.controlContent(focused, pressed, selected)
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        .then(if (selected) Modifier.focusRequester(first) else Modifier)
-                        .tvFocusScale(NovumFocusTokens.WideButtonScale)
-                        .novumControlSurface(NovumShapes.Card, focused, pressed, selected)
-                        .selectable(selected, interactionSource = interactions, indication = null,
-                            role = Role.RadioButton, onClick = { onSelect(item) })
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.uppercase(), style = NovumType.LoginBody, color = content)
-                        if (selected) Icon(NovumIcons.Check, null, Modifier.size(20.dp), tint = content)
-                    }
-                }
-            }
-        }
-    }
+    val protocols = listOf("https", "http")
+    NovumOptionListDialog(
+        title = stringResource(R.string.login_flow_protocol),
+        options = protocols.map { it.uppercase() },
+        selectedIndex = protocols.indexOf(protocol),
+        onSelect = { onSelect(protocols[it]) },
+        onDismiss = onDismiss,
+        width = 360.dp,
+    )
 }
 
 @Composable

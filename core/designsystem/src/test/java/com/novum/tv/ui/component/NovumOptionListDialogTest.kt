@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertWidthIsEqualTo
@@ -18,6 +19,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
@@ -58,6 +60,8 @@ class NovumOptionListDialogTest {
         val list = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
         list.assertWidthIsEqualTo(560.dp)
         val bounds = list.fetchSemanticsNode().boundsInRoot
+        val window = composeRule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+        assertEquals("列表应水平居中", window.center.x, bounds.center.x, 1f)
         assertTrue("列表高度不超过348dp", bounds.height <= bounds.width * (348f / 560f) + 1f)
         val viewport = list.getUnclippedBoundsInRoot()
         val last = composeRule.onNodeWithText("选项 19").getUnclippedBoundsInRoot()
@@ -144,10 +148,17 @@ class NovumOptionListDialogTest {
                     selectedIndex = 19,
                     onSelect = {},
                     onDismiss = {},
+                    width = 360.dp,
                     optionDetails = List(20) { "版本 $it 的完整参数" },
                 )
             }
         }
+        val window = composeRule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("novum-dialog-panel").assertWidthIsEqualTo(360.dp)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(window.center.x, panel.center.x, 1f)
+        assertEquals(window.center.y, panel.center.y, 1f)
+        assertTrue(panel.top >= window.top + 24f && panel.bottom <= window.bottom - 24f)
         composeRule.onNodeWithText("版本 19").assertIsFocused().assertIsDisplayed()
         composeRule.onNodeWithText("版本详情").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.RequestFocus)

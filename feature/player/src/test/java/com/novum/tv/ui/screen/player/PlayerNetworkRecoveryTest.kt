@@ -59,6 +59,21 @@ class PlayerNetworkRecoveryTest {
             assertEquals(120_000L, fake.positionMs)
             assertEquals(plan(), fake.mediaItem?.localConfiguration?.tag)
             assertEquals(listOf("setMediaItem", "prepare"), fake.operations)
+
+            val continuity = PlaybackContinuity()
+            continuity.replace(fake.player)
+            val active = continuity.playbackPlan(requireNotNull(fake.player.activePlaybackPlan()))
+            continuity.onPlaybackIntent(fake.player, playing)
+            fake.positionMs = 187_000L
+            fake.volume = 0f
+            continuity.prepareReplacement()
+            val replacement = FakePlayer(!playing)
+            continuity.replace(replacement.player)
+            val inherited = continuity.playbackPlan(active)
+            replacement.player.preparePlayback(inherited, true, continuity.startPosition(inherited))
+            assertEquals(187_000L, replacement.positionMs)
+            assertEquals(playing, replacement.playWhenReady)
+            assertEquals(0f, replacement.volume, 0f)
         }
     }
 
@@ -114,6 +129,7 @@ class PlayerNetworkRecoveryTest {
         var isPlaying = initialIntent
         var mediaItem: MediaItem? = null
         var positionMs = 0L
+        var volume = 1f
         var released = false
         val operations = mutableListOf<String>()
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, args ->
@@ -122,6 +138,8 @@ class PlayerNetworkRecoveryTest {
                 "getPlayWhenReady" -> playWhenReady
                 "getCurrentMediaItem" -> mediaItem
                 "getCurrentPosition" -> positionMs
+                "getVolume" -> volume
+                "setVolume" -> { volume = args!![0] as Float; null }
                 "getDuration" -> 240_000L
                 "setPlayWhenReady" -> { playWhenReady = args!![0] as Boolean; null }
                 "setMediaItem" -> {

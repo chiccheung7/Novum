@@ -1,23 +1,18 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -25,27 +20,26 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.res.stringResource
-import com.novum.tv.core.designsystem.R
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
-import com.novum.tv.ui.theme.NovumType
 import kotlinx.coroutines.launch
 
 /**
@@ -91,125 +85,100 @@ fun NovumOptionListDialog(
     var detailsIndex by remember(options) { mutableStateOf<Int?>(null) }
     // 长按呼出：先不武装焦点，等「松手」那一下过去
     var armed by remember { mutableStateOf(!awaitKeyRelease) }
-    Dialog(
+    NovumDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        // 收尾吞键：未武装时消费一切 OK 事件，见到 KeyUp（松手）才武装焦点
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            if (!armed && event.isOkKey()) {
+                if (event.type == KeyEventType.KeyUp) armed = true
+                true
+            } else if (armed && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight &&
+                !optionDetails.getOrNull(focusedIndex).isNullOrBlank()
+            ) {
+                detailsIndex = focusedIndex
+                true
+            } else {
+                false
+            }
+        },
     ) {
         if (armed && options.isNotEmpty() && detailsIndex == null) {
             // 异步选项到达、选中项改变或长按松开后，目标挂载完成才抓焦。
             NovumInitialFocus(rowFocuses[requestedFocusIndex], key = requestedFocusIndex to options[requestedFocusIndex])
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NovumPalette.Scrim.copy(alpha = OPTION_DIALOG_SCRIM_ALPHA))
-                // 收尾吞键：未武装时消费一切 OK 事件，见到 KeyUp（松手）才武装焦点
-                .onPreviewKeyEvent { event ->
-                    if (!armed && event.isOkKey()) {
-                        if (event.type == KeyEventType.KeyUp) armed = true
-                        true
-                    } else if (armed && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight &&
-                        !optionDetails.getOrNull(focusedIndex).isNullOrBlank()
-                    ) {
-                        detailsIndex = focusedIndex
-                        true
-                    } else {
-                        false
-                    }
-                }
-                .padding(horizontal = 24.dp, vertical = NovumDimens.SafeVertical),
-            contentAlignment = Alignment.Center,
-        ) {
-            BoxWithConstraints(
+        Column(modifier = Modifier.novumDialogPanel(width).padding(vertical = 12.dp)) {
+            NovumDialogTitle(
+                title = title,
+                modifier = Modifier.padding(
+                    horizontal = NovumDimens.OverlayPaddingHorizontal,
+                    vertical = NovumDimens.OverlayPaddingVertical,
+                ),
+            )
+            // selectedIndex 为 null / 越界（持久化值不在选项里）时不高亮任何行，
+            // 但初始焦点仍要落到首行——否则没有任何行持有索取器，遥控器按 OK 无处可去
+            val scrollState = rememberScrollState()
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
-                    .fillMaxWidth(),
+                    .then(if (selectedIndex != null) Modifier.selectableGroup() else Modifier)
+                    // Reserve the title and details action before sizing the scrolling list.
+                    // At the largest UI scale the window is only 450dp tall.
+                    .weight(1f, fill = false)
+                    .heightIn(max = OPTION_LIST_MAX_HEIGHT)
+                    .drawWithContent {
+                        drawContent()
+                        if (scrollState.maxValue > 0) {
+                            val trackHeight = size.height
+                            val thumbHeight = (trackHeight * trackHeight / (trackHeight + scrollState.maxValue))
+                                .coerceAtLeast(24.dp.toPx()).coerceAtMost(trackHeight)
+                            val barWidth = 3.dp.toPx()
+                            val x = size.width - 5.dp.toPx()
+                            val thumbY = (trackHeight - thumbHeight) * scrollState.value / scrollState.maxValue
+                            drawRoundRect(
+                                NovumPalette.ScrollbarTrack, Offset(x, 0f), Size(barWidth, trackHeight),
+                                CornerRadius(barWidth / 2),
+                            )
+                            drawRoundRect(
+                                NovumPalette.ScrollbarThumb, Offset(x, thumbY), Size(barWidth, thumbHeight),
+                                CornerRadius(barWidth / 2),
+                            )
+                        }
+                    }
+                    .verticalScroll(scrollState)
+                    .padding(vertical = 8.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .width(width)
-                        // Keep the whole panel inside the dialog safe area. Without an
-                        // explicit bound, a long season list can extend below the
-                        // window even though its inner list is scrollable.
-                        .heightIn(max = maxHeight)
-                        .novumGlassPanel()
-                        .padding(vertical = 12.dp),
-                ) {
-                Text(
-                    text = title,
-                    style = NovumType.Section,
-                    color = NovumPalette.Paper,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(
-                        horizontal = NovumDimens.OverlayPaddingHorizontal,
-                        vertical = NovumDimens.OverlayPaddingVertical,
-                    ),
-                )
-                // selectedIndex 为 null / 越界（持久化值不在选项里）时不高亮任何行，
-                // 但初始焦点仍要落到首行——否则没有任何行持有索取器，遥控器按 OK 无处可去
-                val scrollState = rememberScrollState()
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier
-                        // Reserve the title and details action before sizing the scrolling list.
-                        // At the largest UI scale the window is only 450dp tall.
-                        .weight(1f, fill = false)
-                        .heightIn(max = OPTION_LIST_MAX_HEIGHT)
-                        .drawWithContent {
-                            drawContent()
-                            if (scrollState.maxValue > 0) {
-                                val trackHeight = size.height
-                                val thumbHeight = (trackHeight * trackHeight / (trackHeight + scrollState.maxValue))
-                                    .coerceAtLeast(24.dp.toPx()).coerceAtMost(trackHeight)
-                                val barWidth = 3.dp.toPx()
-                                val x = size.width - 5.dp.toPx()
-                                val thumbY = (trackHeight - thumbHeight) * scrollState.value / scrollState.maxValue
-                                drawRoundRect(
-                                    NovumPalette.ScrollbarTrack, Offset(x, 0f), Size(barWidth, trackHeight),
-                                    CornerRadius(barWidth / 2),
-                                )
-                                drawRoundRect(
-                                    NovumPalette.ScrollbarThumb, Offset(x, thumbY), Size(barWidth, thumbHeight),
-                                    CornerRadius(barWidth / 2),
-                                )
-                            }
-                        }
-                        .verticalScroll(scrollState)
-                        .padding(vertical = 8.dp),
-                ) {
-                    options.forEachIndexed { index, option ->
-                        val bringIntoView = remember { BringIntoViewRequester() }
-                        NovumOptionRow(
-                            text = option,
-                            selected = index == selectedIndex,
-                            value = optionValues.getOrNull(index),
-                            textMaxLines = 2,
-                            onClick = { onSelect(index) },
-                            focusRequester = rowFocuses[index],
-                            onFocused = { focused ->
-                                if (focused) {
-                                    focusedIndex = index
-                                    // 详情操作显示后列表高度会改变，等下一帧再完整露出聚焦行。
-                                    scope.launch {
-                                        withFrameNanos { }
-                                        if (focusedIndex == index) bringIntoView.bringIntoView()
-                                    }
+                options.forEachIndexed { index, option ->
+                    val bringIntoView = remember { BringIntoViewRequester() }
+                    NovumOptionRow(
+                        text = option,
+                        selected = index == selectedIndex,
+                        value = optionValues.getOrNull(index),
+                        textMaxLines = 2,
+                        onClick = { onSelect(index) },
+                        focusRequester = rowFocuses[index],
+                        onFocused = { focused ->
+                            if (focused) {
+                                focusedIndex = index
+                                // 详情操作显示后列表高度会改变，等下一帧再完整露出聚焦行。
+                                scope.launch {
+                                    withFrameNanos { }
+                                    if (focusedIndex == index) bringIntoView.bringIntoView()
                                 }
-                            },
-                            modifier = Modifier
-                                .bringIntoViewRequester(bringIntoView)
-                                .padding(horizontal = 12.dp, vertical = 2.dp),
-                        )
-                    }
+                            }
+                        },
+                        modifier = Modifier
+                            .then(if (selectedIndex != null) Modifier.semantics { role = Role.RadioButton } else Modifier)
+                            .bringIntoViewRequester(bringIntoView)
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                    )
                 }
-                    if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
-                        NovumButton(
-                            onClick = { detailsIndex = focusedIndex },
-                            modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
-                        ) {
-                            Text(stringResource(R.string.version_details_action))
-                        }
-                    }
+            }
+            if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
+                NovumButton(
+                    onClick = { detailsIndex = focusedIndex },
+                    modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(stringResource(R.string.version_details_action))
                 }
             }
         }
@@ -229,9 +198,6 @@ fun NovumOptionListDialog(
 /** OK 键（遥控器确认）键码集合。 */
 private fun KeyEvent.isOkKey(): Boolean =
     key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
-
-/** 浮层遮罩（与用户菜单/确认框同一档）。 */
-private const val OPTION_DIALOG_SCRIM_ALPHA = 0.55f
 
 /** 单选项列表宽度；常规电视画布下不再占满信息区。 */
 private val OPTION_DIALOG_WIDTH = 560.dp

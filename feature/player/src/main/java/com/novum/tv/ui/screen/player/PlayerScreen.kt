@@ -99,6 +99,7 @@ fun PlayerScreen(
     val playbackView = LocalView.current
     val unsupportedDvNotice = stringResource(R.string.player_dv5_unsupported)
     val ffmpegVideoNotice = stringResource(R.string.player_try_ffmpeg_video)
+    val pcmNotice = stringResource(R.string.player_try_pcm_audio)
     val lifecycleOwner = LocalLifecycleOwner.current
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
     val continuity = remember(viewModel) { PlaybackContinuity() }
@@ -106,8 +107,9 @@ fun PlayerScreen(
     val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
     val softwareVideo = remember(viewModel) { SoftwareVideoRecovery() }
     val preferSoftwareVideo = softwareVideo.prefersSoftware(state.data)
-    // Only a deliberate retry after a final failure gets a fresh player. Automatic
-    // network recovery retains its per-player retry budget.
+    val audioRecovery = remember(viewModel) { PassthroughRecovery() }
+    val usePassthrough = state.audioPassthrough && !audioRecovery.prefersPcm(state.data)
+    // Manual retry must also replace a failed player when the output settings stay the same.
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
@@ -120,7 +122,7 @@ fun PlayerScreen(
     val mediaRoute = remember(viewModel.sessionHolder) { PlanMediaUrlReuse(viewModel.sessionHolder) }
     val activeBufferPlan = remember(viewModel) { AtomicReference<com.novum.tv.model.PlaybackPlan?>(null) }
     // AudioSink 的直通能力只在构造时声明；用户切换直通也必须换成对应的新实例。
-    val playback = remember(state.offloadCapable, state.audioPassthrough, bandwidthMeter, mediaRoute,
+    val playback = remember(state.offloadCapable, usePassthrough, bandwidthMeter, mediaRoute,
         preferSoftwareVideo, state.playbackSettings.parallelBuffering,
         failureRetryGeneration) {
         val okHttp = OkHttpClient.Builder()
@@ -164,7 +166,7 @@ fun PlayerScreen(
         val renderers = OffloadRenderersFactory(
             context = context,
             offloadCapable = state.offloadCapable,
-            passthrough = state.audioPassthrough,
+            passthrough = usePassthrough,
             preferSoftwareVideo = preferSoftwareVideo,
             onVideoCodecConfigured = videoOutput::onDecoderConfigured,
             audioDelayMs = { audioDelayMs },
@@ -210,7 +212,10 @@ fun PlayerScreen(
     // release 跟随 player 身份：remember key 变化重建播放器时旧实例先释放（不泄漏 Surface）
     DisposableEffect(player) {
         checkpoints.attach(player)
+        val audioPlayer = (player as? ExoPlayer)?.takeIf { usePassthrough && !viewModel.isExternalCast }
+        audioPlayer?.addAnalyticsListener(audioRecovery)
         onDispose {
+            audioPlayer?.removeAnalyticsListener(audioRecovery)
             checkpoints.detach(player)
             continuity.detach(player)
             engine.release()
@@ -338,6 +343,7 @@ fun PlayerScreen(
     LaunchedEffect(player, plan, subtitlesEnabled, state.playbackAttempt) {
         if (plan != null) {
             softwareVideo.onPlanApplied(plan)
+            audioRecovery.onPlanApplied(plan)
             applySubtitleEnabledState(player, viewModel.state.value.rememberedPrefs, subtitlesEnabled)
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
@@ -463,11 +469,14 @@ fun PlayerScreen(
                     onPlaybackSettingsChanged = { settings ->
                         viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
-                    onTrySoftwareVideo = {
-                        if (softwareVideo.tryFallback(plan, player.playerError, (player as? ExoPlayer)?.videoFormat)) {
-                            android.widget.Toast.makeText(context, ffmpegVideoNotice, android.widget.Toast.LENGTH_SHORT).show()
-                            true
-                        } else false
+                    onTryLocalFallback = { error ->
+                        val notice = when {
+                            usePassthrough && !viewModel.isExternalCast && audioRecovery.tryFallback(plan, error) -> pcmNotice
+                            softwareVideo.tryFallback(plan, error, (player as? ExoPlayer)?.videoFormat) -> ffmpegVideoNotice
+                            else -> null
+                        }
+                        if (notice != null) android.widget.Toast.makeText(context, notice, android.widget.Toast.LENGTH_SHORT).show()
+                        notice != null
                     },
                     audioDelayMs = audioDelayMs,
                     onAudioDelayChanged = { audioDelayMs = it },
@@ -559,10 +568,15 @@ fun PlayerScreen(
                         checkpoints.save(checkpoint)
                         continuity.prepareReplacement(trackContinuity::capture)
                     },
-                    audioPassthrough = state.audioPassthrough,
+                    audioPassthrough = usePassthrough,
                     passthroughCapable = state.offloadCapable,
                     onSetPassthrough = { enabled ->
-                        viewModel.setAudioPassthrough(enabled, player.mediaPositionMs())
+                        // Re-enabling after a local fallback only needs a new sink. The global
+                        // preference is already on, and the current stream is still valid.
+                        audioRecovery.reset()
+                        if (enabled != state.audioPassthrough) {
+                            viewModel.setAudioPassthrough(enabled, player.mediaPositionMs())
+                        }
                     },
                     onRetryNextLine = { positionMs ->
                         viewModel.retryNextLine(positionMs, checkpoints.latest?.plan ?: player.activePlaybackPlan())

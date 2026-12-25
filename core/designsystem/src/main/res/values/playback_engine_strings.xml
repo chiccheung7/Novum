@@ -14,4 +14,5 @@
     <string name="player_drawer_playback">播放</string>
     <string name="player_dv5_unsupported">当前设备可能无法正确显示单层杜比视界，画面颜色可能异常。</string>
     <string name="player_try_ffmpeg_video">正在使用 FFmpeg 视频软解重试</string>
+    <string name="player_try_pcm_audio">正在改用 PCM 解码重试，仅对当前片源生效</string>
 </resources>

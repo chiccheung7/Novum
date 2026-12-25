@@ -26,15 +26,20 @@ import org.robolectric.annotation.Config
 class EngineTrackContinuityTest {
     @Test
     fun semanticMatchNormalizesLanguagesAndFindsReorderedTracksBeforeOrdinal() {
-        val old = FakePlayer(Tracks(listOf(group("old", listOf(audio("Main", "en", 2), audio("Commentary", "eng", 6)), 1))))
+        val old = FakePlayer(Tracks(listOf(
+            group("old", listOf(audio("Main", "en", 2), audio("Commentary", "eng", 6)), 1),
+            group("text", listOf(text("简体中文", "zh"), text("中英双语", "zh")), 1),
+        )))
         val replacement = group("native", listOf(audio("  COMMENTARY  ", "en", 6), audio("Main", "eng", 2)), 1)
-        val next = FakePlayer(Tracks(listOf(replacement)))
+        val subtitles = group("new-text", listOf(text("中英双语", "zh"), text("简体中文", "zh")), 1)
+        val next = FakePlayer(Tracks(listOf(replacement, subtitles)))
         val continuity = EngineTrackContinuity()
 
         continuity.capture(old.player)
         assertTrue(continuity.restore(next.player))
 
         assertEquals(listOf(0), next.parameters.overrides[replacement.mediaTrackGroup]?.trackIndices)
+        assertEquals(listOf(0), next.parameters.overrides[subtitles.mediaTrackGroup]?.trackIndices)
     }
 
     @Test

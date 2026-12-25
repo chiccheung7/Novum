@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.ComponentDialog
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
@@ -20,6 +21,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
@@ -28,6 +30,7 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +55,35 @@ class PlayerModalCompletionTest {
         )),
         Episode("manual", "远航", 1, 3, false, 0L, 1, null, overview = null),
     )
+
+    @Test fun onlyTheCurrentItemMayRequestOneOutputReplacementBeforeShowingRetry() {
+        val error = PlaybackException("audio", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
+        val attempts = mutableListOf<PlaybackException>()
+        withStage(onTryLocalFallback = { attempts += it; true }) { player, _, _ ->
+            compose.runOnIdle {
+                player.fail(error)
+                player.setMediaItem(buildMediaItem(requireNotNull(player.activePlaybackPlan()), subtitlesEnabled = true))
+            }
+            settle()
+            assertTrue(attempts.isEmpty())
+            compose.runOnIdle { player.fail(error) }
+            settle()
+            compose.runOnIdle { player.fail(error) }
+            settle()
+            assertEquals(listOf(error), attempts)
+            compose.onNodeWithText("无法播放此片源").assertDoesNotExist()
+            compose.runOnIdle { assertTrue(player.currentMediaItem != null) }
+        }
+    }
+
+    @Test fun unrecoveredFailureShowsOnlyThePublicErrorCodeAndStopsTheStream() = withStage { player, _, _ ->
+        val error = PlaybackException("private-url", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
+        compose.runOnIdle { player.fail(error) }
+        settle()
+        compose.onNodeWithText("错误码 ${error.errorCode}", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("private-url", substring = true).assertDoesNotExist()
+        compose.runOnIdle { assertTrue(player.currentMediaItem == null) }
+    }
 
     @Test fun repeatedPressesSurviveBufferingAndSeekOnceToTheLatestTarget() = withStage { player, _, _ ->
         compose.runOnIdle { player.positionMs = 10_000L; player.state = Player.STATE_BUFFERING }
@@ -183,16 +215,24 @@ class PlayerModalCompletionTest {
 
     @Test fun floatingNextEpisodeIsFocusableAcrossItsWindowAndRegainsFocusAfterControlsHide() =
         withStage(nextEpisodeId = "next") { player, _, advanced ->
-            // Hide the initially visible controls, then enter the visible window
-            // with 30 seconds remaining, outside the 10-second autoplay window.
-            compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
-                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0)))
-            settle()
+            // Dismiss the controls with 30 seconds remaining, outside the autoplay countdown.
             compose.runOnIdle { player.positionMs = 30_000L }
             settle()
+            compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK, 0)))
+            compose.mainClock.advanceTimeBy(64L)
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(192L)
 
-            val next = compose.onNodeWithText("下一集")
-            next.assertIsDisplayed().assertIsFocused().assertHasClickAction()
+            // During the fade, the alpha layer clips any part of the focused pill outside its bounds.
+            val next = compose.onNodeWithText("下一集").assertIsDisplayed().assertIsFocused().assertHasClickAction()
+            val button = next.fetchSemanticsNode().boundsInRoot
+            val fade = compose.onNodeWithTag("player-next-episode-fade").fetchSemanticsNode().boundsInRoot
+            val halfSize = Offset(button.width, button.height) * (NovumFocusTokens.ButtonScale / 2f)
+            assertTrue("The fade layer must fit the focused next-episode button",
+                fade.contains(button.center - halfSize) && fade.contains(button.center + halfSize))
+            settle()
+            assertEquals(button, next.fetchSemanticsNode().boundsInRoot)
             assertTrue("The 10-second autoplay countdown must not advance at 30 seconds", advanced.isEmpty())
 
             // Moving up reveals controls. When they auto-hide, focus should return
@@ -385,6 +425,7 @@ class PlayerModalCompletionTest {
         nextEpisodeId: String? = null,
         episodes: List<Episode> = emptyList(),
         versionStrategy: String = "",
+        onTryLocalFallback: (PlaybackException) -> Boolean = { false },
         test: (ClockPlayer, () -> Int, List<String>) -> Unit,
     ) {
         val base = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
@@ -410,6 +451,7 @@ class PlayerModalCompletionTest {
                         versionStrategy = versionStrategy,
                         onOpenEpisode = { id, _, _ -> advances += id }, onExit = {},
                         onPlaybackCompleted = { completions++ },
+                        onTryLocalFallback = onTryLocalFallback,
                         audioPassthrough = false, onSetPassthrough = {},
                     )
                 }
@@ -466,6 +508,7 @@ class PlayerModalCompletionTest {
         override fun isPlaying(): Boolean = state == Player.STATE_READY
         override fun addListener(listener: Player.Listener) { listeners += listener; super.addListener(listener) }
         override fun removeListener(listener: Player.Listener) { listeners -= listener; super.removeListener(listener) }
+        fun fail(error: PlaybackException) { listeners.toList().forEach { it.onPlayerError(error) } }
         fun finish() {
             positionMs = 60_000L
             state = Player.STATE_ENDED

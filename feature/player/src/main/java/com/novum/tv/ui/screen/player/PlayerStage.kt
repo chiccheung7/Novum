@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -50,9 +49,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
@@ -212,7 +214,7 @@ internal fun PlayerStage(
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
     onPlaybackSettingsChanged: (com.novum.tv.data.settings.AppSettings) -> Unit = {},
-    onTrySoftwareVideo: (Long) -> Boolean = { false },
+    onTryLocalFallback: (PlaybackException) -> Boolean = { false },
     markerSkipState: PlayerMarkerAutoSkip? = null,
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
@@ -284,16 +286,12 @@ internal fun PlayerStage(
     var failedPositionMs by remember(player, plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
     var failedPlan by remember(player, plan, playbackAttempt) { mutableStateOf(plan) }
     var recoveryPending by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
-    var playerErrorTick by remember(player) { mutableIntStateOf(0) }
-    // Retried items can be structurally equal while identifying different attempts.
-    // The queued-error guard below deliberately compares their identities.
-    var failedMediaItem by remember(player) {
-        mutableStateOf<androidx.media3.common.MediaItem?>(null, referentialEqualityPolicy())
+    var pendingFailure by remember(player) { mutableStateOf<PendingPlaybackFailure?>(null) }
+    // A local output replacement or signed URL refresh must not grant another network retry.
+    var networkRetryUsed by remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) {
+        mutableStateOf(false)
     }
-    // Signed URLs change during refresh. The one automatic network retry belongs
-    // to this player session, not to a URL or a newly returned plan.
-    var networkRetryUsed by remember(player) { mutableStateOf(false) }
-    var failedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
+    var displayedErrorCode by remember(player) { mutableIntStateOf(0) }
     var displayedNetworkError by remember(player) { mutableStateOf<NovumError?>(null) }
     val livePlayer by rememberUpdatedState(player)
 
@@ -394,11 +392,13 @@ internal fun PlayerStage(
         onDispose { player.removeListener(listener) }
     }
 
-    /** Refresh a failed local stream once after a retryable network error. */
-    fun handlePlaybackFailure(positionMs: Long, networkError: NovumError? = null) {
+    /** Preserve the selected tracks and position before replacing the output or retrying the stream. */
+    fun handlePlaybackFailure(positionMs: Long, error: PlaybackException) {
         if (recoveryPending || playbackFailed) return
+        val networkError = playbackNetworkError(error)
         fun showFailure() {
             displayedNetworkError = networkError
+            displayedErrorCode = error.errorCode
             failedPositionMs = positionMs
             failedPlan = player.activePlaybackPlan() ?: activePlan
             player.activePlaybackPlan()?.let { failed ->
@@ -419,7 +419,7 @@ internal fun PlayerStage(
         val recoveryAction = resolvePlaybackRecovery(
             networkError, networkRetryUsed,
         )
-        if (networkError == null && onTrySoftwareVideo(positionMs)) {
+        if (networkError == null && onTryLocalFallback(error)) {
             recoveryPending = true
             return
         }
@@ -443,7 +443,7 @@ internal fun PlayerStage(
             onBuffering = { buffering = it },
             onPlayIntent = { playWhenReady = it },
         ) {
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 (mediaItem?.localConfiguration?.tag as? PlaybackPlan)?.let {
                     activePlan = it
                 }
@@ -506,23 +506,20 @@ internal fun PlayerStage(
                 subtitleLabel = currentSubtitleLabel(player)
             }
 
-            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            override fun onPlayerError(error: PlaybackException) {
                 // Media3/OkHttp messages and stack traces can include private server URLs,
                 // media identifiers and api_key query parameters. Keep only stable error codes.
                 android.util.Log.e(
                     "NovumPlayer",
                     "player error ${error.errorCodeName}(${error.errorCode})",
                 )
-                // 只记录错误次数，真正切换放到 LaunchedEffect：listener 里读不到最新的兜底状态。
-                // 播放器回调不保证在主线程，Compose State 统一投递到主线程再写。
+                // 回到主线程后再交给最新的页面处理，避免使用注册监听时的旧状态。
                 val eventItem = player.currentMediaItem
                 cueHandler.post {
                     // A same-plan/same-URL refresh still creates a new MediaItem.
                     // Do not replay a queued error from the replaced attempt.
                     if (livePlayer === player && eventItem != null && eventItem === player.currentMediaItem) {
-                        failedMediaItem = eventItem
-                        failedNetworkError = playbackNetworkError(error)
-                        playerErrorTick++
+                        pendingFailure = PendingPlaybackFailure(eventItem, error)
                     }
                 }
             }
@@ -549,9 +546,11 @@ internal fun PlayerStage(
     }
 
     // 播放器报错即尝试兜底
-    LaunchedEffect(player, playerErrorTick) {
-        if (livePlayer === player && playerErrorTick > 0 && failedMediaItem === player.currentMediaItem) {
-            handlePlaybackFailure(scrubTarget ?: player.mediaPositionMs(), failedNetworkError)
+    LaunchedEffect(player, pendingFailure) {
+        val failure = pendingFailure ?: return@LaunchedEffect
+        pendingFailure = null
+        if (livePlayer === player && failure.item === player.currentMediaItem) {
+            handlePlaybackFailure(scrubTarget ?: player.mediaPositionMs(), failure.error)
         }
     }
 
@@ -1371,13 +1370,16 @@ internal fun PlayerStage(
             visible = showNextEpisode && !controlsVisible && !peeked && !drawerVisible && !dialogVisible,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier.align(Alignment.BottomEnd).testTag("player-next-episode-fade"),
         ) {
             NovumButton(
                 // 浮钮只在片尾 60 秒内出现：点了就是「看完换下一集」
                 onClick = { nextEpisodeId?.let { chooseEpisode(it, finished = true) } },
                 modifier = Modifier
+                    // 淡入图层需要容纳聚焦放大的浮钮，右下两侧已有定位留白。
                     .padding(
+                        start = NovumDimens.FocusBleed,
+                        top = NovumDimens.FocusBleed,
                         end = NovumDimens.SafeHorizontal,
                         bottom = NEXT_EPISODE_BOTTOM_PAD,
                     )
@@ -1507,8 +1509,9 @@ internal fun PlayerStage(
         if (playbackFailed) {
             PlaybackFailureDialog(
                 title = stringResource(R.string.player_error_title),
-                message = displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint),
+                message = displayedNetworkError?.userMessage() ?: stringResource(R.string.player_error_hint, displayedErrorCode),
                 onRetry = {
+                    networkRetryUsed = false
                     onRetryFailedPlayback(failedPositionMs, failedPlan)
                 },
                 onReturn = onExit,
@@ -1516,6 +1519,9 @@ internal fun PlayerStage(
         }
     }
 }
+
+/** Retried items can be structurally equal while identifying different attempts. */
+private class PendingPlaybackFailure(val item: MediaItem, val error: PlaybackException)
 
 /** Playback-specific entry point for the shared, focus-contained error menu. */
 @Composable

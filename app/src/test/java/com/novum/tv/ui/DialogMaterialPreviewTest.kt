@@ -15,9 +15,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -28,6 +30,7 @@ import com.novum.tv.ui.component.NovumLinePickerDialog
 import com.novum.tv.ui.component.NovumOptionListDialog
 import com.novum.tv.ui.theme.NovumTheme
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -49,7 +52,7 @@ class DialogMaterialPreviewTest {
         NovumConfirmDialog(
             title = "退出登录？", message = "退出后需要重新登录，确定继续吗？",
             confirmText = "确认退出", cancelText = "取消",
-            onConfirm = {}, onCancel = {}, scrimAlpha = 0.45f,
+            onConfirm = {}, onCancel = {},
         )
     }
 
@@ -87,6 +90,11 @@ class DialogMaterialPreviewTest {
         composeRule.mainClock.advanceTimeBy(800)
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText(title).onFirst().assertIsDisplayed()
+        val dialog = composeRule.onNode(isDialog()).fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("novum-dialog-panel").fetchSemanticsNode().boundsInRoot
+        assertEquals("$title horizontally centered", dialog.center.x, panel.center.x, 1f)
+        assertEquals("$title vertically centered", dialog.center.y, panel.center.y, 1f)
+        assertTrue("$title inside the safe area", panel.left >= dialog.left + 24f && panel.top >= dialog.top + 24f)
         shadowOf(Looper.getMainLooper()).idleFor(32, TimeUnit.MILLISECONDS)
         val bitmap = Bitmap.createBitmap(1280, 720, Bitmap.Config.ARGB_8888)
         composeRule.activityRule.scenario.onActivity { activity ->

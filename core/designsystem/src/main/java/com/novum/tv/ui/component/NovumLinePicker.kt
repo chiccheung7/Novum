@@ -1,6 +1,5 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -12,10 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -40,8 +37,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.ui.theme.NovumDimens
@@ -74,29 +69,18 @@ fun NovumLinePickerDialog(
     followLabel: String? = null,
     onDismiss: () -> Unit,
 ) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(NovumPalette.Scrim.copy(alpha = LINE_PICKER_SCRIM_ALPHA))
-                .padding(horizontal = 24.dp, vertical = NovumDimens.SafeVertical),
-            contentAlignment = Alignment.Center,
-        ) {
-            NovumLinePickerPanel(
-                lines = lines,
-                pinnedUrl = pinnedUrl,
-                currentUrl = currentUrl,
-                followLabel = followLabel,
-                onSelectLine = onSelectLine,
-                loading = loading,
-                failed = failed,
-                onRetry = onRetry,
-                onDismiss = onDismiss,
-            )
-        }
+    NovumDialog(onDismissRequest = onDismiss) {
+        NovumLinePickerPanel(
+            lines = lines,
+            pinnedUrl = pinnedUrl,
+            currentUrl = currentUrl,
+            followLabel = followLabel,
+            onSelectLine = onSelectLine,
+            loading = loading,
+            failed = failed,
+            onRetry = onRetry,
+            onDismiss = onDismiss,
+        )
     }
 }
 
@@ -147,19 +131,12 @@ fun NovumLinePickerPanel(
     }
     Column(
         modifier = Modifier
-            .widthIn(max = LINE_PICKER_PANEL_WIDTH)
-            .fillMaxWidth()
-            .novumGlassPanel()
+            .novumDialogPanel(LINE_PICKER_PANEL_WIDTH)
             .padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        Text(
-            text = stringResource(R.string.line_picker_title),
-            style = NovumType.Section,
-            color = NovumPalette.Paper,
-            modifier = Modifier.padding(horizontal = 32.dp),
-        )
+        NovumDialogTitle(stringResource(R.string.line_picker_title), Modifier.padding(horizontal = 24.dp))
         if (!loading && !unavailable && displayLines.orEmpty().isNotEmpty() &&
             displayLines.orEmpty().all { it.latencyMs == Long.MAX_VALUE }
         ) {
@@ -339,9 +316,6 @@ data class LineOption(
     val latencyMs: Long,
     val cleartextNeedsConfirmation: Boolean = false,
 )
-
-/** 遮罩透明度（与 Profile 级弹层一致）。 */
-private const val LINE_PICKER_SCRIM_ALPHA = 0.65f
 
 /** 线路选择弹窗宽度。 */
 private val LINE_PICKER_PANEL_WIDTH = 560.dp

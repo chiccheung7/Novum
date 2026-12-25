@@ -1235,6 +1235,11 @@ internal fun AudioSettings(
 ) {
     NovumSwitchRow(
         text = stringResource(R.string.player_drawer_passthrough),
+        // 长按右键进入音频设置时，上一页的重复按键不能重新开启刚刚回退的直通。
+        modifier = Modifier.onPreviewKeyEvent { event ->
+            event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0 &&
+                (event.key == Key.DirectionRight || event.key == Key.DirectionLeft)
+        },
         focusRequester = initialFocus,
         checked = passthrough,
         onCheckedChange = { onTogglePassthrough() },

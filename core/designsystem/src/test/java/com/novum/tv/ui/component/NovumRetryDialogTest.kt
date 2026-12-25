@@ -54,7 +54,9 @@ class NovumRetryDialogTest {
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithText("网络连接失败", useUnmergedTree = true)
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        assertEquals(NovumType.BodyStrong.fontSize, layouts.single().layoutInput.style.fontSize)
+        assertEquals(NovumType.Section.fontSize, layouts.single().layoutInput.style.fontSize)
+        val title = composeRule.onNodeWithText("网络连接失败").fetchSemanticsNode().boundsInRoot
+        assertEquals("标题应在两个操作上方居中", (retryBounds.left + backBounds.right) / 2f, title.center.x, 1f)
 
         retry.performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { assertEquals(1, retries); assertEquals(0, returns) }

@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
@@ -129,8 +130,11 @@ internal fun PlayerOsdAnchoredMenu(
     Popup(
         popupPositionProvider = remember(density) { AboveAnchorPopupPositionProvider(density) },
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true, dismissOnBackPress = false, dismissOnClickOutside = true),
+        properties = PopupProperties(focusable = true),
     ) {
+        // 菜单换页会短暂移除聚焦行。由同一个弹窗接收系统返回和遥控器完整按键，
+        // 不依赖下一行已获焦。点按窗外仍走 onDismiss，直接关闭整组菜单。
+        BackHandler(onBack = onBack)
         var entered by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { entered = true }
         val reveal = animateFloatAsState(if (entered) 1f else 0f, tween(150), label = "osdMenuReveal")
@@ -144,7 +148,7 @@ internal fun PlayerOsdAnchoredMenu(
                 }
                 .novumGlassPanel()
                 .padding(vertical = 8.dp)
-                // 先让开关处理左右键，普通选项的左键再返回上一级。
+                // 兼容直接发给 Compose 的按键。先让开关处理左右键，再处理普通选项的左键。
                 .onKeyEvent { event ->
                     when (event.key) {
                         Key.Back, Key.Escape, Key.DirectionLeft -> {

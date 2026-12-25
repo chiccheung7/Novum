@@ -161,7 +161,7 @@
     <string name="player_stats_buffer">缓冲</string>
     <string name="player_stats_buffer_fmt">%1$d%% · %2$d 秒</string>
     <string name="player_error_title">无法播放此片源</string>
-    <string name="player_error_hint">此设备无法本地解码该片源，请尝试选择其他版本或返回。</string>
+    <string name="player_error_hint">播放中断，请重试或选择其他版本。（错误码 %1$d）</string>
 
     <!-- 播放控制条 -->
     <string name="player_progress">播放进度</string>

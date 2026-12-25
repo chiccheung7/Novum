@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -146,6 +147,10 @@ class PlayerOsdTrackSelectionTest {
 
         openTool("音轨")
         enter("音频设置")
+        // A held right key from the parent must not toggle passthrough and dismiss this page.
+        compose.onNodeWithContentDescription("音频直通（杜比 / DTS）").assertIsFocused().assertIsOff()
+            .performKeyPress(KeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT, 1)))
+        settle()
         pressControl("音频直通（杜比 / DTS）", NativeKeyEvent.KEYCODE_DPAD_DOWN)
         pressControl("音频延迟", NativeKeyEvent.KEYCODE_DPAD_LEFT)
         compose.onNodeWithText("-100ms").assertExists()
@@ -174,9 +179,28 @@ class PlayerOsdTrackSelectionTest {
             .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT)))
         settle()
         pressControl("重置片头标记", NativeKeyEvent.KEYCODE_DPAD_LEFT)
-        backFromRow("标记片头")
-        backFromRow("播放")
-        backFromRow("高级设置")
+        // Deliver complete remote presses to the popup window, including one while its
+        // previous list has detached and the next row has not yet acquired focus.
+        val marker = compose.onNodeWithText("标记片头").assertIsFocused().fetchSemanticsNode()
+        val popup = (marker.root as ViewRootForTest).view.rootView
+        fun back(action: Int, repeat: Int = 0) = compose.runOnIdle {
+            popup.dispatchKeyEvent(NativeKeyEvent(0L, 0L, action, NativeKeyEvent.KEYCODE_BACK, repeat))
+        }
+        back(NativeKeyEvent.ACTION_DOWN)
+        back(NativeKeyEvent.ACTION_DOWN, repeat = 1)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("标记片头").assertIsFocused()
+        back(NativeKeyEvent.ACTION_UP)
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithText("播放").assertIsDisplayed()
+        back(NativeKeyEvent.ACTION_DOWN)
+        back(NativeKeyEvent.ACTION_UP)
+        settle()
+        compose.onNodeWithText("高级设置").assertIsFocused()
+        back(NativeKeyEvent.ACTION_DOWN)
+        back(NativeKeyEvent.ACTION_UP)
+        settle()
+        compose.onNodeWithTag("player-osd-list").assertDoesNotExist()
         compose.onNodeWithContentDescription("更多").assertIsFocused()
         assertTrue(remembered.isEmpty())
     }

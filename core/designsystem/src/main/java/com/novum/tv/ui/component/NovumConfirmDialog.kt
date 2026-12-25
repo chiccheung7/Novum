@@ -1,18 +1,15 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -38,10 +35,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Text
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
@@ -69,7 +63,6 @@ fun NovumConfirmDialog(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
-    scrimAlpha: Float = SCRIM_ALPHA,
     confirmFirst: Boolean = false,
     artwork: (@Composable () -> Unit)? = null,
 ) {
@@ -84,26 +77,14 @@ fun NovumConfirmDialog(
     val fontScale = LocalDensity.current.fontScale
     val actionWidth = 172.dp * fontScale.coerceIn(1f, 1.35f)
 
-    Dialog(
-        onDismissRequest = onCancel,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    NovumDialog(onDismissRequest = onCancel, modifier = modifier) {
         NovumInitialFocus(cancelRequester)
-        BoxWithConstraints(
-            modifier = modifier
-                .fillMaxSize()
-                .background(NovumPalette.Scrim.copy(alpha = scrimAlpha))
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+        BoxWithConstraints(Modifier.novumDialogPanel(DIALOG_WIDTH).heightIn(max = DIALOG_MAX_HEIGHT)) {
             val compact = maxHeight < 360.dp
             val narrow = maxWidth < 440.dp
             Column(
                 modifier = Modifier
-                    .widthIn(max = DIALOG_WIDTH)
                     .fillMaxWidth()
-                    .heightIn(max = DIALOG_MAX_HEIGHT)
-                    .novumGlassPanel(RoundedCornerShape(20.dp))
                     .padding(horizontal = if (narrow) 30.dp else 36.dp, vertical = if (compact) 12.dp else 30.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 18.dp),
@@ -111,14 +92,7 @@ fun NovumConfirmDialog(
                 if (!compact && (fontScale <= 1.3f || (!narrow && this@BoxWithConstraints.maxHeight >= 480.dp))) {
                     artwork?.invoke()
                 }
-                Text(
-                    text = title,
-                    style = NovumType.DialogTitle,
-                    color = NovumPalette.Paper,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                NovumDialogTitle(title, prominent = true)
                 Text(
                     text = message,
                     style = NovumType.Body,
@@ -215,9 +189,6 @@ fun NovumConfirmDialog(
         }
     }
 }
-
-/** 遮罩不透明度：压暗背景但保留画面轮廓，避免"跳转到另一个页面"的错觉。 */
-private const val SCRIM_ALPHA = 0.78f
 
 /** 对话框宽度（dp）。 */
 private val DIALOG_WIDTH = 660.dp
