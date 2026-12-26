@@ -104,7 +104,8 @@ class SearchScreenTest {
 
     @Test
     fun selectingAnAutomaticSearchResultRecordsTheQueryAndShowsItAfterClearingInput() {
-        val grid = GridViewModel(SearchScreenRepository())
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
         val history = historyViewModel()
         val opened = mutableListOf<String>()
         composeRule.setContent {
@@ -130,7 +131,10 @@ class SearchScreenTest {
         composeRule.onNode(hasSetTextAction()).performTextClearance()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("最近搜索").assertIsDisplayed()
-        composeRule.onNodeWithText("测试").assertIsDisplayed()
+        composeRule.onNodeWithText("测试").assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        awaitDebouncedSearch()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals("清空后重选相同历史词应重新查询一次", 2, repository.itemCalls) }
     }
 
     @Test

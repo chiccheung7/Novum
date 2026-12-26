@@ -140,6 +140,23 @@ class PosterGridRepeatNavigationTest {
     }
 
     @Test
+    fun heldDownReachesTheShortFinalRowWithoutWalkingSidewaysAtTheBottom() {
+        composeRule.setContent {
+            NovumTheme {
+                PosterGrid(items = mediaItems(14), onOpenDetail = {}, onLoadMore = {})
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 5").performSemanticsAction(SemanticsActions.RequestFocus)
+        press(NativeKeyEvent.KEYCODE_DPAD_DOWN, repeatCount = 1)
+        composeRule.onNodeWithContentDescription("条目 11").assertIsFocused()
+        press(NativeKeyEvent.KEYCODE_DPAD_DOWN, repeatCount = 2)
+        composeRule.onNodeWithContentDescription("条目 13").assertIsFocused().assertIsDisplayed()
+        press(NativeKeyEvent.KEYCODE_DPAD_LEFT, repeatCount = 1)
+        press(NativeKeyEvent.KEYCODE_DPAD_DOWN, repeatCount = 1)
+        composeRule.onNodeWithContentDescription("条目 12").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
     fun continuousRepeatsKeepFocusWhenMoreResultsAreAppended() {
         lateinit var view: View
         var items by mutableStateOf(mediaItems(36))

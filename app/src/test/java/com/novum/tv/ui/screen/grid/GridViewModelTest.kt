@@ -11,6 +11,7 @@ import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import com.novum.tv.testing.MainDispatcherRule
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -277,6 +278,36 @@ class GridViewModelTest {
         viewModel.search("无间道", SearchType.All)
         advanceUntilIdle()
         assertNull("全部应清掉类型过滤", repository.calls.last().includeItemTypes)
+    }
+
+    @Test
+    fun clearingSearchCancelsPagingAndDiscardsALateResponse() = runTest {
+        val repository = FakeGridRepository(total = 90)
+        val viewModel = GridViewModel(repository)
+        val search = GridSource.Search("电影")
+        viewModel.start(search)
+        runCurrent()
+        var cancelled = false
+        repository.response = {
+            try {
+                awaitCancellation()
+            } catch (_: CancellationException) {
+                cancelled = true
+                NovumResult.Success(MediaPage(emptyList(), 90))
+            }
+        }
+        viewModel.loadMore()
+        runCurrent()
+        viewModel.clearSearch()
+        runCurrent()
+        assertTrue(cancelled)
+        assertEquals(0, viewModel.totalCount.value)
+        assertEquals(UiState.Loading, viewModel.state.value)
+        repository.response = null
+        viewModel.start(search)
+        runCurrent()
+        assertEquals(listOf(0, 60, 0), repository.calls.map { it.startIndex })
+        assertEquals(60, successItems(viewModel).size)
     }
 
     @Test

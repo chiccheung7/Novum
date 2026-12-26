@@ -410,8 +410,10 @@ class PlayerViewModelPlanReloadTest {
                 if (++saves == 1) firstSave.await() else secondSave.await()
             }
         }
-        val vm = viewModel(RecordingPlaybackRepository(), settings)
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "version-a"))
+        val vm = viewModel(playback, settings)
         advanceUntilIdle()
+        playback.calls.clear()
 
         vm.setAudioPassthrough(false, 15_000L)
         runCurrent()
@@ -422,9 +424,78 @@ class PlayerViewModelPlanReloadTest {
 
         assertTrue(vm.state.value.audioPassthrough)
         assertTrue(vm.state.value.playbackSettings.audioPassthrough)
+        assertTrue(playback.calls.isEmpty())
         secondSave.complete(Unit)
         advanceUntilIdle()
         assertTrue(vm.state.value.audioPassthrough)
+        assertEquals(PlanCall(ITEM_ID, 16_000L, null, "version-a"), playback.calls.single())
+    }
+
+    @Test
+    fun aDelayedOutputOrBufferSaveCannotCancelOrRewindANewerVersion() = runTest {
+        for (switchPending in listOf(true, false)) for (audio in listOf(true, false)) {
+            val save = CompletableDeferred<Unit>()
+            val store = FakeSettingsRepository(AppSettings(audioPassthrough = true, parallelBuffering = true))
+            val settings = object : SettingsRepository by store {
+                override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                    save.await()
+                    store.update(transform)
+                }
+            }
+            val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "version-a"))
+            val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+            val vm = viewModel(playback, settings, playbackPrefs = prefs)
+            advanceUntilIdle()
+            playback.calls.clear()
+            if (audio) vm.setAudioPassthrough(false, 15_000L)
+            else vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(parallelBuffering = false),
+                15_000L, vm.state.value.data)
+            runCurrent()
+
+            val switchGate = if (switchPending) CompletableDeferred<Unit>() else null
+            playback.planGate = switchGate
+            playback.nextPlan = plan().copy(mediaSourceId = "version-b", startPositionMs = 25_000L)
+            vm.selectMediaVersion("version-b", 25_000L)
+            runCurrent()
+            assertEquals(switchPending, vm.state.value.versionSwitching)
+            save.complete(Unit)
+            runCurrent()
+            assertEquals(switchPending, vm.state.value.versionSwitching)
+            switchGate?.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(PlanCall(ITEM_ID, 25_000L, null, "version-b"), playback.calls.single())
+            assertEquals(playback.nextPlan, vm.state.value.data)
+            assertEquals(!audio, vm.state.value.audioPassthrough)
+            assertEquals(audio, vm.state.value.playbackSettings.parallelBuffering)
+        }
+    }
+
+    @Test
+    fun aFailedPassthroughSaveStillReloadsAtTheRequestedPositionDuringInitialLoad() = runTest {
+        val settings = object : SettingsRepository {
+            override val settings = flowOf(AppSettings())
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                error("write failed")
+            }
+        }
+        val initial = CompletableDeferred<Unit>()
+        val playback = RecordingPlaybackRepository().apply { planGate = initial }
+        val vm = viewModel(playback, settings, mediaSourceId = "version-a")
+        runCurrent()
+        assertEquals(1, playback.calls.size)
+        playback.planGate = null
+        playback.nextPlan = plan().copy(mediaSourceId = "version-a", startPositionMs = 15_000L)
+        vm.setAudioPassthrough(false, 15_000L)
+        runCurrent()
+        initial.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(2, playback.calls.size)
+        assertEquals(PlanCall(ITEM_ID, 15_000L, null, "version-a"), playback.calls.last())
+        assertEquals(playback.nextPlan, vm.state.value.data)
+        assertFalse(vm.state.value.audioPassthrough)
+        assertFalse(vm.state.value.playbackSettings.audioPassthrough)
     }
 
 
@@ -578,6 +649,77 @@ class PlayerViewModelPlanReloadTest {
         ), playback.reports)
     }
 
+
+    @Test
+    fun exitingDuringASlowLineOrVersionChangeReportsOnlyTheFinalPosition() = runTest {
+        for (changeVersion in listOf(false, true)) {
+            val initial = plan("https://line-a.example").copy(mediaSourceId = "hd", playSessionId = "original")
+            val playback = RecordingPlaybackRepository(initial)
+            val vm = viewModel(playback, FakeSettingsRepository(AppSettings()))
+            advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            playback.planGate = gate
+            playback.ignorePlanCancellation = true
+            playback.nextPlan = initial.copy(playSessionId = "late", mediaSourceId = if (changeVersion) "uhd" else "hd")
+            if (changeVersion) vm.selectMediaVersion("uhd", 20_000L) else vm.retryNextLine(20_000L)
+            advanceUntilIdle()
+            assertEquals(2, playback.calls.size)
+            assertEquals(initial, vm.state.value.data)
+            if (changeVersion) vm.onFinished(60_000L) else vm.onStopped(25_000L)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            vm.retryNextLine(21_000L)
+            advanceUntilIdle()
+            assertEquals(2, playback.calls.size)
+            assertEquals(initial, vm.state.value.data)
+            assertEquals(listOf(ReportCall("stopped", if (changeVersion) 60_000L else 25_000L,
+                PlayMethod.DirectPlay, "original")), playback.reports)
+        }
+    }
+
+    @Test
+    fun localPlaybackCoveredByCastReopensOnlyOnReentryAndKeepsPauseAndPosition() = runTest {
+        val original = plan("https://line-a.example").copy(mediaSourceId = "hd", playSessionId = "original")
+        val playback = RecordingPlaybackRepository(original)
+        val vm = viewModel(playback, FakeSettingsRepository(), startPositionMs = 0L)
+        vm.onScreenAttached()
+        advanceUntilIdle()
+        assertEquals(1, playback.calls.size)
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        vm.selectMediaVersion("uhd", 18_000L)
+        runCurrent()
+        assertTrue(vm.state.value.versionSwitching)
+        vm.onScreenDetached(19_000L, playWhenReady = false)
+        gate.complete(Unit)
+        vm.retryNextLine(1_000L, original)
+        advanceUntilIdle()
+        assertNull(vm.state.value.data)
+        assertFalse(vm.state.value.versionSwitching)
+        assertFalse(PlaybackContinuity(vm.resumeWhenReady).playWhenReady)
+        assertEquals(2, playback.calls.size)
+
+        playback.nextPlan = original.copy(playSessionId = "resumed", startPositionMs = 19_000L)
+        vm.onScreenAttached()
+        vm.onScreenAttached()
+        advanceUntilIdle()
+        assertEquals(3, playback.calls.size)
+        assertEquals(PlanCall(ITEM_ID, 19_000L, null, "hd"), playback.calls.last())
+        vm.onStarted(19_000L)
+        vm.retryNextLine(20_000L)
+        advanceUntilIdle()
+        assertEquals(PlanCall(ITEM_ID, 20_000L, original.lineBaseUrl, "hd"), playback.calls.last())
+        vm.onStopped(21_000L)
+        vm.onScreenDetached(19_000L, playWhenReady = true)
+        vm.onScreenAttached()
+        advanceUntilIdle()
+        assertEquals(4, playback.calls.size)
+        assertEquals(listOf(
+            ReportCall("stopped", 19_000L, PlayMethod.DirectPlay, "original"),
+            ReportCall("started", 19_000L, PlayMethod.DirectPlay, "resumed"),
+            ReportCall("stopped", 21_000L, PlayMethod.DirectPlay, "resumed"),
+        ), playback.reports)
+    }
 
     @Test
     fun networkRefreshPreparesAnotherAttemptEvenWhenTheReturnedPlanAndUrlAreIdentical() = runTest {
@@ -944,19 +1086,30 @@ class PlayerViewModelPlanReloadTest {
 
     @Test
     fun playbackReportsUseTheActiveDirectPlanSession() = runTest {
-        val playback = RecordingPlaybackRepository(plan().copy(playSessionId = "session-a"))
+        val initial = plan().copy(playSessionId = "session-a")
+        val playback = RecordingPlaybackRepository(initial)
         val vm = viewModel(playback, FakeSettingsRepository(AppSettings()))
         advanceUntilIdle()
 
         vm.onStarted(1_000L)
         vm.onProgress(2_000L, isPaused = true)
-        vm.onStopped(3_000L)
+        playback.nextPlan = initial.copy(playSessionId = "session-b", startPositionMs = 3_000L)
+        vm.retryNextLine(3_000L, initial)
+        advanceUntilIdle()
+        // The old item can still dispatch a pause before the next Compose frame.
+        vm.onProgress(2_500L, isPaused = true, activePlan = initial)
+        vm.onStarted(3_000L)
+        vm.onProgress(4_000L, activePlan = playback.nextPlan)
+        vm.onStopped(5_000L)
         advanceUntilIdle()
 
         assertEquals(listOf(
             ReportCall("started", 1_000L, PlayMethod.DirectPlay, "session-a"),
             ReportCall("progress", 2_000L, PlayMethod.DirectPlay, "session-a"),
             ReportCall("stopped", 3_000L, PlayMethod.DirectPlay, "session-a"),
+            ReportCall("started", 3_000L, PlayMethod.DirectPlay, "session-b"),
+            ReportCall("progress", 4_000L, PlayMethod.DirectPlay, "session-b"),
+            ReportCall("stopped", 5_000L, PlayMethod.DirectPlay, "session-b"),
         ), playback.reports)
     }
     private fun episodeMedia(seriesId: String): MediaRepository = object : MediaRepository by EmptyMediaRepository {

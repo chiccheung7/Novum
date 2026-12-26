@@ -5,17 +5,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.novum.tv.core.result.NovumResult
+import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.MediaLibrary
+import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.NovumSkeletonCardGrid
 import com.novum.tv.ui.theme.NovumTheme
@@ -31,6 +40,40 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-xhdpi")
 class LibraryCardSizingTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun returningToTheDirectoryRestoresTheOpenedLibraryEvenAfterReordering() {
+        val visible = mutableStateOf(true)
+        var libraries = (1..24).map { MediaLibrary("lib-$it", "测试库$it", "movies", 10, null) }
+        val model = LibrariesViewModel(object : MediaRepository by NoopMediaRepository {
+            override suspend fun libraries() = NovumResult.Success(libraries)
+        })
+        composeRule.setContent {
+            val holder = rememberSaveableStateHolder()
+            if (visible.value) holder.SaveableStateProvider("libraries") {
+                NovumTheme {
+                    LibrariesScreen(onOpenLibrary = { _, _ -> visible.value = false }, onBack = {}, viewModel = model)
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("测试库1").assertIsFocused()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(19)
+        val opened = composeRule.onNodeWithContentDescription("测试库20")
+        opened.performSemanticsAction(SemanticsActions.RequestFocus)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        opened.assertDoesNotExist()
+        composeRule.runOnIdle { visible.value = true }
+        opened.assertIsDisplayed().assertIsFocused()
+
+        opened.performSemanticsAction(SemanticsActions.OnClick)
+        opened.assertDoesNotExist()
+        composeRule.runOnIdle {
+            libraries = libraries.reversed()
+            model.reload()
+            visible.value = true
+        }
+        opened.assertIsDisplayed().assertIsFocused()
+    }
 
     @Test
     fun directoryFillsThreeLandscapeCardsAcrossThePageAndLoadingCardsMatch() {

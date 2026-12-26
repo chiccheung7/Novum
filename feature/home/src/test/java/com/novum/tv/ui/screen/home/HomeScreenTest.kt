@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.home
 
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -540,6 +541,60 @@ class HomeScreenTest {
         composeRule.waitForIdle()
 
         assertEquals("分类库行应打开详情页", "l1", detailId)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun emptyRowsYieldToRetryThenTheFirstPopulatedLibrary() {
+        val emptyLibrary = HomeLatestRow("empty", "空库", emptyList())
+        val feed = mutableStateOf(emptyFeed.copy(
+            resume = HomeRow(HOME_ROW_RESUME, emptyList()), latest = listOf(emptyLibrary),
+        ))
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
+                    onRetry = {
+                        feed.value = feed.value.copy(latest = listOf(emptyLibrary,
+                            HomeLatestRow("movies", "电影", listOf(HomeEntry("movie", "作品")))))
+                    })
+            }
+        }
+        composeRule.onNodeWithText("重试").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("作品").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText("空库").assertDoesNotExist()
+        composeRule.onNodeWithText("继续观看").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun returningToARefreshedLibraryFollowsTheCardIdThenTheViewAllAction() {
+        val home = mutableStateOf(true)
+        val cards = List(14) { HomeEntry("item-$it", "电影 $it") }
+        val feed = mutableStateOf(emptyFeed.copy(latest = listOf(HomeLatestRow("movies", "电影", cards))))
+        composeRule.setContent {
+            val saved = rememberSaveableStateHolder()
+            NovumTheme {
+                if (home.value) saved.SaveableStateProvider("home") {
+                    HomeContent(feed.value, onOpenDetail = { home.value = false }, onPlay = {},
+                        onOpenLibrary = { _, _ -> home.value = false })
+                }
+            }
+        }
+        val card = composeRule.onNodeWithContentDescription("电影 2")
+        card.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        card.assertDoesNotExist()
+        composeRule.runOnIdle {
+            feed.value = feed.value.copy(latest = listOf(HomeLatestRow("movies", "电影", cards.reversed())))
+            home.value = true
+        }
+        card.assertIsDisplayed().assertIsFocused()
+        val action = composeRule.onNodeWithText("查看全部")
+        action.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        action.assertDoesNotExist()
+        composeRule.runOnIdle { home.value = true }
+        action.assertIsDisplayed().assertIsFocused()
     }
 
     @Test

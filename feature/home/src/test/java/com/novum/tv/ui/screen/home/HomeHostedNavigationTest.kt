@@ -200,6 +200,34 @@ class HomeHostedNavigationTest {
     }
 
     @Test
+    @Config(qualifiers = "w1280dp-h720dp-land-mdpi")
+    fun enlargedCaptionsAndFocusFitBelowALongLibraryTitle() {
+        val libraryName = "收藏与推荐".repeat(30)
+        val title = "电影长标题".repeat(12)
+        val feed = fixture("推荐").copy(hero = emptyList(), resume = null,
+            latest = List(4) { index ->
+                HomeLatestRow("library-$index", if (index == 1) libraryName else "分类 $index", listOf(
+                    HomeEntry("movie-$index", if (index == 1) title else "作品 $index", year = 2020 + index),
+                ))
+            })
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
+                NovumTheme {
+                    HomeNavigationFixture {
+                        HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("作品 0").assertIsFocused()
+        composeRule.onNodeWithContentDescription(title).performSemanticsAction(SemanticsActions.RequestFocus)
+            .assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithText(libraryName).assertIsDisplayed()
+        val metadata = composeRule.onNodeWithText("2021").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("The scaled caption must remain fully visible", metadata.bottom <= 720.dp)
+    }
+
+    @Test
     fun scrollingTheHeroDoesNotRecomposeTheWholeHomeOnEveryFrame() {
         val listState = LazyListState()
         var homeCompositions = 0

@@ -338,7 +338,7 @@ private fun formatBitrate(bps: Long): String = when {
         resolution = detailBadges.resolution,
         audioProfile = detailBadges.audioProfile,
         audioFormat = detailBadges.audioFormat,
-        isFavorite = userData?.IsFavorite ?: false,
+        isFavorite = userData?.IsFavorite,
         played = played,
         resumePositionMs = if (played) {
             0L

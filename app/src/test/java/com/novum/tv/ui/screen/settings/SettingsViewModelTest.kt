@@ -3,8 +3,10 @@ package com.novum.tv.ui.screen.settings
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
+import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.core.error.NovumError
@@ -22,6 +24,8 @@ import com.novum.tv.data.session.Session
 import com.novum.tv.data.session.ServiceKind
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -57,6 +61,34 @@ class SettingsViewModelTest {
             assertTrue(success.data.parallelBuffering)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun switchFeedbackWaitsForStorageAndReportsFailureWithoutClaimingSuccess() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        val stored = FakeSettingsRepository()
+        var fail = false
+        val repository = object : SettingsRepository by stored {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                pending.await()
+                if (fail) error("Storage unavailable")
+                stored.update(transform)
+            }
+        }
+        val (vm, toast) = viewModel(repository)
+        vm.setAudioPassthrough(false)
+        runCurrent()
+        assertTrue(toast.texts.isEmpty())
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("音频直通：已关闭"), toast.texts)
+
+        fail = true
+        vm.setSubtitleEnabled(false)
+        vm.setDanmuEnabled(true)
+        runCurrent()
+        val failure = ApplicationProvider.getApplicationContext<Context>().getString(R.string.settings_save_failed)
+        assertEquals(listOf("音频直通：已关闭", failure, failure), toast.texts)
     }
 
     @Test
@@ -109,7 +141,6 @@ class SettingsViewModelTest {
             assertEquals("library-1", selected.homeHeroSourceId)
             assertEquals(holder.playbackPrefsNamespace(), selected.homeHeroSourceAccountKey)
             assertEquals("library-1", viewModel.homeHeroSourceId(selected))
-            assertEquals("library-1", selected.homeHeroSourceId)
             holder.update(Session("https://media.example", "other-token", "user-2", "Other", "", "device-1"))
             assertEquals("", viewModel.homeHeroSourceId(selected))
             cancelAndIgnoreRemainingEvents()
@@ -145,6 +176,31 @@ class SettingsViewModelTest {
         viewModel.loadHomeHeroSources()
         runCurrent()
         assertEquals(2, requests)
+    }
+
+    @Test
+    fun savedCollectionsReplaceAnInFlightRecommendationListEvenIfOldDataArrivesLast() = runTest {
+        val pending = CompletableDeferred<Unit>()
+        var requests = 0
+        val media = object : MediaRepository by NoopMediaRepository {
+            override suspend fun libraries(): NovumResult<List<MediaLibrary>> {
+                val id = if (++requests == 1) {
+                    withContext(NonCancellable) { pending.await() }
+                    "old"
+                } else "new"
+                return NovumResult.Success(listOf(MediaLibrary(id, "Movies", "movies", null, null)))
+            }
+        }
+        val (vm, _) = viewModel(FakeSettingsRepository(), media = media)
+        vm.loadHomeHeroSources()
+        runCurrent()
+        vm.onHomeCollectionsChanged()
+        runCurrent()
+        assertEquals(2, requests)
+        assertEquals("new", (vm.homeHeroSources.value as UiState.Success).data.single().id)
+        pending.complete(Unit)
+        runCurrent()
+        assertEquals("new", (vm.homeHeroSources.value as UiState.Success).data.single().id)
     }
 
     @Test
@@ -231,17 +287,6 @@ class SettingsViewModelTest {
             awaitSuccess()
             viewModel.setDanmuOpacityLevel(7)
             assertEquals(0.8f, awaitSuccess().data.danmuOpacity, 0.0001f)
-            cancelAndIgnoreRemainingEvents()
-        }
-    }
-
-    @Test
-    fun setsDanmuOpacityToLowestLevel() = runTest {
-        val repository = FakeSettingsRepository(AppSettings(danmuOpacity = 1f))
-        val (viewModel, _) = viewModel(repository)
-
-        viewModel.uiState.test {
-            awaitSuccess()
             viewModel.setDanmuOpacityLevel(0)
             assertEquals(0.1f, awaitSuccess().data.danmuOpacity, 0.0001f)
             cancelAndIgnoreRemainingEvents()
@@ -284,7 +329,7 @@ class SettingsViewModelTest {
 
 /** 用最小依赖构造 ViewModel：账号与会话在设置页只用于退出登录与展示。 */
 private fun viewModel(
-    repository: FakeSettingsRepository,
+    repository: SettingsRepository,
     toast: RecordingToastSink = RecordingToastSink(),
     holder: SessionHolder = SessionHolder(),
     media: MediaRepository? = null,

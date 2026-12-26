@@ -1,6 +1,7 @@
 package com.novum.tv.ui.screen.home
 
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,15 +12,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.withFrameNanos
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeLatestRow
@@ -34,10 +33,28 @@ import com.novum.tv.ui.component.mediaGridCardWidth
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.theme.NovumDimens
 
-/**
- * 首页内容行族：
- * 继续观看行 / 分库行 / 条目卡。
- */
+/** A null index represents the library action above the cards. */
+internal class HomeRowReturn(
+    val index: Int?,
+    val requester: FocusRequester,
+    val onRestored: () -> Unit,
+)
+
+private fun Modifier.restoreHomeFocus(target: HomeRowReturn?, index: Int?) =
+    if (target == null || target.index != index) this else focusRequester(target.requester)
+        .onFocusChanged { if (it.hasFocus) target.onRestored() }
+
+/** Keep the saved horizontal offset unless the card moved outside it during a refresh. */
+@Composable
+private fun rememberHomeRowState(target: HomeRowReturn?): LazyListState {
+    val state = rememberLazyListState()
+    val index = target?.index
+    if (index != null) LaunchedEffect(state, index) {
+        withFrameNanos { }
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
+    }
+    return state
+}
 
 /**
  * 首页「继续观看」行：16:9 标准卡加观看进度条。
@@ -56,6 +73,7 @@ internal fun HomeSectionRow(
     firstFocus: FocusRequester?,
     upFocus: FocusRequester? = null,
     resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
+    returnTarget: HomeRowReturn? = null,
     onEntryClick: (HomeEntry) -> Unit,
 ) {
     // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存
@@ -67,6 +85,7 @@ internal fun HomeSectionRow(
     }
     NovumRow(
         elements = row.items,
+        listState = rememberHomeRowState(returnTarget),
         key = { it.id },
         title = rowTitle(),
         // 卡片可见边缘统一落在 [NovumDimens.SafeHorizontal] 对齐线上（出血留在 padding 内）
@@ -94,6 +113,7 @@ internal fun HomeSectionRow(
             logoUrl = logo ?: resolvedLogo,
             onClick = { onEntryClick(entry) },
             modifier = Modifier
+                .restoreHomeFocus(returnTarget, index)
                 .then(firstFocus?.takeIf { index == 0 }?.let { Modifier.focusRequester(it) } ?: Modifier)
                 .then(upFocus?.let { Modifier.focusProperties { up = it } } ?: Modifier),
         )
@@ -111,37 +131,15 @@ internal fun HomeSectionRow(
 @Composable
 internal fun HomeLatestSection(
     row: HomeLatestRow,
-    onOpenDetail: (String) -> Unit,
+    onOpenDetail: (HomeEntry) -> Unit,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     firstFocus: FocusRequester?,
+    returnTarget: HomeRowReturn? = null,
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val listState = rememberHomeRowState(returnTarget)
     val viewAllFocus = remember(row.libraryId) { FocusRequester() }
     val localFirstCardFocus = remember(row.libraryId) { FocusRequester() }
     val firstCardFocus = firstFocus ?: localFirstCardFocus
-    var openedLibrary by remember(row.libraryId) { mutableStateOf(false) }
-    var restoreViewAll by remember(row.libraryId) { mutableStateOf(false) }
-
-    // Home stays on the back stack while a library grid is open. Restore the action
-    // focus on return; the row's LazyListState keeps its horizontal position.
-    DisposableEffect(lifecycleOwner, row.libraryId) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && openedLibrary) {
-                openedLibrary = false
-                restoreViewAll = true
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(restoreViewAll) {
-        if (restoreViewAll) {
-            withFrameNanos { }
-            runCatching { viewAllFocus.requestFocus() }
-            restoreViewAll = false
-        }
-    }
-
     // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存。
     // 分库行使用 2:3 海报卡。
     val density = LocalDensity.current
@@ -153,17 +151,18 @@ internal fun HomeLatestSection(
         elements = row.items,
         key = { it.id },
         title = row.libraryName,
+        listState = listState,
         trailingContent = {
             NovumChip(
                 label = stringResource(R.string.home_view_all),
                 selected = false,
-                onClick = {
-                    openedLibrary = true
-                    onOpenLibrary(row.libraryId, row.libraryName)
-                },
+                onClick = { onOpenLibrary(row.libraryId, row.libraryName) },
                 modifier = Modifier
+                    .restoreHomeFocus(returnTarget, null)
                     .focusRequester(viewAllFocus)
-                    .focusProperties { down = firstCardFocus },
+                    .focusProperties {
+                        if (listState.firstVisibleItemIndex == 0) down = firstCardFocus
+                    },
             )
         },
         edgePadding = NovumDimens.SafeHorizontal,
@@ -181,14 +180,11 @@ internal fun HomeLatestSection(
                 entry.year?.let { add(it.toString()) }
                 entry.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
             }.takeIf { it.isNotEmpty() }?.joinToString(" · "),
-            onClick = { onOpenDetail(entry.seriesId ?: entry.id) },
-            modifier = if (index == 0) {
-                Modifier
-                    .focusRequester(firstCardFocus)
-                    .focusProperties { up = viewAllFocus }
-            } else {
-                Modifier
-            },
+            onClick = { onOpenDetail(entry) },
+            modifier = Modifier.restoreHomeFocus(returnTarget, index).then(
+                if (index == 0) Modifier.focusRequester(firstCardFocus).focusProperties { up = viewAllFocus }
+                else Modifier,
+            ),
         )
     }
 }

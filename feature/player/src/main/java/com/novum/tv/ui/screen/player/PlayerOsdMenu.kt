@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,9 +109,11 @@ internal data class PlayerOsdMenuContent(
 
 internal fun initialOsdOption(rows: List<PlayerOsdMenuOption>, restoreKey: String?, restoreIndex: Int?): Int =
     rows.indexOfFirst { it.enabled && it.key == restoreKey }.takeIf { it >= 0 }
-        ?: restoreIndex?.takeIf { rows.getOrNull(it)?.enabled == true }
+        ?: restoreIndex?.takeIf { restoreKey == null && rows.getOrNull(it)?.enabled == true }
         ?: rows.indexOfFirst { it.enabled && it.selected }.takeIf { it >= 0 }
         ?: rows.indexOfFirst { it.enabled }.coerceAtLeast(0)
+
+private data class OsdViewport(val firstKey: String, val offset: Int, val distanceToTarget: Int)
 
 /** 以工具按钮为锚点，子列表共用同一窗口。 */
 @Composable
@@ -135,6 +136,7 @@ internal fun PlayerOsdAnchoredMenu(
         // 菜单换页会短暂移除聚焦行。由同一个弹窗接收系统返回和遥控器完整按键，
         // 不依赖下一行已获焦。点按窗外仍走 onDismiss，直接关闭整组菜单。
         BackHandler(onBack = onBack)
+        val viewports = remember { mutableMapOf<PlayerOsdMenuPage, OsdViewport>() }
         var entered by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) { entered = true }
         val reveal = animateFloatAsState(if (entered) 1f else 0f, tween(150), label = "osdMenuReveal")
@@ -174,9 +176,30 @@ internal fun PlayerOsdAnchoredMenu(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )
             }
-            key(content.page, content.focusEpoch) {
+            // 换线时轨道可能短暂清空，真实列表到达后再从“关闭”交回焦点。
+            key(content.page, content.focusEpoch, content.options.any { it.enabled }) {
                 val initialFocus = remember { FocusRequester() }
-                val listState = rememberLazyListState(initialFirstVisibleItemIndex = initial)
+                // 同时校验首行和入口。中间插入或删除了选项时优先保证入口可见。
+                val saved = remember {
+                    viewports[content.page]?.takeIf {
+                        rows.getOrNull(initial)?.key == content.restoreKey &&
+                            rows.getOrNull(initial - it.distanceToTarget)?.key == it.firstKey
+                    }
+                }
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initial - (saved?.distanceToTarget ?: 0),
+                    initialFirstVisibleItemScrollOffset = saved?.offset ?: 0,
+                )
+                fun openChild(index: Int, open: () -> Unit) {
+                    val first = listState.firstVisibleItemIndex
+                    val firstKey = rows.getOrNull(first)?.key
+                    if (firstKey != null && listState.layoutInfo.visibleItemsInfo.any { it.index == index }) {
+                        viewports[content.page] = OsdViewport(firstKey, listState.firstVisibleItemScrollOffset, index - first)
+                    } else {
+                        viewports.remove(content.page)
+                    }
+                    open()
+                }
                 // A popup can survive the child-page transition while Android is
                 // handing its window focus back. Retrying with an epoch makes the
                 // restored parent row focusable before the next Back press arrives.
@@ -187,7 +210,7 @@ internal fun PlayerOsdAnchoredMenu(
                         Box(viewport) { content.settings.invoke(initialFocus) }
                         return@NovumFocusScrollScope
                     }
-                    var focusedIndex by remember { mutableIntStateOf(initial) }
+                    var focusedKey by remember { mutableStateOf(rows.getOrNull(initial)?.key) }
                     LazyColumn(
                         state = listState,
                         modifier = viewport,
@@ -212,25 +235,30 @@ internal fun PlayerOsdAnchoredMenu(
                                     value = option.value ?: if (option.opensPage) "›" else null,
                                     enabled = option.enabled,
                                     focusRequester = requester,
-                                    onFocused = { if (it && option.onDetails != null) focusedIndex = index },
+                                    onFocused = { if (it && option.onDetails != null) focusedKey = option.key },
                                     textMaxLines = 2,
-                                    onClick = option.onClick,
+                                    onClick = {
+                                        if (option.opensPage) openChild(index, option.onClick) else option.onClick()
+                                    },
                                     modifier = Modifier.onPreviewKeyEvent { event ->
                                         if (event.key != Key.DirectionRight) return@onPreviewKeyEvent false
                                         val open = option.onDetails ?: option.onClick.takeIf { option.opensPage }
                                             ?: return@onPreviewKeyEvent false
-                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) open()
+                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                            openChild(index, open)
+                                        }
                                         true
                                     },
                                 )
                             }
                         }
                     }
+                    val focusedIndex = rows.indexOfFirst { it.enabled && it.key == focusedKey }
                     rows.getOrNull(focusedIndex)?.onDetails?.let { showDetails ->
                         NovumOptionRow(
                             text = stringResource(R.string.version_details_action),
                             selected = false,
-                            onClick = showDetails,
+                            onClick = { openChild(focusedIndex, showDetails) },
                             modifier = Modifier.padding(horizontal = 8.dp),
                         )
                     }

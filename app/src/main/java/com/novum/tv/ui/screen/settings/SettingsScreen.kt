@@ -363,7 +363,7 @@ private fun SectionContent(
                         )
                         HomeRecommendationSettings(settings, viewModel)
                         if (viewModel.nativeFeaturesAvailable) UhdCollectionSettings(
-                            onCollectionsChanged = { viewModel.loadHomeHeroSources(retry = true) },
+                            onCollectionsChanged = viewModel::onHomeCollectionsChanged,
                         )
                     }
 

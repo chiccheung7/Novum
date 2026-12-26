@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,7 +27,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.input.key.Key
@@ -77,6 +77,7 @@ import kotlinx.coroutines.launch
  * @param prefetchSize 预取解码尺寸（像素）；传 [cardRequestSize] 算出的标准卡
  *   显示尺寸——与显示同键，预取直接命中内存缓存（尺寸配对）。null =
  *   按原图解码（仅暖磁盘，内存缓存打不中）。
+ * @param listState 横向滚动状态，供页面在恢复焦点时定位刷新后移出视口的卡片。
  * @param itemContent 单个条目的内容；`index` 可用于把首焦点定位到第一张卡。
  */
 @Composable
@@ -93,13 +94,13 @@ fun <T> NovumRow(
     edgePadding: Dp = NovumDimens.FocusBleed,
     prefetchUrl: ((T) -> String?)? = null,
     prefetchSize: IntSize? = null,
+    listState: LazyListState = rememberLazyListState(),
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
-    val listState = rememberLazyListState()
     var focusedIndex by remember { mutableIntStateOf(-1) }
     val focusMarginPx = with(LocalDensity.current) { focusScrollMargin.toPx() }
     val spacingPx = with(LocalDensity.current) { itemSpacing.toPx() }
-    val itemFocus = remember { mutableMapOf<Any, FocusRequester>() }
+    val itemFocus = remember { LazyItemFocus() }
     val navigationScope = rememberCoroutineScope()
     // Keep the in-flight repeat-scroll job in Compose state. A plain local var
     // is recreated on every recomposition and drops this guard mid-animation.
@@ -119,7 +120,7 @@ fun <T> NovumRow(
     if (prefetchUrl != null) {
         val context = LocalContext.current
         val enqueueSize = prefetchSize
-        LaunchedEffect(context, enqueueSize) {
+        LaunchedEffect(context, enqueueSize, listState) {
             val loader = SingletonImageLoader.get(context)
             snapshotFlow {
                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -225,12 +226,12 @@ fun <T> NovumRow(
                                     else -> 0f
                                 }
                                 if (delta != 0f) {
-                                    val requester = itemFocus.getOrPut(key(elements[nextIndex])) { FocusRequester() }
+                                    val targetKey = key(elements[nextIndex])
                                     navigationJob = navigationScope.launch {
                                         listState.scrollBy(delta)
                                         repeat(3) {
                                             withFrameNanos { }
-                                            if (runCatching { requester.requestFocus() }.getOrDefault(false)) return@launch
+                                            if (itemFocus.requestFocus(targetKey)) return@launch
                                         }
                                     }
                                     return@onPreviewKeyEvent true
@@ -257,9 +258,7 @@ fun <T> NovumRow(
                 ) { index, element ->
                     // 不再手动 bringIntoView：Compose 1.7+ 的 LazyList 在焦点移动时会自动滚动，
                     // 再叠加一层会让「聚焦 → 滚动 → 再滚动」互相拉扯，表现为画面抖动。
-                    val requester = remember(key(element)) {
-                        itemFocus.getOrPut(key(element)) { FocusRequester() }
-                    }
+                    val requester = itemFocus.rememberRequester(key(element))
                     Box(Modifier.focusRequester(requester).onFocusChanged { if (it.hasFocus) focusedIndex = index }) {
                         itemContent(index, element)
                     }

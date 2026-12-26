@@ -78,12 +78,16 @@ class DetailViewModelTest {
     @Test
     fun returningToMovieRefreshesResumeWithoutLoadingOrUndoingFavorite() = runTest {
         val fresh = CompletableDeferred<NovumResult<MediaDetail>>()
+        val favorite = CompletableDeferred<NovumResult<Boolean>>()
         var calls = 0
-        val repository = object : FakeDetailRepository(detail = movieDetail()) {
+        val repository = object : FakeDetailRepository(
+            detail = movieDetail(),
+            favoriteResult = { _, _ -> favorite.await() },
+        ) {
             override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
                 if (++calls == 1) NovumResult.Success(movieDetail()) else fresh.await()
         }
-        val (vm, _) = viewModel(repository, itemId = "m1")
+        val (vm, toast) = viewModel(repository, itemId = "m1")
         advanceUntilIdle()
         vm.onResume()
         advanceUntilIdle()
@@ -94,12 +98,22 @@ class DetailViewModelTest {
         assertEquals(2, calls)
         assertTrue("静默刷新期间不显示整页骨架", vm.state.value.detail is UiState.Success)
         vm.toggleFavorite()
+        vm.toggleFavorite()
         advanceUntilIdle()
+        assertEquals("连按只提交一次收藏", listOf("m1" to true), repository.favoriteCalls)
+        favorite.complete(NovumResult.Success(true))
+        advanceUntilIdle()
+        assertEquals(true, detailData(vm).isFavorite)
+        assertEquals(listOf("已加入收藏"), toast.texts)
         fresh.complete(NovumResult.Success(movieDetail().copy(resumePositionMs = 90_000L)))
         advanceUntilIdle()
 
         assertEquals(90_000L, detailData(vm).resumePositionMs)
-        assertTrue("旧详情快照不能撤销刚完成的收藏", detailData(vm).isFavorite)
+        assertEquals("旧详情快照不能撤销刚完成的收藏", true, detailData(vm).isFavorite)
+
+        vm.onResume()
+        advanceUntilIdle()
+        assertEquals("再从其他入口返回时同步服务端取消收藏的结果", false, detailData(vm).isFavorite)
     }
 
     @Test
@@ -112,7 +126,7 @@ class DetailViewModelTest {
             episodesFor = mapOf("s1" to listOf(episode("e1"))),
         ) {
             override suspend fun detail(itemId: String) = NovumResult.Success(
-                seriesDetail().copy(unplayedCount = if (refreshed) 14 else 16),
+                seriesDetail().copy(isFavorite = refreshed, unplayedCount = if (refreshed) 14 else 16),
             )
             override suspend fun seasons(seriesId: String) = NovumResult.Success(
                 if (refreshed) initialSeasons.map { it.copy(unplayedCount = 7) } else initialSeasons,
@@ -150,6 +164,7 @@ class DetailViewModelTest {
         assertEquals(120_000L, after.currentEpisode?.progressMs)
         assertEquals(2, after.watchedEpisodeCount)
         assertEquals(14, after.data?.unplayedCount)
+        assertEquals("从演职员作品页收藏同一剧后原页应同步", true, detailData(vm).isFavorite)
     }
 
     @Test
@@ -205,6 +220,40 @@ class DetailViewModelTest {
         vm.refreshWatchState()
         advanceUntilIdle()
         assertTrue("失败的刷新不能移除当前季的重试入口", vm.state.value.episodesFailed)
+    }
+
+    @Test
+    fun retryResolvesSeasonSelectionAfterAWatchRefreshAndCoalescesRapidPresses() = runTest {
+        var seasonRequests = 0
+        var episodeRequests = 0
+        val episodes = CompletableDeferred<NovumResult<List<Episode>>>()
+        val repository = object : FakeDetailRepository(detail = seriesDetail(), seasons = listOf(season("s1", 1, 1))) {
+            override suspend fun seasons(seriesId: String) =
+                if (++seasonRequests == 1) NovumResult.Failure(NovumError.Network()) else super.seasons(seriesId)
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> {
+                episodeRequests++
+                return episodes.await()
+            }
+        }
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        vm.refreshWatchState()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.episodesFailed)
+        assertEquals("s1", vm.state.value.seasons.single().id)
+        assertEquals(null, vm.state.value.selectedSeasonId)
+        vm.retryEpisodes()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.episodesLoading)
+        vm.retryEpisodes()
+        advanceUntilIdle()
+        assertEquals(1, episodeRequests)
+        episodes.complete(NovumResult.Success(listOf(episode("e1"))))
+        advanceUntilIdle()
+        assertEquals("s1", vm.state.value.selectedSeasonId)
+        assertEquals("e1", vm.state.value.currentEpisode?.id)
+        assertFalse(vm.state.value.episodesFailed)
+        assertFalse(vm.state.value.episodesLoading)
     }
 
     @Test
@@ -617,11 +666,16 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun togglePlayedRollsBackOnFailure() = runTest {
-        val repository = FakeDetailRepository(
+    fun togglePlayedChecksWhetherTheServerAppliedTheMarkBeforeResetFailed() = runTest {
+        var accepted = false
+        val repository = object : FakeDetailRepository(
             detail = movieDetail(),
             playedResult = { _, _ -> NovumResult.Failure(NovumError.Network()) },
-        )
+        ) {
+            override suspend fun detail(itemId: String) = NovumResult.Success(
+                movieDetail().copy(played = accepted, isFavorite = !accepted),
+            )
+        }
         val (viewModel, toast) = viewModel(repository, itemId = "m1")
         advanceUntilIdle()
 
@@ -634,22 +688,14 @@ class DetailViewModelTest {
 
         viewModel.consumePlayedFailure()
         assertFalse("消费后标记应复位", viewModel.state.value.playedFailed)
-    }
 
-    @Test
-    fun toggleFavoriteStillWorks() = runTest {
-        val repository = FakeDetailRepository(
-            detail = movieDetail(),
-            favoriteResult = { _, favorite -> NovumResult.Success(favorite) },
-        )
-        val (viewModel, toast) = viewModel(repository, itemId = "m1")
+        accepted = true
+        viewModel.togglePlayed()
         advanceUntilIdle()
-
-        viewModel.toggleFavorite()
-        advanceUntilIdle()
-
-        assertTrue(detailData(viewModel).isFavorite)
-        assertEquals(listOf("已加入收藏"), toast.texts)
+        assertTrue("补查已确认服务端接受了标记", detailData(viewModel).played)
+        assertTrue("核对观看状态时不能覆盖收藏", detailData(viewModel).isFavorite == true)
+        assertTrue("进度清零仍然失败", viewModel.state.value.playedFailed)
+        assertTrue(toast.texts.isEmpty())
     }
 
     @Test
@@ -1109,13 +1155,13 @@ class DetailViewModelTest {
         advanceUntilIdle()
         viewModel.toggleFavorite()
         advanceUntilIdle()
-        assertTrue("收藏请求应已成功", detailData(viewModel).isFavorite)
+        assertEquals("收藏请求应已成功", true, detailData(viewModel).isFavorite)
 
         // 观看聚合请求先发出，返回的收藏字段仍是旧值。
         refresh.complete(NovumResult.Success(seriesDetail().copy(played = true)))
         advanceUntilIdle()
 
-        assertTrue("观看聚合刷新不得撤销期间完成的收藏", detailData(viewModel).isFavorite)
+        assertEquals("观看聚合刷新不得撤销期间完成的收藏", true, detailData(viewModel).isFavorite)
         assertTrue("观看字段仍应取服务端聚合值", detailData(viewModel).played)
     }
 
@@ -1338,18 +1384,21 @@ class DetailViewModelTest {
     }
 
     @Test
-    fun markSeasonPartialFailureDoesNotLocallyMarkFailedEpisodes() = runTest {
-        // 整季标记部分失败：失败的集绝不能被本地标成已看（与服务端不一致的 bug）。
-        val seasons = listOf(season("s1", index = 1, unplayed = 2))
-        val repository = FakeDetailRepository(
+    fun markSeasonPartialFailureRechecksOnlyUnconfirmedEpisodesInOneRequest() = runTest {
+        var reads = 0
+        val repository = object : FakeDetailRepository(
             detail = seriesDetail(),
-            seasons = seasons,
-            episodesFor = mapOf("s1" to listOf(episode("e1"), episode("e2"))),
+            seasons = listOf(season("s1", index = 1, unplayed = 3)),
             playedResult = { id, played ->
-                if (id == "e2") NovumResult.Failure(NovumError.Network())
+                if (id != "e1") NovumResult.Failure(NovumError.Network())
                 else NovumResult.Success(played)
             },
-        )
+        ) {
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> {
+                reads++
+                return NovumResult.Success(listOf(episode("e1"), episode("e2"), episode("e3", played = reads > 1)))
+            }
+        }
         val (viewModel, toast) = viewModel(repository, itemId = "se1")
         advanceUntilIdle()
 
@@ -1359,6 +1408,9 @@ class DetailViewModelTest {
         val eps = viewModel.state.value.episodes.associateBy { it.id }
         assertTrue("成功的 e1 应为已看", eps.getValue("e1").played)
         assertFalse("失败的 e2 必须保持未看", eps.getValue("e2").played)
+        assertTrue("e3 标记成功但清零失败，按补查结果显示", eps.getValue("e3").played)
+        assertEquals(1, viewModel.state.value.seasons.single().unplayedCount)
+        assertEquals(2, reads)
         assertTrue("部分失败应提示", toast.texts.any { it.contains("部分") })
     }
 

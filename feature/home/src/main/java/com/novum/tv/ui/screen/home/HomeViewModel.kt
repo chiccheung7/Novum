@@ -8,6 +8,7 @@ import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.repository.ProgressiveHomeFeed
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.defaultPlaybackEpisode
@@ -60,6 +61,9 @@ class HomeViewModel @Inject constructor(
 
     private var feedJob: Job? = null
     private var feedRequest = 0
+    private var hasResumed = false
+    private enum class PreviewState { NONE, VISIBLE, REFRESH_PENDING }
+    private var previewState = PreviewState.NONE
     private val logoRequests = Semaphore(2)
     private val pendingFavorites = mutableSetOf<String>()
     private val favoritesDuringRefresh = mutableMapOf<String, Boolean>()
@@ -80,6 +84,11 @@ class HomeViewModel @Inject constructor(
         requestFeed(silent = false)
     }
 
+    /** 初次进入已有初始化请求。从详情页重新创建组合时，仍由原首页 ViewModel 识别返回。 */
+    fun onResumed() {
+        if (hasResumed) refresh() else hasResumed = true
+    }
+
     /**
      * 回到首页时的静默刷新：向服务器确认「继续观看」
      * 列等区块的现况——在详情页标为已看/收藏后，回到首页要立刻反映。
@@ -92,6 +101,11 @@ class HomeViewModel @Inject constructor(
      */
     fun refresh() {
         if (_feed.value !is UiState.Success) return
+        // 首屏已经可以进详情，分库请求却可能还在进行。等完整结果落地后只刷新一次。
+        if (previewState != PreviewState.NONE) {
+            previewState = PreviewState.REFRESH_PENDING
+            return
+        }
         requestFeed(silent = true)
     }
 
@@ -204,28 +218,43 @@ class HomeViewModel @Inject constructor(
     /** 页面反复恢复或重试时，仅最新请求可以提交状态。 */
     private fun requestFeed(silent: Boolean) {
         val request = ++feedRequest
+        previewState = PreviewState.NONE
         favoritesDuringRefresh.clear()
         feedJob?.cancel()
         if (!silent) _feed.update { UiState.Loading }
         feedJob = viewModelScope.launch {
-            val result = repository.feed()
+            val result = if (!silent && repository is ProgressiveHomeFeed) {
+                repository.feedWithPreview { preview ->
+                    if (request == feedRequest && previewState == PreviewState.NONE && !preview.isEmpty) {
+                        previewState = PreviewState.VISIBLE
+                        _feed.value = UiState.Success(preview.withFavorites(favoritesDuringRefresh))
+                        _focusEpoch.value += 1
+                    }
+                }
+            } else {
+                repository.feed()
+            }
             if (request != feedRequest) return@launch
+            val preview = previewState
+            previewState = PreviewState.NONE
+            feedJob = null
             when (result) {
                 is NovumResult.Success -> {
                     _feed.update {
                         // 空池也通过原组合交接焦点；静默刷新不能销毁正聚焦的 Hero CTA。
                         if (!silent && result.value.isEmpty) UiState.Empty() else UiState.Success(result.value.withFavorites(favoritesDuringRefresh))
                     }
-                    if (!silent) _focusEpoch.value += 1
+                    if (!silent && preview == PreviewState.NONE) _focusEpoch.value += 1
                 }
 
                 is NovumResult.Failure -> {
                     // A revoked token must expose recovery even on a quiet return-to-home refresh.
-                    if (!silent || result.error is NovumError.Unauthorized) {
+                    if ((!silent && preview == PreviewState.NONE) || result.error is NovumError.Unauthorized) {
                         _feed.update { UiState.Error(result.error) }
                     }
                 }
             }
+            if (preview == PreviewState.REFRESH_PENDING && request == feedRequest) refresh()
         }
     }
 }

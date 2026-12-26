@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.player
 
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
@@ -30,6 +31,7 @@ internal class EngineTrackContinuity {
     private var snapshot: Snapshot? = null
     private var capturedPlayer: WeakReference<Player>? = null
     private var managedPlayer: WeakReference<Player>? = null
+    private var managedItem: WeakReference<MediaItem>? = null
     private val appliedTypes = mutableSetOf<Int>()
 
     fun capture(player: Player) {
@@ -81,6 +83,7 @@ internal class EngineTrackContinuity {
         )
         capturedPlayer = WeakReference(player)
         managedPlayer = null
+        managedItem = null
         appliedTypes.clear()
     }
 
@@ -92,13 +95,23 @@ internal class EngineTrackContinuity {
     fun restore(player: Player): Boolean {
         val saved = snapshot ?: return false
         if (capturedPlayer?.get() === player) return false
-        val plan = player.activePlaybackPlan() ?: return false
-        if (!saved.source.matches(PlaybackSource(plan))) {
-            clear()
-            return false
-        }
-        if (managedPlayer?.get() !== player) {
+        val item = player.currentMediaItem ?: return false
+        if (managedPlayer?.get() === player) {
+            // A line retry replaces the item on the same player, even for an identical URL.
+            // Its track groups must resolve the latest manual choices through PlayerScreen.
+            if (managedItem?.get() !== item) {
+                clear()
+                return false
+            }
+            if (C.TRACK_TYPE_AUDIO in appliedTypes && C.TRACK_TYPE_TEXT in appliedTypes) return true
+        } else {
+            val plan = player.activePlaybackPlan() ?: return false
+            if (!saved.source.matches(PlaybackSource(plan))) {
+                clear()
+                return false
+            }
             managedPlayer = WeakReference(player)
+            managedItem = WeakReference(item)
             appliedTypes.clear()
         }
         var builder = player.trackSelectionParameters.buildUpon()
@@ -137,10 +150,18 @@ internal class EngineTrackContinuity {
         return true
     }
 
+    /** A late track list must not reinstate a choice superseded by the remote. */
+    fun onManualSelection(player: Player, isText: Boolean) {
+        if (managedPlayer?.get() === player) {
+            appliedTypes += if (isText) C.TRACK_TYPE_TEXT else C.TRACK_TYPE_AUDIO
+        }
+    }
+
     private fun clear() {
         snapshot = null
         capturedPlayer = null
         managedPlayer = null
+        managedItem = null
         appliedTypes.clear()
     }
 

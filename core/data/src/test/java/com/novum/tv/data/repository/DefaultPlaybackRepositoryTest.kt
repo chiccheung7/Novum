@@ -709,7 +709,7 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
-    fun finalStopWaitsForOlderProgressAndDetailWaitsForTheFinalSavedPosition() = runTest(dispatcher) {
+    fun catalogReadsBypassQueuedPlaybackWritesButWatchStateReadsWaitForTheFinalPosition() = runTest(dispatcher) {
         val holder = activeHolder()
         val sync = PlaybackProgressSync(holder)
         val releaseProgress = CompletableDeferred<Unit>()
@@ -741,9 +741,21 @@ class DefaultPlaybackRepositoryTest {
             playback.reportStopped("movie", 7_000, PlayMethod.DirectPlay)
         }
         val detail = async(start = CoroutineStart.UNDISPATCHED) { media.detail("movie") }
+        val seasons = async { media.seasons("series") }
+        val filtered = async { media.items(null, 0, 10, filters = "IsPlayed") }
+        val sorted = async { media.items(null, 0, 10, sortBy = "DatePlayed") }
+        val catalog = async {
+            assertTrue(media.libraries() is NovumResult.Success)
+            assertTrue(media.items(null, 0, 10, filters = "IsFavorite") is NovumResult.Success)
+            assertTrue(media.items(null, 0, 10, sortBy = "SortName", searchTerm = "movie") is NovumResult.Success)
+            assertTrue(media.personWorks("person") is NovumResult.Success)
+            assertTrue(media.seasonCast("series", "season") is NovumResult.Success)
+        }
         runCurrent()
         assertEquals(listOf("progress-start"), calls)
-        assertTrue(!detail.isCompleted)
+        assertTrue(catalog.isCompleted)
+        catalog.await()
+        assertTrue(listOf(detail, seasons, filtered, sorted).none { it.isCompleted })
 
         releaseProgress.complete(Unit)
         advanceUntilIdle()
@@ -752,6 +764,9 @@ class DefaultPlaybackRepositoryTest {
         stop.join()
         assertEquals(listOf("progress-start", "progress-end", "stopped", "detail"), calls)
         assertEquals(7_000L, (detail.await() as NovumResult.Success).value.resumePositionMs)
+        assertTrue(seasons.await() is NovumResult.Success)
+        assertTrue(filtered.await() is NovumResult.Success)
+        assertTrue(sorted.await() is NovumResult.Success)
     }
 
     @Test

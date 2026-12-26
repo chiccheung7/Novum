@@ -10,15 +10,18 @@ import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.HomeFeed
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.FakeSettingsRepository
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -27,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,6 +71,50 @@ class UhdHeroOverviewsTest {
         assertEquals(4, peak.get())
         assertEquals((1..7).map { "library-$it" }, feed.latest.map { UhdMediaId.decode(it.libraryId)!!.rawId })
         assertEquals("Watching", feed.resume!!.items.single().title)
+    }
+
+    @Test
+    fun selectedSourceAndResumeAreUsableBeforeSlowRowsAndSynopsisWithoutRefetching() = runBlocking {
+        val release = CountDownLatch(1)
+        val source = UhdMediaId.encode("collection", "library-5")
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[${(1..5).joinToString(",") { """{"id":"library-$it","name":"Library $it"}""" }}]}"""
+            request.url.encodedPath.endsWith("/library-5/items") ->
+                """{"items":[{"id":"movie","type":"movie","title":"Movie","fanart_url":"/movie.jpg"}]}"""
+            request.url.encodedPath.endsWith("/items") -> {
+                check(release.await(10, TimeUnit.SECONDS))
+                val id = request.url.pathSegments[5]
+                """{"items":[{"id":"$id","type":"tv","title":"$id","logo_url":"/$id.png"}]}"""
+            }
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"e1","item_type":"episode","media_id":"library-1","title":"E1"}],
+                    "next_up":[{"item_id":"e2","item_type":"episode","media_id":"library-1","title":"E2"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") -> {
+                check(release.await(10, TimeUnit.SECONDS))
+                """{"description":"Synopsis"}"""
+            }
+            else -> homeResponse(request)
+        } }
+        fixture.settings.update { it.copy(homeHeroSourceId = source,
+            homeHeroSourceAccountKey = fixture.sessions.playbackPrefsNamespace().orEmpty()) }
+        val first = CompletableDeferred<HomeFeed>()
+        val pending = async(Dispatchers.Default) {
+            fixture.repository().feedWithPreview { assertTrue("Only one preview", first.complete(it)) }
+        }
+        val preview = try {
+            withTimeout(5_000) { first.await() }.also { assertFalse(pending.isCompleted) }
+        } finally { release.countDown() }
+        assertEquals(source, preview.latest.single().libraryId)
+        assertEquals("Movie", preview.hero.single().title)
+        assertNull(preview.hero.single().overview)
+        assertEquals("E1", preview.resume!!.items.single().title)
+        val full = (pending.await() as NovumResult.Success).value
+        assertEquals(listOf(5, 1, 2, 3, 4).map { "Library $it" }, full.latest.map { it.libraryName })
+        assertEquals("Synopsis", full.hero.single().overview)
+        assertEquals("https://access.example/library-1.png", full.resume!!.items.single().logoUrl)
+        assertEquals(5, fixture.requests.count { it.url.encodedPath.endsWith("/items") })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/playback-states") })
     }
 
     @Test
@@ -175,7 +223,7 @@ class UhdHeroOverviewsTest {
             val fixture = Fixture(status = { request -> if (request.url.encodedPath.endsWith(endpoint)) 401 else 200 }) { request ->
                 homeResponse(request)
             }
-            val failure = fixture.repository().feed() as NovumResult.Failure
+            val failure = fixture.repository().feedWithPreview { throw AssertionError("Expired session") } as NovumResult.Failure
             assertTrue(failure.error is NovumError.Unauthorized)
         }
     }
@@ -262,7 +310,8 @@ class UhdHeroOverviewsTest {
             homeHeroSourceAccountKey = fixture.sessions.playbackPrefsNamespace().orEmpty(),
         ) }
 
-        val feed = (fixture.repository().feed() as NovumResult.Success).value
+        val result = fixture.repository().feedWithPreview { throw AssertionError("An empty preview has no focus target") }
+        val feed = (result as NovumResult.Success).value
 
         assertTrue(feed.hero.isEmpty())
         assertEquals(2, feed.latest.single().items.size)
@@ -357,8 +406,10 @@ class UhdHeroOverviewsTest {
             }
         }
 
-        val failure = fixture.repository().feed() as NovumResult.Failure
+        var previews = 0
+        val failure = fixture.repository().feedWithPreview { previews++ } as NovumResult.Failure
 
+        assertEquals(1, previews)
         assertTrue(failure.error is NovumError.Unauthorized)
     }
 

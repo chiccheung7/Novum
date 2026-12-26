@@ -28,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -51,6 +52,27 @@ class DefaultMediaRepositoryFeedTest {
     @After
     fun restoreHeroSeedProvider() {
         _heroSeedProvider = originalSeedProvider
+    }
+
+    @Test
+    fun slowLibraryDoesNotDelayThePreviewOrRequireASecondRequest() = runTest(dispatcher) {
+        val api = FeedApi(beforeLatest = { if (it == MOVIE_LIBRARY_ID) delay(5_000) })
+        val previews = mutableListOf<HomeFeed>()
+        val pending = async { repository(api).feedWithPreview { previews += it } }
+        testScheduler.runCurrent()
+        assertFalse(pending.isCompleted)
+        val first = previews.single()
+        assertTrue(first.hero.isNotEmpty())
+        assertEquals("ep-9", first.resume!!.items.single().id)
+        assertEquals(listOf(SOURCE_LIBRARY_ID), first.latest.map { it.libraryId })
+        val complete = (pending.await() as NovumResult.Success).value
+        assertEquals(5_000L, testScheduler.currentTime)
+        assertEquals(first.hero, complete.hero)
+        assertEquals(first.resume, complete.resume)
+        assertEquals(listOf(SOURCE_LIBRARY_ID, MOVIE_LIBRARY_ID, TV_LIBRARY_ID), complete.latest.map { it.libraryId })
+        assertEquals(1, previews.size)
+        assertEquals(1, api.itemsCalls.size)
+        assertEquals(complete.libraries.size, api.latestCalls.size)
     }
 
     @Test
@@ -616,7 +638,7 @@ class DefaultMediaRepositoryFeedTest {
             }
         })
         val repository = repository(api, holder)
-        val pending = async { repository.feed() }
+        val pending = async { repository.feedWithPreview { throw AssertionError("previous account preview") } }
         entered.await()
 
         holder.update(fixtureSession().copy(userId = "other-user", token = "other-fixture-token"))

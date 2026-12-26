@@ -7,7 +7,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -76,7 +75,7 @@ internal fun SettingsCategoryHub(
                         // slots use different baseline containers, which leaves the
                         // trailing icon visibly high or low on some font scales.
                         Row(
-                            modifier = Modifier.fillMaxWidth().height(60.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(

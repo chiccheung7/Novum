@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +98,7 @@ fun DetailScreen(
     // the asynchronous detail load after activity/process recreation.
     val listState = rememberLazyListState()
     val castListState = rememberLazyListState()
+    val playbackCard = rememberSaveable(viewModel.itemId) { mutableStateOf<String?>(null) }
     val castReturn = rememberSaveable(viewModel.itemId, saver = DetailCastReturnState.Saver) {
         DetailCastReturnState()
     }
@@ -146,6 +148,7 @@ fun DetailScreen(
                         onRememberVersion = viewModel::rememberVersion,
                         listState = listState,
                         castListState = castListState,
+                        playbackCard = playbackCard,
                         castReturn = castReturn,
                     )
                 }
@@ -177,6 +180,7 @@ private fun DetailBody(
     onRememberVersion: (targetId: String, sourceId: String) -> Unit,
     listState: androidx.compose.foundation.lazy.LazyListState,
     castListState: androidx.compose.foundation.lazy.LazyListState,
+    playbackCard: MutableState<String?>,
     castReturn: DetailCastReturnState,
 ) {
     // 首焦落播放按钮；抓焦交给骨架内的 [NovumInitialFocus]，等待焦点目标挂载。
@@ -188,6 +192,7 @@ private fun DetailBody(
     // 当前选中卡的焦点索取器。
     val contextEpisodeFocus = remember { FocusRequester() }
     val seasonFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
     val castFocus = remember { FocusRequester() }
     val returnedCastFocus = remember { FocusRequester() }
     val inputModeManager = LocalInputModeManager.current
@@ -198,12 +203,17 @@ private fun DetailBody(
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     // A newly composed return destination restores immediately when RESUMED.
     // An outgoing destination waits until it has actually paused and returned.
+    var playbackCardId by playbackCard
+    var restoreCardOnResume by remember { mutableStateOf(playbackCardId != null) }
     var restoreCastOnResume by remember { mutableStateOf(castReturn.pendingReturn) }
     var restoringCast by remember { mutableStateOf(false) }
-    val enteredWithCastTarget = remember { castReturn.pendingReturn }
+    val enteredWithReturnTarget = remember { castReturn.pendingReturn || playbackCardId != null }
     DisposableEffect(lifecycleOwner, castReturn) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && castReturn.pendingReturn) restoreCastOnResume = true
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                restoreCastOnResume = castReturn.pendingReturn
+                restoreCardOnResume = playbackCardId != null
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -222,7 +232,8 @@ private fun DetailBody(
     // 从继续观看入口直达当前集时，将首焦交给播放按钮；等待一帧让按钮进入焦点树。
     // 用户在页面内选集时 fromEntry=false，焦点保持在选集卡上。
     LaunchedEffect(state.episodeContextId, state.episodeContextFromEntry) {
-        if (castReturn.creditKey == null && state.episodeContextId != null && state.episodeContextFromEntry) {
+        if (castReturn.creditKey == null && playbackCardId == null && !restoreEpisodeFocus &&
+            state.episodeContextId != null && state.episodeContextFromEntry) {
             withFrameNanos { }
             runCatching { playFocus.requestFocus() }
         }
@@ -232,14 +243,48 @@ private fun DetailBody(
     // 只在**用户主动切季**时武装，首次加载的分集不能抢走播放按钮的首焦
     var focusEpisodeAfterSeasonSwitch by remember { mutableStateOf(false) }
     val seasonSwitched = { seasonId: String ->
-        focusEpisodeAfterSeasonSwitch = true
-        onSelectSeason(seasonId)
+        if (seasonId != state.selectedSeasonId) {
+            restoreEpisodeFocus = false
+            focusEpisodeAfterSeasonSwitch = true
+            onSelectSeason(seasonId)
+        }
     }
     val episodeFocus = remember { FocusRequester() }
     // 选季浮层状态。
     var seasonMenuOpen by remember { mutableStateOf(false) }
     val selectedSeason = state.seasons.firstOrNull { it.id == state.selectedSeasonId }
     val hasSeasonSelector = selectedSeason != null && state.seasons.size > 1
+    // The screen can be recreated before its episodes arrive. Keep the saved id until the
+    // row accepts focus, even if the server moved the card or NextUp changed.
+    val returningToCard = restoreCardOnResume && lifecycleState == Lifecycle.State.RESUMED && !state.episodesLoading
+    val returnTarget = if (returningToCard) state.episodes.firstOrNull { it.id == playbackCardId } else null
+    fun consumeEpisodeFocus() {
+        restoreEpisodeFocus = false
+        restoreCardOnResume = false
+        playbackCardId = null
+    }
+    val needsFallback = restoreEpisodeFocus && !state.episodesLoading && currentEpisode == null
+    LaunchedEffect(returningToCard, needsFallback, state.episodesFailed, hasSeasonSelector, currentEpisode?.id) {
+        if (!returningToCard && !needsFallback) return@LaunchedEffect
+        // A layout change while playing can leave the episode section outside the lazy viewport.
+        withFrameNanos { }
+        val section = if (currentEpisode != null || hasSeasonSelector || state.episodesFailed) 1 else 0
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == section }) listState.scrollToItem(section)
+        if (currentEpisode != null) return@LaunchedEffect // EpisodeStrip owns horizontal scrolling and focus.
+        val fallback = when {
+            state.episodesFailed -> retryFocus
+            hasSeasonSelector -> seasonFocus
+            else -> playFocus
+        }
+        repeat(4) {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
+            withFrameNanos { }
+            if (runCatching { fallback.requestFocus() }.getOrDefault(false)) {
+                consumeEpisodeFocus()
+                return@LaunchedEffect
+            }
+        }
+    }
     val cast = state.seasonCast?.takeIf { it.isNotEmpty() } ?: data.cast
     val creditKeys = remember(cast) { castCreditKeys(cast) }
     val restoredIndex = restoredCastIndex(cast, creditKeys, castReturn)
@@ -390,8 +435,12 @@ private fun DetailBody(
                     // 焦点优先：先 moveFocus 探测；成功则消费（防双动作）。
                     // 失败时统一翻页滚动兜底。
                     Key.DirectionDown -> {
-                        if (data.isSeries && informationHasFocus && (hasSeasonSelector || currentEpisode != null)) {
-                            val target = if (hasSeasonSelector) seasonFocus else contextEpisodeFocus
+                        if (data.isSeries && informationHasFocus && (hasSeasonSelector || currentEpisode != null || state.episodesFailed)) {
+                            val target = when {
+                                hasSeasonSelector -> seasonFocus
+                                state.episodesFailed -> retryFocus
+                                else -> contextEpisodeFocus
+                            }
                             navigate(Key.DirectionDown) {
                                 // Information and episodes share the first viewport.
                                 // Focusing the strip must not push the information away.
@@ -482,6 +531,11 @@ private fun DetailBody(
                         informationHasFocus = it.hasFocus
                         if (it.hasFocus) {
                             episodePreviewActive = false
+                            if (state.episodesLoading) {
+                                // Delayed season changes and retries must not steal focus after leaving the row.
+                                restoreEpisodeFocus = false
+                                focusEpisodeAfterSeasonSwitch = false
+                            }
                             if (!castReturn.pendingReturn && !restoringCast && !restoreCastOnResume) castReturn.creditKey = null
                         }
                     }
@@ -567,7 +621,7 @@ private fun DetailBody(
                 }
             }
         }
-        if (!enteredWithCastTarget) NovumInitialFocus(playFocus, key = data.id)
+        if (!enteredWithReturnTarget) NovumInitialFocus(playFocus, key = data.id)
         SeriesBrowseContent {
             LazyColumn(
                 state = listState,
@@ -598,14 +652,14 @@ private fun DetailBody(
                             episodesLoading = state.episodesLoading,
                             firstUnplayedId = firstUnplayedId,
                             anchorEpisodeId = state.currentEpisodeId ?: state.playTargetEpisode?.id,
-                            selectedEpisodeId = currentEpisode?.id,
+                            selectedEpisodeId = returnTarget?.id ?: currentEpisode?.id,
                             logoUrl = data.logoUrl,
                             episodeFocus = episodeFocus,
                             contextFocus = contextEpisodeFocus,
                             requestFirstUnplayedFocus = focusEpisodeAfterSeasonSwitch,
                             onFirstUnplayedFocused = { focusEpisodeAfterSeasonSwitch = false },
-                            requestContextFocus = restoreEpisodeFocus,
-                            onContextFocused = { restoreEpisodeFocus = false },
+                            requestContextFocus = restoreEpisodeFocus || returningToCard,
+                            onContextFocused = ::consumeEpisodeFocus,
                             onFocusSelect = { episodeId ->
                                 episodePreviewActive = true
                                 onSelectEpisode(episodeId)
@@ -615,10 +669,16 @@ private fun DetailBody(
                             onOpenSeasonMenu = { seasonMenuOpen = true },
                             onCardClick = { episodeId ->
                                 state.episodes.firstOrNull { it.id == episodeId }?.let { episode ->
+                                    playbackCardId = episode.id
                                     requestPlay(episode, null, false)
                                 }
                             },
-                            onRetry = onRetryEpisodes,
+                            retryFocus = retryFocus,
+                            onRetry = {
+                                focusEpisodeAfterSeasonSwitch = false
+                                restoreEpisodeFocus = true
+                                onRetryEpisodes()
+                            },
                             upFocus = playFocus,
                             onPreviewActiveChanged = { episodePreviewActive = it },
                             availableHeight = episodeHeightBudget,
@@ -632,7 +692,13 @@ private fun DetailBody(
                             cast = cast,
                             onOpenPerson = onOpenPerson,
                             firstFocus = castFocus,
-                            onFocusChanged = { castHasFocus = it },
+                            onFocusChanged = {
+                                castHasFocus = it
+                                if (it && state.episodesLoading) {
+                                    restoreEpisodeFocus = false
+                                    focusEpisodeAfterSeasonSwitch = false
+                                }
+                            },
                             availableHeight = detailViewportHeight,
                             listState = castListState,
                             restoredCreditKey = restoredCreditKey,
@@ -698,7 +764,10 @@ private fun DetailBody(
                     onRememberVersion(versionPickTargetId, sourceId)
                     onPlay(versionPickTargetId, versionPickAtMs, sourceId)
                 },
-                onDismiss = { versionPickOpen = false },
+                onDismiss = {
+                    versionPickOpen = false
+                    playbackCardId = null
+                },
                 // 长按进入：吞掉「松手」那一下 OK（直接选中播放）
                 awaitKeyRelease = versionPickByLongPress,
             )

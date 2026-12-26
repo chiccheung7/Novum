@@ -126,6 +126,7 @@ internal fun EpisodeStrip(
     onFocusSelect: (String) -> Unit = {},
     onRetry: () -> Unit,
     upFocus: FocusRequester? = null,
+    retryFocus: FocusRequester? = null,
     episodesLoading: Boolean = false,
     requestFirstUnplayedFocus: Boolean = false,
     onFirstUnplayedFocused: () -> Unit = {},
@@ -225,7 +226,9 @@ internal fun EpisodeStrip(
                 }
             }
         }
-        if (episodesLoading && episodes.isEmpty()) {
+        // Keep the retry button mounted while the request is in progress, even on repeated failures.
+        val retrying = requestContextFocus && episodesLoading && episodes.isEmpty()
+        if (episodesLoading && episodes.isEmpty() && !retrying) {
             Row(
                 modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal, vertical = NovumDimens.FocusBleed),
                 horizontalArrangement = Arrangement.spacedBy(NovumDimens.CardGap),
@@ -239,7 +242,7 @@ internal fun EpisodeStrip(
                 color = NovumPalette.PaperMuted,
                 modifier = Modifier.padding(start = NovumDimens.SafeHorizontal, top = 8.dp),
             )
-        } else if (episodesFailed) {
+        } else if (episodesFailed || retrying) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = NovumDimens.SafeHorizontal).padding(top = 8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
@@ -247,11 +250,15 @@ internal fun EpisodeStrip(
                 verticalArrangement = Arrangement.spacedBy(NovumDimens.Gutter),
             ) {
                 Text(
-                    text = stringResource(R.string.detail_episodes_failed),
+                    text = stringResource(if (retrying) R.string.detail_episodes_loading else R.string.detail_episodes_failed),
                     style = NovumType.Caption,
                     color = NovumPalette.PaperMuted,
                 )
-                NovumButton(onClick = onRetry) {
+                NovumButton(
+                    onClick = onRetry,
+                    enabled = !retrying,
+                    modifier = if (retryFocus != null) Modifier.focusRequester(retryFocus) else Modifier,
+                ) {
                     Text(text = stringResource(R.string.state_retry), style = NovumType.ButtonLg)
                 }
             }
@@ -301,7 +308,11 @@ internal fun EpisodeStrip(
         LaunchedEffect(requestContextFocus, selectedEpisodeId) {
             val index = episodes.indexOfFirst { it.id == selectedEpisodeId }
             if (requestContextFocus && index >= 0) {
-                stripListState.scrollToItem(index)
+                // Wait for the restored LazyRow viewport before deciding to move it.
+                withFrameNanos { }
+                if (stripListState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    stripListState.scrollToItem(index)
+                }
                 repeat(3) {
                     withFrameNanos { }
                     if (runCatching { contextFocus.requestFocus() }.getOrDefault(false)) {

@@ -110,12 +110,12 @@ fun HomeScreen(
     var isHomeResumed by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
     }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
                     isHomeResumed = true
-                    viewModel.refresh()
+                    viewModel.onResumed()
                 }
                 androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
@@ -413,8 +413,51 @@ fun HomeContent(
 
     // 首焦落点：Hero 播放按钮 → 继续观看第一卡 → 第一个分类行首卡；
     // 静默刷新不递增 focusEpoch，避免网络返回时抢走用户焦点。
-    val fallbackToResume = displayEntry == null
-    val fallbackToLatest = displayEntry == null && feed.resume == null
+    val resume = feed.resume?.takeIf { it.items.isNotEmpty() }
+    val latest = remember(feed.latest) { feed.latest.filter { it.items.isNotEmpty() } }
+    val fallbackToResume = presented == null
+    val fallbackToLatest = presented == null && resume == null
+
+    // Save the originating row as well as the card. The same title can occur in several rows,
+    // and a resume card links to a series whose ID differs from the episode on the card.
+    var openedRow by rememberSaveable { mutableStateOf<String?>(null) }
+    var openedCard by rememberSaveable { mutableStateOf<String?>(null) }
+    // Read the saved target on re-entry only. A click must not move the outgoing screen.
+    var restoring by remember { mutableStateOf(openedRow != null) }
+    val returnKey = openedRow.takeIf { restoring }
+    val returnLibrary = if (returnKey == null) -1 else latest.indexOfFirst { "latest_${it.libraryId}" == returnKey }
+    val returnItems = when {
+        returnKey == null -> null
+        resume != null && returnKey == resume.id -> resume.items
+        else -> latest.getOrNull(returnLibrary)?.items
+    }
+    val returnRequester = remember { FocusRequester() }
+    val returnTarget = returnItems?.let { entries ->
+        HomeRowReturn(
+            index = openedCard?.let { id -> entries.indexOfFirst { it.id == id }.coerceAtLeast(0) },
+            requester = returnRequester,
+            onRestored = {
+                restoring = false
+                openedRow = null
+                openedCard = null
+            },
+        )
+    }
+    if (restoring) {
+        val rowIndex = (if (presented != null) 1 else 0) +
+            if (returnLibrary >= 0) returnLibrary + (if (resume != null) 1 else 0) else 0
+        LaunchedEffect(listState, rowIndex, returnItems != null) {
+            withFrameNanos { }
+            if (returnItems == null) {
+                listState.scrollToItem(0)
+                restoring = false
+                openedRow = null
+                openedCard = null
+            } else if (listState.layoutInfo.visibleItemsInfo.none { it.key == returnKey }) {
+                listState.scrollToItem(rowIndex)
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -439,7 +482,7 @@ fun HomeContent(
             )
         }
 
-        if (displayEntry == null && feed.isEmpty) {
+        if (presented == null && resume == null && latest.isEmpty()) {
             HomeStateView(
                 state = UiState.Empty(), onRetry = onRetry, onReauthenticate = {}, onReturn = {},
                 modifier = Modifier.align(Alignment.Center),
@@ -455,7 +498,7 @@ fun HomeContent(
             // Hero actions have no poster caption below them. Reusing the
             // poster's text budget scrolls an otherwise visible CTA on entry.
             focusBottomMargin = NovumDimens.SafeVertical.takeIf { heroActionsHaveFocus },
-            firstFocus = firstFocus,
+            firstFocus = returnTarget?.requester ?: firstFocus,
             focusEpoch = focusEpoch,
             enter = true,
             backgroundColor = Color.Transparent,
@@ -492,7 +535,7 @@ fun HomeContent(
                     }
                 }
             }
-            feed.resume?.let { resumeRow ->
+            resume?.let { resumeRow ->
                 row(key = resumeRow.id) {
                     HomeSectionRow(
                         row = resumeRow,
@@ -501,9 +544,12 @@ fun HomeContent(
                         firstFocus = firstFocus.takeIf { fallbackToResume },
                         upFocus = firstFocus.takeIf { presented != null },
                         resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
+                        returnTarget = returnTarget.takeIf { returnKey == resumeRow.id },
                         // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
                         // 电影条目照旧走普通详情
                         onEntryClick = { entry ->
+                            openedRow = resumeRow.id
+                            openedCard = entry.id
                             val seriesId = entry.seriesId
                             if (seriesId != null && onOpenSeriesResume != null) {
                                 onOpenSeriesResume(seriesId)
@@ -515,14 +561,25 @@ fun HomeContent(
                 }
             }
             rows(
-                count = feed.latest.size,
-                key = { index -> "latest_${feed.latest[index].libraryId}" },
+                count = latest.size,
+                key = { index -> "latest_${latest[index].libraryId}" },
                 contentType = { "library-row" },
             ) { _, index ->
+                val library = latest[index]
+                val rowKey = "latest_${library.libraryId}"
                 HomeLatestSection(
-                    row = feed.latest[index],
-                    onOpenDetail = onOpenDetail,
-                    onOpenLibrary = onOpenLibrary,
+                    row = library,
+                    onOpenDetail = { entry ->
+                        openedRow = rowKey
+                        openedCard = entry.id
+                        onOpenDetail(entry.seriesId ?: entry.id)
+                    },
+                    onOpenLibrary = { id, name ->
+                        openedRow = rowKey
+                        openedCard = null
+                        onOpenLibrary(id, name)
+                    },
+                    returnTarget = returnTarget.takeIf { returnKey == rowKey },
                     firstFocus = firstFocus.takeIf { fallbackToLatest && index == 0 },
                 )
             }

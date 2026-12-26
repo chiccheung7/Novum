@@ -206,11 +206,11 @@ internal fun ActionRow(
         key("favorite") {
             NovumFavoriteButton(
                 contentDescription = stringResource(
-                    if (data.isFavorite) R.string.detail_favorited else R.string.detail_favorite,
+                    if (data.isFavorite == true) R.string.detail_favorited else R.string.detail_favorite,
                 ),
                 onClick = onToggleFavorite,
                 size = actionHeight,
-                selected = data.isFavorite,
+                selected = data.isFavorite == true,
             )
         }
         key("played") {

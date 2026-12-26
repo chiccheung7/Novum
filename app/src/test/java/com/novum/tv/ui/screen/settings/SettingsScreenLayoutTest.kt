@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
@@ -225,17 +226,16 @@ class SettingsScreenLayoutTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, 2f)) {
                 CompositionLocalProvider(LocalNovumTabNavigation provides tabNavigation) {
                     NovumTheme {
-                        NovumContentScaffold(
-                            modifier = Modifier.requiredSize(432.dp, 450.dp),
-                            contentHorizontalPadding = 0.dp,
-                            bottomPadding = 0.dp,
-                        ) {
+                        // 150% UI uses a 640 × 360 dp canvas. The sidebar only gets
+                        // 32% of the width remaining after the scaffold's safe area.
+                        NovumContentScaffold(modifier = Modifier.requiredSize(640.dp, 360.dp)) {
                             SettingsCategoryHub(
                                 nativeFeaturesAvailable = true,
                                 selectedSection = SettingsSection.Team,
                                 sectionFocusers = sectionFocusers,
                                 onSectionFocused = {},
                                 contentFocus = contentFocus,
+                                modifier = Modifier.fillMaxWidth(0.32f),
                             )
                         }
                     }
@@ -257,6 +257,9 @@ class SettingsScreenLayoutTest {
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
             composeRule.runOnIdle {
                 assertTrue("${section.name} label must fit at large font scale", !layouts.single().hasVisualOverflow)
+                if (section == SettingsSection.Appearance) {
+                    assertTrue("The long label must exercise wrapping", layouts.single().lineCount > 1)
+                }
             }
         }
     }

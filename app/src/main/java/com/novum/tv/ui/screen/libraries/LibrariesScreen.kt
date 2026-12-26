@@ -8,15 +8,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -26,6 +34,7 @@ import com.novum.tv.core.state.UiState
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.ui.component.COLUMN_BOTTOM_SETTLE_DEAD_ZONE
 import com.novum.tv.ui.component.LANDSCAPE_ASPECT
+import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumContentScaffold
 import com.novum.tv.ui.component.NovumGridFocusScrollScope
@@ -56,6 +65,9 @@ fun LibrariesScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val firstFocus = remember { FocusRequester() }
+    // 目录离开较久后会重新加载，保留原视口和打开的库，避免加载骨架销毁它们。
+    val gridState = rememberLazyGridState()
+    var openedLibraryId by rememberSaveable { mutableStateOf<String?>(null) }
 
     // 全出血宿主（与首页同款）：首列安全边距由网格 contentPadding 自管；
     // 底部归网格 contentPadding 持有（宿主 bottomPadding=0，避免 54dp 死区）
@@ -82,12 +94,33 @@ fun LibrariesScreen(
                 )
 
                 is UiState.Success -> {
-                    // 首焦只在库卡到位后绑定。
-                    NovumInitialFocus(firstFocus)
+                    val libraries = current.data
+                    val navigation = LocalNovumTabNavigation.current
+                    // 点击时记下库 ID，下次进入目录时再定位，避免离场动画中抢焦点。
+                    val entryIndex = remember(libraries) {
+                        if (openedLibraryId == null || navigation?.retainHeaderFocus == true) 0
+                        else libraries.indexOfFirst { it.id == openedLibraryId }.coerceAtLeast(0)
+                    }
+                    var ready by remember(libraries) { mutableStateOf(openedLibraryId == null) }
+                    LaunchedEffect(libraries, gridState) {
+                        if (ready || libraries.isEmpty()) return@LaunchedEffect
+                        withFrameNanos { }
+                        if (gridState.layoutInfo.visibleItemsInfo.none { it.key == libraries[entryIndex].id }) {
+                            gridState.scrollToItem(entryIndex)
+                        }
+                        ready = true
+                    }
+                    // 目录重排时目标可能尚未组合，先定位视口再向顶栏注册和请求焦点。
+                    if (ready) NovumInitialFocus(firstFocus, key = libraries)
                     LibraryGrid(
-                        libraries = current.data,
+                        libraries = libraries,
                         firstFocus = firstFocus,
-                        onOpenLibrary = onOpenLibrary,
+                        onOpenLibrary = { id, name ->
+                            openedLibraryId = id
+                            onOpenLibrary(id, name)
+                        },
+                        initialIndex = entryIndex,
+                        gridState = gridState,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -104,9 +137,12 @@ internal fun LibraryGrid(
     firstFocus: FocusRequester,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     modifier: Modifier = Modifier,
+    initialIndex: Int = 0,
+    gridState: LazyGridState = rememberLazyGridState(),
 ) {
-    val gridState = rememberLazyGridState()
     NovumTabScrollBinding(gridState)
+    // 返回定位完成后，顶栏向下仍从第一张卡进入。
+    var entryIndex by remember(libraries, initialIndex) { mutableIntStateOf(initialIndex) }
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val gap = NovumDimens.CardGap
         val contentWidth = maxWidth - NovumDimens.SafeHorizontal * 2
@@ -155,8 +191,10 @@ internal fun LibraryGrid(
                         aspectRatio = LANDSCAPE_ASPECT,
                         imageUrl = library.imageUrl,
                         onClick = { onOpenLibrary(library.id, library.name) },
-                        modifier = if (index == 0) {
-                            Modifier.focusRequester(firstFocus)
+                        modifier = if (index == entryIndex) {
+                            Modifier.focusRequester(firstFocus).onFocusChanged {
+                                if (it.hasFocus) entryIndex = 0
+                            }
                         } else {
                             Modifier
                         },

@@ -9,6 +9,7 @@ import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import java.lang.reflect.Proxy
@@ -69,6 +70,37 @@ class EngineTrackContinuityTest {
         assertEquals(listOf(0), next.parameters.overrides[audio.mediaTrackGroup]?.trackIndices)
         repeat(3) { assertTrue(continuity.restore(next.player)) }
         assertEquals(2, next.writes)
+
+        // A retry can reuse the exact plan but replace both the item and its track groups.
+        next.onWrite = null
+        next.item = mediaItem(requireNotNull(next.player.activePlaybackPlan()))
+        val refreshed = group("refreshed", listOf(audio.getTrackFormat(1), audio.getTrackFormat(0)), 0)
+        next.tracks = Tracks(listOf(refreshed))
+        assertFalse(continuity.restore(next.player))
+        applyRememberedAudio(next.player, ItemPlaybackPrefsStore.ItemPrefs(
+            itemId = "movie", audioTrack = ItemPlaybackPrefsStore.TrackRef("A", audio.getTrackFormat(0).language),
+        ))
+        assertEquals(listOf(1), next.parameters.overrides[refreshed.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun closingSubtitlesWhileWaitingForTheBilingualTrackStillAllowsAudioRestoration() {
+        val old = FakePlayer(Tracks(listOf(
+            group("old-audio", listOf(audio("English", "en", 6)), 0),
+            group("old-text", listOf(text("中英双语", "zh")), 0),
+        )))
+        val next = FakePlayer(Tracks(listOf(group("early", listOf(text("English", "en")), 0))))
+        val continuity = EngineTrackContinuity()
+        continuity.capture(old.player)
+        assertTrue(continuity.restore(next.player))
+        assertEquals(0, next.writes)
+        continuity.onManualSelection(next.player, isText = true)
+        next.parameters = next.parameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        val audio = group("new-audio", listOf(audio("English", "eng", 6)), -1)
+        next.tracks = Tracks(listOf(audio, group("late", listOf(text("中英双语", "zh")), -1)))
+        assertTrue(continuity.restore(next.player))
+        assertTrue(C.TRACK_TYPE_TEXT in next.parameters.disabledTrackTypes)
+        assertEquals(setOf(audio.mediaTrackGroup), next.parameters.overrides.keys)
     }
 
     @Test

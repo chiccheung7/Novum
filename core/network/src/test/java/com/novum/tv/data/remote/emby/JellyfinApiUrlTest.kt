@@ -71,7 +71,7 @@ class JellyfinApiUrlTest {
             assertEquals("Cinema", api.views("viewer").Items.single().Name)
             api.items("viewer", searchTerm = "A & B")
             api.resume("viewer")
-            assertTrue(api.addFavorite("viewer", "film").IsFavorite)
+            assertEquals(true, api.addFavorite("viewer", "film").IsFavorite)
             api.removeFavorite("viewer", "film")
             holder.update(account.copy(serviceKind = ServiceKind.Emby))
             factory.api(account.server).views("viewer")

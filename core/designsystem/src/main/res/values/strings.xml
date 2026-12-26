@@ -89,6 +89,7 @@
     <string name="detail_episodes">选集</string>
     <string name="detail_no_episodes">暂无分集</string>
     <string name="detail_episodes_failed">剧集列表加载失败</string>
+    <string name="detail_episodes_loading">正在加载分集…</string>
     <string name="detail_favorite_failed">收藏操作失败，请稍后重试</string>
     <string name="detail_status_continuing">连载中</string>
     <string name="detail_status_ended">已完结</string>
@@ -131,7 +132,7 @@
     <string name="detail_season_unplayed">%1$d 集未看</string>
     <string name="detail_played_toast">已标为已看</string>
     <string name="detail_unplayed_toast">已标为未看</string>
-    <string name="detail_played_failed">已看操作失败，请稍后重试</string>
+    <string name="detail_played_failed">观看状态或进度未能完整保存，请稍后重试</string>
 
     <!-- 播放 -->
     <string name="player_unknown_title">正在播放</string>
@@ -282,6 +283,7 @@
     <string name="settings_logout_confirm">确认退出</string>
     <string name="settings_logging_out">正在退出…</string>
     <string name="settings_logout_failed">退出失败，请重试</string>
+    <string name="settings_save_failed">设置未能保存，请重试</string>
     <string name="settings_state_on">开</string>
     <string name="settings_state_off">关</string>
 

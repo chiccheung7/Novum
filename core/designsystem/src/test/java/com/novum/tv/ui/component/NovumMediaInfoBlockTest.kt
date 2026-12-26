@@ -3,9 +3,11 @@ package com.novum.tv.ui.component
 import android.content.Context
 import android.graphics.Color
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
@@ -21,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
@@ -158,6 +161,35 @@ class NovumMediaInfoBlockTest {
         composeRule.waitForIdle()
         awaitLogoDisplayed()
         composeRule.onNodeWithText("测试作品").assertDoesNotExist()
+    }
+
+    @Test
+    fun cachedReplacementSettlesOnDeliveryAndCancelsTheOutgoingLogoFade() {
+        val logo = mutableStateOf(PENDING_LOGO_URL)
+        val loaded = mutableMapOf<String, Long>()
+        val settled = mutableListOf<Pair<String, Long>>()
+        composeRule.setContent {
+            val url = logo.value
+            NovumImage(
+                url = url, contentDescription = "Logo", modifier = Modifier.size(160.dp, 50.dp),
+                requestSize = IntSize(320, 100),
+                onLoadState = { if (it) loaded[url] = composeRule.mainClock.currentTime },
+                onSettled = { if (it) settled += url to composeRule.mainClock.currentTime },
+            )
+        }
+        composeRule.waitUntil(5_000) { pendingLogoStarted.isCompleted }
+        composeRule.mainClock.autoAdvance = false
+        pendingLogoGate.complete(Unit)
+        composeRule.waitUntil(5_000) { PENDING_LOGO_URL in loaded }
+        composeRule.mainClock.advanceTimeBy(100)
+        assertTrue(settled.isEmpty())
+        composeRule.runOnIdle { logo.value = VALID_LOGO_URL }
+        composeRule.mainClock.advanceTimeBy(64)
+        composeRule.waitUntil(5_000) { VALID_LOGO_URL in loaded }
+        val expected = listOf(VALID_LOGO_URL to loaded.getValue(VALID_LOGO_URL))
+        assertEquals(expected, settled)
+        composeRule.mainClock.advanceTimeBy(600)
+        assertEquals(expected, settled)
     }
 
     @Test

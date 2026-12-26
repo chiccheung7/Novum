@@ -97,11 +97,9 @@ fun PosterGrid(
     var lastCardFocus by remember { mutableStateOf(firstFocus) }
     var focusedIndex by remember { mutableIntStateOf(-1) }
     var returnedToTopAfterBack by remember { mutableStateOf(false) }
-    // A repeat key can arrive while LazyGrid is still animating the previous
-    // bring-into-view request. Keep a requester per stable media id so the
-    // repeat path can compose the next item, move the viewport immediately,
-    // then restore focus on that item in the same frame.
-    val itemFocus = remember { mutableMapOf<String, FocusRequester>() }
+    // Only mounted cells own requesters. Scrolling through a large library must not
+    // retain one for every poster ever visited. Resolve repeat targets after layout.
+    val itemFocus = remember { LazyItemFocus() }
     val navigationScope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
     var pendingNavigationIndex by remember { mutableStateOf<Int?>(null) }
@@ -161,11 +159,8 @@ fun PosterGrid(
         else items.indexOfFirst { it.id == returnItemId }.takeIf { it >= 0 }
                 ?: returnContentIndex.coerceIn(0, items.lastIndex.coerceAtLeast(0))
     }
-    val returnTargetId = items.getOrNull(returnTargetIndex)?.id
-    val returnTargetRequester = remember(returnTargetIndex, returnTargetId) {
-        if (returnTargetIndex == 0 || returnTargetId == null) firstFocus
-        else itemFocus.getOrPut(returnTargetId) { FocusRequester() }
-    }
+    val returnFocus = remember { FocusRequester() }
+    val returnTargetRequester = if (returnTargetIndex == 0) firstFocus else returnFocus
     val tabNavigation = LocalNovumTabNavigation.current
     val returnFocusOwner = remember { Any() }
     DisposableEffect(tabNavigation, lifecycleOwner, suppressInitialFocus, returnTargetRequester, focusOnEnter, items.isNotEmpty()) {
@@ -252,7 +247,8 @@ fun PosterGrid(
         // 卡宽按内容区宽减去列间距后均分，保证网格左右边缘与页头对齐。
         val cardWidth = mediaCardWidth(contentWidth)
         // 卡高 = 2:3 海报高 + 文字区（标题/元数据）；出血按实际卡尺寸反推
-        val cardHeight = cardWidth / POSTER_ASPECT + NovumDimens.CardTextBlockMaxHeight(1)
+        val captionHeight = density.mediaCardCaptionHeight()
+        val cardHeight = cardWidth / POSTER_ASPECT + captionHeight
         // 出血按实际卡片的最大边计算。
         val bleed = NovumFocusTokens.bleed(
             if (cardWidth > cardHeight) cardWidth else cardHeight,
@@ -268,7 +264,7 @@ fun PosterGrid(
         // 纵横两轴的焦点补滚由内建 bring-into-view 完成。
         NovumGridFocusScrollScope(
             topMargin = bleed,
-            bottomMargin = NovumDimens.CardImageToTextGap + NovumDimens.CardTextBlockMaxHeight(1) + bleed +
+            bottomMargin = captionHeight + bleed +
                 // 落地回摆死区余量（冻结点允许多沉一个死区，文字不被裁）
                 COLUMN_BOTTOM_SETTLE_DEAD_ZONE,
         ) {
@@ -318,7 +314,13 @@ fun PosterGrid(
                                 }
                                 val targetContentIndex = when (event.key) {
                                     Key.DirectionUp -> currentContentIndex - columns
-                                    Key.DirectionDown -> currentContentIndex + columns
+                                    Key.DirectionDown -> {
+                                        // A short final row still has a reachable nearest column. At its
+                                        // bottom edge, holding Down must not walk sideways to the last item.
+                                        if (currentContentIndex / columns < items.lastIndex / columns) {
+                                            minOf(currentContentIndex + columns, items.lastIndex)
+                                        } else currentContentIndex
+                                    }
                                     Key.DirectionLeft ->
                                         if (currentContentIndex >= 0 && currentContentIndex % columns > 0) {
                                             currentContentIndex - 1
@@ -337,11 +339,7 @@ fun PosterGrid(
                                     targetContentIndex != currentContentIndex
                                 ) {
                                     val targetLayoutIndex = targetContentIndex + headerOffset
-                                    val targetRequester = if (targetContentIndex == 0) {
-                                        firstFocus
-                                    } else {
-                                        itemFocus.getOrPut(items[targetContentIndex].id) { FocusRequester() }
-                                    }
+                                    val targetId = items[targetContentIndex].id
                                     navigationJob?.cancel()
                                     pendingNavigationIndex = targetLayoutIndex
                                     navigationJob = navigationScope.launch {
@@ -359,9 +357,7 @@ fun PosterGrid(
                                         }
                                         repeat(5) {
                                             withFrameNanos { }
-                                            if (runCatching { targetRequester.requestFocus() }
-                                                    .getOrDefault(false)
-                                            ) return@launch
+                                            if (itemFocus.requestFocus(targetId)) return@launch
                                         }
                                     }
                                 }
@@ -397,9 +393,7 @@ fun PosterGrid(
                     // 同构网格：显式 contentType 让 LazyGrid 跨页复用槽位
                     contentType = { _, _ -> "poster-grid-item" },
                 ) { index, item ->
-                    val itemRequester = if (index == 0) firstFocus else remember(item.id) {
-                        itemFocus.getOrPut(item.id) { FocusRequester() }
-                    }
+                    val itemRequester = itemFocus.rememberRequester(item.id, firstFocus.takeIf { index == 0 })
                     NovumCard(
                         title = item.title,
                         subtitle = item.subtitle,
@@ -436,7 +430,8 @@ fun PosterGrid(
                                 }
                                 else if (focusedIndex == layoutIndex) focusedIndex = -1
                             }
-                            .focusRequester(itemRequester),
+                            .focusRequester(itemRequester)
+                            .then(if (index != 0 && index == returnTargetIndex) Modifier.focusRequester(returnFocus) else Modifier),
                     )
                 }
                 if (onRetryLoadMore != null) {

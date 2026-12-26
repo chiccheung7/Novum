@@ -7,6 +7,7 @@ import androidx.navigation.toRoute
 import android.content.Context
 import com.novum.tv.core.common.feedback.ToastSink
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.log.NovumLogger
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.result.runCatchingSuspend
@@ -238,6 +239,7 @@ class DetailViewModel @Inject constructor(
     private var seasonsJob: Job? = null
     private var refreshJob: Job? = null
     private var hasResumed = false
+    private var confirmedFavoriteRevision = 0
 
     /** 分集加载任务：连续切季时取消旧请求，避免旧季结果覆盖新季。 */
     private var episodesJob: Job? = null
@@ -354,20 +356,21 @@ class DetailViewModel @Inject constructor(
         }
     }
 
-    /** 首次 RESUME 已由 init 加载；离开详情再返回时静默同步观看状态。 */
+    /** 首次 RESUME 已由 init 加载，离开详情再返回时静默同步观看和收藏状态。 */
     fun onResume() {
         if (hasResumed) refreshWatchState()
         hasResumed = true
     }
 
-    /** 保留页面、选季/选集与收藏，只同步播放后可能变化的观看数据。 */
-    fun refreshWatchState() {
+    /** 保留页面与选季、选集，返回时也同步从演职员作品页等入口修改的收藏。 */
+    fun refreshWatchState(syncFavorite: Boolean = true) {
         val snapshot = _state.value
         val data = snapshot.data ?: return
         if (snapshot.playedBusy) return
         val seasonId = snapshot.selectedSeasonId
         val episodeRequest = episodesEpoch
         val rememberedVersionEpoch = versionEpoch
+        val favoriteRevision = confirmedFavoriteRevision
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             coroutineScope {
@@ -393,6 +396,11 @@ class DetailViewModel @Inject constructor(
                         detail = if (freshDetail is NovumResult.Success) {
                             UiState.Success(
                                 currentData.copy(
+                                    isFavorite = if (!syncFavorite || current.favoriteBusy || favoriteRevision != confirmedFavoriteRevision) {
+                                        currentData.isFavorite
+                                    } else {
+                                        freshDetail.value.isFavorite ?: currentData.isFavorite
+                                    },
                                     played = freshDetail.value.played,
                                     resumePositionMs = freshDetail.value.resumePositionMs,
                                     unplayedCount = freshDetail.value.unplayedCount,
@@ -502,13 +510,15 @@ class DetailViewModel @Inject constructor(
      * 剧集区内联重试：季列表失败重拉整条链，仅分集失败只重拉当前季。
      */
     fun retryEpisodes() {
-        if (_state.value.data?.isSeries != true) return
-        _state.update { it.copy(episodesFailed = false) }
         val snapshot = _state.value
+        if (snapshot.data?.isSeries != true || snapshot.episodesLoading) return
+        _state.update { it.copy(episodesFailed = false, episodesLoading = true) }
         val seasonId = snapshot.selectedSeasonId
-        if (snapshot.seasons.isEmpty()) {
+        // A background watch refresh may have repopulated seasons without resolving the
+        // original failed season selection. Retry the selection as well in that case.
+        if (seasonId == null || snapshot.seasons.none { it.id == seasonId }) {
             launchSeasons()
-        } else if (seasonId != null) {
+        } else {
             launchEpisodes(seasonId)
             // 分集重试顺带重拉季级演职员：上次静默失败时这里可恢复
             launchSeasonCast(seasonId)
@@ -544,29 +554,47 @@ class DetailViewModel @Inject constructor(
         refreshJob?.cancel()
         viewModelScope.launch {
             _state.update { it.copy(playedBusy = true, playedFailed = false) }
-            var failures = 0
-            // 记录真正成功的集 id：失败的集绝不能本地标成目标态——
-            // 否则「部分失败」提示说了失败，界面却显示全标，与服务端不一致。
+            val failed = mutableSetOf<String>()
             val succeeded = mutableSetOf<String>()
+            var unauthorized = false
             // 最多只创建六个协程。取下一集和合并结果都在 Main 上，仓储内部切到 IO。
             val pending = episodes.iterator()
             coroutineScope {
                 repeat(minOf(6, episodes.size)) {
                     launch {
-                        while (pending.hasNext()) {
+                        while (!unauthorized && pending.hasNext()) {
                             val episode = pending.next()
                             if (episode.played == played && episode.progressMs == 0L) continue
-                            when (repository.setPlayedAndResetProgress(episode.id, played)) {
+                            when (val result = repository.setPlayedAndResetProgress(episode.id, played)) {
                                 is NovumResult.Success -> succeeded += episode.id
-                                else -> failures += 1
+                                is NovumResult.Failure -> {
+                                    failed += episode.id
+                                    if (result.error is NovumError.Unauthorized) unauthorized = true
+                                }
                             }
                         }
                     }
                 }
             }
-            // 先合并成功项，再按全部分集的最终观看状态计数。原本未看但有进度的集
-            // 清零失败时仍然未看，不能因为不在 succeeded 中就漏计。
-            val newUnplayed = episodes.count { ep -> if (ep.id in succeeded) !played else !ep.played }
+            if (unauthorized) {
+                _state.update { it.copy(playedBusy = false, playedFailed = true) }
+                return@launch
+            }
+            // 标记和清零是两次写入。整季只补查一次，仅核对失败项，保留已确认的成功项。
+            val verified = if (failed.isNotEmpty() && seasonId != null) {
+                repository.episodes(itemId, seasonId).valueOrNull().orEmpty()
+                    .filter { it.id in failed }.associateBy { it.id }
+            } else {
+                emptyMap()
+            }
+            fun reconcile(ep: Episode): Episode {
+                if (ep.id in succeeded) return ep.copy(played = played, progressMs = 0L)
+                val fresh = verified[ep.id] ?: return ep
+                return ep.copy(played = fresh.played, progressMs = fresh.progressMs)
+            }
+            val newUnplayed = episodes.count { ep ->
+                if (ep.id in succeeded) !played else !(verified[ep.id]?.played ?: ep.played)
+            }
             fun applyResult(current: DetailUiState, detail: UiState<MediaDetail>): DetailUiState {
                 val seasonIndex = episodes.firstOrNull()?.seasonIndex
                 val seasons = if (seasonId == null && seasonIndex == null) {
@@ -579,13 +607,7 @@ class DetailViewModel @Inject constructor(
                 }
                 return current.copy(
                     playedBusy = false,
-                    episodes = current.episodes.map { ep ->
-                        if (ep.id in succeeded) {
-                            ep.copy(played = played, progressMs = 0L)
-                        } else {
-                            ep
-                        }
-                    },
+                    episodes = current.episodes.map(::reconcile),
                     seasons = seasons,
                     detail = detail,
                 )
@@ -619,11 +641,11 @@ class DetailViewModel @Inject constructor(
             toast.show(
                 appContext.getString(
                     when {
-                        failures > 0 -> R.string.toast_mark_season_partial
+                        failed.isNotEmpty() -> R.string.toast_mark_season_partial
                         played -> R.string.toast_mark_season_watched
                         else -> R.string.toast_mark_season_unwatched
                     },
-                    failures,
+                    failed.size,
                 ),
             )
         }
@@ -633,11 +655,12 @@ class DetailViewModel @Inject constructor(
     fun toggleFavorite() {
         val item = _state.value.data ?: return
         if (_state.value.favoriteBusy) return
-        val target = !item.isFavorite
+        val target = item.isFavorite != true
+        _state.update { it.copy(favoriteBusy = true, favoriteFailed = false) }
         viewModelScope.launch {
-            _state.update { it.copy(favoriteBusy = true, favoriteFailed = false) }
             when (val result = repository.setFavorite(item.id, target)) {
                 is NovumResult.Success -> {
+                    confirmedFavoriteRevision++
                     _state.update { current ->
                         val data = current.data
                         current.copy(
@@ -750,6 +773,8 @@ class DetailViewModel @Inject constructor(
 
                 is NovumResult.Failure -> {
                     _state.update { it.copy(playedBusy = false, playedFailed = true) }
+                    // 即使进度清零失败，服务器也可能已接受观看标记。
+                    if (result.error !is NovumError.Unauthorized) refreshWatchState(syncFavorite = false)
                 }
             }
         }

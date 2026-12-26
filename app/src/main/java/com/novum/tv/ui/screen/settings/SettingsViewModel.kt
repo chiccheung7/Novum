@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /** 「界面大小」可选档位（0.85 = 更紧凑，1.5 = 大画布电视恢复设计尺寸）。 */
@@ -79,6 +80,12 @@ class SettingsViewModel @Inject constructor(
     private var homeHeroSourcesJob: Job? = null
     private var homeHeroSourcesOwner: SessionSnapshot? = null
 
+    /** 栏目保存后，旧请求已无法代表最新列表。普通加载和连续重试仍复用在途请求。 */
+    fun onHomeCollectionsChanged() {
+        homeHeroSourcesJob?.cancel()
+        loadHomeHeroSources(retry = true)
+    }
+
     fun loadHomeHeroSources(retry: Boolean = false) {
         val owner = sessionHolder.capture()
         if (homeHeroSourcesOwner !== owner) {
@@ -93,7 +100,7 @@ class SettingsViewModel @Inject constructor(
         _homeHeroSources.value = UiState.Loading
         homeHeroSourcesJob = viewModelScope.launch {
             val result = runCatchingSuspend { mediaRepository?.libraries() }
-            if (sessionHolder.capture() !== owner) return@launch
+            if (!isActive || sessionHolder.capture() !== owner) return@launch
             result.onSuccess { response ->
                 when (response) {
                     is NovumResult.Success -> {
@@ -160,8 +167,9 @@ class SettingsViewModel @Inject constructor(
 
     /** 切换「音频直通」。 */
     fun setAudioPassthrough(enabled: Boolean) {
-        update { it.copy(audioPassthrough = enabled) }
-        toastPref(R.string.settings_audio_passthrough, enabled)
+        update(onSaved = { toastPref(R.string.settings_audio_passthrough, enabled) }) {
+            it.copy(audioPassthrough = enabled)
+        }
     }
 
     /** 字幕语言偏好，下一次起播生效。 */
@@ -180,8 +188,9 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setSubtitleEnabled(enabled: Boolean) {
-        update { it.copy(subtitleEnabledByDefault = enabled) }
-        toastPref(R.string.settings_subtitle_default, enabled)
+        update(onSaved = { toastPref(R.string.settings_subtitle_default, enabled) }) {
+            it.copy(subtitleEnabledByDefault = enabled)
+        }
     }
 
     fun setAutoSkipMarkers(enabled: Boolean) {
@@ -244,8 +253,9 @@ class SettingsViewModel @Inject constructor(
 
     /** 弹幕开关（UHDNOW 原生能力；播放抽屉的即时调节也写回同一存储）。 */
     fun setDanmuEnabled(enabled: Boolean) {
-        update { it.copy(danmuEnabled = enabled) }
-        toastPref(R.string.danmu_enabled, enabled)
+        update(onSaved = { toastPref(R.string.danmu_enabled, enabled) }) {
+            it.copy(danmuEnabled = enabled)
+        }
     }
 
     /**
@@ -270,11 +280,16 @@ class SettingsViewModel @Inject constructor(
 
     /** 统一的写回入口：所有设置变更都走 DataStore 事务。 */
     private fun update(
+        onSaved: () -> Unit = {},
         transform: (AppSettings) -> AppSettings,
     ) {
         viewModelScope.launch {
             runCatchingSuspend { settingsRepository.update(transform) }
-                .onFailure { logger.w(TAG, "设置写入失败", it) }
+                .onSuccess { onSaved() }
+                .onFailure {
+                    logger.w(TAG, "设置写入失败", it)
+                    toast.show(appContext.getString(R.string.settings_save_failed))
+                }
         }
     }
 

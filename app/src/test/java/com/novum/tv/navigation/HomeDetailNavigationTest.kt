@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -43,8 +44,10 @@ import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
+import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
+import com.novum.tv.model.HomeRow
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.Season
 import com.novum.tv.testing.FakeSettingsRepository
@@ -91,6 +94,23 @@ class HomeDetailNavigationTest {
         verifyHeroDetailTransition(isSeries = true)
     }
 
+    @Test
+    fun seriesDetailReturnsToTheInvokingEpisodeInsteadOfTheHero() {
+        mount(isSeries = true, resume = HomeRow(HOME_ROW_RESUME, listOf(
+            HomeEntry("other", "电影"), HomeEntry("episode", "续播剧集", seriesId = "hero"),
+        )))
+        composeRule.mainClock.autoAdvance = true
+        val episode = composeRule.onNodeWithContentDescription("续播剧集")
+        episode.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("home-destination").assertDoesNotExist()
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused()
+        composeRule.runOnIdle { backDispatcher.onBackPressed() }
+        composeRule.onNodeWithTag("detail-destination").assertDoesNotExist()
+        episode.assertIsDisplayed().assertIsFocused()
+        composeRule.runOnIdle { assertEquals(0, playbackRequests) }
+    }
+
     private fun verifyHeroDetailTransition(isSeries: Boolean) {
         mount(isSeries)
         val detail = composeRule.onNodeWithText("详情")
@@ -130,7 +150,7 @@ class HomeDetailNavigationTest {
         composeRule.onNodeWithText("立即播放").assertIsDisplayed().assertIsFocused()
     }
 
-    private fun mount(isSeries: Boolean) {
+    private fun mount(isSeries: Boolean, resume: HomeRow? = null) {
         val type = if (isSeries) "Series" else "Movie"
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String) = NovumResult.Success(detailFixture(type))
@@ -175,7 +195,7 @@ class HomeDetailNavigationTest {
                                     HomeContent(
                                         feed = HomeFeed(
                                             hero = listOf(HomeEntry("hero", "首页推荐", type = type)),
-                                            resume = null,
+                                            resume = resume,
                                             nextUp = null,
                                             latest = emptyList(),
                                         ),

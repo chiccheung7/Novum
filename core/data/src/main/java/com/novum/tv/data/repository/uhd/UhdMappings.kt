@@ -27,7 +27,8 @@ internal fun JsonObject.requiredText(key: String): String = text(key) ?: throw S
 internal fun JsonObject.int(key: String): Int? = (get(key) as? JsonPrimitive)?.intOrNull
 internal fun JsonObject.long(key: String): Long? = (get(key) as? JsonPrimitive)?.longOrNull
 internal fun JsonObject.number(key: String): Double? = (get(key) as? JsonPrimitive)?.doubleOrNull
-internal fun JsonObject.flag(key: String): Boolean = (get(key) as? JsonPrimitive)?.booleanOrNull == true
+internal fun JsonObject.flagOrNull(key: String): Boolean? = (get(key) as? JsonPrimitive)?.booleanOrNull
+internal fun JsonObject.flag(key: String): Boolean = flagOrNull(key) == true
 /** A completed item starts a rewatch at zero even if the server retains its last position. */
 internal fun JsonObject.resumePositionMs(): Long =
     if (flag("played")) 0L else (long("position_ms") ?: 0L).coerceAtLeast(0L)

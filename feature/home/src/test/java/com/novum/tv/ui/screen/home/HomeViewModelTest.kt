@@ -5,6 +5,7 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.AuthRepository
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.repository.ProgressiveHomeFeed
 import com.novum.tv.model.Episode
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
@@ -46,6 +47,86 @@ class HomeViewModelTest {
 
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun previewIsInteractiveAndCompletionPreservesFavoritesAndFocus() = runTest {
+        val complete = CompletableDeferred<NovumResult<HomeFeed>>()
+        var previewReads = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                previewReads++
+                onPreview(testFeed().copy(latest = emptyList()))
+                return complete.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        assertTrue(successFeed(vm).latest.isEmpty())
+        assertEquals(1, vm.focusEpoch.value)
+        vm.toggleFavorite(successFeed(vm).hero.single())
+        runCurrent()
+        complete.complete(NovumResult.Success(testFeed()))
+        advanceUntilIdle()
+        assertTrue(successFeed(vm).hero.single().isFavorite)
+        assertEquals(testFeed().latest, successFeed(vm).latest)
+        assertEquals(1, vm.focusEpoch.value)
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(1, previewReads)
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun returnsDuringPreviewWaitForAllLibrariesAndCoalesceIntoOneQuietRefresh() = runTest {
+        val complete = CompletableDeferred<NovumResult<HomeFeed>>()
+        val refresh = CompletableDeferred<NovumResult<HomeFeed>>()
+        var refreshes = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                onPreview(testFeed().copy(latest = emptyList()))
+                return complete.await()
+            }
+
+            override suspend fun feed(): NovumResult<HomeFeed> {
+                refreshes++
+                return refresh.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        repeat(2) {
+            vm.refresh()
+            runCurrent()
+        }
+        assertEquals(0, refreshes)
+        assertTrue(successFeed(vm).latest.isEmpty())
+
+        complete.complete(NovumResult.Success(testFeed()))
+        runCurrent()
+        assertEquals(1, refreshes)
+        assertEquals(testFeed().latest, successFeed(vm).latest)
+        refresh.complete(NovumResult.Failure(NovumError.Network()))
+        advanceUntilIdle()
+        assertEquals(testFeed(), successFeed(vm))
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun lateUnauthorizedFailureClearsAnAlreadyVisiblePreview() = runTest {
+        val complete = CompletableDeferred<NovumResult<HomeFeed>>()
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feed(): NovumResult<HomeFeed> = error("会话失效后不能继续刷新")
+
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                onPreview(testFeed().copy(latest = emptyList()))
+                return complete.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        assertTrue(successFeed(vm).hero.isNotEmpty())
+        vm.refresh()
+        complete.complete(NovumResult.Failure(NovumError.Unauthorized()))
+        advanceUntilIdle()
+        assertTrue((vm.feed.value as UiState.Error).error is NovumError.Unauthorized)
+    }
 
     @Test
     fun favoriteConfirmationSurvivesAnOlderRefreshAndIgnoresRepeatKeys() = runTest {

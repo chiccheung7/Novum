@@ -304,7 +304,7 @@ class PlayerBackNavigationTest {
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
                         nextEpisodeId = null,
                         onOpenEpisode = { _, _, _ -> }, onExit = { exits++ },
-                        audioPassthrough = false, onSetPassthrough = {}, onRetryNextLine = {},
+                        audioPassthrough = false, onSetPassthrough = {},
                         seekBackStepSeconds = backStep.value,
                         seekForwardStepSeconds = forwardStep.value,
                         onSeekBackStepSecondsChanged = { backStep.value = it },

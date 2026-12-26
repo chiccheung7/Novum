@@ -4,9 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumDimens
+import com.novum.tv.ui.theme.NovumType
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -80,3 +82,9 @@ fun mediaRowCardWidth(contentWidth: Dp, aspectRatio: Float): Dp =
     } else {
         minOf((contentWidth.value.takeIf { it.isFinite() && it > 0f } ?: 1f).dp, NovumDimens.CardWidth)
     }
+
+/** Focus targets the image. Reserve the caption beneath it at the current Android font scale. */
+fun Density.mediaCardCaptionHeight(): Dp = NovumDimens.CardImageToTextGap + maxOf(
+    NovumDimens.CardTextBlockMaxHeight(1),
+    NovumType.CardTitle.lineHeight.toDp() + NovumType.Label.lineHeight.toDp(),
+)

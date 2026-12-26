@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -215,16 +216,24 @@ class DetailSectionsTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun narrowLargeTextEpisodeErrorKeepsTheRetryLabelComplete() {
         var retries = 0
+        val retrying = mutableStateOf(false)
+        val recovered = mutableStateOf(false)
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
                 NovumTheme {
                     Box(Modifier.width(400.dp)) {
                         EpisodeStrip(
-                            episodes = emptyList(), episodesEmpty = false, episodesFailed = true,
-                            firstUnplayedId = null, anchorEpisodeId = null, selectedEpisodeId = null,
+                            episodes = if (recovered.value) listOf(Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = null)) else emptyList(),
+                            episodesEmpty = false, episodesFailed = !retrying.value && !recovered.value,
+                            episodesLoading = retrying.value, requestContextFocus = retrying.value || recovered.value,
+                            firstUnplayedId = null, anchorEpisodeId = null, selectedEpisodeId = if (recovered.value) "e1" else null,
                             logoUrl = null, episodeFocus = remember { FocusRequester() },
-                            contextFocus = remember { FocusRequester() }, onCardClick = {}, onRetry = { retries++ },
+                            contextFocus = remember { FocusRequester() }, onCardClick = {},
+                            onRetry = {
+                                retries++
+                                retrying.value = true
+                            },
                         )
                     }
                 }
@@ -235,8 +244,16 @@ class DetailSectionsTest {
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         assertTrue(layouts.isNotEmpty())
         assertFalse("错误提示不能把重试按钮文字挤到零宽度", layouts.any { it.hasVisualOverflow })
-        composeRule.onNode(hasText("重试") and hasClickAction()).performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.runOnIdle { assertTrue(retries == 1) }
+        composeRule.onNode(hasText("重试") and hasClickAction()).performSemanticsAction(SemanticsActions.RequestFocus)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("重试").assertIsDisplayed().assertIsNotEnabled().assertIsFocused()
+        composeRule.onNodeWithText("正在加载分集…").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(1, retries)
+            retrying.value = false
+            recovered.value = true
+        }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsDisplayed().assertIsFocused()
     }
 
     @Test
@@ -270,13 +287,14 @@ class DetailSectionsTest {
 
     @Test
     fun loadingEpisodesDoesNotShowTheEmptySeasonMessage() {
+        val loading = mutableStateOf(true)
         composeRule.setContent {
             NovumTheme {
                 EpisodeStrip(
                     episodes = emptyList(),
                     episodesEmpty = true,
                     episodesFailed = false,
-                    episodesLoading = true,
+                    episodesLoading = loading.value,
                     firstUnplayedId = null,
                     anchorEpisodeId = null,
                     selectedEpisodeId = null,
@@ -291,6 +309,9 @@ class DetailSectionsTest {
 
         composeRule.onNodeWithText("暂无分集").assertDoesNotExist()
         composeRule.onNodeWithText("加载失败", substring = true).assertDoesNotExist()
+        composeRule.runOnIdle { loading.value = false }
+        composeRule.onNodeWithText("暂无分集").assertIsDisplayed()
+        composeRule.onNodeWithText("重试").assertDoesNotExist()
     }
 
     @Test

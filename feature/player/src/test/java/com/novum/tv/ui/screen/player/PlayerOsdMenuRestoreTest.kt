@@ -110,8 +110,44 @@ class PlayerOsdMenuRestoreTest {
     }
 
     @Test fun unavailableRestoreTargetFallsBackToVisibleSelectedRow() {
-        val rows = listOf(option("removed", enabled = false), option("current", selected = true))
+        val rows = listOf(option("unrelated"), option("current", selected = true))
         assertEquals(1, initialOsdOption(rows, "removed", 0))
+        assertEquals(0, initialOsdOption(rows, null, 0))
+    }
+
+    @Test fun scrollingIntoAChildAndBackKeepsTheSameVisibleRowAndRemotePosition() {
+        val state = mutableStateOf(PlayerOsdMenuState(ControlItem.More, PlayerOsdMenuPage.Episodes))
+        val loading = mutableStateOf(false)
+        compose.setContent {
+            NovumTheme {
+                val page = state.value
+                val rows = when {
+                    loading.value -> emptyList()
+                    page.parent != null -> listOf(option("Version"))
+                    else -> List(30) { index ->
+                        PlayerOsdMenuOption("Episode $index", selected = index == 10, opensPage = true) {
+                            state.value = page.push(PlayerOsdMenuPage.EpisodeVersions, index, "Episode $index")
+                        }
+                    }
+                }
+                PlayerOsdAnchoredMenu(
+                    PlayerOsdMenuContent(page.page, "Choose", rows, page.restoreIndex, page.restoreKey, page.focusEpoch),
+                    anchorTop = 360.dp,
+                    onBack = { state.value = requireNotNull(page.parentForBack()) }, onDismiss = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Episode 10").assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_DOWN))
+        val row = compose.onNodeWithText("Episode 11")
+        val before = row.assertIsFocused().fetchSemanticsNode().boundsInRoot.top
+        row.performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_RIGHT))
+        compose.onNodeWithText("Version").assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_BACK))
+        assertEquals(before, row.assertIsDisplayed().assertIsFocused().fetchSemanticsNode().boundsInRoot.top, 1f)
+        compose.runOnIdle { loading.value = true }
+        compose.onNodeWithText("关闭").assertIsFocused()
+        compose.runOnIdle { loading.value = false }
+        row.assertIsDisplayed().assertIsFocused().performKeyPress(key(NativeKeyEvent.KEYCODE_DPAD_DOWN))
+        compose.onNodeWithText("Episode 12").assertIsFocused()
     }
 
     private fun option(id: String, enabled: Boolean = true, selected: Boolean = false) =

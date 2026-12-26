@@ -14,6 +14,7 @@ class UserDataUpdateDtoTest {
     @Test
     fun resetRequestExplicitlySerializesZeroProgressAndBothPlayedStatesWithoutEncodingDefaults() {
         val json = Json { encodeDefaults = false }
+        assertEquals(null, json.decodeFromString(UserDataDto.serializer(), "{}").IsFavorite)
         for (played in listOf(true, false)) {
             val request = UserDataUpdateDto(
                 PlaybackPositionTicks = 0L,
@@ -29,6 +30,7 @@ class UserDataUpdateDtoTest {
             assertEquals(played, body.getValue("Played").jsonPrimitive.boolean)
             assertEquals(0.0, body.getValue("PlayedPercentage").jsonPrimitive.double, 0.0)
             assertEquals(false, body.getValue("IsFavorite").jsonPrimitive.boolean)
+            assertEquals(false, json.decodeFromJsonElement(UserDataDto.serializer(), body).IsFavorite)
         }
     }
 }

@@ -10,8 +10,8 @@ import com.novum.tv.data.remote.uhd.UhdHttpException
 import com.novum.tv.data.remote.uhd.UhdIdentity
 import com.novum.tv.data.remote.uhd.UhdMediaId
 import com.novum.tv.data.remote.uhd.UhdNowClient
-import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackProgressSync
+import com.novum.tv.data.repository.ProgressiveHomeFeed
 import com.novum.tv.data.repository.UhdLibraryModeStore
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.settings.SettingsRepository
@@ -30,6 +30,7 @@ import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -53,7 +54,7 @@ class UhdMediaRepository @Inject constructor(
     private val strings: MediaStrings,
     private val settings: SettingsRepository,
     private val playbackSync: PlaybackProgressSync = PlaybackProgressSync(sessions),
-) : MediaRepository {
+) : ProgressiveHomeFeed {
     private data class CursorSource(val path: String, val queries: Map<String, String?>)
     private data class Checkpoint(val source: Int, val cursor: String?)
     private class CursorState {
@@ -76,12 +77,14 @@ class UhdMediaRepository @Inject constructor(
     private var searchOwner: SessionSnapshot? = null
     private val heroOverviews = UhdHeroOverviews(client, sessions)
     override fun supportsFavoriteSorting(): Boolean = false
-    override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation { identity ->
+    override suspend fun libraries(): NovumResult<List<MediaLibrary>> = operation(waitForPlayback = false) { identity ->
         collections(identity, libraryModes.mode(identity)).map { it.library(identity.server) }
     }
 
     override suspend fun items(parentId: String?, startIndex: Int, limit: Int, sortBy: String, ascending: Boolean,
-        filters: String?, searchTerm: String?, includeItemTypes: String?): NovumResult<MediaPage> = operation { identity ->
+        filters: String?, searchTerm: String?, includeItemTypes: String?): NovumResult<MediaPage> = operation(
+        waitForPlayback = false, // Native grid queries only support catalog sorting and favorites.
+    ) { identity ->
         require(startIndex >= 0 && limit in 1..100)
         val type = when (includeItemTypes) { "Movie" -> "movie"; "Series" -> "tv"; else -> null }
         if (!searchTerm.isNullOrBlank()) {
@@ -151,7 +154,7 @@ class UhdMediaRepository @Inject constructor(
             videoFormats = listOfNotNull(first?.text("video_range")), videoCodec = first?.text("encoding"),
             resolution = versions.firstOrNull()?.resolution,
             audioFormat = first?.rows("audio_tracks")?.firstOrNull()?.text("codec_name"),
-            isFavorite = state.flag("favorite"), played = state.flag("played"),
+            isFavorite = state.flagOrNull("favorite"), played = state.flag("played"),
             resumePositionMs = state.resumePositionMs(), childCount = null,
             premiereDate = media.text("release_date") ?: media.text("air_date"), status = media.text("status"),
             cast = credits.map { credit -> CastMember(credit.requiredText("name"), credit.text("character") ?:
@@ -165,7 +168,8 @@ class UhdMediaRepository @Inject constructor(
         )
     }
 
-    override suspend fun seasons(seriesId: String): NovumResult<List<Season>> = operation { identity ->
+    // Native seasons only expose total episodes, unlike Emby's unplayed count.
+    override suspend fun seasons(seriesId: String): NovumResult<List<Season>> = operation(waitForPlayback = false) { identity ->
         seasonRows(uhdRef(seriesId, "tv").rawId, identity).map { row ->
             val index = row.int("season_number") ?: throw SerializationException("UHD season number missing")
             Season(UhdMediaId.encode("season", row.requiredText("id")), row.text("title") ?: strings.seasonLabel(index), index,
@@ -213,7 +217,7 @@ class UhdMediaRepository @Inject constructor(
             seasonId = UhdMediaId.encode("season", row.requiredText("season_id")))
     }
 
-    override suspend fun personWorks(personId: String): NovumResult<List<MediaItem>> = operation { identity ->
+    override suspend fun personWorks(personId: String): NovumResult<List<MediaItem>> = operation(waitForPlayback = false) { identity ->
         val ref = uhdRef(personId, "person")
         readAllCursor(nativePath("library", "persons", ref.rawId, "works"), emptyMap(), identity).map { it.mediaItem(identity.server) }
     }
@@ -222,7 +226,7 @@ class UhdMediaRepository @Inject constructor(
         val ref = uhdRef(itemId, "movie", "tv", "person")
         val result = if (favorite) client.post("me/favorites", stateInput(ref), identity)
             else client.delete(nativePath("me", "favorites", ref.kind, ref.rawId), identity)
-        result.asObject().flag("favorite")
+        result.asObject().flagOrNull("favorite") ?: favorite
     }
 
     override suspend fun setPlayed(itemId: String, played: Boolean): NovumResult<Boolean> = operation { identity ->
@@ -235,10 +239,15 @@ class UhdMediaRepository @Inject constructor(
     override suspend fun resumeLogo(item: HomeEntry): String? {
         if (!item.logoUrl.isNullOrBlank()) return item.logoUrl
         val mediaId = item.seriesId ?: item.id
-        return operation { identity -> heroOverviews.logo(mediaId, identity) }.valueOrNull()
+        return operation(waitForPlayback = false) { identity -> heroOverviews.logo(mediaId, identity) }.valueOrNull()
     }
 
-    override suspend fun feed(): NovumResult<HomeFeed> = operation { identity ->
+    override suspend fun feed(): NovumResult<HomeFeed> = loadFeed(null)
+
+    override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> =
+        loadFeed(onPreview)
+
+    private suspend fun loadFeed(onPreview: (suspend (HomeFeed) -> Unit)?): NovumResult<HomeFeed> = operation { identity ->
         val preferences = settings.settings.first()
         val rawLibraries = collections(identity, libraryModes.mode(identity))
         val libraries = rawLibraries.map { it.library(identity.server) }
@@ -247,31 +256,57 @@ class UhdMediaRepository @Inject constructor(
         // silently borrowing a different collection after it is hidden.
         val heroSourceId = preferences.homeHeroSourceIdFor(identity.owner?.playbackPrefsNamespace())
             ?: libraries.firstOrNull()?.id
-        val (latest, states) = coroutineScope {
+        // Queue the selected source first without reordering the directory or the other rows.
+        val sourceIndex = libraries.indexOfFirst { it.id == heroSourceId }
+        val ordered = if (sourceIndex <= 0) rawLibraries else rawLibraries.toMutableList().apply {
+            add(0, removeAt(sourceIndex))
+        }
+        coroutineScope {
             val permits = Semaphore(4)
             val playback = async {
-                optionalHomeBlock { client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject() }
+                val states = optionalHomeBlock { client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject() }
                     ?: JsonObject(emptyMap())
+                states.rows("resume").map { it.playbackEntry(identity.server, false) } +
+                    states.rows("next_up").map { it.playbackEntry(identity.server, true) }
             }
-            val rows = rawLibraries.map { library -> async {
-                permits.withPermit {
-                    optionalHomeBlock {
-                        val result = client.get(nativePath("library", "collections", library.requiredText("id"), "items"),
-                            mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
-                        val entries = result.rows("items").map { it.homeEntry(identity.server) }.distinctBy { it.id }
-                        entries.takeIf { it.isNotEmpty() }?.let {
-                            val id = UhdMediaId.encode("collection", library.requiredText("id"))
-                            HomeLatestRow(id, library.requiredText("name"), it)
-                        }
+            val rows = ordered.map { library ->
+                // Claim permits in source order, even on a multithreaded IO dispatcher.
+                async(start = CoroutineStart.UNDISPATCHED) {
+                    permits.withPermit { optionalHomeBlock { latestRow(library, identity) } }
+                }
+            }
+            val source = if (sourceIndex >= 0) rows.first().await() else null
+            val hero = source?.items.orEmpty().filter { it.backdropUrl != null }.take(12)
+            val candidates = playback.await()
+            if (onPreview != null) {
+                val preview = homeFeed(libraries, candidates, listOfNotNull(source), hero)
+                if (!preview.isEmpty) {
+                    withContext(dispatchers.main) {
+                        if (sessions.capture() !== identity.owner) throw UhdHttpException(401)
+                        onPreview(preview)
                     }
                 }
-            } }.awaitAll().filterNotNull()
-            (rows.filter { it.libraryId == heroSourceId } + rows.filter { it.libraryId != heroSourceId }) to playback.await()
+            }
+            val latest = rows.awaitAll().filterNotNull()
+            homeFeed(libraries, candidates, latest, heroOverviews.enrich(hero, identity))
         }
-        val source = latest.firstOrNull { it.libraryId == heroSourceId }
-        val hero = heroOverviews.enrich(source?.items?.filter { it.backdropUrl != null }?.take(12).orEmpty(), identity)
-        val candidates = states.rows("resume").map { it.playbackEntry(identity.server, false) } +
-            states.rows("next_up").map { it.playbackEntry(identity.server, true) }
+    }
+
+    private suspend fun latestRow(library: JsonObject, identity: UhdIdentity): HomeLatestRow? {
+        val id = library.requiredText("id")
+        val result = client.get(nativePath("library", "collections", id, "items"),
+            mapOf("sort_by" to "asset_updated_at", "sort_order" to "desc", "limit" to "18"), identity).asObject()
+        val entries = result.rows("items").map { it.homeEntry(identity.server) }.distinctBy { it.id }
+        if (entries.isEmpty()) return null
+        return HomeLatestRow(UhdMediaId.encode("collection", id), library.requiredText("name"), entries)
+    }
+
+    private fun homeFeed(
+        libraries: List<MediaLibrary>,
+        candidates: List<HomeEntry>,
+        latest: List<HomeLatestRow>,
+        hero: List<HomeEntry>,
+    ): HomeFeed {
         // Save artwork before merging episodes. A NextUp duplicate can carry the only series logo.
         val logos = buildMap {
             latest.forEach { row -> row.items.forEach { item -> item.logoUrl?.let { put(item.id, it) } } }
@@ -283,7 +318,7 @@ class UhdMediaRepository @Inject constructor(
                 val logo = logos[entry.seriesId ?: entry.id]
                 if (entry.logoUrl == null && logo != null) entry.copy(logoUrl = logo) else entry
             }
-        HomeFeed(hero = hero,
+        return HomeFeed(hero = hero,
             resume = resume.takeIf { it.isNotEmpty() }?.let { HomeRow(HOME_ROW_RESUME, it) }, libraries = libraries,
             nextUp = null, latest = latest)
     }
@@ -375,7 +410,10 @@ class UhdMediaRepository @Inject constructor(
     private fun sortName(raw: String) = when (raw) { "SortName", "Name" -> "title"; "CommunityRating" -> "rating"; "DateCreated" -> "asset_updated_at"; else -> "release_date" }
     private fun endpoint(kind: String) = when (kind) { "movie" -> "movies"; "episode" -> "episodes"; else -> "tv" }
 
-    private suspend fun <T> operation(block: suspend (UhdIdentity) -> T): NovumResult<T> {
+    private suspend fun <T> operation(
+        waitForPlayback: Boolean = true,
+        block: suspend (UhdIdentity) -> T,
+    ): NovumResult<T> {
         // Capture before dispatching. A queued action must remain bound to the account
         // that initiated it; otherwise an account switch while waiting for the IO
         // dispatcher could make the action borrow the new token.
@@ -383,9 +421,8 @@ class UhdMediaRepository @Inject constructor(
         if (owner.serviceKind != ServiceKind.UhdNow || owner.token.isBlank() || owner.server.isBlank()) {
             return NovumResult.Failure(NovumError.Unauthorized())
         }
-        // Navigation can resume before the old player's final native report finishes.
-        // Share the same account barrier as Emby so reads observe its committed position.
-        playbackSync.awaitReports(owner)
+        // Watch-state reads and mutations still follow the previous player's final report.
+        if (waitForPlayback) playbackSync.awaitReports(owner)
         return withContext(dispatchers.io) {
             try {
                 if (sessions.capture() !== owner) throw UhdHttpException(401)

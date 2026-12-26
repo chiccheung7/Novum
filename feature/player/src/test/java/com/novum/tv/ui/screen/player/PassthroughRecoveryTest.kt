@@ -12,12 +12,14 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -63,10 +65,37 @@ class PassthroughRecoveryTest {
         assertFalse(recovery.tryFallback(plan, stalled))
     }
 
+    @Test fun playingTimeoutRetriesOnceAndConfirmsOnlyTheNewPcmClock() {
+        val timeout = PlaybackException("stuck", StuckPlayerException(
+            StuckPlayerException.STUCK_PLAYING_NO_PROGRESS, 10_000), PlaybackException.ERROR_CODE_TIMEOUT)
+        recovery.onAudioTrackInitialized(time, encoded)
+        recovery.onIsPlayingChanged(time, true)
+        recovery.onAudioUnderrun(event(bufferMs = 7_500), 4096, 100, 500)
+        recovery.onAudioUnderrun(event(900, MediaSource.MediaPeriodId("old")), 4096, 100, 500)
+        recovery.samplePlayingBuffer(8_000)
+        assertTrue(recovery.tryFallback(plan, timeout))
+        val message = ShadowLog.getLogsForTag("NovumPlayer").last().msg
+        assertTrue(message.contains("underrunBufferMs=7500"))
+        assertTrue(message.contains("underrunPositionMs=180000"))
+        assertTrue(message.contains("playingBufferMs=8000"))
+        assertTrue(message.contains("rebufferMs=0"))
+        fun advances() = ShadowLog.getLogsForTag("NovumPlayer").count { it.msg == "pcmAudioAdvancing=true positionMs=180000" }
+        recovery.onAudioPositionAdvancing(time, 1L)
+        recovery.onMediaItemTransition(time, null, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        recovery.onAudioTrackInitialized(time, pcm)
+        recovery.onAudioPositionAdvancing(event(period = MediaSource.MediaPeriodId("old")), 2L)
+        assertEquals(0, advances())
+        recovery.onAudioPositionAdvancing(time, 3L)
+        recovery.onAudioPositionAdvancing(time, 4L)
+        assertEquals(1, advances())
+        assertFalse(recovery.tryFallback(plan, timeout))
+    }
+
     @Test fun emptyBufferOrStaleOutputDoesNotTurnASlowReadIntoAPcmRetry() {
         val noProgress = stall(StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS)
         recovery.onAudioTrackInitialized(time, encoded)
         recovery.onIsPlayingChanged(time, true)
+        recovery.samplePlayingBuffer(8_000)
         recovery.onPlaybackStateChanged(time, Player.STATE_BUFFERING)
         assertFalse(recovery.tryFallback(plan, noProgress))
         recovery.onPlaybackStateChanged(event(bufferMs = 10_000), Player.STATE_BUFFERING)
@@ -75,6 +104,31 @@ class PassthroughRecoveryTest {
         recovery.reset()
         assertFalse(recovery.tryFallback(plan, noProgress))
         assertFalse(recovery.tryFallback(plan, stall(StuckPlayerException.STUCK_PLAYING_NO_PROGRESS)))
+    }
+
+    @Test fun refilledBufferQualifiesOnlyForTheCurrentStallAfterActualPlayback() {
+        val noProgress = stall(StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS)
+        recovery.onAudioTrackInitialized(time, encoded)
+        recovery.onPlaybackStateChanged(time, Player.STATE_BUFFERING)
+        recovery.sampleBuffer(8_000)
+        assertFalse(recovery.tryFallback(plan, noProgress))
+        recovery.onPlaybackStateChanged(time, Player.STATE_READY)
+        recovery.onIsPlayingChanged(time, true)
+        recovery.onPlaybackStateChanged(time, Player.STATE_BUFFERING)
+        recovery.sampleBuffer(2_999)
+        assertFalse(recovery.tryFallback(plan, noProgress))
+        recovery.sampleBuffer(6_000)
+        recovery.onAudioUnderrun(event(bufferMs = 5_500), 4096, 100, 500)
+        val position = Player.PositionInfo(null, 0, null, null, 0, 0L, 0L, C.INDEX_UNSET, C.INDEX_UNSET)
+        recovery.onPositionDiscontinuity(time, position, position, Player.DISCONTINUITY_REASON_SEEK)
+        assertFalse(recovery.tryFallback(plan, noProgress))
+        recovery.sampleBuffer(3_000)
+        recovery.onPlaybackStateChanged(time, Player.STATE_IDLE)
+        val timeout = PlaybackException("network", noProgress, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        assertFalse(recovery.tryFallback(plan, timeout))
+        assertTrue(recovery.tryFallback(plan, noProgress))
+        assertTrue(ShadowLog.getLogsForTag("NovumPlayer").last().msg.contains("underrunPositionMs=null"))
+        assertFalse(recovery.tryFallback(plan, noProgress))
     }
 
     @Test fun sinkFailuresUseTheFailingFormatAndManualReenableAllowsAnotherAttempt() {

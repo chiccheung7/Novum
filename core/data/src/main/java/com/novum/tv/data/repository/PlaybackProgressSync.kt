@@ -7,7 +7,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Orders playback writes and makes subsequent media reads wait for their completion. */
+/** Orders playback writes and lets watch-state reads wait for their completion. */
 @Singleton
 class PlaybackProgressSync @Inject constructor(private val sessions: SessionHolder) {
     enum class Event { Started, Progress, Stopped }

@@ -145,11 +145,12 @@ class UhdPlaybackRepository @Inject constructor(
         pinned: String?,
         excluded: String?,
     ): UhdAccessDomain? {
-        val eligible = directory.entries.filter {
-            it.line.baseUrl != excluded && sessions.isCleartextAllowed(it.line.baseUrl)
-        }
-        eligible.firstOrNull { it.line.baseUrl == pinned }?.let { return it }
-        if (eligible.size < 2) return eligible.firstOrNull()
+        val allowed = directory.entries.filter { sessions.isCleartextAllowed(it.line.baseUrl) }
+        // A manual pin wins over automatic failover. A single-line account can still
+        // refresh its delivery URL after a transient failure.
+        allowed.firstOrNull { it.line.baseUrl == pinned }?.let { return it }
+        val eligible = allowed.filter { it.line.baseUrl != excluded }
+        if (eligible.size < 2) return eligible.firstOrNull() ?: allowed.firstOrNull()
         val byUrl = eligible.associateBy { it.line.baseUrl }
         val ranked = lineProbe.rankUhdDomains(owner, directory, excluded)
         return ranked.firstNotNullOfOrNull { byUrl[it.baseUrl] } ?: eligible.first()

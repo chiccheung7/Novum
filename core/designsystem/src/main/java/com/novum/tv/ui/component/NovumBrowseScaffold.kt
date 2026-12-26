@@ -26,6 +26,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,13 +92,15 @@ fun NovumBrowseScaffold(
 
     Box(modifier = modifier.fillMaxSize().background(backgroundColor)) {
         // 纵向焦点滚动边距：底边覆盖标准卡图下的文字块；预算包含图文间距、文字高度、底部安全区、缩放外溢和落地余摆。
+        val captionHeight = LocalDensity.current.mediaCardCaptionHeight()
+        val focusGrowth = (NovumDimens.PosterCardWidth / POSTER_ASPECT + captionHeight) *
+            (NovumFocusTokens.CardScale - 1f) / 2f
         NovumColumnFocusScrollScope(
             topMargin = focusTopMargin,
             includeTabInset = includeTabInsetInFocusMargin,
-            bottomMargin = focusBottomMargin ?: (NovumDimens.CardImageToTextGap +
-                NovumDimens.CardTextBlockMaxHeight(1) +
+            bottomMargin = focusBottomMargin ?: (captionHeight +
                 NovumDimens.SafeVertical +
-                POSTER_CARD_COLUMN_GROWTH +
+                focusGrowth +
                 COLUMN_BOTTOM_SETTLE_DEAD_ZONE),
         ) {
             LazyColumn(
@@ -205,16 +208,6 @@ private const val ENTER_ANIMATION_MS = 500
 
 /** 入场起始缩放：1.02 只做纵深感，不做「弹出来」。 */
 private const val ENTER_SCALE_START = 1.02f
-
-/**
- * 2:3 分库卡整列的聚焦放大下扩量：按图、图文间距和文字块的总高度乘以单侧缩放溢出比例计算。
- * 纵向底边预算据此留白，确保放大后的卡片文字不被裁切。
- */
-private val POSTER_CARD_COLUMN_GROWTH =
-    (NovumDimens.PosterCardWidth / POSTER_ASPECT +
-        NovumDimens.CardImageToTextGap +
-        NovumDimens.CardTextBlockMaxHeight(1)) *
-        (NovumFocusTokens.CardScale - 1f) / 2f
 
 /** Bound held vertical navigation work while accepting taps and direction reversals immediately. */
 internal class BrowseRepeatGate(private val intervalMs: Long = 80L) {

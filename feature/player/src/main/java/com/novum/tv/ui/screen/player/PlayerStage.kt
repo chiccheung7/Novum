@@ -189,7 +189,6 @@ internal fun PlayerStage(
     /** 设备是否具备压缩音频直通能力（信息面板判定音频输出路径用）。 */
     passthroughCapable: Boolean = false,
     onSetPassthrough: (Boolean) -> Unit,
-    onRetryNextLine: (Long) -> Unit = {},
     initialSpeed: Float = 1f,
     onSpeedChanged: (Float) -> Unit = {},
     /** 带宽估计（bps）：信息页中的网络诊断回退值。 */
@@ -214,7 +213,8 @@ internal fun PlayerStage(
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
     onPlaybackSettingsChanged: (com.novum.tv.data.settings.AppSettings) -> Unit = {},
-    onTryLocalFallback: (PlaybackException) -> Boolean = { false },
+    onTryLocalFallback: (PlaybackException, Long) -> Boolean = { _, _ -> false },
+    passthroughRecovery: PassthroughRecovery? = null,
     markerSkipState: PlayerMarkerAutoSkip? = null,
 ) {
     var playWhenReady by remember(player) { mutableStateOf(player.playWhenReady) }
@@ -241,7 +241,10 @@ internal fun PlayerStage(
     }
     // 画面缩放模式：按片源重置——切集/换片回到默认「适应」
     var scaleMode by remember(currentEpisodeId) { mutableStateOf(VideoScaleMode.Fit) }
-    var osdMenuState by remember(player, plan) { mutableStateOf<PlayerOsdMenuState?>(null) }
+    // 刷新同一版本的线路或重建音频输出时保留正在浏览的菜单层级。
+    var osdMenuState by remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) {
+        mutableStateOf<PlayerOsdMenuState?>(null)
+    }
     var notice by remember { mutableStateOf<String?>(null) }
     val partyControlLocked = stringResource(R.string.party_control_locked)
     val timelineLockedLive by rememberUpdatedState(timelineLocked)
@@ -287,6 +290,7 @@ internal fun PlayerStage(
     var failedPlan by remember(player, plan, playbackAttempt) { mutableStateOf(plan) }
     var recoveryPending by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
     var pendingFailure by remember(player) { mutableStateOf<PendingPlaybackFailure?>(null) }
+    val liveAttempt by rememberUpdatedState(playbackAttempt)
     // A local output replacement or signed URL refresh must not grant another network retry.
     var networkRetryUsed by remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) {
         mutableStateOf(false)
@@ -334,7 +338,10 @@ internal fun PlayerStage(
     val outroStartMsLive by rememberUpdatedState(outroStartMs)
     val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false && !watchPartyActive)
     val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
-    val playbackFailedLive by rememberUpdatedState(playbackFailed)
+    // A previous timeline can still report READY or ENDED while its replacement is loading.
+    val transitionPending by rememberUpdatedState(
+        versionSwitching || recoveryPending || pendingFailure != null || playbackFailed,
+    )
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
     val playbackCompletedLive by rememberUpdatedState(onPlaybackCompleted)
     val playbackFinishedLive by rememberUpdatedState(onPlaybackFinished)
@@ -349,7 +356,8 @@ internal fun PlayerStage(
                 duration.longValue - position.longValue in 1..NEXT_EPISODE_WINDOW_MS
         }
     }
-    val showNextEpisode = nextEpisodeId != null && !nextEpisodeDismissed && nearEpisodeEnd
+    val showNextEpisode = nextEpisodeId != null && !nextEpisodeDismissed && nearEpisodeEnd &&
+        !transitionPending && !autoNextFired && scrubTarget == null
     val nextEpisodeFocusWindow by remember(showNextEpisode) {
         derivedStateOf {
             // The floating action is available for the full 60-second visibility
@@ -419,7 +427,7 @@ internal fun PlayerStage(
         val recoveryAction = resolvePlaybackRecovery(
             networkError, networkRetryUsed,
         )
-        if (networkError == null && onTryLocalFallback(error)) {
+        if (networkError == null && onTryLocalFallback(error, positionMs)) {
             recoveryPending = true
             return
         }
@@ -508,18 +516,22 @@ internal fun PlayerStage(
 
             override fun onPlayerError(error: PlaybackException) {
                 // Media3/OkHttp messages and stack traces can include private server URLs,
-                // media identifiers and api_key query parameters. Keep only stable error codes.
+                // media identifiers and api_key query parameters. Log only the code and media clock.
+                // A pending version choice may defer recovery until the old clock has reset.
+                val eventPositionMs = player.mediaPositionMs()
                 android.util.Log.e(
                     "NovumPlayer",
-                    "player error ${error.errorCodeName}(${error.errorCode})",
+                    "player error ${error.errorCodeName}(${error.errorCode}) positionMs=$eventPositionMs",
                 )
                 // 回到主线程后再交给最新的页面处理，避免使用注册监听时的旧状态。
                 val eventItem = player.currentMediaItem
+                val eventAttempt = liveAttempt
                 cueHandler.post {
                     // A same-plan/same-URL refresh still creates a new MediaItem.
                     // Do not replay a queued error from the replaced attempt.
-                    if (livePlayer === player && eventItem != null && eventItem === player.currentMediaItem) {
-                        pendingFailure = PendingPlaybackFailure(eventItem, error)
+                    if (livePlayer === player && eventAttempt == liveAttempt && eventItem != null &&
+                        eventItem === player.currentMediaItem) {
+                        pendingFailure = PendingPlaybackFailure(eventItem, eventAttempt, eventPositionMs, error)
                     }
                 }
             }
@@ -546,11 +558,14 @@ internal fun PlayerStage(
     }
 
     // 播放器报错即尝试兜底
-    LaunchedEffect(player, pendingFailure) {
+    LaunchedEffect(player, pendingFailure, versionSwitching) {
         val failure = pendingFailure ?: return@LaunchedEffect
+        // Retrying the outgoing stream would cancel the user's version selection.
+        // Recover it only if the switch failed and left the old attempt in place.
+        if (versionSwitching) return@LaunchedEffect
         pendingFailure = null
-        if (livePlayer === player && failure.item === player.currentMediaItem) {
-            handlePlaybackFailure(scrubTarget ?: player.mediaPositionMs(), failure.error)
+        if (livePlayer === player && failure.attempt == playbackAttempt && failure.item === player.currentMediaItem) {
+            handlePlaybackFailure(scrubTarget ?: failure.positionMs, failure.error)
         }
     }
 
@@ -558,11 +573,17 @@ internal fun PlayerStage(
     // network timeouts; only their error callback may spend the recovery budget.
 
     // 位置与时长轮询：Compose 不订阅播放器内部时钟，用 500ms 采样换来稳定的重组频率
-    LaunchedEffect(player, pendingSeek) {
+    LaunchedEffect(player, pendingSeek, passthroughRecovery) {
         while (isActive) {
             position.longValue = player.mediaPositionMs()
             duration.longValue = player.mediaDurationMs()
             buffered.longValue = player.mediaBufferedPositionMs()
+            if (passthroughRecovery != null) {
+                when {
+                    player.playbackState == Player.STATE_BUFFERING -> passthroughRecovery.sampleBuffer(player.totalBufferedDuration)
+                    player.isPlaying -> passthroughRecovery.samplePlayingBuffer(player.totalBufferedDuration)
+                }
+            }
             val sample = networkSampleLive?.invoke()
             liveStats.network = sample ?: NetworkTransferSample(receivedBitsPerSecond = bandwidthEstimateLive())
             val tracks = player.currentTracks
@@ -578,14 +599,14 @@ internal fun PlayerStage(
                 liveStats.audioOutput = (player as? ExoPlayer)?.audioFormat?.let { format -> audioOutputLabel(
                     codec = format.sampleMimeType ?: format.codecs,
                     passthrough = audioPassthrough,
-                    deviceSupports = passthroughCapable,
+                    deviceSupports = passthroughRecovery?.encodedOutput ?: passthroughCapable,
                     pcmText = audioPcmText,
                     bitstreamText = audioBitstreamText,
                     pcmFallbackText = audioPcmFallbackText,
                 ) }
             }
             if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
-                scrubTarget == null && !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive
+                scrubTarget == null && !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !transitionPending
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
@@ -616,7 +637,7 @@ internal fun PlayerStage(
                 durationMs = duration.longValue,
                 canAdvance = scrubTarget == null && playWhenReady && !buffering && !watchPartyActiveLive &&
                     (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) &&
-                    !drawerVisible && !modalPlaybackBlockedLive && !playbackFailedLive,
+                    !drawerVisible && !modalPlaybackBlockedLive && !transitionPending,
                 ended = playbackState == Player.STATE_ENDED,
                 enabled = autoNextEnabledLive,
                 cancelled = autoNextFired || autoNextCancelled && playbackState != Player.STATE_ENDED,
@@ -819,14 +840,22 @@ internal fun PlayerStage(
         interactionTick++
     }
 
-    fun backOsdMenu() {
+    fun closeMenu() {
         val state = osdMenuState ?: return
-        osdMenuState = state.parentForBack()
+        focusedItem = state.anchor
+        osdMenuState = null
+        interactionTick++
+    }
+
+    fun backOsdMenu() {
+        val parent = osdMenuState?.parentForBack() ?: return closeMenu()
+        osdMenuState = parent
         interactionTick++
     }
 
     fun openManualEpisode(id: String, sourceId: String?, finished: Boolean) {
         // 关掉选集浮层时旧页面仍在退出动画中，不能再让其片尾逻辑覆盖手动选择。
+        if (autoNextFired) return
         if (!watchPartyActiveLive) autoNextFired = true
         onOpenEpisode(id, sourceId, finished)
     }
@@ -847,10 +876,6 @@ internal fun PlayerStage(
     }
 
     val osdMenuContent = osdMenuState?.let { state ->
-        fun closeMenu() {
-            osdMenuState = null
-            interactionTick++
-        }
         fun menu(title: String, rows: List<PlayerOsdMenuOption>) =
             PlayerOsdMenuContent(
                 state.page, title, rows, state.restoreIndex,
@@ -1349,7 +1374,7 @@ internal fun PlayerStage(
             scrubTarget = scrubTarget,
             requesters = requesters,
             progressRequester = progressRequester,
-            onFocusedItemChange = { focusedItem = it },
+            onFocusedItemChange = { if (osdMenuState == null) focusedItem = it },
             onActivate = ::activate,
             playbackInfo = remember(activePlan.videoSpec, liveStats.videoFormat, liveStats.videoHeight) {
                 playbackInfoFields(activePlan.videoSpec, liveStats.videoFormat, liveStats.videoHeight)
@@ -1362,19 +1387,21 @@ internal fun PlayerStage(
             menuAnchor = osdMenuState?.anchor,
             menuContent = osdMenuContent,
             onMenuBack = ::backOsdMenu,
-            onMenuDismiss = { osdMenuState = null },
+            onMenuDismiss = ::closeMenu,
         )
 
         // 临近结束时显示「下一集」浮钮；控制条呼出时浮钮让位。
+        val floatingNextVisible = showNextEpisode && !controlsVisible && !peeked && !drawerVisible && !dialogVisible
         AnimatedVisibility(
-            visible = showNextEpisode && !controlsVisible && !peeked && !drawerVisible && !dialogVisible,
+            visible = floatingNextVisible,
             enter = fadeIn(),
-            exit = fadeOut(),
+            exit = fadeOut(tween(150)),
             modifier = Modifier.align(Alignment.BottomEnd).testTag("player-next-episode-fade"),
         ) {
             NovumButton(
-                // 浮钮只在片尾 60 秒内出现：点了就是「看完换下一集」
-                onClick = { nextEpisodeId?.let { chooseEpisode(it, finished = true) } },
+                // AnimatedVisibility retains the action during fade-out. Reject stale OK events.
+                enabled = floatingNextVisible,
+                onClick = { if (floatingNextVisible) chooseEpisode(nextEpisodeId, finished = true) },
                 modifier = Modifier
                     // 淡入图层需要容纳聚焦放大的浮钮，右下两侧已有定位留白。
                     .padding(
@@ -1384,6 +1411,7 @@ internal fun PlayerStage(
                         bottom = NEXT_EPISODE_BOTTOM_PAD,
                     )
                     .focusRequester(nextEpisodeRequester)
+                    .focusProperties { canFocus = floatingNextVisible }
                     .onFocusChanged { nextEpisodeFocused = it.isFocused },
             ) {
                 Text(
@@ -1521,7 +1549,12 @@ internal fun PlayerStage(
 }
 
 /** Retried items can be structurally equal while identifying different attempts. */
-private class PendingPlaybackFailure(val item: MediaItem, val error: PlaybackException)
+private class PendingPlaybackFailure(
+    val item: MediaItem,
+    val attempt: Int,
+    val positionMs: Long,
+    val error: PlaybackException,
+)
 
 /** Playback-specific entry point for the shared, focus-contained error menu. */
 @Composable

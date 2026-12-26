@@ -53,7 +53,8 @@ data class MediaDetail(
     val audioProfile: String? = null,
     /** 音频编码（TRUEHD / EAC3 / DTS …），与首页 Hero 同款。 */
     val audioFormat: String? = null,
-    val isFavorite: Boolean,
+    /** null 表示本次详情没有提供收藏状态。 */
+    val isFavorite: Boolean?,
     val played: Boolean,
     val resumePositionMs: Long,
     val childCount: Int?,

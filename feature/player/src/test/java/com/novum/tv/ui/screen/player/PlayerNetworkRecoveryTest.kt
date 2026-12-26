@@ -45,8 +45,9 @@ class PlayerNetworkRecoveryTest {
             assertEquals(PlaybackRecoveryAction.ShowFailure,
                 resolvePlaybackRecovery(playbackNetworkError(gatewayFailure(code))))
         }
-        assertEquals(PlaybackRecoveryAction.RetryPlayback,
-            resolvePlaybackRecovery(NovumError.Network(SocketTimeoutException())))
+        val network = NovumError.Network(SocketTimeoutException())
+        assertEquals(PlaybackRecoveryAction.RetryPlayback, resolvePlaybackRecovery(network))
+        assertEquals(PlaybackRecoveryAction.ShowFailure, resolvePlaybackRecovery(network, networkRetryUsed = true))
         assertEquals(PlaybackRecoveryAction.ShowFailure, resolvePlaybackRecovery())
     }
 
@@ -74,6 +75,11 @@ class PlayerNetworkRecoveryTest {
             assertEquals(187_000L, replacement.positionMs)
             assertEquals(playing, replacement.playWhenReady)
             assertEquals(0f, replacement.volume, 0f)
+            // A deferred player error can outlive the original clock. Preserve its snapshot once.
+            replacement.positionMs = 0L
+            continuity.prepareReplacement(positionMs = 192_000L)
+            assertEquals(192_000L, continuity.startPosition(inherited))
+            assertEquals(inherited.startPositionMs, continuity.startPosition(inherited))
         }
     }
 

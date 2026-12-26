@@ -35,6 +35,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 
 /**
@@ -58,13 +60,13 @@ class DefaultMediaRepository @Inject constructor(
         override val settings = flowOf(AppSettings())
         override suspend fun update(transform: (AppSettings) -> AppSettings) = Unit
     },
-) : MediaRepository {
+) : ProgressiveHomeFeed {
     internal val heroPool = HomeHeroPool(sessionHolder)
     private class MutationGate(val mutex: Mutex = Mutex(), var callers: Int = 0)
     private val mutationGates = mutableMapOf<String, MutationGate>()
     private var mutationOwner: SessionSnapshot? = null
 
-    override suspend fun libraries(): NovumResult<List<MediaLibrary>> = withSession { owner ->
+    override suspend fun libraries(): NovumResult<List<MediaLibrary>> = withSession(waitForPlayback = false) { owner ->
         val server = owner.server
         val userId = owner.userId
         if (server.isBlank() || userId.isBlank()) {
@@ -88,7 +90,10 @@ class DefaultMediaRepository @Inject constructor(
         filters: String?,
         searchTerm: String?,
         includeItemTypes: String?,
-    ): NovumResult<MediaPage> = withSession { owner ->
+    ): NovumResult<MediaPage> = withSession(
+        // MediaItem has no watch state, but a server-side filter or sort can depend on it.
+        waitForPlayback = sortBy !in CATALOG_SORTS || (filters != null && filters != "IsFavorite"),
+    ) { owner ->
         if (parentId?.startsWith("uhd.") == true) return@withSession failureOf(NovumError.Unauthorized())
         val server = owner.server
         val userId = owner.userId
@@ -133,7 +138,7 @@ class DefaultMediaRepository @Inject constructor(
 
     /** 人物全部作品：按 PersonIds 过滤，并按首播日期和年份倒序。 */
     override suspend fun personWorks(personId: String): NovumResult<List<MediaItem>> =
-        withSession { owner ->
+        withSession(waitForPlayback = false) { owner ->
             if (isNativeId(personId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
@@ -261,7 +266,7 @@ class DefaultMediaRepository @Inject constructor(
      * 主角（每集都在）在前、客串在后；请求失败由页面回落剧集级演职员。
      */
     override suspend fun seasonCast(seriesId: String, seasonId: String): NovumResult<List<CastMember>> =
-        withSession { owner ->
+        withSession(waitForPlayback = false) { owner ->
             if (isNativeId(seriesId) || isNativeId(seasonId)) return@withSession failureOf(NovumError.Unauthorized())
             val server = owner.server
             val userId = owner.userId
@@ -368,7 +373,7 @@ class DefaultMediaRepository @Inject constructor(
                 } else {
                     api.removeFavorite(uid = userId, itemId = itemId)
                 }
-                data.IsFavorite
+                data.IsFavorite ?: favorite
             }
         }
 
@@ -398,6 +403,15 @@ class DefaultMediaRepository @Inject constructor(
             safeCall {
                 val api = clients.api(owner.server, owner)
                 val data = if (played) api.markPlayed(owner.userId, itemId) else api.markUnplayed(owner.userId, itemId)
+                // The reset endpoint requires a concrete favorite flag. Some mark responses
+                // contain only progress. Never send a guessed false over an existing favorite.
+                val favorite = data.IsFavorite ?: run {
+                    check(sessionHolder.capture() === owner)
+                    val detail = api.detail(owner.userId, itemId, fields = "UserData")
+                    check(detail.Id == null || detail.Id == itemId)
+                    checkNotNull(detail.UserData?.IsFavorite)
+                }
+                check(sessionHolder.capture() === owner)
                 api.updateUserData(
                     uid = owner.userId,
                     itemId = itemId,
@@ -405,7 +419,7 @@ class DefaultMediaRepository @Inject constructor(
                         PlaybackPositionTicks = 0L,
                         Played = data.Played,
                         PlayedPercentage = if (data.Played) 100.0 else 0.0,
-                        IsFavorite = data.IsFavorite,
+                        IsFavorite = favorite,
                         PlayCount = data.PlayCount,
                         UnplayedItemCount = data.UnplayedItemCount,
                         Rating = data.Rating,
@@ -423,7 +437,15 @@ class DefaultMediaRepository @Inject constructor(
 
     override suspend fun refreshHero(): NovumResult<HomeFeed> = feed(forceHero = true)
 
-    private suspend fun feed(forceHero: Boolean): NovumResult<HomeFeed> = withSession { owner ->
+    override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> =
+        feed(forceHero = false, onPreview = onPreview)
+
+    private data class LatestBlock(val items: List<ItemDto>, val row: HomeLatestRow?)
+
+    private suspend fun feed(
+        forceHero: Boolean,
+        onPreview: (suspend (HomeFeed) -> Unit)? = null,
+    ): NovumResult<HomeFeed> = withSession { owner ->
         val server = owner.server
         val userId = owner.userId
         if (server.isBlank() || userId.isBlank()) {
@@ -450,37 +472,21 @@ class DefaultMediaRepository @Inject constructor(
                 val resumeItems = asyncOrNull { api.resume(uid = userId).Items }
                 val nextUpItems = asyncOrNull { api.nextUp(uid = userId).Items }
                 var sourceLatestFailure: Throwable? = null
-                val latestPerLibrary = libraries.map { library ->
-                    asyncOrNull {
-                        try {
-                            library to api.latest(
-                                uid = userId,
-                                parentId = library.id,
-                                limit = if (library.id == sourceId) HERO_CANDIDATE_LIMIT else HOME_LATEST_ROW_LIMIT,
-                            )
-                        } catch (cancellation: CancellationException) {
-                            throw cancellation
-                        } catch (throwable: Throwable) {
-                            if (library.id == sourceId) sourceLatestFailure = throwable
-                            throw throwable
-                        }
-                    }
-                }
-
-                // 各库最新：保留原始 DTO（Hero 需要背景图标签），再映射成行数据
-                val rawLatest = latestPerLibrary.mapNotNull { it.await() }
-                // A quiet return-to-home may reuse the last recommendation pool.
-                // An explicit replacement must report failure when its source
-                // could not be fetched, so cached content cannot impersonate a refresh.
-                if (forceHero) sourceLatestFailure?.let { throw it }
-                val latest = rawLatest.mapNotNull { (library, items) ->
+                // 给推荐详情和续播留出请求位置，避免它们排在大量慢库之后。
+                val otherLibraries = Semaphore(3)
+                suspend fun loadLatest(library: MediaLibrary): LatestBlock {
+                    val items = api.latest(
+                        uid = userId,
+                        parentId = library.id,
+                        limit = if (library.id == sourceId) HERO_CANDIDATE_LIMIT else HOME_LATEST_ROW_LIMIT,
+                    )
                     // Hero 的原始候选可达 96 条。行内只为前 18 条有效且唯一的卡片构造图片地址。
                     val entries = items.asSequence()
                         .distinctBy { it.Id }
                         .mapNotNull { dto -> dto.toHomeEntry(server, strings) }
                         .take(HOME_LATEST_ROW_LIMIT)
                         .toList()
-                    if (entries.isEmpty()) {
+                    val row = if (entries.isEmpty()) {
                         null
                     } else {
                         HomeLatestRow(
@@ -489,9 +495,24 @@ class DefaultMediaRepository @Inject constructor(
                             items = entries,
                         )
                     }
-                }.let { rows ->
-                    rows.filter { it.libraryId == recentLibraryId } + rows.filter { it.libraryId != recentLibraryId }
+                    return LatestBlock(items, row)
                 }
+                val latestPerLibrary = libraries.sortedBy { it.id != sourceId }.associate { library ->
+                    library.id to asyncOrNull {
+                        if (library.id != sourceId) return@asyncOrNull otherLibraries.withPermit { loadLatest(library) }
+                        try {
+                            loadLatest(library)
+                        } catch (cancellation: CancellationException) {
+                            throw cancellation
+                        } catch (throwable: Throwable) {
+                            sourceLatestFailure = throwable
+                            throw throwable
+                        }
+                    }
+                }
+                val sourceRequest = sourceId?.let { latestPerLibrary[it] }
+                val source = sourceRequest?.await()
+                if (forceHero) sourceLatestFailure?.let { throw it }
 
                 // Some gateways return stale completed entries from Resume. Remove them
                 // before series deduplication, otherwise they hide a valid NextUp episode.
@@ -511,27 +532,10 @@ class DefaultMediaRepository @Inject constructor(
                 val mergedResume = (resumeDtoItems.map { it to false } + nextUpEntries.map { it to true })
                     .distinctBy { (dto, _) -> dto.SeriesId ?: dto.Id }
                     .take(HOME_ROW_RESUME_LIMIT)
-                // Sparse Resume/NextUp responses can omit artwork that another row supplies.
-                // Keep version tags by their actual owner, never by title or episode number.
-                val resumeLogoTags = buildMap<String, String> {
-                    fun rememberLogo(dto: ItemDto) {
-                        val itemId = dto.Id
-                        val ownTag = dto.ImageTags["Logo"]
-                        if (!itemId.isNullOrBlank() && !ownTag.isNullOrBlank()) put(itemId, ownTag)
-                        val parentId = dto.ParentLogoItemId
-                        val parentTag = dto.ParentLogoImageTag
-                        if (!parentId.isNullOrBlank() && !parentTag.isNullOrBlank()) put(parentId, parentTag)
-                    }
-                    rawLatest.forEach { (_, items) -> items.forEach(::rememberLogo) }
-                    nextUpDtoItems.forEach(::rememberLogo)
-                    resumeDtoItems.forEach(::rememberLogo)
-                }
                 // Reserve the full movie/series identity, including episodes that
                 // NextUp adds outside the visible continue-watching row limit.
                 val reserved = (resumeDtoItems + nextUpDtoItems).mapNotNull { it.heroIdentity() }.toSet()
-                val sourceItems = if (libraries.none { it.id == sourceId }) emptyList() else {
-                    rawLatest.firstOrNull { (library, _) -> library.id == sourceId }?.second
-                }
+                val sourceItems = if (sourceRequest == null) emptyList() else source?.items
                 val hero = if (sourceId == null) emptyList() else heroPool.select(
                     owner = owner,
                     sourceId = sourceId,
@@ -545,18 +549,45 @@ class DefaultMediaRepository @Inject constructor(
                     },
                 ).mapNotNull { it.toHomeEntry(server, strings) }
 
-                HomeFeed(
-                    hero = hero,
-                    resume = mergedResume
-                        .mapNotNull { (dto, isNextUp) ->
-                            dto.toHomeEntry(server, strings, resumeLogoTags)?.copy(isNextUp = isNextUp)
+                fun assemble(blocks: List<LatestBlock>): HomeFeed {
+                    // Sparse Resume/NextUp responses can omit artwork that another row supplies.
+                    // Keep version tags by their actual owner, never by title or episode number.
+                    val resumeLogoTags = buildMap<String, String> {
+                        fun rememberLogo(dto: ItemDto) {
+                            val itemId = dto.Id
+                            val ownTag = dto.ImageTags["Logo"]
+                            if (!itemId.isNullOrBlank() && !ownTag.isNullOrBlank()) put(itemId, ownTag)
+                            val parentId = dto.ParentLogoItemId
+                            val parentTag = dto.ParentLogoImageTag
+                            if (!parentId.isNullOrBlank() && !parentTag.isNullOrBlank()) put(parentId, parentTag)
                         }
-                        .toRow(HOME_ROW_RESUME),
-                    // 首页按媒体库目录构建分库内容行。
-                    libraries = libraries,
-                    nextUp = null,
-                    latest = latest,
-                )
+                        blocks.forEach { it.items.forEach(::rememberLogo) }
+                        nextUpDtoItems.forEach(::rememberLogo)
+                        resumeDtoItems.forEach(::rememberLogo)
+                    }
+                    return HomeFeed(
+                        hero = hero,
+                        resume = mergedResume
+                            .mapNotNull { (dto, isNextUp) ->
+                                dto.toHomeEntry(server, strings, resumeLogoTags)?.copy(isNextUp = isNextUp)
+                            }
+                            .toRow(HOME_ROW_RESUME),
+                        // 首页按媒体库目录构建分库内容行。
+                        libraries = libraries,
+                        nextUp = null,
+                        latest = blocks.mapNotNull { it.row }.sortedBy { it.libraryId != recentLibraryId },
+                    )
+                }
+
+                if (onPreview != null && latestPerLibrary.values.any { !it.isCompleted }) {
+                    // Only append rows below the preview. A different recent-updates row must stay first.
+                    val firstId = recentLibraryId ?: libraries.firstOrNull()?.id
+                    val preview = assemble(listOfNotNull(source?.takeIf { sourceId == firstId }))
+                    if (!preview.isEmpty) withContext(dispatchers.main) {
+                        if (sessionHolder.capture() === owner) onPreview(preview)
+                    }
+                }
+                assemble(libraries.mapNotNull { latestPerLibrary.getValue(it.id).await() })
             }
         }
     }
@@ -600,13 +631,14 @@ class DefaultMediaRepository @Inject constructor(
 
     /** Capture before IO dispatch so a queued action cannot silently move to a different account. */
     private suspend fun <T> withSession(
+        waitForPlayback: Boolean = true,
         block: suspend (SessionSnapshot) -> NovumResult<T>,
     ): NovumResult<T> {
         val owner = sessionHolder.capture()
         if (owner.serviceKind !in setOf(ServiceKind.Emby, ServiceKind.Jellyfin)) return failureOf(NovumError.Unauthorized())
-        // Navigation can resume Home/Detail before the previous player's final HTTP
-        // report finishes. Read after all reports already registered for this account.
-        playbackSync.awaitReports(owner)
+        // Home, details, season counts and mutations need the last reported position.
+        // Catalog-only reads still use both account checks around the IO dispatch.
+        if (waitForPlayback) playbackSync.awaitReports(owner)
         val result = withContext(dispatchers.io) {
             if (sessionHolder.capture() !== owner) {
                 failureOf(NovumError.Unauthorized())
@@ -640,6 +672,8 @@ private const val TAG = "MediaRepo"
 private const val CAST_SAMPLE_EPISODES = 24
 
 private const val PERSON_WORKS_PAGE_SIZE = 60
+
+private val CATALOG_SORTS = setOf("DateCreated", "PremiereDate", "CommunityRating", "SortName")
 
 /** 网格、搜索与人物作品页只映射 MediaItem，省去逐条传输音视频流、简介和题材。 */
 private const val GRID_FIELDS = "PrimaryImageAspectRatio,ProductionYear,CommunityRating,ImageTags,SeriesName"

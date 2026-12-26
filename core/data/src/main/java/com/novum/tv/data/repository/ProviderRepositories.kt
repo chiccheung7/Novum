@@ -7,6 +7,7 @@ import com.novum.tv.data.repository.uhd.UhdMediaRepository
 import com.novum.tv.data.repository.uhd.UhdPlaybackRepository
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.PlayMethod
 import javax.inject.Inject
 
@@ -15,8 +16,8 @@ class ProviderMediaRepository @Inject constructor(
     private val emby: DefaultMediaRepository,
     private val uhd: UhdMediaRepository,
     private val sessions: SessionHolder,
-) : MediaRepository {
-    private val target: MediaRepository get() = if (sessions.capture().serviceKind == ServiceKind.UhdNow) uhd else emby
+) : ProgressiveHomeFeed {
+    private val target: ProgressiveHomeFeed get() = if (sessions.capture().serviceKind == ServiceKind.UhdNow) uhd else emby
     private suspend fun <T> item(vararg ids: String?, action: suspend (MediaRepository) -> NovumResult<T>): NovumResult<T> {
         if (!providerMatches(sessions.capture().serviceKind, *ids)) return NovumResult.Failure(NovumError.Unauthorized())
         return action(target)
@@ -39,6 +40,7 @@ class ProviderMediaRepository @Inject constructor(
     override suspend fun setPlayed(itemId: String, played: Boolean) = item(itemId) { it.setPlayed(itemId, played) }
     override suspend fun setPlayedAndResetProgress(itemId: String, played: Boolean) = item(itemId) { it.setPlayedAndResetProgress(itemId, played) }
     override suspend fun feed() = target.feed()
+    override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit) = target.feedWithPreview(onPreview)
     override suspend fun refreshHero() = target.refreshHero()
 }
 

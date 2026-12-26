@@ -11,15 +11,24 @@ import androidx.media3.common.util.StuckPlayerException
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
+import com.novum.tv.core.player.REBUFFER_PLAYBACK_MS
 import com.novum.tv.model.PlaybackPlan
 
 /** Remember a failed encoded output for this source only, without changing the saved TV preference. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class PassthroughRecovery : AnalyticsListener {
     private var pcmSource by mutableStateOf<PlaybackSource?>(null)
-    private var encodedOutput: Boolean? = null
+    var encodedOutput: Boolean? = null
+        private set
     private var hasPlayed = false
-    private var stalledWithBuffer = false
+    private var rebufferMs = 0L
+    private var playingBufferMs: Long? = null
+    // Retain only numeric samples, never the timeline or its media URLs.
+    private data class Underrun(val positionMs: Long, val bufferMs: Long)
+    private var underrun: Underrun? = null
+    private var offloaded: Boolean? = null
+    private var outputEncoding: Int? = null
+    private var pcmAdvanced = false
 
     // A plan refresh can temporarily remove the item. Do not rebuild the failing output in between.
     fun prefersPcm(plan: PlaybackPlan?): Boolean = pcmSource?.let {
@@ -32,13 +41,18 @@ internal class PassthroughRecovery : AnalyticsListener {
 
     fun reset() {
         pcmSource = null
+        pcmAdvanced = false
         clearOutputSignals()
     }
 
     private fun clearOutputSignals() {
         hasPlayed = false
         encodedOutput = null
-        stalledWithBuffer = false
+        outputEncoding = null
+        offloaded = null
+        playingBufferMs = null
+        underrun = null
+        rebufferMs = 0L
     }
 
     override fun onMediaItemTransition(eventTime: AnalyticsListener.EventTime, mediaItem: MediaItem?, reason: Int) {
@@ -46,21 +60,64 @@ internal class PassthroughRecovery : AnalyticsListener {
     }
 
     override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
-        // A stalled read can also end in BUFFERING_NO_PROGRESS. Only consider this ambiguous
-        // signal if the player already had enough data to resume when it stopped advancing.
+        // Media3 clears totalBufferedDuration before dispatching the terminal error. Retain
+        // the last live sample through IDLE, including data loaded after rebuffering began.
         when (state) {
-            Player.STATE_BUFFERING -> stalledWithBuffer = eventTime.totalBufferedDurationMs >= 3_000L
-            Player.STATE_READY -> stalledWithBuffer = false
+            Player.STATE_BUFFERING -> sampleBuffer(eventTime.totalBufferedDurationMs)
+            Player.STATE_READY, Player.STATE_ENDED -> rebufferMs = 0L
         }
+    }
+
+    fun sampleBuffer(durationMs: Long) {
+        rebufferMs = durationMs.coerceAtLeast(0L)
+    }
+
+    // Independent of rebufferMs. A stuck playing clock can remain READY until the error.
+    fun samplePlayingBuffer(durationMs: Long) {
+        playingBufferMs = durationMs.coerceAtLeast(0L)
+    }
+
+    override fun onPositionDiscontinuity(
+        eventTime: AnalyticsListener.EventTime,
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) {
+        rebufferMs = 0L
+        playingBufferMs = null
+        underrun = null
     }
 
     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
         if (isPlaying) hasPlayed = true
     }
 
+    private fun AnalyticsListener.EventTime.isCurrentPeriod() =
+        mediaPeriodId == null || currentMediaPeriodId == null || mediaPeriodId == currentMediaPeriodId
+
+    override fun onAudioUnderrun(
+        eventTime: AnalyticsListener.EventTime,
+        bufferSize: Int,
+        bufferSizeMs: Long,
+        elapsedSinceLastFeedMs: Long,
+    ) {
+        if (encodedOutput == true && eventTime.isCurrentPeriod()) {
+            underrun = Underrun(eventTime.currentPlaybackPositionMs, eventTime.totalBufferedDurationMs)
+        }
+    }
+
+    override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+        if (pcmSource == null || pcmAdvanced || encodedOutput != false || !eventTime.isCurrentPeriod()) return
+        pcmAdvanced = true
+        android.util.Log.i("NovumPlayer", "pcmAudioAdvancing=true positionMs=${eventTime.currentPlaybackPositionMs}")
+    }
+
     override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
-        if (eventTime.mediaPeriodId != null && eventTime.currentMediaPeriodId != null &&
-            eventTime.mediaPeriodId != eventTime.currentMediaPeriodId) return
+        if (!eventTime.isCurrentPeriod()) return
+        outputEncoding = audioTrackConfig.encoding
+        offloaded = audioTrackConfig.offload
+        playingBufferMs = null
+        underrun = null
         // The source may contain DTS/AC-3 even when the TV is already decoding to PCM. Keep the
         // last actual output through teardown, since the failed AudioTrack may be released first.
         encodedOutput = audioTrackConfig.offload || !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
@@ -91,12 +148,23 @@ internal class PassthroughRecovery : AnalyticsListener {
                 it is StuckPlayerException && when (it.stuckType) {
                     StuckPlayerException.STUCK_BUFFERING_NOT_LOADING,
                     StuckPlayerException.STUCK_PLAYING_NO_PROGRESS -> true
-                    StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS -> stalledWithBuffer
+                    StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS -> rebufferMs >= REBUFFER_PLAYBACK_MS
                     else -> false
                 }
             }
         }
-        if (retry) pcmSource = PlaybackSource(plan)
+        // Error messages can include signed URLs. Record only the output and recovery decision.
+        val stall = causes.filterIsInstance<StuckPlayerException>().firstOrNull()
+        if (stall != null || retry) {
+            android.util.Log.w("NovumPlayer", "encoded=$encodedOutput played=$hasPlayed " +
+                "stall=${stall?.stuckType} rebufferMs=$rebufferMs retryPcm=$retry " +
+                "encoding=$outputEncoding offload=$offloaded playingBufferMs=$playingBufferMs " +
+                "underrunBufferMs=${underrun?.bufferMs} underrunPositionMs=${underrun?.positionMs}")
+        }
+        if (retry) {
+            pcmAdvanced = false
+            pcmSource = PlaybackSource(plan)
+        }
         return retry
     }
 }

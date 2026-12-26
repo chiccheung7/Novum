@@ -224,6 +224,8 @@ fun SearchScreen(
         val keyword = query.trim()
         if (keyword.isEmpty()) {
             submitted = false
+            searchedQuery = ""
+            viewModel.clearSearch()
             return@LaunchedEffect
         }
         delay(SEARCH_DEBOUNCE_MS)

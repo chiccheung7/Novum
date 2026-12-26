@@ -102,7 +102,7 @@ fun PlayerScreen(
     val pcmNotice = stringResource(R.string.player_try_pcm_audio)
     val lifecycleOwner = LocalLifecycleOwner.current
     val checkpoints = remember(viewModel) { PlaybackCheckpoints() }
-    val continuity = remember(viewModel) { PlaybackContinuity() }
+    val continuity = remember(viewModel) { PlaybackContinuity(viewModel.resumeWhenReady) }
     val trackContinuity = remember(viewModel) { EngineTrackContinuity() }
     val markerSkipState = remember(viewModel) { PlayerMarkerAutoSkip() }
     val softwareVideo = remember(viewModel) { SoftwareVideoRecovery() }
@@ -212,7 +212,8 @@ fun PlayerScreen(
     // release 跟随 player 身份：remember key 变化重建播放器时旧实例先释放（不泄漏 Surface）
     DisposableEffect(player) {
         checkpoints.attach(player)
-        val audioPlayer = (player as? ExoPlayer)?.takeIf { usePassthrough && !viewModel.isExternalCast }
+        // Observe the replacement sink too, so PCM progress can be confirmed after an automatic retry.
+        val audioPlayer = (player as? ExoPlayer)?.takeIf { state.audioPassthrough && !viewModel.isExternalCast }
         audioPlayer?.addAnalyticsListener(audioRecovery)
         onDispose {
             audioPlayer?.removeAnalyticsListener(audioRecovery)
@@ -224,9 +225,11 @@ fun PlayerScreen(
     // Error/Loading remove Stage. Disposal is the final guard for navigation paths
     // that never invoke a Stage callback; explicit exits and disposal share one budget.
     DisposableEffect(viewModel) {
+        viewModel.onScreenAttached()
         onDispose {
-            checkpoints.captureActive()
-            checkpoints.reportStopped(report = viewModel::onStopped)
+            checkpoints.captureActive()?.let { checkpoint ->
+                viewModel.onScreenDetached(checkpoint.positionMs, continuity.playWhenReady)
+            }
         }
     }
 
@@ -332,7 +335,7 @@ fun PlayerScreen(
     LaunchedEffect(player, failed) {
         if (failed) {
             checkpoints.capture(player)
-            if (player.activePlaybackPlan() != null) continuity.prepareReplacement(trackContinuity::capture)
+            if (player.activePlaybackPlan() != null) continuity.prepareReplacement(beforeCapture = trackContinuity::capture)
             player.stopFailedPlayback()
         }
     }
@@ -469,13 +472,17 @@ fun PlayerScreen(
                     onPlaybackSettingsChanged = { settings ->
                         viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
-                    onTryLocalFallback = { error ->
+                    passthroughRecovery = audioRecovery.takeIf { usePassthrough && !viewModel.isExternalCast },
+                    onTryLocalFallback = { error, positionMs ->
                         val notice = when {
                             usePassthrough && !viewModel.isExternalCast && audioRecovery.tryFallback(plan, error) -> pcmNotice
                             softwareVideo.tryFallback(plan, error, (player as? ExoPlayer)?.videoFormat) -> ffmpegVideoNotice
                             else -> null
                         }
-                        if (notice != null) android.widget.Toast.makeText(context, notice, android.widget.Toast.LENGTH_SHORT).show()
+                        if (notice != null) {
+                            continuity.prepareReplacement(positionMs, trackContinuity::capture)
+                            android.widget.Toast.makeText(context, notice, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                         notice != null
                     },
                     audioDelayMs = audioDelayMs,
@@ -483,6 +490,7 @@ fun PlayerScreen(
                     subtitleDelayMs = subtitleDelayMs,
                     onSubtitleDelayChanged = { subtitleDelayMs = it },
                     onRememberTrack = { option, isText ->
+                        trackContinuity.onManualSelection(player, isText)
                         // 「关闭字幕」走 disabled 位；具体轨记「标题+语言」
                         if (option.id == TEXT_OFF_ID) {
                             viewModel.rememberManualTrack(isText = true, label = "", language = null, disabled = true)
@@ -556,7 +564,7 @@ fun PlayerScreen(
                         if (viewModel.isExternalCast) externalCastSession?.id?.let(onStopCast) else onBack()
                     },
                     onPlaybackFinished = reportFinished,
-                    onRetryPlayback = { position, active -> viewModel.retryPlayback(position, active) },
+                    onRetryPlayback = viewModel::retryNextLine,
                     onRetryFailedPlayback = { position, active ->
                         if (externalCastSession != null) onRetryCast(externalCastSession.id)
                         else viewModel.retryPlayback(position, active, showLoading = true)
@@ -566,7 +574,7 @@ fun PlayerScreen(
                     onPlaybackFailed = { checkpoint ->
                         externalCastSession?.let { onCastError(it.id, checkpoint.positionMs) }
                         checkpoints.save(checkpoint)
-                        continuity.prepareReplacement(trackContinuity::capture)
+                        continuity.prepareReplacement(checkpoint.positionMs, trackContinuity::capture)
                     },
                     audioPassthrough = usePassthrough,
                     passthroughCapable = state.offloadCapable,
@@ -577,9 +585,6 @@ fun PlayerScreen(
                         if (enabled != state.audioPassthrough) {
                             viewModel.setAudioPassthrough(enabled, player.mediaPositionMs())
                         }
-                    },
-                    onRetryNextLine = { positionMs ->
-                        viewModel.retryNextLine(positionMs, checkpoints.latest?.plan ?: player.activePlaybackPlan())
                     },
                     initialSpeed = state.playbackSpeed,
                     onSpeedChanged = { speed -> viewModel.setPlaybackSpeed(speed) },

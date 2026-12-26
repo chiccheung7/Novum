@@ -197,6 +197,21 @@ class PlayerOsdTrackSelectionTest {
         back(NativeKeyEvent.ACTION_UP)
         settle()
         compose.onNodeWithText("高级设置").assertIsFocused()
+        // Returning more slowly must restore each row too, even when the same source
+        // has obtained a fresh URL while a child is open.
+        enter("高级设置")
+        enter("播放")
+        compose.runOnIdle { streamUrl.value = "https://new-line.invalid/video" }
+        settle()
+        pressControl("自动跳过片头/片尾", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText("标记片头").assertIsFocused()
+            .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_LEFT)))
+        settle()
+        compose.onNodeWithText("播放").assertIsDisplayed().assertIsFocused()
+        back(NativeKeyEvent.ACTION_DOWN)
+        back(NativeKeyEvent.ACTION_UP)
+        settle()
+        compose.onNodeWithText("高级设置").assertIsDisplayed().assertIsFocused()
         back(NativeKeyEvent.ACTION_DOWN)
         back(NativeKeyEvent.ACTION_UP)
         settle()
@@ -225,6 +240,8 @@ class PlayerOsdTrackSelectionTest {
         compose.waitForIdle()
     }
 
+    private val streamUrl = mutableStateOf("https://fixture.invalid/video")
+
     private fun withStage(test: (TrackPlayer) -> Unit) {
         val player = TrackPlayer(ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build())
         val mounted = mutableStateOf(true)
@@ -248,7 +265,8 @@ class PlayerOsdTrackSelectionTest {
                         subtitleDelayMs = subtitleDelay.value, onSubtitleDelayChanged = { subtitleDelay.value = it },
                         playbackSettings = AppSettings(), introEndMs = 10_000L,
                         onRememberTrack = { track, isText -> remembered += track.id to isText },
-                        plan = PlaybackPlan("https://fixture.invalid/video", PlayMethod.DirectPlay,
+                        playbackItemId = "movie",
+                        plan = PlaybackPlan(streamUrl.value, PlayMethod.DirectPlay,
                             emptyList(), emptyList(), emptyList(), 240_000L, 0L, mediaSourceId = "hd"),
                         videoAspectRatio = null, title = "测试作品", logoUrl = null,
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,

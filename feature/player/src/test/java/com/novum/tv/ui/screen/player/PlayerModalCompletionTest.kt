@@ -10,6 +10,8 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -40,6 +42,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLog
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -58,19 +61,23 @@ class PlayerModalCompletionTest {
 
     @Test fun onlyTheCurrentItemMayRequestOneOutputReplacementBeforeShowingRetry() {
         val error = PlaybackException("audio", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
-        val attempts = mutableListOf<PlaybackException>()
-        withStage(onTryLocalFallback = { attempts += it; true }) { player, _, _ ->
+        val attempts = mutableListOf<Pair<PlaybackException, Long>>()
+        withStage(onTryLocalFallback = { failure, position -> attempts += failure to position; true }) { player, _, _ ->
             compose.runOnIdle {
                 player.fail(error)
                 player.setMediaItem(buildMediaItem(requireNotNull(player.activePlaybackPlan()), subtitlesEnabled = true))
             }
             settle()
             assertTrue(attempts.isEmpty())
-            compose.runOnIdle { player.fail(error) }
+            compose.runOnIdle {
+                player.positionMs = 23_456L
+                player.fail(error)
+                player.positionMs = 0L
+            }
             settle()
             compose.runOnIdle { player.fail(error) }
             settle()
-            assertEquals(listOf(error), attempts)
+            assertEquals(listOf(error to 23_456L), attempts)
             compose.onNodeWithText("无法播放此片源").assertDoesNotExist()
             compose.runOnIdle { assertTrue(player.currentMediaItem != null) }
         }
@@ -78,8 +85,13 @@ class PlayerModalCompletionTest {
 
     @Test fun unrecoveredFailureShowsOnlyThePublicErrorCodeAndStopsTheStream() = withStage { player, _, _ ->
         val error = PlaybackException("private-url", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
-        compose.runOnIdle { player.fail(error) }
+        compose.runOnIdle {
+            player.positionMs = 235_800L
+            player.fail(error)
+        }
         settle()
+        val diagnostic = ShadowLog.getLogsForTag("NovumPlayer").last().msg
+        assertEquals("player error ${error.errorCodeName}(${error.errorCode}) positionMs=235800", diagnostic)
         compose.onNodeWithText("错误码 ${error.errorCode}", substring = true).assertIsDisplayed()
         compose.onNodeWithText("private-url", substring = true).assertDoesNotExist()
         compose.runOnIdle { assertTrue(player.currentMediaItem == null) }
@@ -211,6 +223,85 @@ class PlayerModalCompletionTest {
         compose.runOnIdle { player.positionMs = 56_000L }
         settle()
         assertEquals(listOf("next"), advanced)
+    }
+
+    @Test fun outgoingNetworkErrorWaitsForTheVersionChoiceBeforeRetrying() {
+        val switching = mutableStateOf(true)
+        val attempt = mutableStateOf(0)
+        val retries = mutableListOf<Long>()
+        val timeout = PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        withStage(versionSwitching = { switching.value }, playbackAttempt = { attempt.value },
+            onRetryPlayback = { position, _ -> retries += position },
+        ) { player, _, _ ->
+            compose.runOnIdle { player.fail(timeout) }
+            settle()
+            assertTrue(retries.isEmpty())
+            // A successful version change supersedes the fault, even before the new item is attached.
+            compose.runOnIdle { attempt.value++; switching.value = false }
+            settle()
+            assertTrue(retries.isEmpty())
+            compose.runOnIdle { switching.value = true }
+            settle()
+            compose.runOnIdle {
+                player.positionMs = 17_000L
+                player.fail(timeout)
+                player.positionMs = 0L
+            }
+            settle()
+            assertTrue(retries.isEmpty())
+            // An unsuccessful change leaves the same broken stream, which still needs its retry.
+            compose.runOnIdle { switching.value = false }
+            settle()
+            assertEquals(listOf(17_000L), retries)
+        }
+    }
+
+    @Test fun theOldTimelineCannotAdvanceWhileChangingVersionOrRetryingTheLine() {
+        val switching = mutableStateOf(false)
+        val attempt = mutableStateOf(0)
+        val retries = mutableListOf<Long>()
+        val timeout = PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        withStage(nextEpisodeId = "next", versionSwitching = { switching.value },
+            playbackAttempt = { attempt.value }, onRetryPlayback = { position, _ -> retries += position },
+        ) { player, completed, advanced ->
+            showFloatingNextButton(player)
+            compose.runOnIdle { switching.value = true }
+            // Flush the snapshot from the test thread before examining the outgoing animation.
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(64)
+            compose.onNodeWithText("下一集").assertIsNotEnabled().assertIsNotFocused()
+            settle()
+            compose.onNodeWithText("下一集").assertDoesNotExist()
+            compose.runOnIdle { player.positionMs = 56_000L }
+            settle()
+            assertTrue(advanced.isEmpty())
+            compose.runOnIdle { player.positionMs = 51_000L }
+            settle()
+            compose.runOnIdle { switching.value = false }
+            settle()
+            compose.onNodeWithText("下一集").assertIsFocused()
+
+            compose.runOnIdle { player.fail(timeout) }
+            settle()
+            assertEquals(listOf(51_000L), retries)
+            // The posted error callback may start the fade only after the first clock advance.
+            compose.runOnIdle { player.positionMs = 56_000L }
+            settle()
+            compose.onNodeWithText("下一集").assertDoesNotExist()
+            assertTrue(advanced.isEmpty())
+            assertEquals(0, completed())
+            compose.runOnIdle { player.positionMs = 51_000L }
+            settle()
+            compose.runOnIdle { attempt.value++ }
+            settle()
+            compose.onNodeWithText("下一集").assertIsFocused()
+            compose.runOnIdle { player.fail(timeout) }
+            settle()
+            assertEquals(listOf(51_000L), retries)
+            compose.runOnIdle { assertTrue(player.currentMediaItem == null) }
+        }
     }
 
     @Test fun floatingNextEpisodeIsFocusableAcrossItsWindowAndRegainsFocusAfterControlsHide() =
@@ -425,7 +516,10 @@ class PlayerModalCompletionTest {
         nextEpisodeId: String? = null,
         episodes: List<Episode> = emptyList(),
         versionStrategy: String = "",
-        onTryLocalFallback: (PlaybackException) -> Boolean = { false },
+        versionSwitching: () -> Boolean = { false },
+        playbackAttempt: () -> Int = { 0 },
+        onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
+        onTryLocalFallback: (PlaybackException, Long) -> Boolean = { _, _ -> false },
         test: (ClockPlayer, () -> Int, List<String>) -> Unit,
     ) {
         val base = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
@@ -449,6 +543,8 @@ class PlayerModalCompletionTest {
                         outroStartMs = outroStartMs, nextEpisodeId = nextEpisodeId,
                         episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id,
                         versionStrategy = versionStrategy,
+                        versionSwitching = versionSwitching(), playbackAttempt = playbackAttempt(),
+                        onRetryPlayback = onRetryPlayback,
                         onOpenEpisode = { id, _, _ -> advances += id }, onExit = {},
                         onPlaybackCompleted = { completions++ },
                         onTryLocalFallback = onTryLocalFallback,

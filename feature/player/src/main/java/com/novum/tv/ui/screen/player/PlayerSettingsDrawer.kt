@@ -678,6 +678,14 @@ private fun PlaybackMarkerRow(
                 onAdjustFocus(it.hasFocus)
                 if (it.hasFocus) scope.launch { bringIntoView.bringIntoView() }
             }
+            // 从右上方开关下移时，空间搜索容易先命中“重置”。竖向进入优先落在标记按钮。
+            .focusProperties {
+                onEnter = {
+                    if (requestedFocusDirection == FocusDirection.Down || requestedFocusDirection == FocusDirection.Up) {
+                        markerFocus.requestFocus()
+                    }
+                }
+            }
             .focusGroup(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

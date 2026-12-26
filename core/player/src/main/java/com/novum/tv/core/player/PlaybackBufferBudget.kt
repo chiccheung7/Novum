@@ -4,6 +4,9 @@ import android.app.ActivityManager
 import android.content.Context
 import androidx.media3.exoplayer.DefaultLoadControl
 
+/** Shared with the encoded audio stall check so an ordinary rebuffer never qualifies early. */
+const val REBUFFER_PLAYBACK_MS = 3_000
+
 /** A time window never overrides the byte ceiling on small television heaps. */
 internal fun playbackBufferBytes(memoryClassMb: Int, availableBytes: Long, lowRam: Boolean): Int {
     val heapBudget = memoryClassMb.toLong().coerceAtLeast(16) * 1024 * 1024 / 8
@@ -17,7 +20,7 @@ fun memoryAwareLoadControl(context: Context): DefaultLoadControl {
     val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val memory = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
     return DefaultLoadControl.Builder()
-        .setBufferDurationsMs(30_000, 90_000, 1_500, 3_000)
+        .setBufferDurationsMs(30_000, 90_000, 1_500, REBUFFER_PLAYBACK_MS)
         .setTargetBufferBytes(playbackBufferBytes(manager.memoryClass, memory.availMem, manager.isLowRamDevice))
         .setPrioritizeTimeOverSizeThresholds(false)
         .setBackBuffer(0, false)

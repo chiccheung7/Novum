@@ -1,14 +1,13 @@
 package com.novum.tv.ui.component
 
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -21,6 +20,7 @@ import coil3.compose.AsyncImage
 import coil3.decode.DataSource
 import coil3.request.ImageRequest
 import com.novum.tv.core.log.LogRedaction
+import kotlinx.coroutines.launch
 
 /**
  * 统一的网络图片组件。
@@ -59,49 +59,48 @@ fun NovumImage(
     onSettled: ((Boolean) -> Unit)? = null,
 ) {
     if (url.isNullOrBlank()) return
-    var loaded by remember(url, requestSize) { mutableStateOf(false) }
-    var fromCache by remember(url, requestSize) { mutableStateOf(false) }
-    val alpha = remember(url, requestSize) { Animatable(0f) }
-    LaunchedEffect(url, requestSize, loaded) {
-        if (loaded) {
-            if (fromCache) {
-                alpha.snapTo(1f)
-            } else {
-                alpha.animateTo(1f, animationSpec = tween(durationMillis = IMAGE_FADE_MS))
-            }
-            onSettled?.invoke(true)
-        }
-    }
     val context = LocalContext.current
-    Box(modifier = modifier) {
-        AsyncImage(
-            model = remember(url, requestSize) {
-                if (requestSize != null) {
-                    ImageRequest.Builder(context)
-                        .data(url)
-                        .size(requestSize.width, requestSize.height)
-                        .build()
-                } else {
-                    url
-                }
-            },
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            alignment = alignment,
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { this.alpha = alpha.value },
-            onSuccess = { value ->
-                fromCache = value.result.dataSource != DataSource.NETWORK
-                loaded = true
-                onLoadState?.invoke(true)
-            },
-            onError = { value ->
-                Log.e("NovumImage", LogRedaction.redact("load error: $url -> ${value.result.throwable}"))
-                onLoadState?.invoke(false)
-                onSettled?.invoke(false)
-            },
-        )
+    // 快滚中每张缓存海报都可能在首帧就绪。只更新绘制层，省去重组后再显示的等待。
+    // 换图或离开列表时同时取消旧图的淡入和完成回调。
+    key(context, url, requestSize) {
+        val alpha = remember { mutableFloatStateOf(0f) }
+        val scope = rememberCoroutineScope()
+        val model = remember {
+            if (requestSize == null) url else ImageRequest.Builder(context)
+                .data(url)
+                .size(requestSize.width, requestSize.height)
+                .build()
+        }
+        Box(modifier = modifier) {
+            AsyncImage(
+                model = model,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                alignment = alignment,
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { this.alpha = alpha.floatValue },
+                onSuccess = { value ->
+                    onLoadState?.invoke(true)
+                    if (value.result.dataSource != DataSource.NETWORK) {
+                        alpha.floatValue = 1f
+                        onSettled?.invoke(true)
+                    } else {
+                        scope.launch {
+                            animate(0f, 1f, animationSpec = tween(durationMillis = IMAGE_FADE_MS)) { opacity, _ ->
+                                alpha.floatValue = opacity
+                            }
+                            onSettled?.invoke(true)
+                        }
+                    }
+                },
+                onError = { value ->
+                    Log.e("NovumImage", LogRedaction.redact("load error: $url -> ${value.result.throwable}"))
+                    onLoadState?.invoke(false)
+                    onSettled?.invoke(false)
+                },
+            )
+        }
     }
 }
 

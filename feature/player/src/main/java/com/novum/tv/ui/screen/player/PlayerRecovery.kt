@@ -99,26 +99,26 @@ internal fun Player.preparePlayback(
 }
 
 /** Preserve user intent across AudioSink/player replacements, including background-only pauses. */
-internal class PlaybackContinuity {
-    var playWhenReady: Boolean = true
+internal class PlaybackContinuity(initialPlayWhenReady: Boolean = true) {
+    var playWhenReady: Boolean = initialPlayWhenReady
         private set
     private var currentPlayer: Player? = null
     private var previousPosition: Pair<PlaybackPlan, Long>? = null
     private var requestedPlan: PlaybackPlan? = null
     private var volume: Float? = null
 
-    private fun capture(previous: Player) {
+    private fun capture(previous: Player, positionMs: Long? = null) {
         previous.activePlaybackPlan()?.let {
-            previousPosition = it to previous.mediaPositionMs()
+            previousPosition = it to (positionMs ?: previous.mediaPositionMs())
             volume = previous.volume
         }
     }
 
     /** Capture before a native singleton is retired by its replacement's factory. */
-    fun prepareReplacement(beforeCapture: (Player) -> Unit = {}) {
+    fun prepareReplacement(positionMs: Long? = null, beforeCapture: (Player) -> Unit = {}) {
         currentPlayer?.let { previous ->
             beforeCapture(previous)
-            capture(previous)
+            capture(previous, positionMs)
         }
         currentPlayer = null
     }

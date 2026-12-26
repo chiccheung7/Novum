@@ -61,7 +61,6 @@ class PlayerSlowStartupTest {
                         onRetryPlayback = { _, _ -> refreshes++ },
                         audioPassthrough = false,
                         onSetPassthrough = {},
-                        onRetryNextLine = {},
                     )
                 }
             }

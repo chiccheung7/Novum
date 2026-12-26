@@ -182,7 +182,7 @@ class HomeBackFocusTest {
         }
         composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
         composeRule.waitForIdle()
-        val beforeReturn = calls
+        assertEquals("首次进入首页只需初始加载", 1, calls)
         composeRule.runOnIdle {
             owner.registry.currentState = Lifecycle.State.STARTED
             title = "返回时更新的作品资料"
@@ -191,7 +191,7 @@ class HomeBackFocusTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("返回时更新的作品资料").assertIsDisplayed()
         composeRule.runOnIdle {
-            assertEquals(beforeReturn + 1, calls)
+            assertEquals(2, calls)
             assertNull("Refreshing home must not publish a completion toast", toast.current.value)
         }
         composeRule.onNodeWithText("推荐已更新").assertDoesNotExist()

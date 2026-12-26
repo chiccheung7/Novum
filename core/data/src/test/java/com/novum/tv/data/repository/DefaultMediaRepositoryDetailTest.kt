@@ -52,7 +52,7 @@ class DefaultMediaRepositoryDetailTest {
         assertEquals("TV-14", detail.officialRating)
         assertEquals("2024-05-01", detail.premiereDate)
         assertEquals("Ended", detail.status)
-        assertTrue(detail.isFavorite)
+        assertEquals(true, detail.isFavorite)
         // 5,400,000,000 ticks = 540 秒 = 540,000 毫秒
         assertEquals(540_000L, detail.resumePositionMs)
         assertTrue(detail.backdropUrl!!.contains("/Items/series-1/Images/Backdrop"))
@@ -119,6 +119,7 @@ class DefaultMediaRepositoryDetailTest {
         val detail = (repository.detail("requested-id") as NovumResult.Success).value
 
         assertEquals("requested-id", detail.id)
+        assertEquals(null, detail.isFavorite)
     }
 
     @Test

@@ -171,7 +171,7 @@ data class NameIdDto(
  *
  * @param PlaybackPositionTicks 续播位置（1 tick = 100ns）。
  * @param PlayCount 播放次数。
- * @param IsFavorite 是否收藏。
+ * @param IsFavorite 是否收藏，未返回时不能覆盖本地已确认的状态。
  * @param Played 是否已看完。
  * @param PlayedPercentage 已看百分比（0–100），服务端据此计算「继续观看」进度条；未玩过为空。
  */
@@ -179,7 +179,7 @@ data class NameIdDto(
 data class UserDataDto(
     val PlaybackPositionTicks: Long? = null,
     val PlayCount: Int? = null,
-    val IsFavorite: Boolean = false,
+    val IsFavorite: Boolean? = null,
     val Played: Boolean = false,
     val PlayedPercentage: Double = 0.0,
     /** 未看完的子项数量（季 → 未看集数；服务端未返回时为 null）。 */

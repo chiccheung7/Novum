@@ -266,6 +266,7 @@ class UhdRepositoriesTest {
         assertEquals("series-raw", UhdMediaId.decode(detail.seriesId!!)?.rawId)
         assertEquals(0, detail.seasonIndex)
         assertEquals(12000L, detail.resumePositionMs)
+        assertNull(detail.isFavorite)
         assertEquals(30, detail.runtimeMinutes)
         assertEquals("person-raw", UhdMediaId.decode(detail.cast.single().id!!)?.rawId)
         val series = UhdMediaId.encode("tv", "series-raw")
@@ -446,6 +447,11 @@ class UhdRepositoriesTest {
             val read = async(start = CoroutineStart.UNDISPATCHED) { media.detail(item) }
             val home = async(start = CoroutineStart.UNDISPATCHED) { media.feed() }
             try {
+                withTimeout(5_000L) {
+                    assertTrue(media.libraries() is NovumResult.Success)
+                    assertTrue(media.items(null, 0, 10) is NovumResult.Success)
+                }
+                assertFalse(report.isCompleted)
                 assertFalse("A queued native report owns the read barrier before IO starts", read.isCompleted)
                 assertFalse("Home's native watch-state read shares the same report barrier", home.isCompleted)
                 assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/movies/movie-raw") })
@@ -587,10 +593,23 @@ class UhdRepositoriesTest {
             pinnedLineUrl = "https://ACCESS.example:443/",
             pinnedLineAccountKey = checkNotNull(fixture.sessions.playbackPrefsNamespace()),
         )
-        val plan = (fixture.playback(preferences).plan(UhdMediaId.encode("movie", "movie-raw")) as NovumResult.Success).value
+        val repository = fixture.playback(preferences)
+        val item = UhdMediaId.encode("movie", "movie-raw")
+        val plan = (repository.plan(item) as NovumResult.Success).value
 
         assertEquals("https://access.example", plan.lineBaseUrl)
+        val retry = repository.plan(item, excludeLine = plan.lineBaseUrl) as NovumResult.Success
+        assertEquals(plan.lineBaseUrl, retry.value.lineBaseUrl)
         assertTrue(fixture.requests.none { it.url.host == "fast.example" })
+    }
+
+    @Test fun retryWithOnlyOneAccessLineRefreshesTheSameAssetAtTheRequestedPosition() = runBlocking {
+        val repository = playbackFixture().playback()
+        val retry = repository.plan(UhdMediaId.encode("movie", "movie-raw"), startPositionMs = 35_000L,
+            excludeLine = "https://access.example", mediaSourceId = "asset-two") as NovumResult.Success
+        assertEquals("https://access.example", retry.value.lineBaseUrl)
+        assertEquals("asset-two", retry.value.mediaSourceId)
+        assertEquals(35_000L, retry.value.startPositionMs)
     }
 
     @Test fun retryExcludesTheFailedAccessLine() = runBlocking {

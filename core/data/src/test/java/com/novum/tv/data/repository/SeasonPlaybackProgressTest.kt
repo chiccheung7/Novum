@@ -80,14 +80,22 @@ class SeasonPlaybackProgressTest {
 
     @Test
     fun progressResetFailureIsReportedInsteadOfPretendingTheBatchSucceeded() = runTest(dispatcher) {
+        val writes = mutableListOf<String>()
         val api = object : EmbyApiStub() {
-            override suspend fun markPlayed(uid: String, itemId: String) = UserDataDto(Played = true)
+            override suspend fun markPlayed(uid: String, itemId: String) =
+                UserDataDto(Played = true, IsFavorite = if (itemId == "episode") false else null)
+            override suspend fun detail(uid: String, itemId: String, fields: String) =
+                ItemDto(Id = itemId, UserData = UserDataDto(Played = true))
             override suspend fun updateUserData(uid: String, itemId: String, body: UserDataUpdateDto) {
+                writes += itemId
                 error("server rejected reset")
             }
         }
 
-        assertTrue(repository(api).setPlayedAndResetProgress("episode", true) is NovumResult.Failure)
+        val repository = repository(api)
+        assertTrue(repository.setPlayedAndResetProgress("episode", true) is NovumResult.Failure)
+        assertTrue(repository.setPlayedAndResetProgress("missing-flag", true) is NovumResult.Failure)
+        assertEquals("补查仍缺少收藏状态时不能覆盖用户数据", listOf("episode"), writes)
     }
 
     @Test
@@ -138,6 +146,7 @@ class SeasonPlaybackProgressTest {
     fun resettingDifferentEpisodesStillRunsInParallel() = runTest(dispatcher) {
         val firstEntered = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
+        val postedFavorites = mutableMapOf<String, Boolean>()
         val api = object : EmbyApiStub() {
             override suspend fun markPlayed(uid: String, itemId: String): UserDataDto {
                 if (itemId == "first") {
@@ -147,7 +156,12 @@ class SeasonPlaybackProgressTest {
                 return UserDataDto(Played = true)
             }
 
-            override suspend fun updateUserData(uid: String, itemId: String, body: UserDataUpdateDto) = Unit
+            override suspend fun detail(uid: String, itemId: String, fields: String) =
+                ItemDto(Id = itemId, UserData = UserDataDto(IsFavorite = itemId == "first"))
+
+            override suspend fun updateUserData(uid: String, itemId: String, body: UserDataUpdateDto) {
+                postedFavorites[itemId] = body.IsFavorite
+            }
         }
         val repository = repository(api)
         val first = async { repository.setPlayedAndResetProgress("first", true) }
@@ -159,6 +173,7 @@ class SeasonPlaybackProgressTest {
         releaseFirst.complete(Unit)
         assertEquals(NovumResult.Success(true), first.await())
         assertEquals(NovumResult.Success(true), second.await())
+        assertEquals(mapOf("first" to true, "second" to false), postedFavorites)
         assertTrue("整季批量标记中，不同分集不能被同一把锁串行化", secondFinishedBeforeFirst)
     }
 
@@ -168,11 +183,14 @@ class SeasonPlaybackProgressTest {
         val firstEntered = CompletableDeferred<Unit>()
         val releaseFirst = CompletableDeferred<Unit>()
         val favorites = mutableListOf<String>()
+        var resetWrites = 0
         val api = object : EmbyApiStub() {
-            override suspend fun markPlayed(uid: String, itemId: String): UserDataDto {
+            override suspend fun markPlayed(uid: String, itemId: String) = UserDataDto(Played = true)
+
+            override suspend fun detail(uid: String, itemId: String, fields: String): ItemDto {
                 firstEntered.complete(Unit)
                 releaseFirst.await()
-                return UserDataDto(Played = true)
+                return ItemDto(Id = itemId, UserData = UserDataDto(IsFavorite = false))
             }
 
             override suspend fun addFavorite(uid: String, itemId: String): UserDataDto {
@@ -180,7 +198,9 @@ class SeasonPlaybackProgressTest {
                 return UserDataDto(IsFavorite = true)
             }
 
-            override suspend fun updateUserData(uid: String, itemId: String, body: UserDataUpdateDto) = Unit
+            override suspend fun updateUserData(uid: String, itemId: String, body: UserDataUpdateDto) {
+                resetWrites++
+            }
         }
         val repository = repository(api, holder)
         val reset = async { repository.setPlayedAndResetProgress("same-item", true) }
@@ -198,6 +218,7 @@ class SeasonPlaybackProgressTest {
         assertEquals(NovumResult.Success(true), newFavorite.await())
         assertTrue(resetResult is NovumResult.Failure && resetResult.error is NovumError.Unauthorized)
         assertTrue(staleResult is NovumResult.Failure && staleResult.error is NovumError.Unauthorized)
+        assertEquals("补查期间切换账号不能继续写入", 0, resetWrites)
         assertTrue("新账号的相同 itemId 不能等待旧账号的在途操作", newFavoriteFinishedBeforeOldReset)
         assertEquals("等待锁期间已失效的收藏操作不能再请求服务器", listOf("second-user"), favorites)
     }

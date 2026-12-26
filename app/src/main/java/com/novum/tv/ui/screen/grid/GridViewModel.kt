@@ -121,6 +121,17 @@ class GridViewModel @Inject constructor(
         reset(GridSource.Search(query, type))
     }
 
+    /** 清空输入会结束本次搜索。保留输入从详情返回仍可复用原来的分页。 */
+    fun clearSearch() {
+        if (source !is GridSource.Search) return
+        source = null
+        requestSeq++
+        loadJob?.cancel()
+        loadJob = null
+        loading = false
+        clearResults()
+    }
+
     /**
      * 切换收藏页的类型筛选（全部/电影/剧集），回到第一页重新取数。
      *
@@ -194,6 +205,16 @@ class GridViewModel @Inject constructor(
         load(reset = true)
     }
 
+    private fun clearResults() {
+        startIndex = 0
+        total = 0
+        more = null
+        displayedIds = hashSetOf()
+        _loadMoreFailed.value = false
+        _totalCount.value = 0
+        _state.value = UiState.Loading
+    }
+
     /**
      * 发起请求：新请求一律取消在途请求，并通过序号拦住已无法取消的迟达结果。
      *
@@ -208,15 +229,7 @@ class GridViewModel @Inject constructor(
         loading = true
         // 静默刷新保留现有列表及游标，等成功后一起替换。否则连续刷新取消
         // 前一次请求后，第二次失败只能恢复到已被清零的游标。
-        if (reset && !silent) {
-            startIndex = 0
-            total = 0
-            more = null
-            displayedIds = hashSetOf()
-            _loadMoreFailed.value = false
-            _totalCount.value = 0
-            _state.value = UiState.Loading
-        }
+        if (reset && !silent) clearResults()
         loadJob = viewModelScope.launch {
             var cursor = start
             val existing = if (reset) emptyList() else currentItems()

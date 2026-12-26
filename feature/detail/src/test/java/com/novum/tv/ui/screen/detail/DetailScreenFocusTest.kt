@@ -52,6 +52,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ApplicationProvider
 import coil3.ColorImage
 import coil3.ImageLoader
@@ -63,6 +67,7 @@ import coil3.intercept.Interceptor
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
+import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
@@ -646,7 +651,10 @@ class DetailScreenFocusTest {
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
                 detailCalls++
-                return NovumResult.Success(series().copy(type = "Movie", resumePositionMs = positionMs))
+                // A progress-only response omits the favorite field. An explicit false on
+                // a later resume means it was removed through another entry point.
+                return NovumResult.Success(series().copy(type = "Movie", resumePositionMs = positionMs,
+                    isFavorite = if (detailCalls == 2) null else false))
             }
             override suspend fun setFavorite(itemId: String, favorite: Boolean) = NovumResult.Success(favorite)
         }
@@ -685,6 +693,10 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("继续播放").assertExists()
         composeRule.onNodeWithContentDescription("已收藏").assertIsFocused()
         composeRule.runOnIdle { assertEquals(2, detailCalls) }
+        composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
+        composeRule.runOnIdle { assertEquals(3, detailCalls) }
     }
 
     @Test
@@ -729,7 +741,7 @@ class DetailScreenFocusTest {
     }
 
     @Test
-    fun confirmingAnEpisodeCardImmediatelyStartsThatEpisode() {
+    fun confirmingAnEpisodeCardStartsItAndReturnsToThatCardAfterPlaying() {
         // 单季没有 NextUp，第一未看集在首屏之外。向下仍要一次到达播放目标。
         val episodes = (1..30).map {
             Episode("episode$it", "第${it}集", 1, it, it < 25, 0L, 45, null, overview = "简介")
@@ -751,14 +763,24 @@ class DetailScreenFocusTest {
             savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
         )
         var playedId: String? = null
+        lateinit var controller: NavHostController
         composeRule.setContent {
             NovumTheme {
-                DetailScreen(
-                    onBack = {},
-                    onPlay = { id, _, _ -> playedId = id },
-                    onOpenPerson = { _, _ -> },
-                    viewModel = viewModel,
-                )
+                controller = rememberNavController()
+                NavHost(controller, startDestination = "detail") {
+                    composable("detail") {
+                        DetailScreen(
+                            onBack = {},
+                            onPlay = { id, _, _ ->
+                                playedId = id
+                                controller.navigate("player")
+                            },
+                            onOpenPerson = { _, _ -> },
+                            viewModel = viewModel,
+                        )
+                    }
+                    composable("player") { Box(Modifier.testTag("playing")) }
+                }
             }
         }
         composeRule.waitForIdle()
@@ -766,8 +788,66 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("播放 S01E25").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.onNodeWithContentDescription("S01E25 · 第25集").assertIsDisplayed().assertIsFocused()
-            .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.runOnIdle { assertEquals("episode25", playedId) }
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        val selected = composeRule.onNodeWithContentDescription("S01E26 · 第26集")
+        val left = selected.assertIsFocused().fetchSemanticsNode().boundsInRoot.left
+        selected.performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithTag("playing").assertExists()
+        composeRule.onNodeWithTag("episode-strip").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals("episode26", playedId)
+            controller.popBackStack()
+        }
+        val returned = selected.assertIsDisplayed().assertIsFocused().fetchSemanticsNode()
+        assertEquals("返回后保留横向浏览位置", left, returned.boundsInRoot.left, 1f)
+        selected.performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("播放 S01E26").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun failedEpisodesKeepFocusAcrossRetryAndRespectMovingAwayDuringASlowRequest() {
+        val failure = NovumResult.Failure(NovumError.Network())
+        val first = CompletableDeferred<NovumResult<List<Episode>>>()
+        val second = CompletableDeferred<NovumResult<List<Episode>>>()
+        var requests = 0
+        val repository = object : MediaRepository by NoopMediaRepository {
+            override suspend fun detail(itemId: String) = NovumResult.Success(series())
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("s1", "第一季", 1, 1)))
+            override suspend fun episodes(seriesId: String, seasonId: String?) = when (++requests) {
+                1 -> failure
+                2 -> first.await()
+                else -> second.await()
+            }
+        }
+        val model = DetailViewModel(
+            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
+            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
+            savedStateHandle = SavedStateHandle(mapOf("itemId" to "series")),
+        )
+        composeRule.setContent {
+            NovumTheme {
+                DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = model)
+            }
+        }
+        composeRule.onNodeWithText("…").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        val retry = composeRule.onNodeWithText("重试")
+        retry.assertIsDisplayed().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("正在加载分集…").assertIsDisplayed()
+        retry.assertIsNotEnabled().assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle {
+            assertEquals(2, requests)
+            first.complete(failure)
+        }
+        retry.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        retry.assertIsNotEnabled().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("…").assertIsFocused()
+        composeRule.runOnIdle {
+            second.complete(NovumResult.Success(listOf(Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = null))))
+        }
+        composeRule.onNodeWithText("播放 S01E01").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集").assertIsFocused().assertIsDisplayed()
     }
 
     @Test
