@@ -1,20 +1,18 @@
 package com.novum.tv.image
 
-import android.os.SystemClock
 import coil3.ImageLoader
 import coil3.Uri
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
 import coil3.request.Options
 import com.novum.tv.ui.component.NovumFastNav
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /** Keep image fetching and the hand-off to decoding outside a rapid navigation window. */
 internal class FastNavNetworkFetcherFactory(
     private val delegate: Fetcher.Factory<Uri>,
-    private val awaitIdle: suspend () -> Unit = ::awaitFastNavigation,
+    private val awaitIdle: suspend () -> Unit = { NovumFastNav.awaitIdle() },
     concurrency: Int = 4,
 ) : Fetcher.Factory<Uri> {
     private val permits = Semaphore(concurrency)
@@ -41,13 +39,5 @@ internal class FastNavNetworkFetcherFactory(
                 }
             }
         }
-    }
-}
-
-private suspend fun awaitFastNavigation() {
-    while (true) {
-        val remaining = NovumFastNav.activeUntilMs - SystemClock.uptimeMillis()
-        if (remaining <= 0) return
-        delay(remaining)
     }
 }

@@ -4,18 +4,18 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 /**
  * 快扫进行中信号：按导航 KeyDown 间隔判断是否快速移动焦点。
- * Coil 拦截器在快扫窗口内延后未命中内存缓存的图片请求；解码与网络请求不占用滚动关键路径。
+ * 快扫时延后未命中内存缓存的图片请求，以及续播卡缺失标志的补查。
  * 状态记录到期时间；读取方按当前 uptime 判断或等待窗口结束。
  * 相邻按键间隔不超过 [FAST_KEY_INTERVAL_MS] 即判为快扫，窗口时长见 [CLEAR_DELAY_MS]。
  */
 object NovumFastNav {
 
     /** 快扫窗口到期时刻（uptime ms）；0 = 从未快扫。快照状态，见类 KDoc。 */
-    var activeUntilMs by mutableLongStateOf(0L)
-        private set
+    private var activeUntilMs by mutableLongStateOf(0L)
 
     /** 上一次导航 KeyDown 的时刻（uptime ms）；0 = 尚无。 */
     private var lastNavKeyMs = 0L
@@ -46,4 +46,13 @@ object NovumFastNav {
 
     /** 当前是否处于快扫窗口。 */
     fun isActive(nowMs: Long = SystemClock.uptimeMillis()): Boolean = nowMs < activeUntilMs
+
+    /** 连续按键会延长等待。卡片离开组合时，等待中的请求可直接取消。 */
+    suspend fun awaitIdle(nowMs: () -> Long = SystemClock::uptimeMillis) {
+        while (true) {
+            val remaining = activeUntilMs - nowMs()
+            if (remaining <= 0) return
+            delay(remaining)
+        }
+    }
 }

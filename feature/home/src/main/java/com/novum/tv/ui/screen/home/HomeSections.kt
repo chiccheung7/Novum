@@ -25,6 +25,7 @@ import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.NovumChip
+import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.component.POSTER_ASPECT
 import com.novum.tv.ui.component.NovumCard
 import com.novum.tv.ui.component.NovumRow
@@ -32,6 +33,8 @@ import com.novum.tv.ui.component.cardRequestSize
 import com.novum.tv.ui.component.mediaGridCardWidth
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.theme.NovumDimens
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** A null index represents the library action above the cards. */
 internal class HomeRowReturn(
@@ -83,6 +86,7 @@ internal fun HomeSectionRow(
     val prefetchSize = remember(density, cardWidth) {
         cardRequestSize(cardWidth, LANDSCAPE_ASPECT, density)
     }
+    val logoRequests = remember { Semaphore(2) }
     NovumRow(
         elements = row.items,
         listState = rememberHomeRowState(returnTarget),
@@ -100,7 +104,11 @@ internal fun HomeSectionRow(
         var resolvedLogo by remember(entry.id, entry.seriesId, logo) { mutableStateOf<String?>(null) }
         if (logo == null && resolvedLogo == null && resolveResumeLogo != null) {
             LaunchedEffect(entry.id, entry.seriesId) {
-                resolvedLogo = resolveResumeLogo(entry)
+                // 补查标志需要额外获取影片详情，发生在 Coil 取图之前。
+                logoRequests.withPermit {
+                    NovumFastNav.awaitIdle()
+                    resolvedLogo = resolveResumeLogo(entry)
+                }
             }
         }
         // 图下两行卡文——第一行作品标题、第二行剧集

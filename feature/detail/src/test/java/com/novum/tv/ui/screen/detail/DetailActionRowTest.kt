@@ -47,11 +47,16 @@ class DetailActionRowTest {
     }
 
     @Test
-    fun movieReplayRemainsEnabledWithoutAnEpisode() {
+    fun movieHasReplayWithoutAnEpisodeAndUpdatesTheWatchActionWhenToggled() {
         mountActionRow("Movie")
 
         composeRule.onNodeWithContentDescription("从头播放").assertIsEnabled()
         composeRule.onNodeWithText("继续播放").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("标为未看").assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
     }
 
     @Test
@@ -212,20 +217,6 @@ class DetailActionRowTest {
     }
 
     @Test
-    fun unwatchedActionClearlySaysItWillMarkTheItemWatched() {
-        mountActionRow("Movie", played = false)
-
-        composeRule.onNodeWithContentDescription("标为已看").assertIsDisplayed()
-    }
-
-    @Test
-    fun watchedActionClearlySaysItWillMarkTheItemUnwatched() {
-        mountActionRow("Movie", played = true)
-
-        composeRule.onNodeWithContentDescription("标为未看").assertIsDisplayed()
-    }
-
-    @Test
     fun episodeMetadataPreservesNumbersAbove99() {
         val detail = detail("Episode").copy(seasonIndex = 1, index = 101)
         composeRule.setContent {
@@ -237,7 +228,7 @@ class DetailActionRowTest {
         composeRule.onNodeWithText("S01E101", substring = true).assertIsDisplayed()
     }
 
-    private fun detail(type: String, played: Boolean = false): MediaDetail = MediaDetail(
+    private fun detail(type: String): MediaDetail = MediaDetail(
         id = "item",
         title = "测试条目",
         type = type,
@@ -250,7 +241,7 @@ class DetailActionRowTest {
         posterUrl = null,
         backdropUrl = null,
         isFavorite = false,
-        played = played,
+        played = false,
         resumePositionMs = 60_000L,
         childCount = null,
         premiereDate = null,
@@ -259,19 +250,19 @@ class DetailActionRowTest {
         studios = emptyList(),
     )
 
-    private fun mountActionRow(type: String, played: Boolean = false, episode: Episode? = null) {
-        val detail = detail(type, played)
+    private fun mountActionRow(type: String, episode: Episode? = null) {
+        val item = mutableStateOf(detail(type))
         composeRule.setContent {
             NovumTheme {
                 ActionRow(
-                    data = detail,
+                    data = item.value,
                     episode = episode,
                     playFocus = remember { FocusRequester() },
                     onPlay = {},
                     onPlayLongClick = null,
                     onReplayLongClick = null,
                     onToggleFavorite = {},
-                    onTogglePlayed = {},
+                    onTogglePlayed = { item.value = item.value.copy(played = !item.value.played) },
                     onMarkSeasonMenuOpen = {},
                 )
             }

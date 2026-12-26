@@ -11,9 +11,12 @@ python tools/test-scope.py quick
 python tools/test-scope.py quick core/data core/network
 python tools/test-scope.py ui app
 python tools/test-scope.py ui feature/home feature/detail
+python tools/test-scope.py quick --tests GridViewModelTest PlayerNetworkRecoveryTest
+python tools/test-scope.py ui feature/detail --tests DetailActionRowTest --list
 ```
 
 - `quick` 默认根据 Git 暂存、未暂存和未跟踪的文件，运行直接改动模块的非 Compose 单元测试。改动公共构建配置、共享测试代码或无法确定范围时，检查所有模块。可以明确指定一个或多个模块。
+- 用 `--tests` 选择一个或多个测试类，可以写类名或带包名的完整类名。指定模块时只在这些模块内匹配，省略模块时查找所有模块。选错 `quick` 或 `ui` 分组、拼错任一类名都会在启动 Gradle 前报错。加 `--list` 可以核对选中的完整类名。
 - `ui` 运行使用 Compose 测试 API 的界面测试，覆盖遥控焦点、布局、交互和截图。省略模块时运行所有界面测试。只用于检查三种弹窗材质的预览随 `ui app` 生成，直接调用 Gradle 时可加 `-Pnovum.dialogPreviews=true`。
 - 脚本按模块 `src/test` 下的 `*Test.kt` 文件和 `androidx.compose.ui.test` 导入分组，测试类名应与文件名一致。改动公共组件时请同时指定受影响的页面模块。提交前仍应运行下方完整检查，Gradle 会独立发现测试，不依赖分组脚本。
 

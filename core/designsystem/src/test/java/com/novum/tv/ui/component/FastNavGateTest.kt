@@ -1,5 +1,12 @@
 package com.novum.tv.ui.component
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +21,8 @@ import org.junit.Test
 class FastNavGateTest {
 
     @Test
-    fun rateDetectionClassifiesKeyStreams() {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun rateDetectionClassifiesKeyStreams() = runTest {
         // t=0：首键，间隔无穷大（首键前无记录），不判快扫
         assertFalse(NovumFastNav.onNavKeyDown(nowMs = 1_000L))
         assertFalse(NovumFastNav.isActive(nowMs = 1_050L))
@@ -43,5 +51,24 @@ class FastNavGateTest {
         // 窗口过期后的第一键不判快扫（无重复置闸），第二键恢复
         assertFalse(NovumFastNav.onNavKeyDown(nowMs = 30_000L))
         assertTrue(NovumFastNav.onNavKeyDown(nowMs = 30_080L))
+
+        val clock = { 30_080L + currentTime }
+        val requests = mutableListOf<String>()
+        fun load(id: String) = launch {
+            NovumFastNav.awaitIdle(clock)
+            requests += id
+        }
+        val removed = load("removed")
+        load("visible")
+        advanceTimeBy(300)
+        removed.cancel()
+        NovumFastNav.poke(clock())
+        advanceTimeBy(450)
+        assertTrue(requests.isEmpty())
+        runCurrent()
+        assertEquals(listOf("visible"), requests)
+        load("idle")
+        runCurrent()
+        assertEquals(listOf("visible", "idle"), requests)
     }
 }

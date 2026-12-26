@@ -87,8 +87,13 @@ class PlayerNetworkRecoveryTest {
     fun failedPlaybackCheckpointPreservesLocalPositionAndStopsOnlyOnce() {
         val fake = FakePlayer(false)
         fake.player.preparePlayback(plan(), subtitlesEnabled = false)
-        fake.positionMs = 131_000L
         val checkpoints = PlaybackCheckpoints()
+        checkpoints.attach(fake.player)
+        // The user sought from 120s to 131s. ExoPlayer still exposes the old position,
+        // then clears its clock before fetching the replacement plan also fails.
+        checkpoints.beginLineRetry(fake.player, 131_000L)
+        assertEquals(131_000L, checkpoints.captureActive()?.positionMs)
+        fake.positionMs = 0L
         val snapshot = requireNotNull(checkpoints.capture(fake.player))
         fake.player.stopFailedPlayback()
         assertEquals(131_000L, snapshot.positionMs)
@@ -103,6 +108,16 @@ class PlayerNetworkRecoveryTest {
         fake.player.preparePlayback(snapshot.plan.copy(startPositionMs = snapshot.positionMs), false)
         assertFalse(fake.playWhenReady)
         assertEquals(131_000L, fake.positionMs)
+        fake.positionMs = 135_000L
+        assertEquals(135_000L, checkpoints.captureActive()?.positionMs)
+        // A successful retry on the same player and plan must use the new clock.
+        val samePlan = requireNotNull(fake.player.activePlaybackPlan())
+        checkpoints.beginLineRetry(fake.player, 145_000L)
+        fake.player.preparePlayback(samePlan, false, 145_000L)
+        fake.positionMs = 148_000L
+        checkpoints.detach(fake.player)
+        fake.player.release()
+        assertEquals(148_000L, checkpoints.captureActive()?.positionMs)
     }
 
     @Test

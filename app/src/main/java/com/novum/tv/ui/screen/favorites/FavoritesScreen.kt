@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.style.TextAlign
@@ -59,6 +60,7 @@ fun FavoritesScreen(
     val sortOption by viewModel.sortOption.collectAsStateWithLifecycle()
     val sortDescending by viewModel.sortDescending.collectAsStateWithLifecycle()
     var sortedInPage by remember { mutableStateOf(false) }
+    var openedFavorite by rememberSaveable { mutableStateOf<String?>(null) }
     val sortFocus = remember { SortOption.entries.associateWith { FocusRequester() } }
 
     LaunchedEffect(Unit) { viewModel.start(GridSource.Favorites(SearchType.All)) }
@@ -68,7 +70,10 @@ fun FavoritesScreen(
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.onFavoritesResume()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.onFavoritesResume(openedFavorite)
+                openedFavorite = null
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -130,9 +135,13 @@ fun FavoritesScreen(
 
                 is UiState.Success -> PosterGrid(
                     items = current.data,
-                    onOpenDetail = onOpenDetail,
+                    onOpenDetail = { id ->
+                        openedFavorite = id
+                        onOpenDetail(id)
+                    },
                     onLoadMore = viewModel::loadMore,
                     onRetryLoadMore = if (loadMoreFailed) viewModel::retryLoadMore else null,
+                    onCardTargeted = viewModel::onFavoriteTarget,
                     // 初次进入落首卡；主动排序后保留排序芯片上的焦点。
                     focusOnEnter = !sortedInPage,
                 )

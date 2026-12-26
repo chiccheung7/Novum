@@ -100,6 +100,8 @@ class GridViewModel @Inject constructor(
     // Contains only IDs in the published list. A failed silent refresh leaves both unchanged.
     private var displayedIds = hashSetOf<String>()
     private var hasFavoritesResumed = false
+    // Only the in-flight refresh reads this bound. Moving focus must not recompose the grid.
+    private var favoriteRefreshSize = 0
 
     /**
      * 绑定数据源并加载第一页；数据源未变化时直接返回。
@@ -166,20 +168,28 @@ class GridViewModel @Inject constructor(
 
     /**
      * 返回收藏页时静默刷新，失败保留已有内容，不进入 Loading 态。
-     * 刷新将分页归零，仅响应收藏数据源，绕过 start 的同源守卫。
+     * 从头重查至打开过的卡片所在位置，避免把旧分页中已取消的收藏拼回新列表。
      */
-    fun refreshFavorites() {
+    fun refreshFavorites(openedId: String? = null) {
         if (source !is GridSource.Favorites) return
         // 与首屏/分页共用同一请求队列：返回页时若还有在途 loadMore，
         // 不能让两个协程同时改 total/startIndex 和列表状态。
         val hasContent = _state.value is UiState.Success || _state.value is UiState.Empty
-        load(reset = true, silent = hasContent)
+        val index = if (openedId == null) -1 else currentItems().indexOfFirst { it.id == openedId }
+        load(reset = true, silent = hasContent, requiredItems = (index + 1).coerceAtLeast(1))
     }
 
     /** First resume shares start's load; later resumes pick up changes made in detail. */
-    fun onFavoritesResume() {
-        if (hasFavoritesResumed) refreshFavorites()
+    fun onFavoritesResume(openedId: String? = null) {
+        if (hasFavoritesResumed) refreshFavorites(openedId)
         hasFavoritesResumed = true
+    }
+
+    /** 慢刷新期间，保留用户已移到或长按即将移到的卡片。 */
+    fun onFavoriteTarget(index: Int) {
+        if (favoriteRefreshSize > 0 && index in favoriteRefreshSize until currentItems().size) {
+            favoriteRefreshSize = index + 1
+        }
     }
 
     /** 错误态重试。 */
@@ -221,12 +231,13 @@ class GridViewModel @Inject constructor(
      * @param reset 是否回到第一页。
      * @param silent 静默刷新（收藏页返回）：不进入 Loading，失败保留已有内容。
      */
-    private fun load(reset: Boolean, silent: Boolean = false) {
+    private fun load(reset: Boolean, silent: Boolean = false, requiredItems: Int = 1) {
         val current = source ?: return
         loadJob?.cancel()
         val seq = ++requestSeq
         val start = if (reset) 0 else startIndex
         loading = true
+        favoriteRefreshSize = if (silent) requiredItems else 0
         // 静默刷新保留现有列表及游标，等成功后一起替换。否则连续刷新取消
         // 前一次请求后，第二次失败只能恢复到已被清零的游标。
         if (reset && !silent) clearResults()
@@ -234,9 +245,12 @@ class GridViewModel @Inject constructor(
             var cursor = start
             val existing = if (reset) emptyList() else currentItems()
             val ids = if (reset) hashSetOf() else displayedIds
+            val additions = mutableListOf<MediaItem>()
             try {
                 while (true) {
-                    when (val result = fetch(current, cursor)) {
+                    // UHD caps requests at 100. Only catch up to the user's navigation target.
+                    val limit = if (favoriteRefreshSize - additions.size > PAGE_SIZE) MAX_REFRESH_SIZE else PAGE_SIZE
+                    when (val result = fetch(current, cursor, limit)) {
                         is NovumResult.Success -> {
                             if (seq != requestSeq) return@launch
                             val page = result.value
@@ -246,8 +260,8 @@ class GridViewModel @Inject constructor(
                             val hasMore = next > cursor && (page.hasMore ?: (next < page.total))
                             // Only hash the incoming page. Until it adds a new ID the set is unchanged,
                             // so skipping a duplicate page cannot leak state if the next fetch fails.
-                            val additions = page.items.filter { ids.add(it.id) }
-                            if (additions.isEmpty() && hasMore) {
+                            page.items.filterTo(additions) { ids.add(it.id) }
+                            if (hasMore && (additions.isEmpty() || additions.size < favoriteRefreshSize)) {
                                 cursor = next
                                 continue
                             }
@@ -277,7 +291,10 @@ class GridViewModel @Inject constructor(
                     break
                 }
             } finally {
-                if (seq == requestSeq) loading = false
+                if (seq == requestSeq) {
+                    loading = false
+                    favoriteRefreshSize = 0
+                }
             }
         }
     }
@@ -285,6 +302,7 @@ class GridViewModel @Inject constructor(
     private suspend fun fetch(
         source: GridSource,
         start: Int,
+        limit: Int,
     ): NovumResult<com.novum.tv.model.MediaPage> =
         when (source) {
             is GridSource.Library -> repository.items(
@@ -298,7 +316,7 @@ class GridViewModel @Inject constructor(
             is GridSource.Favorites -> repository.items(
                 parentId = null,
                 startIndex = start,
-                limit = PAGE_SIZE,
+                limit = limit,
                 filters = FILTER_FAVORITE,
                 includeItemTypes = source.type.embyIncludeItemTypes,
                 // 收藏页接排序条后，排序参数必须传给服务端
@@ -320,6 +338,7 @@ class GridViewModel @Inject constructor(
 
     private companion object {
         const val PAGE_SIZE = 60
+        const val MAX_REFRESH_SIZE = 100
         const val FILTER_FAVORITE = "IsFavorite"
         const val SORT_BY_NAME = "SortName"
     }

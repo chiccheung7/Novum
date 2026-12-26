@@ -334,8 +334,10 @@ fun PlayerScreen(
     val failed = state.plan is UiState.Error
     LaunchedEffect(player, failed) {
         if (failed) {
-            checkpoints.capture(player)
-            if (player.activePlaybackPlan() != null) continuity.prepareReplacement(beforeCapture = trackContinuity::capture)
+            val checkpoint = checkpoints.capture(player)
+            if (player.activePlaybackPlan() != null) {
+                continuity.prepareReplacement(checkpoint?.positionMs, trackContinuity::capture)
+            }
             player.stopFailedPlayback()
         }
     }
@@ -564,7 +566,10 @@ fun PlayerScreen(
                         if (viewModel.isExternalCast) externalCastSession?.id?.let(onStopCast) else onBack()
                     },
                     onPlaybackFinished = reportFinished,
-                    onRetryPlayback = viewModel::retryNextLine,
+                    onRetryPlayback = { position, active ->
+                        checkpoints.beginLineRetry(player, position)
+                        viewModel.retryNextLine(position, active)
+                    },
                     onRetryFailedPlayback = { position, active ->
                         if (externalCastSession != null) onRetryCast(externalCastSession.id)
                         else viewModel.retryPlayback(position, active, showLoading = true)

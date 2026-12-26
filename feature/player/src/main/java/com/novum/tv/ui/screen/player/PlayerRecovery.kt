@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -12,6 +13,7 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.player.FfmpegVideoSupport
 import com.novum.tv.model.PlaybackPlan
+import java.lang.ref.WeakReference
 
 /** Local playback retries one transient network failure, then presents the error. */
 internal enum class PlaybackRecoveryAction {
@@ -180,6 +182,7 @@ internal class PlaybackCheckpoints {
         private set
     private var stopped = false
     private var activePlayer: Player? = null
+    private var retryingItem: WeakReference<MediaItem>? = null
 
     fun attach(player: Player) {
         activePlayer = player
@@ -197,7 +200,19 @@ internal class PlaybackCheckpoints {
         latest = checkpoint
     }
 
+    /** A failed line can retain the old seek position or reset its clock while the next plan loads. */
+    fun beginLineRetry(player: Player, positionMs: Long) {
+        val item = player.currentMediaItem ?: return
+        val plan = player.activePlaybackPlan() ?: return
+        retryingItem = WeakReference(item)
+        save(PlaybackCheckpoint(plan, positionMs, player.mediaDurationMs()))
+    }
+
     fun capture(player: Player): PlaybackCheckpoint? {
+        // The replacement can have the same URL and plan but always has a new MediaItem.
+        val failedItem = retryingItem?.get()
+        if (failedItem != null && failedItem === player.currentMediaItem) return latest
+        retryingItem = null
         player.activePlaybackPlan()?.let { plan ->
             save(PlaybackCheckpoint(plan, player.mediaPositionMs(), player.mediaDurationMs()))
         }

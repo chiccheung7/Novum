@@ -32,6 +32,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=("quick", "ui"))
     parser.add_argument("modules", nargs="*", help="app, core/data, feature/home, …")
+    parser.add_argument("--tests", metavar="CLASS", nargs="+", action="extend", default=[],
+                        help="run only the named classes, e.g. --tests DetailActionRowTest DetailScreenFocusTest")
     parser.add_argument("--list", action="store_true", help="show the selection without running Gradle")
     parser.add_argument("--runner", nargs=argparse.REMAINDER, help="command to run instead of the Gradle wrapper")
     args = parser.parse_args()
@@ -43,11 +45,15 @@ def main() -> int:
     selected = {name.strip(":/").replace(":", "/") for name in args.modules}
     if unknown := selected - modules:
         parser.error("无单测目录或模块名无效: " + ", ".join(sorted(unknown)))
+    requested = set(args.tests)
     if not selected:
-        selected = changed_modules(modules) if args.scope == "quick" else modules
+        # An explicit class may cover a dependency changed in a different module.
+        selected = changed_modules(modules) if args.scope == "quick" and not requested else modules
 
     tasks = []
+    matched = set()
     ui = args.scope == "ui"
+    dialog_previews = False
     for name in sorted(selected):
         classes = []
         sources = sorted((ROOT / name / "src/test").rglob("*Test.kt"))
@@ -56,19 +62,31 @@ def main() -> int:
             if ("androidx.compose.ui.test." in code) != ui:
                 continue
             package = re.search(r"^package\s+([\w.]+)", code, re.MULTILINE)
-            classes.append(f"{package[1]}.{source.stem}" if package else source.stem)
+            test = f"{package[1]}.{source.stem}" if package else source.stem
+            if requested:
+                names = requested.intersection((source.stem, test))
+                if not names:
+                    continue
+                matched.update(names)
+            classes.append(test)
+            if name == "app" and source.stem == "DialogMaterialPreviewTest":
+                dialog_previews = True
         if classes:
             print(f"{args.scope}  {name}  {len(classes)} 个测试类", flush=True)
+            if requested and args.list:
+                print(*classes, sep="\n")
             tasks.append(":" + name.replace("/", ":") + ":testDebugUnitTest")
             # Avoid passing hundreds of redundant arguments to gradlew.bat on Windows.
-            if len(classes) != len(sources):
+            if requested or len(classes) != len(sources):
                 for test in classes:
                     tasks.extend(["--tests", test])
+    if missing := requested - matched:
+        parser.error(f"{args.scope} 范围内未找到测试类: " + ", ".join(sorted(missing)))
     if not tasks:
         parser.error("选定模块没有符合条件的测试，请检查模块或切换 quick / ui")
     if args.list:
         return 0
-    if ui:
+    if dialog_previews:
         tasks.insert(0, "-Pnovum.dialogPreviews=true")
     wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
     runner = args.runner or [str(wrapper), "--max-workers=2", "--console=plain"]

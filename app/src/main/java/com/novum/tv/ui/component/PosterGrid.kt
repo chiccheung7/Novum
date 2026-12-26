@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
  * @param onLoadMore 滚动接近末尾时触发。
  * @param onRetryLoadMore 翻页失败时传入重试动作，保留当前海报和滚动位置。
  * @param focusOnEnter 数据就绪后是否将焦点交给首卡；有其他初始焦点的宿主应传 false。
+ * @param onCardTargeted 当前焦点或长按排队移动的目标下标，不含页头。
  */
 @Composable
 fun PosterGrid(
@@ -90,6 +91,7 @@ fun PosterGrid(
     onBack: (() -> Unit)? = null,
     contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
     onRetryLoadMore: (() -> Unit)? = null,
+    onCardTargeted: ((Int) -> Unit)? = null,
 ) {
     val gridState = rememberLazyGridState()
     NovumTabScrollBinding(gridState)
@@ -170,25 +172,41 @@ fun PosterGrid(
         }
         onDispose { tabNavigation?.unregisterContentTarget(returnFocusOwner) }
     }
+    // A slow favorites refresh can arrive after the cached poster has already
+    // regained focus. Capture ownership before LazyGrid disposes the old cell.
+    val focusedCardChanged = suppressInitialFocus && !detailReturnPending &&
+        (returnContentIndex != returnTargetIndex || items.getOrNull(returnTargetIndex)?.id != returnItemId) &&
+        focusedIndex >= headerOffset
     LaunchedEffect(restoreOnResume, lifecycleState, items, headerOffset) {
-        if (!restoreOnResume || !detailReturnPending || items.isEmpty() ||
+        val restoringViewport = restoreOnResume && detailReturnPending
+        if ((!restoringViewport && !focusedCardChanged) || items.isEmpty() ||
             lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@LaunchedEffect
         val targetIndex = returnTargetIndex
         val targetLayoutIndex = targetIndex + headerOffset
-        gridState.scrollToItem(
-            returnFirstVisibleIndex.coerceIn(0, items.lastIndex + headerOffset),
-            returnFirstVisibleOffset,
-        )
+        val previousId = returnItemId
+        if (restoringViewport) {
+            gridState.scrollToItem(
+                returnFirstVisibleIndex.coerceIn(0, items.lastIndex + headerOffset),
+                returnFirstVisibleOffset,
+            )
+        }
         withFrameNanos { }
         // A refresh can remove/reorder the original card. Retain the saved
         // viewport whenever it still contains the target or its nearest fallback.
+        fun movedAway() = !restoringViewport &&
+            (returnItemId != previousId || tabNavigation?.headerFocused == true || navigationJob?.isActive == true)
+        if (movedAway()) return@LaunchedEffect
         if (gridState.layoutInfo.visibleItemsInfo.none { it.index == targetLayoutIndex }) {
             gridState.scrollToItem(targetLayoutIndex)
         }
         repeat(20) {
             inputModeManager.requestInputMode(InputMode.Keyboard)
             withFrameNanos { }
+            if (movedAway()) return@LaunchedEffect
             if (runCatching { returnTargetRequester.requestFocus() }.getOrDefault(false)) {
+                returnItemId = items[targetIndex].id
+                returnContentIndex = targetIndex
+                focusedIndex = targetLayoutIndex
                 detailReturnPending = false
                 restoreOnResume = false
                 return@LaunchedEffect
@@ -342,6 +360,7 @@ fun PosterGrid(
                                     val targetId = items[targetContentIndex].id
                                     navigationJob?.cancel()
                                     pendingNavigationIndex = targetLayoutIndex
+                                    onCardTargeted?.invoke(targetContentIndex)
                                     navigationJob = navigationScope.launch {
                                         // Keep a fully visible row in place. Unconditionally
                                         // scrolling to it snaps the header away on a horizontal
@@ -421,6 +440,7 @@ fun PosterGrid(
                                 if (it.hasFocus) {
                                     lastCardFocus = itemRequester
                                     focusedIndex = layoutIndex
+                                    onCardTargeted?.invoke(index)
                                     if (suppressInitialFocus && !detailReturnPending) {
                                         // A refresh can remove the selected card while the tab bar has focus.
                                         returnItemId = item.id

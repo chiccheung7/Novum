@@ -25,8 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 /**
  * 首页 ViewModel。
@@ -64,7 +62,6 @@ class HomeViewModel @Inject constructor(
     private var hasResumed = false
     private enum class PreviewState { NONE, VISIBLE, REFRESH_PENDING }
     private var previewState = PreviewState.NONE
-    private val logoRequests = Semaphore(2)
     private val pendingFavorites = mutableSetOf<String>()
     private val favoritesDuringRefresh = mutableMapOf<String, Boolean>()
     private val favoriteResults = Channel<NovumResult<Boolean>>(Channel.BUFFERED)
@@ -109,10 +106,8 @@ class HomeViewModel @Inject constructor(
         requestFeed(silent = true)
     }
 
-    /** 请求归卡片的组合生命周期所有，限制并行数以免挤占主海报和背景图片的带宽。 */
-    suspend fun resumeLogo(entry: HomeEntry): String? = logoRequests.withPermit {
+    suspend fun resumeLogo(entry: HomeEntry): String? =
         runCatchingSuspend { repository.resumeLogo(entry) }.getOrNull()?.takeIf(String::isNotBlank)
-    }
 
     /** A repeated D-pad confirmation must not submit a second change while the first is pending. */
     fun toggleFavorite(entry: HomeEntry, onConfirmed: (Boolean) -> Unit = {}) {

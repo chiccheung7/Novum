@@ -405,6 +405,82 @@ class GridViewModelTest {
     }
 
     @Test
+    fun deepFavoritesReturnPublishesFreshPagesTogetherAndFailureRetainsTheOldCursor() = runTest {
+        val repository = FakeGridRepository(total = 175)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Favorites())
+        advanceUntilIdle()
+        viewModel.loadMore()
+        advanceUntilIdle()
+        val original = successItems(viewModel)
+        val fresh = original.filterNot { it.id == "item-108" }
+        val tail = CompletableDeferred<NovumResult<MediaPage>>()
+        repository.response = {
+            val call = calls.last()
+            if (call.startIndex == 0) {
+                NovumResult.Success(MediaPage(fresh.take(call.limit), total = 100, hasMore = true, totalIsExact = false))
+            } else tail.await()
+        }
+        viewModel.refreshFavorites("item-108")
+        runCurrent()
+        assertEquals(listOf(0, 100), repository.calls.takeLast(2).map { it.startIndex })
+        assertEquals(original, successItems(viewModel))
+        tail.complete(NovumResult.Failure(NovumError.Network()))
+        advanceUntilIdle()
+        assertEquals(175, viewModel.totalCount.value)
+        assertEquals(original, successItems(viewModel))
+        repository.response = null
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(120, repository.calls.last().startIndex)
+
+        repository.response = {
+            val call = calls.last()
+            NovumResult.Success(MediaPage(fresh.drop(call.startIndex).take(call.limit), fresh.size))
+        }
+        viewModel.refreshFavorites("item-108")
+        advanceUntilIdle()
+        assertEquals(listOf(0, 100), repository.calls.takeLast(2).map { it.startIndex })
+        assertEquals(fresh, successItems(viewModel))
+        assertEquals(119, viewModel.totalCount.value)
+        assertEquals(120, original.size)
+    }
+
+    @Test
+    fun slowFavoritesRefreshOnlyExtendsWhenFocusMovesBeyondTheFirstBatch() = runTest {
+        for (target in listOf(70, 110)) {
+            val repository = FakeGridRepository(total = 120)
+            val viewModel = GridViewModel(repository)
+            viewModel.start(GridSource.Favorites())
+            advanceUntilIdle()
+            viewModel.loadMore()
+            advanceUntilIdle()
+            val original = successItems(viewModel)
+            val firstPage = CompletableDeferred<Unit>()
+            repository.response = {
+                val call = calls.last()
+                if (call.startIndex == 0) firstPage.await()
+                NovumResult.Success(MediaPage(original.drop(call.startIndex).take(call.limit), original.size))
+            }
+
+            viewModel.refreshFavorites("item-70")
+            runCurrent()
+            viewModel.onFavoriteTarget(target)
+            assertEquals(3, repository.calls.size)
+            firstPage.complete(Unit)
+            advanceUntilIdle()
+
+            val expected = if (target == 70) listOf(0 to 100) else listOf(0 to 100, 100 to 60)
+            assertEquals(expected, repository.calls.drop(2).map { it.startIndex to it.limit })
+            assertEquals(original[target], successItems(viewModel)[target])
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0 to 100, 100 to 60), repository.calls.drop(2).map { it.startIndex to it.limit })
+            assertEquals(original, successItems(viewModel))
+        }
+    }
+
+    @Test
     fun filteredEntriesStillAdvanceTheServerCursor() = runTest {
         val repository = FakeGridRepository(total = 180)
         val viewModel = GridViewModel(repository)
