@@ -47,6 +47,8 @@ docker compose run --rm dev testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 [容器配置](../compose.yaml)只读挂载源码，独立保存工作副本和缓存，将 APK 和报告导出到 `docker-output/`。本机 SDK 路径和签名材料不随源码同步，详见[排除清单](../tools/docker/sync-excludes)。
 
+更新 `tools/docker/entrypoint.sh` 后，请重新构建所用镜像。容器运行 Gradle 前会移除 KSP 在 Debug 和 Release 下留下的空 `classes` 目录，避免下次增量编译时类路径快照数量发生变化。已有的类文件和编译缓存会保留。
+
 ## TCL 电视安装
 
 支持 T-Cast 的电视可通过宿主机上的[安装工具](../tools/tcast/tcast_push.py)接收 APK。这个工具用于安装应用，手机投送影片请看 [DLNA 使用指南](services.md)。准备 Python 3.11 及以上版本和 Android Platform Tools，确认电视与电脑可以互访、已授权 ADB 连接，并把下面的示例地址和 APK 路径换成实际值。

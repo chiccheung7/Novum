@@ -119,6 +119,7 @@ fun SearchScreen(
     onBack: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf(initialQuery) }
+    var clearCount by remember { mutableIntStateOf(0) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var searchedQuery by rememberSaveable { mutableStateOf("") }
     var searchedCategory by rememberSaveable { mutableStateOf(SearchCategory.All) }
@@ -219,18 +220,28 @@ fun SearchScreen(
         )
     }
 
-    LaunchedEffect(query, category, voiceInProgress) {
+    fun clearSearch() {
+        submitted = false
+        searchedQuery = ""
+        viewModel.clearSearch()
+    }
+
+    LaunchedEffect(query, category, voiceInProgress, clearCount) {
         if (voiceInProgress) return@LaunchedEffect
         val keyword = query.trim()
         if (keyword.isEmpty()) {
-            submitted = false
-            searchedQuery = ""
-            viewModel.clearSearch()
+            clearSearch()
             return@LaunchedEffect
         }
+        val selected = category
+        val initialClearCount = clearCount
         delay(SEARCH_DEBOUNCE_MS)
+        // 输入事件可能已到达，旧防抖任务要等下一帧重组才会被取消。
+        if (initialClearCount != clearCount || keyword != query.trim() || selected != category || voiceInProgress) {
+            return@LaunchedEffect
+        }
         // 去重由 ViewModel 的当前请求决定：返回保留分页，新进程的空 VM 仍会加载。
-        searchNow(keyword, category, force = false, recordHistory = false)
+        searchNow(keyword, selected, force = false, recordHistory = false)
     }
 
     NovumContentScaffold(
@@ -248,6 +259,11 @@ fun SearchScreen(
                 onQueryChange = {
                     query = it
                     voiceMessage = null
+                    // 清空后可能立即离页，或在同一帧回填原词。立即取消旧分页并重新计时。
+                    if (it.isBlank()) {
+                        clearCount++
+                        clearSearch()
+                    }
                     onSearchStateChanged(it, category)
                 },
                 onSearch = { searchNow(query, category) },

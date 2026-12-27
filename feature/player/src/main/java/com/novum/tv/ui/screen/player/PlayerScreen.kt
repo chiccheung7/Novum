@@ -464,6 +464,7 @@ fun PlayerScreen(
                 PlayerStage(
                     player = player,
                     playbackItemId = viewModel.itemId,
+                    checkpoints = checkpoints,
                     videoOutput = playback.second,
                     watchPartyAvailable = !viewModel.isExternalCast && viewModel.sessionHolder.capture().serviceKind == com.novum.tv.data.session.ServiceKind.UhdNow,
                     watchPartyActive = !viewModel.isExternalCast && party.room != null,
@@ -554,13 +555,17 @@ fun PlayerScreen(
                         if (viewModel.isExternalCast || viewModel.state.value.changingStream) return@PlayerStage
                         if (party.room != null) {
                             if (party.isHost) watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
-                        } else viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
+                        } else {
+                            val outgoing = player.activePlaybackPlan() ?: plan
+                            val position = checkpoints.positionFor(outgoing) ?: player.mediaPositionMs()
+                            viewModel.selectMediaVersion(sourceId, position, outgoing) { checkpoints.positionFor(outgoing) }
+                        }
                     },
                     versionSwitching = state.versionSwitching,
                     lineRetryPositionMs = state.lineRetryPositionMs,
                     onLineRetrySeek = { target ->
                         viewModel.seekDuringLineRetry(target).also { accepted ->
-                            if (accepted) checkpoints.beginLineRetry(player, target)
+                            if (accepted) checkpoints.holdFailedPosition(player, target)
                         }
                     },
                     versionStrategy = state.versionStrategy,
@@ -573,7 +578,7 @@ fun PlayerScreen(
                     },
                     onPlaybackFinished = reportFinished,
                     onRetryPlayback = { position, active ->
-                        checkpoints.beginLineRetry(player, position)
+                        checkpoints.holdFailedPosition(player, position)
                         viewModel.retryNextLine(position, active)
                     },
                     onRetryFailedPlayback = { position, active ->

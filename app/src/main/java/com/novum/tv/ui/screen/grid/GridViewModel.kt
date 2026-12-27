@@ -106,7 +106,7 @@ class GridViewModel @Inject constructor(
     private var hasFavoritesResumed = false
     private var lastFavoriteTargetId: String? = null
     // Only the in-flight refresh reads this bound. Moving focus must not recompose the grid.
-    private var favoriteRefreshSize = 0
+    private var favoriteRefreshSize: Int? = null
 
     /**
      * 绑定数据源并加载第一页；数据源未变化时直接返回。
@@ -181,7 +181,7 @@ class GridViewModel @Inject constructor(
         // 不能让两个协程同时改 total/startIndex 和列表状态。
         val hasContent = _state.value is UiState.Success || _state.value is UiState.Empty
         val index = if (openedId == null) -1 else currentItems().indexOfFirst { it.id == openedId }
-        load(reset = true, silent = hasContent, requiredItems = (index + 1).coerceAtLeast(1))
+        load(reset = true, silent = hasContent, requiredItems = index + 1)
     }
 
     /** 首次进入复用初始请求。从后台返回时没有详情入口，按上次移焦目标刷新。 */
@@ -194,7 +194,7 @@ class GridViewModel @Inject constructor(
     fun onFavoriteTarget(index: Int) {
         if (source !is GridSource.Favorites) return
         lastFavoriteTargetId = currentItems().getOrNull(index)?.id ?: return
-        if (favoriteRefreshSize > 0) favoriteRefreshSize = maxOf(favoriteRefreshSize, index + 1)
+        favoriteRefreshSize?.let { favoriteRefreshSize = maxOf(it, index + 1) }
     }
 
     /** 错误态重试。 */
@@ -237,25 +237,27 @@ class GridViewModel @Inject constructor(
      * @param reset 是否回到第一页。
      * @param silent 静默刷新（收藏页返回）：不进入 Loading，失败保留已有内容。
      */
-    private fun load(reset: Boolean, silent: Boolean = false, requiredItems: Int = 1) {
+    private fun load(reset: Boolean, silent: Boolean = false, requiredItems: Int = 0) {
         val current = source ?: return
         val seq = ++requestSeq
         loadJob?.cancel()
         val start = if (reset) 0 else startIndex
         loading = true
-        favoriteRefreshSize = if (silent) requiredItems else 0
+        favoriteRefreshSize = if (silent) requiredItems else null
         // 静默刷新保留现有列表及游标，等成功后一起替换。否则连续刷新取消
         // 前一次请求后，第二次失败只能恢复到已被清零的游标。
         if (reset && !silent) clearResults()
         loadJob = viewModelScope.launch {
             var cursor = start
+            var checkedNextPage = false
             val existing = if (reset) emptyList() else currentItems()
             val ids = if (reset) hashSetOf() else displayedIds
             val additions = mutableListOf<MediaItem>()
             try {
                 while (true) {
                     // UHD caps requests at 100. Only catch up to the user's navigation target.
-                    val limit = if (favoriteRefreshSize - additions.size > PAGE_SIZE) MAX_REFRESH_SIZE else PAGE_SIZE
+                    val remaining = (favoriteRefreshSize ?: 0) - additions.size
+                    val limit = if (remaining > PAGE_SIZE) MAX_REFRESH_SIZE else PAGE_SIZE
                     when (val result = fetch(current, cursor, limit)) {
                         is NovumResult.Success -> {
                             if (seq != requestSeq) return@launch
@@ -267,7 +269,19 @@ class GridViewModel @Inject constructor(
                             // Only hash the incoming page. Until it adds a new ID the set is unchanged,
                             // so skipping a duplicate page cannot leak state if the next fetch fails.
                             page.items.filterTo(additions) { ids.add(it.id) }
-                            if (hasMore && (additions.isEmpty() || additions.size < favoriteRefreshSize)) {
+                            val required = favoriteRefreshSize ?: 0
+                            val failedCursor = silent && hasMore && _loadMoreFailed.value && next == startIndex
+                            // 过滤或去重后可能不足一页。不能自动重试失败的游标，也不能清空重试入口。
+                            if (failedCursor && additions.isEmpty()) return@launch
+                            if (hasMore && !failedCursor && (additions.isEmpty() || additions.size < required)) {
+                                cursor = next
+                                continue
+                            }
+                            // 新增收藏可能把原卡挤到下一页。先合并一批再交给网格，避免临时替代项覆盖焦点。
+                            if (hasMore && !failedCursor && required > 0 && !checkedNextPage &&
+                                mayHaveMovedToNextPage(required - 1, ids)
+                            ) {
+                                checkedNextPage = true
                                 cursor = next
                                 continue
                             }
@@ -279,8 +293,7 @@ class GridViewModel @Inject constructor(
                             displayedIds = ids
                             total = page.total
                             more = hasMore
-                            // 同一游标的失败仍需用户手动重试，不能因静默刷新而反复请求。
-                            if (!silent || !hasMore || next != startIndex) _loadMoreFailed.value = false
+                            _loadMoreFailed.value = failedCursor
                             startIndex = next
                             _totalCount.value = if (page.totalIsExact) page.total else 0
                             _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
@@ -300,11 +313,19 @@ class GridViewModel @Inject constructor(
             } finally {
                 if (seq == requestSeq) {
                     loading = false
-                    favoriteRefreshSize = 0
+                    favoriteRefreshSize = null
                     if (silent) _favoritesRefreshVersion.value = seq
                 }
             }
         }
+    }
+
+    private fun mayHaveMovedToNextPage(index: Int, ids: Set<String>): Boolean {
+        val previous = currentItems()
+        val target = previous.getOrNull(index) ?: return false
+        // 已经看到原卡的后一项时，按取消收藏处理，不继续寻找已移除的条目。
+        val following = previous.getOrNull(index + 1)
+        return target.id !in ids && (following == null || following.id !in ids)
     }
 
     private suspend fun fetch(

@@ -966,7 +966,12 @@ class PlayerViewModel @Inject constructor(
      * 版本属于当前 item（剧集场景下是具体分集），因此沿用当前播放会话的
      * 位置并重新取计划；轨道记忆由新版本中的实际轨道元数据重新匹配。
      */
-    fun selectMediaVersion(sourceId: String, positionMs: Long, activePlan: PlaybackPlan? = null) {
+    fun selectMediaVersion(
+        sourceId: String,
+        positionMs: Long,
+        activePlan: PlaybackPlan? = null,
+        currentPositionMs: (() -> Long?)? = null,
+    ) {
         if (isExternalCast) return
         val previous = activePlan ?: _state.value.data ?: return
         // Cancelling automatic recovery would leave a failed stream behind if the version switch fails.
@@ -977,7 +982,10 @@ class PlayerViewModel @Inject constructor(
             currentCoroutineContext().ensureActive()
             when (result) {
                 is NovumResult.Success -> {
-                    val next = result.value
+                    // Local playback can continue or seek while the request is in flight. A party
+                    // supplies its own room position and never samples the outgoing local clock.
+                    val resumeAt = currentPositionMs?.invoke()?.coerceAtLeast(0L) ?: position
+                    val next = if (resumeAt == position) result.value else result.value.copy(startPositionMs = resumeAt)
                     requestedMediaSourceId = next.mediaSourceId ?: sourceId
                     method = next.method
                     playSessionId = next.playSessionId
@@ -992,7 +1000,7 @@ class PlayerViewModel @Inject constructor(
                     startDanmu(next.fileName, prefs.danmuEpisodeId)
                     if (previous.playSessionId != next.playSessionId) {
                         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            reporter.reportStopped(itemId, position, previous.method, previous.playSessionId)
+                            reporter.reportStopped(itemId, resumeAt, previous.method, previous.playSessionId)
                         }
                     }
                     viewModelScope.launch {

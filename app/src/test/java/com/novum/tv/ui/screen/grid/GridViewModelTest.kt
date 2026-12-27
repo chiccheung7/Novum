@@ -505,6 +505,73 @@ class GridViewModelTest {
     }
 
     @Test
+    fun missingFavoriteChecksOnlyOneMorePageAndNeverRetriesAFailedCursor() = runTest {
+        for (failedCursor in listOf(false, true)) {
+            val repository = FakeGridRepository(total = 300)
+            val model = GridViewModel(repository)
+            model.start(GridSource.Favorites())
+            advanceUntilIdle()
+            val original = successItems(model)
+            if (failedCursor) {
+                repository.response = { NovumResult.Failure(NovumError.Network()) }
+                model.loadMore()
+                advanceUntilIdle()
+            }
+            val requests = repository.calls.size
+            repository.response = {
+                val offset = calls.last().startIndex
+                val replacements = original.mapIndexed { index, card -> card.copy(id = "new-${offset + index}") }
+                NovumResult.Success(MediaPage(replacements, total = total))
+            }
+
+            model.refreshFavorites("item-59")
+            advanceUntilIdle()
+            val expected = if (failedCursor) listOf(0) else listOf(0, 60)
+            assertEquals(expected, repository.calls.drop(requests).map { it.startIndex })
+            assertEquals(failedCursor, model.loadMoreFailed.value)
+            assertEquals(expected.size * 60, successItems(model).size)
+            if (failedCursor) model.retryLoadMore() else model.loadMore()
+            advanceUntilIdle()
+            assertEquals(expected.size * 60, repository.calls.last().startIndex)
+            assertEquals(false, model.loadMoreFailed.value)
+        }
+    }
+
+    @Test
+    fun filteredFavoritesRefreshKeepsTheFailedCursorAvailableForManualRetry() = runTest {
+        for (validCount in listOf(59, 0)) {
+            val repository = FakeGridRepository(total = 120)
+            val model = GridViewModel(repository)
+            model.start(GridSource.Favorites())
+            advanceUntilIdle()
+            val original = successItems(model)
+            repository.response = { NovumResult.Failure(NovumError.Network()) }
+            model.loadMore()
+            advanceUntilIdle()
+
+            val filtered = original.take(validCount)
+            repository.response = {
+                NovumResult.Success(MediaPage(filtered, total, receivedCount = 60))
+            }
+            model.refreshFavorites("item-59")
+            advanceUntilIdle()
+            model.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 0), repository.calls.map { it.startIndex })
+            assertEquals(true, model.loadMoreFailed.value)
+            val retained = filtered.ifEmpty { original }
+            assertEquals(retained, successItems(model))
+
+            repository.response = null
+            model.retryLoadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 0, 60), repository.calls.map { it.startIndex })
+            assertEquals(false, model.loadMoreFailed.value)
+            assertEquals(retained.size + 60, successItems(model).size)
+        }
+    }
+
+    @Test
     fun sortingOrChangingFavoritesTypeClearsTheBackgroundTargetEvenIfTheSameIdReturns() = runTest {
         val repository = FakeGridRepository(total = 120)
         val viewModel = GridViewModel(repository)

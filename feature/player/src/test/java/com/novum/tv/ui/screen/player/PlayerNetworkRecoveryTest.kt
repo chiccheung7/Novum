@@ -91,11 +91,11 @@ class PlayerNetworkRecoveryTest {
         checkpoints.attach(fake.player)
         // The user sought from 120s to 131s. ExoPlayer still exposes the old position,
         // then clears its clock before fetching the replacement plan also fails.
-        checkpoints.beginLineRetry(fake.player, 131_000L)
+        checkpoints.holdFailedPosition(fake.player, 131_000L)
         assertEquals(131_000L, checkpoints.captureActive()?.positionMs)
         fake.positionMs = 0L
         // Another key press during the retry changes the checkpoint, even if the next line fails.
-        checkpoints.beginLineRetry(fake.player, 141_000L)
+        checkpoints.holdFailedPosition(fake.player, 141_000L)
         val snapshot = requireNotNull(checkpoints.capture(fake.player))
         fake.player.stopFailedPlayback()
         assertEquals(141_000L, snapshot.positionMs)
@@ -114,12 +114,29 @@ class PlayerNetworkRecoveryTest {
         assertEquals(135_000L, checkpoints.captureActive()?.positionMs)
         // A successful retry on the same player and plan must use the new clock.
         val samePlan = requireNotNull(fake.player.activePlaybackPlan())
-        checkpoints.beginLineRetry(fake.player, 145_000L)
+        checkpoints.holdFailedPosition(fake.player, 145_000L)
         fake.player.preparePlayback(samePlan, false, 145_000L)
         fake.positionMs = 148_000L
         checkpoints.detach(fake.player)
         fake.player.release()
         assertEquals(148_000L, checkpoints.captureActive()?.positionMs)
+    }
+
+    @Test
+    fun aNewVersionCannotInheritThePreviousPlansClockOrPreview() {
+        val fake = FakePlayer(false)
+        val previous = plan()
+        val checkpoints = PlaybackCheckpoints()
+        checkpoints.attach(fake.player)
+        fake.player.preparePlayback(previous, false)
+        checkpoints.trackSeek(previous, androidx.compose.runtime.mutableStateOf(130_000L))
+        assertEquals(130_000L, checkpoints.positionFor(previous))
+        checkpoints.holdFailedPosition(fake.player, 120_000L)
+        val replacement = previous.copy(mediaSourceId = "new", startPositionMs = 131_000L)
+        fake.player.preparePlayback(replacement, false)
+        assertNull(checkpoints.failedPositionFor(fake.player))
+        assertNull(checkpoints.positionFor(previous))
+        assertEquals(131_000L, checkpoints.positionFor(replacement))
     }
 
     @Test

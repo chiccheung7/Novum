@@ -211,6 +211,7 @@ internal fun PlayerStage(
     onRetryFailedPlayback: (Long, PlaybackPlan) -> Unit = onRetryPlayback,
     playbackAttempt: Int = 0,
     playbackItemId: String = currentEpisodeId ?: plan.url,
+    checkpoints: PlaybackCheckpoints? = null,
     onPlaybackFailed: (PlaybackCheckpoint) -> Unit = {},
     engine: com.novum.tv.core.player.IEmbyPlayerEngine? = null,
     playbackSettings: com.novum.tv.data.settings.AppSettings? = null,
@@ -522,7 +523,7 @@ internal fun PlayerStage(
                 // Media3/OkHttp messages and stack traces can include private server URLs,
                 // media identifiers and api_key query parameters. Log only the code and media clock.
                 // A pending version choice may defer recovery until the old clock has reset.
-                val eventPositionMs = player.mediaPositionMs()
+                val eventPositionMs = checkpoints?.failedPositionFor(player) ?: player.mediaPositionMs()
                 android.util.Log.e(
                     "NovumPlayer",
                     "player error ${error.errorCodeName}(${error.errorCode}) positionMs=$eventPositionMs",
@@ -530,6 +531,8 @@ internal fun PlayerStage(
                 // 回到主线程后再交给最新的页面处理，避免使用注册监听时的旧状态。
                 val eventItem = player.currentMediaItem
                 val eventAttempt = liveAttempt
+                // Save before the clock resets, even if navigation runs before the posted handler.
+                if (livePlayer === player) checkpoints?.holdFailedPosition(player, eventPositionMs)
                 cueHandler.post {
                     // A same-plan/same-URL refresh still creates a new MediaItem.
                     // Do not replay a queued error from the replaced attempt.
@@ -775,7 +778,7 @@ internal fun PlayerStage(
         if (timelineLockedLive) { notice = partyControlLocked; return }
         // A failed media item can report zero while its replacement is loading.
         // A burst can arrive before Compose receives the ViewModel's updated position.
-        val start = recoveringFromMs ?: recoveryPositionMs ?: player.mediaPositionMs()
+        val start = recoveringFromMs ?: recoveryPositionMs ?: checkpoints?.failedPositionFor(player) ?: player.mediaPositionMs()
         val target = playbackSeekTarget(start, scrubTarget, deltaMs, duration.longValue)
         if ((recoveringFromMs != null || lineRetryPositionMs != null) && onLineRetrySeek(target)) {
             recoveringFromMs = target
@@ -788,6 +791,8 @@ internal fun PlayerStage(
     // Keep one consumer per playback attempt. A completed seek and the next key can share a
     // frame, so recomposition may never see the intermediate null target.
     LaunchedEffect(player, plan, playbackAttempt, pendingSeek, timelineLocked, seekBlocked) {
+        // A renderer or URL change can reattach the same pending seek to a new media item.
+        checkpoints?.trackSeek(plan, pendingSeek)
         if (seekBlocked) return@LaunchedEffect
         if (timelineLocked) {
             if (scrubTarget != null) {

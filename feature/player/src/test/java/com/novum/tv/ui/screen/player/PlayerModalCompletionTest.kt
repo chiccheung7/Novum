@@ -301,6 +301,86 @@ class PlayerModalCompletionTest {
         assertEquals(listOf("next"), advanced)
     }
 
+    @Test fun switchingVersionsUsesTheVisiblePreviewThenReturnsToTheConfirmedClock() {
+        val checkpoints = PlaybackCheckpoints()
+        withStage(versionSwitching = { true }, checkpoints = checkpoints) { player, _, _ ->
+            val outgoing = compose.runOnIdle {
+                player.positionMs = 17_000L
+                player.state = Player.STATE_BUFFERING
+                requireNotNull(player.activePlaybackPlan())
+            }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            compose.runOnIdle { assertEquals(22_000L, checkpoints.positionFor(outgoing)) }
+            settle()
+            assertProgressAt(22)
+            assertTrue(player.seeks.isEmpty())
+            compose.runOnIdle {
+                player.setMediaItem(buildMediaItem(outgoing, subtitlesEnabled = false))
+                assertEquals(22_000L, checkpoints.positionFor(outgoing))
+            }
+            compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
+            settle()
+            assertEquals(listOf(22_000L), player.seeks)
+            compose.runOnIdle {
+                player.positionMs = 23_000L
+                assertEquals(23_000L, checkpoints.positionFor(outgoing))
+                player.seekable = false
+            }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            compose.runOnIdle { assertEquals(18_000L, checkpoints.positionFor(outgoing)) }
+            settle()
+            settle()
+            compose.runOnIdle { assertEquals(23_000L, checkpoints.positionFor(outgoing)) }
+        }
+    }
+
+    @Test fun anUnconfirmedPreviewNearTheEndDoesNotMarkTheTitleWatchedOnExit() {
+        val checkpoints = PlaybackCheckpoints()
+        val stopped = mutableListOf<Long>()
+        withStage(checkpoints = checkpoints, onExit = {
+            checkpoints.captureActive()
+            checkpoints.reportStopped(stopped::add)
+        }) { player, _, _ ->
+            compose.runOnIdle { player.state = Player.STATE_BUFFERING; player.positionMs = 48_000L }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            assertProgressAt(58)
+            assertTrue(player.seeks.isEmpty())
+            openExitAlert()
+            compose.onNodeWithText("退出").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf(48_000L), stopped)
+        }
+    }
+
+    @Test fun exitingDuringAVersionChangeAfterAnErrorKeepsTheLatestTarget() {
+        val checkpoints = PlaybackCheckpoints()
+        val stopped = mutableListOf<Long>()
+        withStage(versionSwitching = { true }, checkpoints = checkpoints, onExit = {
+            checkpoints.captureActive()
+            checkpoints.reportStopped(stopped::add)
+        }, onRetryPlayback = { _, _ -> error("The version request is still pending") }) { player, _, _ ->
+            compose.runOnIdle {
+                player.positionMs = 17_000L
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+                player.positionMs = 0L
+                // A cast can cover this screen before the posted error callback runs.
+                assertEquals(17_000L, checkpoints.captureActive()?.positionMs)
+            }
+            // The first key arrives before Compose can publish the pending error.
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            assertProgressAt(27)
+            assertTrue(player.seeks.isEmpty())
+            openExitAlert()
+            compose.onNodeWithText("退出").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            checkpoints.reportStopped(stopped::add)
+            assertEquals(listOf(27_000L), stopped)
+        }
+    }
+
     @Test fun outgoingNetworkErrorWaitsForTheVersionChoiceBeforeRetrying() {
         val switching = mutableStateOf(true)
         val attempt = mutableStateOf(0)
@@ -668,6 +748,8 @@ class PlayerModalCompletionTest {
         versions: List<MediaVersionOption> = emptyList(),
         versionStrategy: String = "",
         versionSwitching: () -> Boolean = { false },
+        checkpoints: PlaybackCheckpoints? = null,
+        onExit: () -> Unit = {},
         lineRetryPositionMs: () -> Long? = { null },
         onLineRetrySeek: (Long) -> Boolean = { false },
         playbackAttempt: () -> Int = { 0 },
@@ -680,6 +762,7 @@ class PlayerModalCompletionTest {
             emptyList(), emptyList(), emptyList(), 60_000L, 0L)
         base.setMediaItem(buildMediaItem(plan, subtitlesEnabled = true))
         val player = ClockPlayer(base)
+        checkpoints?.attach(player)
         val mounted = mutableStateOf(true)
         var completions = 0
         val advances = mutableListOf<String>()
@@ -699,7 +782,7 @@ class PlayerModalCompletionTest {
                         versionSwitching = versionSwitching(), playbackAttempt = playbackAttempt(),
                         lineRetryPositionMs = lineRetryPositionMs(), onLineRetrySeek = onLineRetrySeek,
                         onRetryPlayback = onRetryPlayback,
-                        onOpenEpisode = { id, _, _ -> advances += id }, onExit = {},
+                        onOpenEpisode = { id, _, _ -> advances += id }, onExit = onExit, checkpoints = checkpoints,
                         onPlaybackCompleted = { completions++ },
                         onTryLocalFallback = onTryLocalFallback,
                         audioPassthrough = false, onSetPassthrough = {},
@@ -711,6 +794,7 @@ class PlayerModalCompletionTest {
         } finally {
             compose.runOnIdle { mounted.value = false }
             settle()
+            checkpoints?.detach(player)
             base.release()
         }
     }

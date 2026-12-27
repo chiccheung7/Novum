@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -52,6 +53,8 @@ import com.novum.tv.ui.component.novumTabContentFocus
 import com.novum.tv.ui.screen.grid.GridViewModel
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -135,6 +138,110 @@ class SearchScreenTest {
         awaitDebouncedSearch()
         composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals("清空后重选相同历史词应重新查询一次", 2, repository.itemCalls) }
+    }
+
+    @Test
+    fun clearingAndRefillingTheSameQueryInOneFrameCancelsPagingAndRestartsAtPageOne() {
+        var cancelled = false
+        val repository = SearchScreenRepository { start ->
+            if (start == 60) {
+                try {
+                    awaitCancellation()
+                } catch (_: CancellationException) {
+                    // A late second page can still return data after cancellation.
+                    cancelled = true
+                }
+            }
+        }
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
+            }
+        }
+        enterQueryAndWait()
+        composeRule.runOnIdle { grid.loadMore() }
+        composeRule.runOnIdle { assertEquals(listOf(0, 60), repository.starts) }
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) { setText ->
+            setText(AnnotatedString(""))
+            setText(AnnotatedString("测试"))
+        }
+        composeRule.mainClock.advanceTimeBy(80)
+        composeRule.onNode(hasSetTextAction()).assertTextEquals("测试").assertIsFocused()
+        composeRule.onAllNodesWithContentDescription("条目 0").assertCountEquals(0)
+        composeRule.runOnIdle {
+            assertTrue(cancelled)
+            assertEquals(UiState.Loading, grid.state.value)
+            assertEquals(listOf(0, 60), repository.starts)
+        }
+
+        composeRule.mainClock.autoAdvance = true
+        awaitDebouncedSearch()
+        composeRule.onNodeWithContentDescription("条目 0").assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(listOf(0, 60, 0), repository.starts)
+            assertEquals(60, (grid.state.value as UiState.Success).data.size)
+            assertTrue(history.recentSearches.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun immediateImeSubmissionAfterRefillingTheSameQueryRunsOnceWithTheSelectedCategory() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(
+                    onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history,
+                    initialCategory = SearchCategory.Movie,
+                )
+            }
+        }
+        enterQueryAndWait()
+        val config = composeRule.onNode(hasSetTextAction()).fetchSemanticsNode().config
+        val setText = checkNotNull(config[SemanticsActions.SetText].action)
+        val submit = checkNotNull(config[SemanticsActions.OnImeAction].action)
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnUiThread {
+            setText(AnnotatedString(""))
+            setText(AnnotatedString("测试"))
+            submit()
+        }
+        composeRule.runOnIdle { assertEquals(2, repository.itemCalls) }
+        composeRule.mainClock.autoAdvance = true
+        awaitDebouncedSearch()
+        composeRule.runOnIdle {
+            assertEquals(listOf("测试" to "Movie", "测试" to "Movie"), repository.searches)
+            assertEquals(listOf("测试"), history.recentSearches.value)
+        }
+    }
+
+    @Test
+    fun clearingAndLeavingInOneFrameDiscardsThePreviousResults() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        val visible = mutableStateOf(true)
+        composeRule.setContent {
+            if (visible.value) NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history)
+            }
+        }
+        enterQueryAndWait()
+        composeRule.onNode(hasSetTextAction()).performSemanticsAction(SemanticsActions.SetText) { setText ->
+            setText(AnnotatedString("   "))
+            visible.value = false
+        }
+        composeRule.runOnIdle {
+            assertEquals(UiState.Loading, grid.state.value)
+            assertEquals(0, grid.totalCount.value)
+            grid.loadMore()
+        }
+        composeRule.runOnIdle { assertEquals(listOf(0), repository.starts) }
     }
 
     @Test
@@ -446,8 +553,11 @@ class SearchScreenTest {
     }
 }
 
-private class SearchScreenRepository : MediaRepository by NoopMediaRepository {
-    var itemCalls = 0
+private class SearchScreenRepository(
+    private val beforeResponse: suspend (Int) -> Unit = {},
+) : MediaRepository by NoopMediaRepository {
+    val starts = mutableListOf<Int>()
+    val itemCalls get() = starts.size
     var personCalls = 0
     val searches = mutableListOf<Pair<String?, String?>>()
 
@@ -455,8 +565,9 @@ private class SearchScreenRepository : MediaRepository by NoopMediaRepository {
         parentId: String?, startIndex: Int, limit: Int, sortBy: String, ascending: Boolean,
         filters: String?, searchTerm: String?, includeItemTypes: String?,
     ): NovumResult<MediaPage> {
-        itemCalls++
+        starts += startIndex
         searches += searchTerm to includeItemTypes
+        beforeResponse(startIndex)
         return NovumResult.Success(
             MediaPage(
                 (startIndex until (startIndex + limit).coerceAtMost(120)).map { index ->

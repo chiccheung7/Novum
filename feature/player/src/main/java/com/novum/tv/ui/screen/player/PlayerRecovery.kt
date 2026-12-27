@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.player
 
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -182,7 +183,9 @@ internal class PlaybackCheckpoints {
         private set
     private var stopped = false
     private var activePlayer: Player? = null
-    private var retryingItem: WeakReference<MediaItem>? = null
+    private var failedItem: WeakReference<MediaItem>? = null
+    private var seekingPlan: PlaybackPlan? = null
+    private var seekPreview: State<Long?>? = null
 
     fun attach(player: Player) {
         activePlayer = player
@@ -196,26 +199,49 @@ internal class PlaybackCheckpoints {
 
     fun captureActive(): PlaybackCheckpoint? = activePlayer?.let(::capture) ?: latest
 
+    /** Only the outgoing plan may advance the position used to start a different version. */
+    fun positionFor(plan: PlaybackPlan): Long? {
+        val checkpoint = captureActive()?.takeIf { it.plan === plan } ?: return null
+        return previewFor(plan) ?: checkpoint.positionMs
+    }
+
+    /** Read the same pending target as the OSD, including clamping, rejection and cancellation. */
+    fun trackSeek(plan: PlaybackPlan, preview: State<Long?>) {
+        seekingPlan = plan
+        seekPreview = preview
+    }
+
+    private fun previewFor(plan: PlaybackPlan): Long? = if (plan === seekingPlan) seekPreview?.value else null
+
     fun save(checkpoint: PlaybackCheckpoint) {
         latest = checkpoint
     }
 
-    /** A failed line can retain the old seek position or reset its clock while the next plan loads. */
-    fun beginLineRetry(player: Player, positionMs: Long) {
+    /** Available immediately, before the failure reaches the next Compose frame. */
+    fun failedPositionFor(player: Player): Long? {
+        val item = failedItem?.get() ?: return null
+        return latest?.positionMs?.takeIf { item === player.currentMediaItem }
+    }
+
+    /** The old clock can reset before a pending version choice or a line retry finishes. */
+    fun holdFailedPosition(player: Player, positionMs: Long) {
         val item = player.currentMediaItem ?: return
         val plan = player.activePlaybackPlan() ?: return
-        retryingItem = WeakReference(item)
+        failedItem = WeakReference(item)
         save(PlaybackCheckpoint(plan, positionMs, player.mediaDurationMs()))
     }
 
     fun capture(player: Player): PlaybackCheckpoint? {
         // The replacement can have the same URL and plan but always has a new MediaItem.
-        val failedItem = retryingItem?.get()
-        if (failedItem != null && failedItem === player.currentMediaItem) return latest
-        retryingItem = null
-        player.activePlaybackPlan()?.let { plan ->
-            save(PlaybackCheckpoint(plan, player.mediaPositionMs(), player.mediaDurationMs()))
+        val item = player.currentMediaItem ?: return latest
+        val plan = item.localConfiguration?.tag as? PlaybackPlan ?: return latest
+        if (failedItem?.get() === item) {
+            previewFor(plan)?.let { latest = latest?.copy(positionMs = it) }
+            return latest
         }
+        failedItem = null
+        // Ordinary exits use the real clock. An unconfirmed preview near the end is not completion.
+        save(PlaybackCheckpoint(plan, player.mediaPositionMs(), player.mediaDurationMs()))
         return latest
     }
 

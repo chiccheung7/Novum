@@ -769,6 +769,39 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun localVersionChangeUsesTheLastPositionForBothSessionsAndLeavesRoomTimeAlone() = runTest {
+        for (latest in listOf(27_000L, 12_000L, 0L, null)) {
+            val original = plan().copy(mediaSourceId = "hd", playSessionId = "old")
+            val playback = RecordingPlaybackRepository(original)
+            val vm = viewModel(playback, FakeSettingsRepository())
+            advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            playback.planGate = gate
+            playback.nextPlan = original.copy(mediaSourceId = "uhd", playSessionId = "new", startPositionMs = 17_000L)
+            var position = 17_000L
+            if (latest == null) vm.selectMediaVersion("uhd", position, original)
+            else vm.selectMediaVersion("uhd", position, original) { position }
+            runCurrent()
+            assertTrue(vm.state.value.versionSwitching)
+            assertEquals(PlanCall(ITEM_ID, 17_000L, null, "uhd"), playback.calls.last())
+            position = latest ?: 22_000L
+            gate.complete(Unit)
+            advanceUntilIdle()
+            val expected = latest ?: 17_000L
+            val next = requireNotNull(vm.state.value.data)
+            assertEquals(playback.nextPlan.copy(startPositionMs = expected), next)
+            assertEquals(2, playback.calls.size)
+            vm.onProgress(0L, activePlan = original)
+            vm.onStarted(next.startPositionMs)
+            advanceUntilIdle()
+            assertEquals(listOf(
+                ReportCall("stopped", expected, PlayMethod.DirectPlay, "old"),
+                ReportCall("started", expected, PlayMethod.DirectPlay, "new"),
+            ), playback.reports)
+        }
+    }
+
+    @Test
     fun retryStartsAndReportsAtTheLatestSeekEvenWhenTheNewStreamIsNotYetSeekable() = runTest {
         val original = plan("https://line-a.example").copy(mediaSourceId = "hd", playSessionId = "old")
         val playback = RecordingPlaybackRepository(original)

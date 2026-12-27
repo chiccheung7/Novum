@@ -93,6 +93,35 @@ class FavoritesResumeTest {
     }
 
     @Test
+    fun backgroundInsertionKeepsTheFocusedPosterWhileItMovesOntoTheNextPage() {
+        val calls = mutableListOf<Int>()
+        val secondPage = CompletableDeferred<Unit>()
+        var cards = List(150) { item(it.toString()) }
+        val model = favoritesModel { startIndex, limit ->
+            calls += startIndex
+            if (startIndex == 60 && cards.first().id == "new") secondPage.await()
+            cards.page(startIndex, limit)
+        }
+        compose.setContent { NovumTheme { FavoritesScreen({}, {}, viewModel = model) } }
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(59)
+        val poster = compose.onNodeWithContentDescription("作品 59")
+        poster.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(listOf(0, 60), calls) }
+
+        resumeFromBackground { cards = listOf(item("new")) + cards }
+        compose.mainClock.advanceTimeBy(700)
+        poster.assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf(0, 60, 0, 60), calls)
+            assertEquals(150, model.totalCount.value)
+            secondPage.complete(Unit)
+        }
+        compose.mainClock.advanceTimeBy(700)
+        poster.assertIsFocused().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(151, model.totalCount.value) }
+    }
+
+    @Test
     fun backgroundRemovalReplacesTheFocusedPosterWithoutTakingFocusFromSorting() {
         var remaining = List(90) { item(it.toString()) }
         val model = favoritesModel { startIndex, limit -> remaining.page(startIndex, limit) }
