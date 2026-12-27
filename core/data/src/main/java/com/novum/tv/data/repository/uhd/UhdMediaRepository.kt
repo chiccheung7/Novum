@@ -248,27 +248,30 @@ class UhdMediaRepository @Inject constructor(
         loadFeed(onPreview)
 
     private suspend fun loadFeed(onPreview: (suspend (HomeFeed) -> Unit)?): NovumResult<HomeFeed> = operation { identity ->
-        val preferences = settings.settings.first()
-        val rawLibraries = collections(identity, libraryModes.mode(identity))
-        val libraries = rawLibraries.map { it.library(identity.server) }
-        // The collection endpoint already applies this account's visibility and
-        // order. Keep an unavailable explicit choice unavailable rather than
-        // silently borrowing a different collection after it is hidden.
-        val heroSourceId = preferences.homeHeroSourceIdFor(identity.owner?.playbackPrefsNamespace())
-            ?: libraries.firstOrNull()?.id
-        // Queue the selected source first without reordering the directory or the other rows.
-        val sourceIndex = libraries.indexOfFirst { it.id == heroSourceId }
-        val ordered = if (sourceIndex <= 0) rawLibraries else rawLibraries.toMutableList().apply {
-            add(0, removeAt(sourceIndex))
-        }
         coroutineScope {
-            val permits = Semaphore(4)
+            // Playback states do not depend on library mode or the collection directory.
             val playback = async {
                 val states = optionalHomeBlock { client.get("me/playback-states", mapOf("limit" to "20"), identity).asObject() }
                     ?: JsonObject(emptyMap())
-                states.rows("resume").map { it.playbackEntry(identity.server, false) } +
-                    states.rows("next_up").map { it.playbackEntry(identity.server, true) }
+                // A malformed playback record must not discard its siblings or the directory.
+                states.rows("resume").mapNotNull { row ->
+                    optionalHomeBlock { row.playbackEntry(identity.server, nextUp = false) }
+                } + states.rows("next_up").mapNotNull { row ->
+                    optionalHomeBlock { row.playbackEntry(identity.server, nextUp = true) }
+                }
             }
+            val preferences = async { settings.settings.first() }
+            val rawLibraries = collections(identity, libraryModes.mode(identity))
+            val libraries = rawLibraries.map { it.library(identity.server) }
+            // The server controls visibility and order. Never substitute another hidden or missing source.
+            val heroSourceId = preferences.await().homeHeroSourceIdFor(identity.owner?.playbackPrefsNamespace())
+                ?: libraries.firstOrNull()?.id
+            // Queue the selected source first without reordering the directory or the other rows.
+            val sourceIndex = libraries.indexOfFirst { it.id == heroSourceId }
+            val ordered = if (sourceIndex <= 0) rawLibraries else rawLibraries.toMutableList().apply {
+                add(0, removeAt(sourceIndex))
+            }
+            val permits = Semaphore(4)
             val rows = ordered.map { library ->
                 // Claim permits in source order, even on a multithreaded IO dispatcher.
                 async(start = CoroutineStart.UNDISPATCHED) {

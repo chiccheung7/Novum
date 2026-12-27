@@ -55,6 +55,23 @@ class DefaultMediaRepositoryFeedTest {
     }
 
     @Test
+    fun homeOverlapsDirectoryResumeAndNextUpBeforeBuildingTheFirstRows() = runTest(dispatcher) {
+        val starts = mutableListOf<String>()
+        val api = FeedApi(beforeHomeRequest = { endpoint ->
+            starts += endpoint
+            delay(1_000)
+        })
+        val pending = async { feed(api) }
+        testScheduler.runCurrent()
+        assertEquals(listOf("nextUp", "resume", "views"), starts.sorted())
+        assertTrue(api.latestCalls.isEmpty())
+        val result = pending.await()
+        assertEquals(1_000L, testScheduler.currentTime)
+        assertEquals("ep-9", result.resume!!.items.single().id)
+        assertEquals(3, starts.size)
+    }
+
+    @Test
     fun slowLibraryDoesNotDelayThePreviewOrRequireASecondRequest() = runTest(dispatcher) {
         val api = FeedApi(beforeLatest = { if (it == MOVIE_LIBRARY_ID) delay(5_000) })
         val previews = mutableListOf<HomeFeed>()
@@ -726,6 +743,7 @@ private class FeedApi(
     private val failedLatest: Set<String> = emptySet(),
     private val enrichedItems: List<ItemDto> = emptyList(),
     private val failEnrichment: Boolean = false,
+    private val beforeHomeRequest: suspend (String) -> Unit = {},
     private val beforeLatest: suspend (String) -> Unit = {},
 ) : EmbyApiStub() {
     data class LatestCall(val parentId: String, val limit: Int)
@@ -741,14 +759,20 @@ private class FeedApi(
     val latestCalls = mutableListOf<LatestCall>()
     val itemsCalls = mutableListOf<ItemsCall>()
 
-    override suspend fun views(uid: String, fields: String): QueryResultDto<ItemDto> =
-        QueryResultDto(Items = libraryItems, TotalRecordCount = libraryItems.size)
+    override suspend fun views(uid: String, fields: String): QueryResultDto<ItemDto> {
+        beforeHomeRequest("views")
+        return QueryResultDto(Items = libraryItems, TotalRecordCount = libraryItems.size)
+    }
 
-    override suspend fun resume(uid: String, limit: Int, parentId: String?, mediaTypes: String, fields: String) =
-        QueryResultDto(Items = resumeItems, TotalRecordCount = resumeItems.size)
+    override suspend fun resume(uid: String, limit: Int, parentId: String?, mediaTypes: String, fields: String): QueryResultDto<ItemDto> {
+        beforeHomeRequest("resume")
+        return QueryResultDto(Items = resumeItems, TotalRecordCount = resumeItems.size)
+    }
 
-    override suspend fun nextUp(uid: String, limit: Int, fields: String, seriesId: String?) =
-        QueryResultDto(Items = nextUpItems, TotalRecordCount = nextUpItems.size)
+    override suspend fun nextUp(uid: String, limit: Int, fields: String, seriesId: String?): QueryResultDto<ItemDto> {
+        beforeHomeRequest("nextUp")
+        return QueryResultDto(Items = nextUpItems, TotalRecordCount = nextUpItems.size)
+    }
 
     override suspend fun latest(uid: String, parentId: String, limit: Int, fields: String): List<ItemDto> {
         latestCalls += LatestCall(parentId, limit)

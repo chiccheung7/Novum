@@ -71,7 +71,7 @@ class HomeViewModelTest {
         assertEquals(1, vm.focusEpoch.value)
         vm.refresh()
         advanceUntilIdle()
-        assertEquals(1, previewReads)
+        assertEquals(2, previewReads)
         assertEquals(1, vm.focusEpoch.value)
     }
 
@@ -82,6 +82,7 @@ class HomeViewModelTest {
         var refreshes = 0
         val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
             override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                if (complete.isCompleted) return feed()
                 onPreview(testFeed().copy(latest = emptyList()))
                 return complete.await()
             }
@@ -107,6 +108,95 @@ class HomeViewModelTest {
         advanceUntilIdle()
         assertEquals(testFeed(), successFeed(vm))
         assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun quietPreviewUpdatesResumeBeforeSlowLibrariesWithoutResettingOtherRowsOrFocus() = runTest {
+        val watching = HomeEntry("h1", "顺流逆流", progress = .25f, logoUrl = "https://media.example/film/logo")
+        val updated = watching.copy(progress = .75f, logoUrl = "https://media.example/film/new")
+        val initial = testFeed().copy(resume = HomeRow("resume", listOf(watching)))
+        val fresh = testFeed().copy(
+            hero = listOf(HomeEntry("h2", "替换推荐")),
+            resume = HomeRow("resume", listOf(updated)),
+        )
+        val previewReady = CompletableDeferred<Unit>()
+        val full = CompletableDeferred<NovumResult<HomeFeed>>()
+        var reads = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                if (reads++ == 0) return NovumResult.Success(initial)
+                previewReady.await()
+                onPreview(fresh.copy(latest = emptyList(), resume = HomeRow("resume", listOf(updated.copy(logoUrl = null)))))
+                return full.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        vm.refresh()
+        vm.toggleFavorite(successFeed(vm).hero.single())
+        runCurrent()
+        val before = successFeed(vm)
+        previewReady.complete(Unit)
+        runCurrent()
+        val during = successFeed(vm)
+        assertEquals(before.hero, during.hero)
+        assertEquals(before.latest, during.latest)
+        assertEquals(watching.copy(progress = .75f, isFavorite = true), during.resume!!.items.single())
+        assertEquals(1, vm.focusEpoch.value)
+
+        full.complete(NovumResult.Success(fresh))
+        advanceUntilIdle()
+        assertEquals(fresh.hero, successFeed(vm).hero)
+        assertEquals(updated.copy(isFavorite = true), successFeed(vm).resume!!.items.single())
+        assertEquals(1, vm.focusEpoch.value)
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun failedQuietRefreshKeepsPreviewResumeWithTheLastCompleteDirectoryAndFocus() = runTest {
+        val initial = testFeed().copy(libraries = listOf(MediaLibrary("lib-1", "华语电影", null, null, null)))
+        val resume = HomeRow("resume", listOf(HomeEntry("ep-2", "新进度", progress = .75f)))
+        var reads = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(initial), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                if (reads++ == 0) return NovumResult.Success(initial)
+                onPreview(testFeed().copy(hero = emptyList(), resume = resume, latest = emptyList()))
+                return NovumResult.Failure(NovumError.Network())
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(initial.copy(resume = resume), successFeed(vm))
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun quietPreviewCannotResurrectAnotherRequestsProgressOrHideAnExpiredSession() = runTest {
+        val stale = CompletableDeferred<Unit>()
+        val expired = CompletableDeferred<NovumResult<HomeFeed>>()
+        var reads = 0
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                when (reads++) {
+                    0 -> return NovumResult.Success(testFeed())
+                    1 -> return withContext(NonCancellable) {
+                        stale.await()
+                        onPreview(testFeed())
+                        NovumResult.Success(testFeed())
+                    }
+                }
+                onPreview(testFeed().copy(resume = HomeRow("resume", listOf(HomeEntry("new", "新进度")))))
+                return expired.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        repeat(2) { vm.refresh(); runCurrent() }
+        stale.complete(Unit)
+        runCurrent()
+        assertEquals("new", successFeed(vm).resume!!.items.single().id)
+        expired.complete(NovumResult.Failure(NovumError.Unauthorized()))
+        advanceUntilIdle()
+        assertTrue((vm.feed.value as UiState.Error).error is NovumError.Unauthorized)
     }
 
     @Test

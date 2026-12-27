@@ -19,6 +19,7 @@ import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.DEFAULT_SEEK_BACK_STEP_SECONDS
 import com.novum.tv.data.settings.DEFAULT_SEEK_FORWARD_STEP_SECONDS
@@ -41,13 +42,13 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
@@ -84,7 +85,7 @@ data class PlayerUiState(
     val outroStartMs: Long? = null,
     /** 音频直通开关当前值（抽屉里展示与切换）。 */
     val audioPassthrough: Boolean = true,
-    val playbackSettings: com.novum.tv.data.settings.AppSettings = com.novum.tv.data.settings.AppSettings(),
+    val playbackSettings: AppSettings = AppSettings(),
     /** 下一集 id；电影 / 定位失败时为 null（播放结束浮钮）。 */
     val nextEpisodeId: String? = null,
     /** 当前季分集列表（抽屉「选集」页数据）；电影/定位失败为空。 */
@@ -102,6 +103,8 @@ data class PlayerUiState(
     val seekForwardStepSeconds: Int = DEFAULT_SEEK_FORWARD_STEP_SECONDS,
     /** 音频能力位：允许渲染器按实际格式进一步查询 DSP offload 支持。 */
     val offloadCapable: Boolean = false,
+    /** 首次读完本地输出设置后再创建播放引擎。 */
+    val outputReady: Boolean = false,
     /** 音轨语言偏好（设置，空串=自动选最高规格；起播经 ExoPlayer 语言偏好消费）。 */
     val preferredAudioLanguage: String = "",
     /** 字幕语言偏好（设置，空串=跟随媒体默认轨）。 */
@@ -173,7 +176,12 @@ class PlayerViewModel @Inject constructor(
     private var markerRevision = 0L
     private var manualTrackRevision = 0L
 
-    private val _state = MutableStateFlow(PlayerUiState())
+    /** 设备是否声明音频直通能力，同时作为渲染器查询格式级 offload 支持的前提。 */
+    val audioPassthroughAvailable: Boolean =
+        capability.capabilities.audioPassthrough.isNotEmpty()
+
+    private val _state = MutableStateFlow(PlayerUiState(offloadCapable = audioPassthroughAvailable))
+    private val observedSettings = MutableStateFlow<AppSettings?>(null)
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     /** 绑定进入播放页时的服务端/账号，离场后的排队上报不能改投新登录会话。 */
@@ -240,10 +248,6 @@ class PlayerViewModel @Inject constructor(
     private var subtitleSizeAdopted = false
     private var subtitleWeightAdopted = false
     private var subtitleOffsetAdopted = false
-    private var seekBackStepAdopted = false
-    private var seekForwardStepAdopted = false
-    private var parallelBufferingAdopted = false
-    private var markerSkipSettingsAdopted = false
     private var danmuEnabledAdopted = false
     private var danmuConfigAdopted = false
     private var danmuOffsetAdopted = false
@@ -332,7 +336,6 @@ class PlayerViewModel @Inject constructor(
     /** 调整快退单次步长。 */
     fun setSeekBackStepSeconds(seconds: Int) {
         val value = seconds.clampedSeekStepSeconds()
-        seekBackStepAdopted = true
         _state.update { it.copy(seekBackStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekBackStepSeconds = value)) }
         viewModelScope.launch {
             runCatchingSuspend {
@@ -344,7 +347,6 @@ class PlayerViewModel @Inject constructor(
     /** 调整快进单次步长。 */
     fun setSeekForwardStepSeconds(seconds: Int) {
         val value = seconds.clampedSeekStepSeconds()
-        seekForwardStepAdopted = true
         _state.update { it.copy(seekForwardStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekForwardStepSeconds = value)) }
         viewModelScope.launch {
             runCatchingSuspend {
@@ -418,10 +420,6 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 设备是否声明音频直通能力，同时作为渲染器查询格式级 offload 支持的前提。 */
-    val audioPassthroughAvailable: Boolean =
-        capability.capabilities.audioPassthrough.isNotEmpty()
-
     // ---- 弹幕（UHDNOW 原生能力；非 UHD 服务器在鉴权处失败并静默降级）----
 
     /**
@@ -464,6 +462,22 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
+    private fun clearDanmu() {
+        danmuJob?.cancel()
+        danmuJob = null
+        danmuSearchJob?.cancel()
+        danmuSearchJob = null
+        _state.update {
+            it.copy(
+                danmu = it.danmu.copy(
+                    load = DanmuLoad.Idle,
+                    comments = emptyList(),
+                    search = DanmuSearch.Idle,
+                ),
+            )
+        }
+    }
+
     /** 拉取指定分集的弹幕并进入 Loaded 态。 */
     private suspend fun loadDanmuComments(episodeId: String, manual: Boolean, title: String? = null) {
         _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Loading, comments = emptyList())) }
@@ -493,19 +507,7 @@ class PlayerViewModel @Inject constructor(
         danmuEnabledAdopted = true
         _state.update { it.copy(danmu = it.danmu.copy(config = it.danmu.config.copy(enabled = enabled))) }
         if (!enabled) {
-            danmuJob?.cancel()
-            danmuJob = null
-            danmuSearchJob?.cancel()
-            danmuSearchJob = null
-            _state.update {
-                it.copy(
-                    danmu = it.danmu.copy(
-                        load = DanmuLoad.Idle,
-                        comments = emptyList(),
-                        search = DanmuSearch.Idle,
-                    ),
-                )
-            }
+            clearDanmu()
         }
         viewModelScope.launch {
             runCatchingSuspend { settings.update { it.copy(danmuEnabled = enabled) } }
@@ -669,44 +671,46 @@ class PlayerViewModel @Inject constructor(
         startDanmu(planFileName, null)
     }
 
+    // 共用一次订阅。写入尚未完成时，其他设置的变化不能冲掉刚调整的步长。
+    private fun applySettings(value: AppSettings) {
+        val previous = observedSettings.value
+        val back = value.seekBackStepSeconds.clampedSeekStepSeconds()
+        val forward = value.seekForwardStepSeconds.clampedSeekStepSeconds()
+        val backChanged = previous?.seekBackStepSeconds?.clampedSeekStepSeconds() != back
+        val forwardChanged = previous?.seekForwardStepSeconds?.clampedSeekStepSeconds() != forward
+        if (previous == null || backChanged || forwardChanged || previous.parallelBuffering != value.parallelBuffering ||
+            previous.autoSkipMarkers != value.autoSkipMarkers
+        ) {
+            _state.update { state ->
+                val audio = if (!state.outputReady && !audioPassthroughAdopted && !isExternalCast) {
+                    value.audioPassthrough
+                } else state.audioPassthrough
+                val nextBack = if (backChanged) back else state.seekBackStepSeconds
+                val nextForward = if (forwardChanged) forward else state.seekForwardStepSeconds
+                state.copy(
+                    outputReady = true,
+                    audioPassthrough = audio,
+                    seekBackStepSeconds = nextBack,
+                    seekForwardStepSeconds = nextForward,
+                    playbackSettings = state.playbackSettings.copy(
+                        audioPassthrough = audio,
+                        seekBackStepSeconds = nextBack,
+                        seekForwardStepSeconds = nextForward,
+                        parallelBuffering = value.parallelBuffering,
+                        autoSkipMarkers = value.autoSkipMarkers,
+                    ),
+                )
+            }
+        }
+        observedSettings.value = value
+    }
+
     init {
         viewModelScope.launch {
-            runCatchingSuspend {
-                settings.settings.map {
-                    it.seekBackStepSeconds.clampedSeekStepSeconds() to
-                        it.seekForwardStepSeconds.clampedSeekStepSeconds()
-                }.distinctUntilChanged().collect { (back, forward) ->
-                    seekBackStepAdopted = true
-                    seekForwardStepAdopted = true
-                    _state.update {
-                        it.copy(
-                            seekBackStepSeconds = back,
-                            seekForwardStepSeconds = forward,
-                            playbackSettings = it.playbackSettings.copy(
-                                seekBackStepSeconds = back,
-                                seekForwardStepSeconds = forward,
-                            ),
-                        )
-                    }
-                }
-            }.onFailure { logger.w(TAG, "Seek step settings could not be observed", it) }
-        }
-
-        viewModelScope.launch {
-            runCatchingSuspend {
-                settings.settings.map { it.parallelBuffering }.distinctUntilChanged().collect { enabled ->
-                    parallelBufferingAdopted = true
-                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(parallelBuffering = enabled)) }
-                }
-            }.onFailure { logger.w(TAG, "Parallel buffer settings could not be observed", it) }
-        }
-        viewModelScope.launch {
-            runCatchingSuspend {
-                settings.settings.map { it.autoSkipMarkers }.distinctUntilChanged().collect { enabled ->
-                    markerSkipSettingsAdopted = true
-                    _state.update { it.copy(playbackSettings = it.playbackSettings.copy(autoSkipMarkers = enabled)) }
-                }
-            }.onFailure { logger.w(TAG, "Marker skip settings could not be observed", it) }
+            runCatchingSuspend { settings.settings.collect(::applySettings) }
+                .onFailure { logger.w(TAG, "播放设置读取失败", it) }
+            // 读取失败或空流时仍可用默认配置起播。
+            if (observedSettings.value == null) applySettings(AppSettings())
         }
         if (!isExternalCast) load()
     }
@@ -739,7 +743,7 @@ class PlayerViewModel @Inject constructor(
             )
             _state.update { it.copy(
                 plan = UiState.Success(plan), title = source.title, logoUrl = null, artworkUrl = null,
-                offloadCapable = audioPassthroughAvailable, playbackAttempt = it.playbackAttempt + 1,
+                playbackAttempt = it.playbackAttempt + 1,
             ) }
             method = PlayMethod.DirectPlay
             playSessionId = null
@@ -747,17 +751,18 @@ class PlayerViewModel @Inject constructor(
         }
         replan {
             _state.update { it.copy(plan = UiState.Loading) }
-            // 先取详情：标题与续播位置都来自它；失败不阻塞播放
+            // 条目偏好与网络详情互不依赖，随本次请求一起取消。
+            val loadedTrackRevision = manualTrackRevision
+            val itemPrefs = async {
+                runCatchingSuspend { playbackPrefs.get(itemId) }.getOrNull()
+            }
             val detail = (media.detail(itemId) as? NovumResult.Success)?.value
             currentCoroutineContext().ensureActive()
             val resumeMs = detail?.resumePositionMs ?: 0L
             loadItemMetadata(detail)
-            val snapshot = runCatchingSuspend { settings.settings.first() }.getOrNull()
-            val subtitlesEnabled = snapshot?.subtitleEnabledByDefault ?: true
-            // 条目级手动记忆：上次手动选过的版本/字幕/音轨
-            // 优先于语言偏好与画质策略；读取失败静默（记忆只是增强，不阻塞播放）
-            val loadedTrackRevision = manualTrackRevision
-            var remembered = runCatchingSuspend { playbackPrefs.get(itemId) }.getOrNull()
+            var remembered = itemPrefs.await()
+            val snapshot = observedSettings.filterNotNull().first()
+            val subtitlesEnabled = snapshot.subtitleEnabledByDefault
             val loadedMarkerRevision = markerRevision
             markerScope = playbackPrefs.markerScope(
                 itemId,
@@ -773,7 +778,7 @@ class PlayerViewModel @Inject constructor(
                 ?: returnPositionMs
                 ?: routeStartMs
                 ?: when {
-                    snapshot?.autoSkipMarkers != false && markedIntro != null && resumeMs < markedIntro -> markedIntro
+                    snapshot.autoSkipMarkers && markedIntro != null && resumeMs < markedIntro -> markedIntro
                     else -> resumeMs
                 }
             // 本次播放已生效的版本优先；路由与条目记忆只决定首次起播版本。
@@ -804,22 +809,22 @@ class PlayerViewModel @Inject constructor(
                     }
                     remembered = (remembered ?: ItemPlaybackPrefsStore.ItemPrefs(itemId))
                         .copy(danmuEpisodeId = danmuEpisodeId)
-                    val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot?.playbackSpeed ?: 1f
+                    val speed = if (speedAdopted) _state.value.playbackSpeed else snapshot.playbackSpeed
                     speedAdopted = true
                     val subtitleSize = if (subtitleSizeAdopted) {
                         _state.value.subtitleSize
                     } else {
-                        (snapshot?.subtitleSize ?: 2).coerceIn(0, 4)
+                        snapshot.subtitleSize.coerceIn(0, 4)
                     }
                     val subtitleWeight = if (subtitleWeightAdopted) {
                         _state.value.subtitleWeight
                     } else {
-                        (snapshot?.subtitleWeight ?: 1).coerceIn(0, 2)
+                        snapshot.subtitleWeight.coerceIn(0, 2)
                     }
                     val subtitleOffsetLevel = if (subtitleOffsetAdopted) {
                         _state.value.subtitleOffsetLevel
                     } else {
-                        (snapshot?.subtitleOffsetLevel ?: 0).coerceIn(0, 4)
+                        snapshot.subtitleOffsetLevel.coerceIn(0, 4)
                     }
                     subtitleSizeAdopted = true
                     subtitleWeightAdopted = true
@@ -834,32 +839,24 @@ class PlayerViewModel @Inject constructor(
                             subtitleOffsetLevel = subtitleOffsetLevel,
                             introEndMs = if (loadedMarkerRevision == markerRevision) markers?.introEndMs else it.introEndMs,
                             outroStartMs = if (loadedMarkerRevision == markerRevision) markers?.outroStartMs else it.outroStartMs,
-                            audioPassthrough = if (audioPassthroughAdopted) {
-                                _state.value.audioPassthrough
-                            } else snapshot?.audioPassthrough ?: true,
-                            playbackSettings = (snapshot ?: com.novum.tv.data.settings.AppSettings()).copy(
-                                audioPassthrough = if (audioPassthroughAdopted) {
-                                    _state.value.audioPassthrough
-                                } else snapshot?.audioPassthrough ?: true,
-                                seekBackStepSeconds = if (seekBackStepAdopted) it.seekBackStepSeconds else snapshot?.seekBackStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_BACK_STEP_SECONDS,
-                                seekForwardStepSeconds = if (seekForwardStepAdopted) it.seekForwardStepSeconds else snapshot?.seekForwardStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_FORWARD_STEP_SECONDS,
-                                parallelBuffering = if (parallelBufferingAdopted) it.playbackSettings.parallelBuffering else snapshot?.parallelBuffering ?: true,
-                                autoSkipMarkers = if (markerSkipSettingsAdopted) it.playbackSettings.autoSkipMarkers else snapshot?.autoSkipMarkers ?: true,
+                            playbackSettings = snapshot.copy(
+                                audioPassthrough = it.audioPassthrough,
+                                seekBackStepSeconds = it.seekBackStepSeconds,
+                                seekForwardStepSeconds = it.seekForwardStepSeconds,
+                                parallelBuffering = it.playbackSettings.parallelBuffering,
+                                autoSkipMarkers = it.playbackSettings.autoSkipMarkers,
                             ),
                             playbackSpeed = speed,
-                            seekBackStepSeconds = if (seekBackStepAdopted) it.seekBackStepSeconds else snapshot?.seekBackStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_BACK_STEP_SECONDS,
-                            seekForwardStepSeconds = if (seekForwardStepAdopted) it.seekForwardStepSeconds else snapshot?.seekForwardStepSeconds?.clampedSeekStepSeconds() ?: DEFAULT_SEEK_FORWARD_STEP_SECONDS,
-                            offloadCapable = audioPassthroughAvailable,
-                            preferredAudioLanguage = snapshot?.audioLanguage.orEmpty(),
-                            preferredSubtitleLanguage = snapshot?.subtitleLanguage.orEmpty(),
+                            preferredAudioLanguage = snapshot.audioLanguage,
+                            preferredSubtitleLanguage = snapshot.subtitleLanguage,
                             rememberedPrefs = remembered,
-                            versionStrategy = snapshot?.versionStrategy.orEmpty(),
-                            autoPlayNext = snapshot?.autoPlayNext ?: true,
+                            versionStrategy = snapshot.versionStrategy,
+                            autoPlayNext = snapshot.autoPlayNext,
                             // The request can outlive drawer interactions. Preserve the live
                             // search and any adopted config/offset instead of restoring its old snapshot.
                             danmu = it.danmu.copy(
-                                config = (if (danmuConfigAdopted) it.danmu.config else snapshot?.danmuConfig() ?: DanmuConfig())
-                                    .copy(enabled = if (danmuEnabledAdopted) it.danmu.config.enabled else snapshot?.danmuEnabled ?: false),
+                                config = (if (danmuConfigAdopted) it.danmu.config else snapshot.danmuConfig())
+                                    .copy(enabled = if (danmuEnabledAdopted) it.danmu.config.enabled else snapshot.danmuEnabled),
                                 offsetMs = if (danmuOffsetAdopted) it.danmu.offsetMs else remembered.danmuOffsetMs,
                             ),
                         )
@@ -1069,7 +1066,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Persist only playback settings exposed in the local playback drawer. */
-    fun setPlaybackSettings(next: com.novum.tv.data.settings.AppSettings, positionMs: Long, activePlan: PlaybackPlan?) {
+    fun setPlaybackSettings(next: AppSettings, positionMs: Long, activePlan: PlaybackPlan?) {
         // The settings observer may publish the saved value before update() resumes. Capture
         // the active stream's policy now so that observation cannot hide a required reload.
         val previous = _state.value.playbackSettings
@@ -1155,6 +1152,9 @@ class PlayerViewModel @Inject constructor(
         if (stopped || isExternalCast) return false
         stopped = true
         planJob?.cancel()
+        episodeListJob?.cancel()
+        seriesDecorationJob?.cancel()
+        clearDanmu()
         _state.update { it.copy(lineRetryPositionMs = null, versionSwitching = false) }
         return true
     }

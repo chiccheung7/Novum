@@ -431,7 +431,10 @@ internal fun PlayerStage(
             networkError, networkRetryUsed,
         )
         if (networkError == null && onTryLocalFallback(error, positionMs)) {
+            // The replacement output starts at this target. Only later key presses need a seek.
+            checkpoints?.holdFailedPosition(player, positionMs)
             recoveringFromMs = positionMs
+            scrubTarget = null
             return
         }
         when (recoveryAction) {

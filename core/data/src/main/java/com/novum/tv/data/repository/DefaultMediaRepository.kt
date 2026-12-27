@@ -30,6 +30,7 @@ import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -453,24 +454,23 @@ class DefaultMediaRepository @Inject constructor(
         }
         safeCall {
             val api = clients.api(server, owner)
-            // Use the server's first supported library unless this account has an
-            // explicit source. A renamed recent-updates library is just another choice.
-            val preferences = settings.settings.first()
-            val allLibraries = api.views(uid = userId).Items.mapNotNull { dto -> dto.toLibrary(server) }
-                .distinctBy { it.id }
-            val sourceId = preferences.homeHeroSourceIdFor(owner.playbackPrefsNamespace())
-                ?: allLibraries.firstOrNull {
-                    it.kind == "movies" || it.kind == "tvshows" ||
-                        it.kind.isNullOrBlank() || it.kind == "mixed" || it.isRecentUpdatesSource
-                }?.id
-            val libraries = allLibraries.filter {
-                it.kind == "movies" || it.kind == "tvshows" || it.isRecentUpdatesSource || it.id == sourceId
-            }
-            val recentLibraryId = libraries.firstOrNull { it.isRecentUpdatesSource }?.id
             coroutineScope {
-                // 各区块并发拉取，单个区块失败只让该区块为空，不拖垮整页
+                // 续播与下一集只依赖当前账号，在播放上报完成后与目录、偏好并行读取。
                 val resumeItems = asyncOrNull { api.resume(uid = userId).Items }
                 val nextUpItems = asyncOrNull { api.nextUp(uid = userId).Items }
+                val preferences = async { settings.settings.first() }
+                val allLibraries = api.views(uid = userId).Items.mapNotNull { dto -> dto.toLibrary(server) }
+                    .distinctBy { it.id }
+                // Use the server's first supported library unless this account has an explicit source.
+                val sourceId = preferences.await().homeHeroSourceIdFor(owner.playbackPrefsNamespace())
+                    ?: allLibraries.firstOrNull {
+                        it.kind == "movies" || it.kind == "tvshows" ||
+                            it.kind.isNullOrBlank() || it.kind == "mixed" || it.isRecentUpdatesSource
+                    }?.id
+                val libraries = allLibraries.filter {
+                    it.kind == "movies" || it.kind == "tvshows" || it.isRecentUpdatesSource || it.id == sourceId
+                }
+                val recentLibraryId = libraries.firstOrNull { it.isRecentUpdatesSource }?.id
                 var sourceLatestFailure: Throwable? = null
                 // 给推荐详情和续播留出请求位置，避免它们排在大量慢库之后。
                 val otherLibraries = Semaphore(3)

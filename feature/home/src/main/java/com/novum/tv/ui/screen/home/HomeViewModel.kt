@@ -11,6 +11,7 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.ProgressiveHomeFeed
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
+import com.novum.tv.model.HomeRow
 import com.novum.tv.model.defaultPlaybackEpisode
 import com.novum.tv.model.defaultPlaybackSeason
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
 /**
  * 首页 ViewModel。
  *
- * 加载策略：一次请求聚合五个区块（见 [MediaRepository.feed]）
+ * 首次加载优先显示首屏，静默刷新先更新续播行，分库到齐后再替换完整首页。
  * 成功但整页无内容时展示空态，失败时展示错误与重试入口。
  *
  * 首页收藏以服务器确认结果为准。
@@ -90,7 +91,8 @@ class HomeViewModel @Inject constructor(
      * 回到首页时的静默刷新：向服务器确认「继续观看」
      * 列等区块的现况——在详情页标为已看/收藏后，回到首页要立刻反映。
      *
-     * 不进 Loading 态（骨架屏闪烁），刷新期间保留现有内容；失败静默保留原状。
+     * 刷新期间不进 Loading 态。预览先更新续播，后续请求失败时保留已更新的续播与上次完整目录。
+     * 会话失效时清除受保护内容并显示重新登录入口。
      * 仅在已有成功数据时执行——首载与错误态重试走 [load]。
      *
      * 静默刷新不递增 [focusEpoch]，避免网络请求完成时把焦点从用户当前所在位置移走。
@@ -142,6 +144,18 @@ class HomeViewModel @Inject constructor(
             nextUp = nextUp?.let { row -> row.copy(items = row.items.map { it.updated() }) },
             latest = latest.map { row -> row.copy(items = row.items.map { it.updated() }) },
         )
+    }
+
+    /** 部分标志由分库结果补齐。同一张卡的预览先沿用已显示的标志，完整结果再统一替换。 */
+    private fun HomeRow.keepVisibleLogos(previous: HomeRow?): HomeRow {
+        if (previous == null || this == previous) return this
+        val displayed = previous.items.associateBy { it.id }
+        return copy(items = items.map { item ->
+            val old = displayed[item.id]
+            if (item.logoUrl == null && old?.logoUrl != null && old.seriesId == item.seriesId &&
+                old.imageUrl == item.imageUrl && old.posterUrl == item.posterUrl
+            ) item.copy(logoUrl = old.logoUrl) else item
+        })
     }
 
     /** 播放 CTA 始终起播；整剧先按详情页同样的 NextUp / 默认季规则定位具体分集。 */
@@ -218,9 +232,15 @@ class HomeViewModel @Inject constructor(
         feedJob?.cancel()
         if (!silent) _feed.update { UiState.Loading }
         feedJob = viewModelScope.launch {
-            val result = if (!silent && repository is ProgressiveHomeFeed) {
+            val result = if (repository is ProgressiveHomeFeed) {
                 repository.feedWithPreview { preview ->
-                    if (request == feedRequest && previewState == PreviewState.NONE && !preview.isEmpty) {
+                    if (request != feedRequest || preview.isEmpty) return@feedWithPreview
+                    if (silent) {
+                        // 续播已合并下一集，分库仍可能在加载。保留原有推荐、焦点和下方各行。
+                        val current = (_feed.value as? UiState.Success)?.data ?: return@feedWithPreview
+                        val resume = preview.withFavorites(favoritesDuringRefresh).resume ?: return@feedWithPreview
+                        _feed.value = UiState.Success(current.copy(resume = resume.keepVisibleLogos(current.resume)))
+                    } else if (previewState == PreviewState.NONE) {
                         previewState = PreviewState.VISIBLE
                         _feed.value = UiState.Success(preview.withFavorites(favoritesDuringRefresh))
                         _focusEpoch.value += 1

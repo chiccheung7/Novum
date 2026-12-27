@@ -228,6 +228,76 @@ class PlayerModalCompletionTest {
         }
     }
 
+    @Test fun pcmRecoveryStartsAtThePendingTargetWithoutSeekingTwice() {
+        val attempt = mutableStateOf(0)
+        val checkpoints = PlaybackCheckpoints()
+        val starts = mutableListOf<Long>()
+        withStage(playbackAttempt = { attempt.value }, checkpoints = checkpoints,
+            onTryLocalFallback = { _, position -> starts += position; true },
+        ) { player, _, _ ->
+            compose.runOnIdle { player.state = Player.STATE_BUFFERING; player.positionMs = 17_000L }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            settle()
+            assertProgressAt(22)
+            compose.runOnIdle {
+                player.fail(PlaybackException("audio", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED))
+                player.positionMs = 0L
+            }
+            settle()
+            assertEquals(listOf(22_000L), starts)
+            assertProgressAt(22)
+            compose.runOnIdle {
+                assertEquals(22_000L, checkpoints.captureActive()?.positionMs)
+                player.setMediaItem(buildMediaItem(requireNotNull(player.activePlaybackPlan()), subtitlesEnabled = true))
+                player.positionMs = starts.single()
+                player.seekable = true
+                player.state = Player.STATE_READY
+                attempt.value++
+            }
+            settle()
+            assertTrue(player.seeks.isEmpty())
+            assertProgressAt(22)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            assertEquals(listOf(32_000L), player.seeks)
+        }
+    }
+
+    @Test fun aNewSeekDuringOutputReplacementSurvivesTheHandoff() {
+        val attempt = mutableStateOf(0)
+        val checkpoints = PlaybackCheckpoints()
+        val starts = mutableListOf<Long>()
+        withStage(playbackAttempt = { attempt.value }, checkpoints = checkpoints,
+            onTryLocalFallback = { _, position -> starts += position; true },
+        ) { player, _, _ ->
+            compose.runOnIdle { player.state = Player.STATE_BUFFERING; player.positionMs = 17_000L }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            compose.runOnIdle {
+                player.fail(PlaybackException("video", null, PlaybackException.ERROR_CODE_DECODING_FAILED))
+                player.positionMs = 0L
+            }
+            settle()
+            assertEquals(listOf(27_000L), starts)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            settle()
+            assertProgressAt(22)
+            assertTrue(player.seeks.isEmpty())
+            compose.runOnIdle {
+                assertEquals(22_000L, checkpoints.captureActive()?.positionMs)
+                player.setMediaItem(buildMediaItem(requireNotNull(player.activePlaybackPlan()), subtitlesEnabled = true))
+                player.positionMs = starts.single()
+                player.seekable = true
+                player.state = Player.STATE_READY
+                attempt.value++
+            }
+            settle()
+            assertEquals(listOf(22_000L), player.seeks)
+            assertProgressAt(22)
+        }
+    }
+
     @Test fun ignoredSeekNearTheEndCannotAdvanceTheEpisode() = withStage(nextEpisodeId = "next") { player, completed, advanced ->
         compose.runOnIdle { player.positionMs = 46_000L }
         // No position poll at 46s yet, so the normal 45s cancellation window is not active.

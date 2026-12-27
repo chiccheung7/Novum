@@ -91,6 +91,14 @@ fun PlayerScreen(
     LaunchedEffect(viewModel, externalCastSession?.id, externalCastSession?.retryRevision) {
         externalCastSession?.let(viewModel::bindExternalCast)
     }
+    // 本地设置就绪即可在等待网络计划时预热，避免按默认直通/缓冲配置构建后立即重建。
+    if (!state.outputReady && !viewModel.isExternalCast) {
+        BackHandler(onBack = onBack)
+        Box(modifier.fillMaxSize().background(Color.Black)) {
+            BufferingIndicator(visible = true, modifier = Modifier.align(Alignment.Center))
+        }
+        return
+    }
     val party by watchPartyViewModel.state.collectAsStateWithLifecycle()
     // 音画同步微调：音频/字幕延迟毫秒（正=推迟），会话级
     var audioDelayMs by remember { mutableLongStateOf(0L) }
@@ -113,8 +121,6 @@ fun PlayerScreen(
     var failureRetryGeneration by remember(viewModel) { mutableIntStateOf(0) }
     // 播放数据与字幕都必须走和 API 相同的网络出口：
     // 网关按 UA / 来源站校验，ExoPlayer 默认栈会拿到 403，表现就是「字幕轨选中却没字」。
-    // offload 能力位进 remember key：能力位就绪即重建播放器
-    // （load 前是默认 false，首帧计划到达时已带真实值——实际只构一次，不闪）
     // 带宽计（缓冲时显示网速）：注入自建实例才能读到估计值
     // （ExoPlayer.Builder 默认内部建的不外露）；Stage 轮询 bitrateEstimate 展示
     val bandwidthMeter = remember { DefaultBandwidthMeter.Builder(context).build() }

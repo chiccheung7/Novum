@@ -2,6 +2,8 @@ package com.novum.tv.ui.component
 
 import android.content.Context
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -26,6 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +46,8 @@ class NovumRowTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Before fun resetTimer() = NovumFastNav.resetForTests()
 
     @Test
     fun showsHeaderAndFirstCards() {
@@ -62,6 +67,34 @@ class NovumRowTest {
         composeRule.onNodeWithText("继续观看").assertIsDisplayed()
         composeRule.onNodeWithText("共 3 部").assertIsDisplayed()
         composeRule.onNodeWithText("第一张").assertIsDisplayed()
+    }
+
+    @Test
+    fun changingDirectionPrefetchesTheNearestCardsOnTheNewSide() {
+        lateinit var listState: LazyListState
+        val resolved = mutableListOf<Int>()
+        val elements = (0 until 120).toList()
+        composeRule.setContent {
+            NovumTheme {
+                listState = rememberLazyListState()
+                NovumRow(elements = elements, key = { it }, listState = listState, prefetchUrl = {
+                    resolved += it
+                    null
+                }) { _, item ->
+                    Text("item:$item", Modifier.size(220.dp, 160.dp))
+                }
+            }
+        }
+        val list = composeRule.onNode(hasScrollToIndexAction())
+        for ((target, step) in listOf(40 to 1, 20 to -1, 60 to 1)) {
+            composeRule.runOnIdle { resolved.clear() }
+            list.performScrollToIndex(target)
+            composeRule.runOnIdle {
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val edge = if (step > 0) visible.last().index else visible.first().index
+                assertEquals((1..6).map { edge + step * it }, resolved.takeLast(6))
+            }
+        }
     }
 
     @Test

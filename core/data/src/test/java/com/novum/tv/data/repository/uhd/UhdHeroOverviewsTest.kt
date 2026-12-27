@@ -37,6 +37,28 @@ import org.junit.Test
 
 class UhdHeroOverviewsTest {
     @Test
+    fun coldHomeStartsPlaybackStatesWhileLibraryModeIsStillLoading() = runBlocking {
+        val started = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val fixture = Fixture { request ->
+            val path = request.url.encodedPath
+            if (path.endsWith("/me/library") || path.endsWith("/me/playback-states")) {
+                started.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            if (path.endsWith("/library/collections")) """{"items":[]}""" else homeResponse(request)
+        }
+        val pending = async(Dispatchers.Default) { fixture.repository().feed() }
+        try {
+            assertTrue("Playback must not queue behind library mode", started.await(5, TimeUnit.SECONDS))
+            assertTrue(fixture.requests.none { it.url.encodedPath.endsWith("/library/collections") })
+        } finally { release.countDown() }
+        assertTrue(pending.await() is NovumResult.Success)
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/playback-states") })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/library/collections") })
+    }
+
+    @Test
     fun homeLoadsPlaybackAndFourLibrariesConcurrentlyAndPreservesCollectionOrder() = runBlocking {
         val firstLibraries = CountDownLatch(4)
         val playbackStarted = CountDownLatch(1)
@@ -215,6 +237,26 @@ class UhdHeroOverviewsTest {
         val feed = (fixture.repository().feed() as NovumResult.Success).value
         assertEquals(listOf("collection"), feed.latest.map { UhdMediaId.decode(it.libraryId)!!.rawId })
         assertEquals("Watching", feed.resume!!.items.single().title)
+    }
+
+    @Test
+    fun malformedPlaybackRecordsKeepValidSiblingsAndLibrariesInPreviewAndFullFeed() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_type":"movie","title":"Broken"},
+                    {"item_id":"movie","item_type":"movie","title":"Watching"}],
+                    "next_up":[{"item_type":"episode","media_id":"show","title":"Broken"},
+                    {"item_id":"e2","item_type":"episode","media_id":"show","title":"Next"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val previews = mutableListOf<HomeFeed>()
+        val result = fixture.repository().feedWithPreview { previews += it }
+        for (feed in listOf(previews.single(), (result as NovumResult.Success).value)) {
+            assertEquals(listOf("Watching" to false, "Next" to true), feed.resume!!.items.map { it.title to it.isNextUp })
+            assertEquals("全库追新", feed.libraries.single().name)
+            assertEquals(feed.libraries.single().id, feed.latest.single().libraryId)
+        }
     }
 
     @Test

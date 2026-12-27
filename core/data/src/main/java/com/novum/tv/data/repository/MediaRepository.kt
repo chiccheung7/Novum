@@ -11,7 +11,7 @@ import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.Season
 
-/** 初次加载时可在主线程回调一次非空首屏。返回值仍为完整首页或最终错误。 */
+/** 每次加载可在主线程回调一次非空首屏，包含已合并的续播行。返回值仍为完整首页或最终错误。 */
 interface ProgressiveHomeFeed : MediaRepository {
     suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed>
 }

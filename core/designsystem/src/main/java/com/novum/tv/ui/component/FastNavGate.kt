@@ -17,8 +17,8 @@ object NovumFastNav {
     /** 快扫窗口到期时刻（uptime ms）；0 = 从未快扫。快照状态，见类 KDoc。 */
     private var activeUntilMs by mutableLongStateOf(0L)
 
-    /** 上一次导航 KeyDown 的时刻（uptime ms）；0 = 尚无。 */
-    private var lastNavKeyMs = 0L
+    /** 包括长按重复事件，松手后立即反向仍属于同一段连续导航。 */
+    private var lastNavKeyMs: Long? = null
 
     /** 快扫窗口：最后一次触发后多久内仍视为「快扫中」。 */
     private const val CLEAR_DELAY_MS = 450L
@@ -32,16 +32,22 @@ object NovumFastNav {
      * @return true = 本次键入被判定为快扫键流的一部分。
      */
     fun onNavKeyDown(nowMs: Long = SystemClock.uptimeMillis()): Boolean {
-        val interval = nowMs - lastNavKeyMs
-        lastNavKeyMs = nowMs
-        val isFastScan = interval in 1..FAST_KEY_INTERVAL_MS
-        if (isFastScan) poke(nowMs)
+        val previous = lastNavKeyMs
+        val isFastScan = previous != null && nowMs - previous in 0..FAST_KEY_INTERVAL_MS
+        if (isFastScan) poke(nowMs) else lastNavKeyMs = nowMs
         return isFastScan
     }
 
     /** repeat 键序内每次按键调用：延长快扫窗口。 */
     fun poke(nowMs: Long = SystemClock.uptimeMillis()) {
+        lastNavKeyMs = nowMs
         activeUntilMs = maxOf(activeUntilMs, nowMs + CLEAR_DELAY_MS)
+    }
+
+    // Robolectric resets uptime between tests but can reuse the same process-wide gate.
+    internal fun resetForTests() {
+        lastNavKeyMs = null
+        activeUntilMs = 0L
     }
 
     /** 当前是否处于快扫窗口。 */

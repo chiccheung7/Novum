@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
@@ -16,9 +17,18 @@ import org.junit.Test
  * 某些遥控器长按到达应用时 repeatCount 为 0，快扫判定依赖键流间隔。
  * 相邻导航键 ≤300ms 判快扫，窗口 450ms。
  *
- * 对象级单例状态无法隔离，用单一时间轴覆盖全部场景。
  */
 class FastNavGateTest {
+    @Before fun resetTimer() = NovumFastNav.resetForTests()
+
+    @Test
+    fun aNewPressImmediatelyAfterALongHoldExtendsTheWindow() {
+        assertFalse(NovumFastNav.onNavKeyDown(100L))
+        NovumFastNav.poke(2_000L)
+        assertTrue(NovumFastNav.onNavKeyDown(2_200L))
+        assertTrue(NovumFastNav.isActive(2_649L))
+        assertFalse(NovumFastNav.isActive(2_650L))
+    }
 
     @Test
     @OptIn(ExperimentalCoroutinesApi::class)

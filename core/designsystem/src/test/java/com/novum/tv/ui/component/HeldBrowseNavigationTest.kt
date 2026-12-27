@@ -4,7 +4,10 @@ import android.view.KeyEvent
 import android.view.View
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -68,6 +71,49 @@ class HeldBrowseNavigationTest {
         composeRule.onNodeWithText("item:$focusedIndex").assertIsFocused().assertIsDisplayed()
         hold(KeyEvent.KEYCODE_DPAD_LEFT, 40)
         composeRule.onNodeWithText("item:0").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    fun reversingOrLeavingBeforeTheNextFrameCancelsThePendingHorizontalFocus() {
+        val first = FocusRequester()
+        val outside = FocusRequester()
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                NovumInitialFocus(first)
+                Column(Modifier.width(490.dp)) {
+                    NovumRow(
+                        elements = (0 until 12).toList(), key = { it },
+                        contentPadding = PaddingValues(0.dp), itemSpacing = 0.dp, focusScrollMargin = 0.dp,
+                    ) { index, _ ->
+                        Text(
+                            "item:$index",
+                            Modifier.size(220.dp, 160.dp)
+                                .then(if (index == 1) Modifier.focusRequester(first) else Modifier)
+                                .focusable(),
+                        )
+                    }
+                    Text("outside", Modifier.focusRequester(outside).focusable())
+                }
+            }
+        }
+        fun sendRepeat(keyCode: Int) {
+            view.dispatchKeyEvent(KeyEvent(0L, 32L, KeyEvent.ACTION_DOWN, keyCode, 1))
+        }
+        composeRule.onNodeWithText("item:1").assertIsFocused()
+        // Only two cards fit. Moving from card 1 to 2 requires a scroll and a frame to focus.
+        composeRule.runOnUiThread {
+            sendRepeat(KeyEvent.KEYCODE_DPAD_RIGHT)
+            sendRepeat(KeyEvent.KEYCODE_DPAD_LEFT)
+        }
+        composeRule.onNodeWithText("item:0").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { first.requestFocus() }
+        composeRule.onNodeWithText("item:1").assertIsFocused()
+        composeRule.runOnUiThread {
+            sendRepeat(KeyEvent.KEYCODE_DPAD_RIGHT)
+            outside.requestFocus()
+        }
+        composeRule.onNodeWithText("outside").assertIsFocused().assertIsDisplayed()
     }
 
     @Test

@@ -24,7 +24,12 @@ internal class PassthroughRecovery : AnalyticsListener {
     private var rebufferMs = 0L
     private var playingBufferMs: Long? = null
     // Retain only numeric samples, never the timeline or its media URLs.
-    private data class Underrun(val positionMs: Long, val bufferMs: Long)
+    private data class Underrun(
+        val positionMs: Long,
+        val bufferMs: Long,
+        val audioBufferMs: Long?,
+        val feedGapMs: Long?,
+    )
     private var underrun: Underrun? = null
     private var offloaded: Boolean? = null
     private var outputEncoding: Int? = null
@@ -50,6 +55,10 @@ internal class PassthroughRecovery : AnalyticsListener {
         encodedOutput = null
         outputEncoding = null
         offloaded = null
+        clearBufferSamples()
+    }
+
+    private fun clearBufferSamples() {
         playingBufferMs = null
         underrun = null
         rebufferMs = 0L
@@ -83,17 +92,16 @@ internal class PassthroughRecovery : AnalyticsListener {
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
-        rebufferMs = 0L
-        playingBufferMs = null
-        underrun = null
+        clearBufferSamples()
     }
 
     override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
         if (isPlaying) hasPlayed = true
     }
 
+    // A callback tagged with a removed period can arrive while the next item has no period yet.
     private fun AnalyticsListener.EventTime.isCurrentPeriod() =
-        mediaPeriodId == null || currentMediaPeriodId == null || mediaPeriodId == currentMediaPeriodId
+        mediaPeriodId == null || mediaPeriodId == currentMediaPeriodId
 
     override fun onAudioUnderrun(
         eventTime: AnalyticsListener.EventTime,
@@ -102,7 +110,12 @@ internal class PassthroughRecovery : AnalyticsListener {
         elapsedSinceLastFeedMs: Long,
     ) {
         if (encodedOutput == true && eventTime.isCurrentPeriod()) {
-            underrun = Underrun(eventTime.currentPlaybackPositionMs, eventTime.totalBufferedDurationMs)
+            underrun = Underrun(
+                eventTime.currentPlaybackPositionMs,
+                eventTime.totalBufferedDurationMs,
+                bufferSizeMs.takeIf { it >= 0L },
+                elapsedSinceLastFeedMs.takeIf { it >= 0L },
+            )
         }
     }
 
@@ -116,8 +129,9 @@ internal class PassthroughRecovery : AnalyticsListener {
         if (!eventTime.isCurrentPeriod()) return
         outputEncoding = audioTrackConfig.encoding
         offloaded = audioTrackConfig.offload
-        playingBufferMs = null
-        underrun = null
+        // A route/track change can happen while buffering. Do not qualify the new sink for
+        // a retry using the previous sink's last rebuffer sample.
+        clearBufferSamples()
         // The source may contain DTS/AC-3 even when the TV is already decoding to PCM. Keep the
         // last actual output through teardown, since the failed AudioTrack may be released first.
         encodedOutput = audioTrackConfig.offload || !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
@@ -159,7 +173,8 @@ internal class PassthroughRecovery : AnalyticsListener {
             android.util.Log.w("NovumPlayer", "encoded=$encodedOutput played=$hasPlayed " +
                 "stall=${stall?.stuckType} rebufferMs=$rebufferMs retryPcm=$retry " +
                 "encoding=$outputEncoding offload=$offloaded playingBufferMs=$playingBufferMs " +
-                "underrunBufferMs=${underrun?.bufferMs} underrunPositionMs=${underrun?.positionMs}")
+                "underrunBufferMs=${underrun?.bufferMs} underrunPositionMs=${underrun?.positionMs} " +
+                "underrunAudioBufferMs=${underrun?.audioBufferMs} underrunFeedGapMs=${underrun?.feedGapMs}")
         }
         if (retry) {
             pcmAdvanced = false

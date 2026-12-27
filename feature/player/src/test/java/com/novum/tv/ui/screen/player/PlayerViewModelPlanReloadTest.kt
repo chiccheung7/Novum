@@ -34,6 +34,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -74,6 +77,106 @@ class PlayerViewModelPlanReloadTest {
 
     @get:Rule
     val temporaryFolder = TemporaryFolder()
+
+    @Test
+    fun outputSettingsAreReadyWhileDetailIsPendingAndReusedForReload() = runTest {
+        var reads = 0
+        val settings = object : SettingsRepository by FakeSettingsRepository() {
+            override val settings = flow {
+                reads++
+                delay(100L)
+                emit(AppSettings(audioPassthrough = false, parallelBuffering = false, playbackSpeed = 1.5f))
+            }
+        }
+        val detail = resumedMedia(32_000L)
+        val gate = CompletableDeferred<Unit>()
+        val media = object : MediaRepository by detail {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
+                gate.await()
+                return detail.detail(itemId)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, settings, media = media)
+        runCurrent()
+        assertFalse(vm.state.value.outputReady)
+        advanceUntilIdle()
+        val initial = vm.state.value
+        assertTrue(initial.outputReady)
+        assertFalse(initial.audioPassthrough)
+        assertFalse(initial.playbackSettings.parallelBuffering)
+        assertTrue(playback.calls.isEmpty())
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(32_000L, playback.calls.single().startPositionMs)
+        assertEquals(initial.offloadCapable, vm.state.value.offloadCapable)
+        assertEquals(1.5f, vm.state.value.playbackSpeed)
+        vm.load(44_000L)
+        advanceUntilIdle()
+        assertEquals(44_000L, playback.calls.last().startPositionMs)
+        assertEquals(1, reads)
+        assertEquals(100L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun failedSettingsReadStillAllowsPlaybackWithDefaults() = runTest {
+        val settings = object : SettingsRepository by FakeSettingsRepository() {
+            override val settings = flow<AppSettings> { error("unreadable settings") }
+        }
+        val vm = viewModel(RecordingPlaybackRepository(), settings)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.outputReady)
+        assertTrue(vm.state.value.plan is UiState.Success)
+    }
+
+    @Test
+    fun leavingPlaybackCancelsPendingSeriesAndEpisodeRequestsBeforeViewModelIsCleared() = runTest {
+        val cancelled = mutableSetOf<String>()
+        val episode = episodeMedia("series")
+        val media = object : MediaRepository by episode {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
+                if (itemId != "series") {
+                    val detail = (episode.detail(itemId) as NovumResult.Success).value
+                    return NovumResult.Success(detail.copy(seasonIndex = 1))
+                }
+                try { awaitCancellation() } finally { cancelled += "series" }
+            }
+
+            override suspend fun seasons(seriesId: String): NovumResult<List<Season>> {
+                try { awaitCancellation() } finally { cancelled += "seasons" }
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, FakeSettingsRepository(), media = media)
+        runCurrent()
+        assertTrue(vm.state.value.plan is UiState.Success)
+        vm.onStopped(15_300L)
+        runCurrent()
+        assertEquals(setOf("series", "seasons"), cancelled)
+        assertEquals(15_300L, playback.reports.single().positionMs)
+    }
+
+    @Test
+    fun coveringPlaybackReleasesCommentsAndReturningRestoresTheManualMatch() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(itemId = ITEM_ID, danmuEpisodeId = "match")
+        val danmu = object : DanmuRepository by NoopDanmuRepository {
+            override suspend fun comments(episodeId: String) =
+                NovumResult.Success(listOf(DanmuComment(episodeId, 1_000L, 1)))
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(danmuEnabled = true)),
+            playbackPrefs = prefs, danmuRepository = danmu)
+        advanceUntilIdle()
+        assertEquals("match", vm.state.value.danmu.comments.single().text)
+        vm.onScreenDetached(18_000L, playWhenReady = true)
+        assertTrue(vm.state.value.danmu.comments.isEmpty())
+        assertEquals(DanmuLoad.Idle, vm.state.value.danmu.load)
+        vm.onScreenAttached()
+        advanceUntilIdle()
+        assertEquals(18_000L, playback.calls.last().startPositionMs)
+        assertEquals("match", vm.state.value.danmu.comments.single().text)
+    }
 
     @Test
     fun castRetriesUseOnlyTheInMemorySourceAndNeverReportToAnAccount() = runTest {

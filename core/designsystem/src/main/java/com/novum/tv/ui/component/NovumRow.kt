@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -72,7 +71,7 @@ import kotlinx.coroutines.launch
  * @param focusScrollMargin 聚焦卡与行视口边缘的最小距离，默认与出血一致。
  * @param edgePadding 行标题与内容共用的水平边缘；用于对齐卡片和行标题。
  * @param prefetchUrl 方向性预取的图址提取器；
- *   null = 不预取。可见区间向后预取 [PREFETCH_AHEAD] 张，图在焦点到达前就绪
+ *   null = 不预取。沿滚动方向预取 [PREFETCH_AHEAD] 张，图在焦点到达前就绪
  *   （磁盘 + 内存缓存）。所有行与网格共用两个预取许可，避免多区块同时争抢解码。
  * @param prefetchSize 预取解码尺寸（像素）；传 [cardRequestSize] 算出的标准卡
  *   显示尺寸——与显示同键，预取直接命中内存缓存（尺寸配对）。null =
@@ -97,7 +96,7 @@ fun <T> NovumRow(
     listState: LazyListState = rememberLazyListState(),
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
-    var focusedIndex by remember { mutableIntStateOf(-1) }
+    var focusedKey by remember { mutableStateOf<Any?>(null) }
     val focusMarginPx = with(LocalDensity.current) { focusScrollMargin.toPx() }
     val spacingPx = with(LocalDensity.current) { itemSpacing.toPx() }
     val itemFocus = remember { LazyItemFocus() }
@@ -105,6 +104,7 @@ fun <T> NovumRow(
     // Keep the in-flight repeat-scroll job in Compose state. A plain local var
     // is recreated on every recomposition and drops this guard mid-animation.
     var navigationJob by remember { mutableStateOf<Job?>(null) }
+    var navigationDirection by remember { mutableStateOf<Key?>(null) }
     // 内容出血：水平取 edgePadding，垂直恒取 FocusBleed。
     val effectiveContentPadding = contentPadding ?: PaddingValues(
         start = edgePadding,
@@ -113,7 +113,7 @@ fun <T> NovumRow(
         bottom = NovumDimens.FocusBleed,
     )
 
-    // 方向性预取：监听最后可见下标，向滚动方向预取 [PREFETCH_AHEAD] 张。
+    // 方向性预取：向视口正在移动的一侧预取，反向时先取离视口最近的卡。
     // 仅保留当前窗口，快速扫过长行时不累积已经离开视口的慢请求。
     val currentPrefetchUrl by rememberUpdatedState(prefetchUrl)
     val currentElements by rememberUpdatedState(elements)
@@ -122,17 +122,28 @@ fun <T> NovumRow(
         val enqueueSize = prefetchSize
         LaunchedEffect(context, enqueueSize, listState) {
             val loader = SingletonImageLoader.get(context)
+            var previous = IntRange.EMPTY
+            var step = 1
             snapshotFlow {
-                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val items = listState.layoutInfo.visibleItemsInfo
+                val visible = if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
                 // 逐像素滚动会更新 layoutInfo，同一窗口仅在数据或取图规则变化时重算。
-                Triple(last, currentElements, currentPrefetchUrl)
-            }.map { (last, entries, imageUrl) ->
-                if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
-                    .mapNotNull { index ->
-                        entries.getOrNull(index)?.let { imageUrl?.invoke(it) }
-                            ?.takeIf(String::isNotBlank)
-                    }.distinct()
+                Triple(visible, currentElements, currentPrefetchUrl)
+            }.map { (visible, entries, imageUrl) ->
+                if (visible.isEmpty()) return@map emptyList()
+                if (!previous.isEmpty() && visible != previous) {
+                    step = if (visible.first < previous.first || visible.last < previous.last) -1 else 1
+                }
+                previous = visible
+                val edge = if (step > 0) visible.last else visible.first
+                (1..PREFETCH_AHEAD).mapNotNull { distance ->
+                    entries.getOrNull(edge + step * distance)?.let { imageUrl?.invoke(it) }
+                        ?.takeIf(String::isNotBlank)
+                }.distinct()
             }.distinctUntilChanged().collectPrefetchWindow { url ->
+                // Wait before allocating a speculative Coil request. Scrolling past this window
+                // cancels the wait, while visible cards can still use the memory cache immediately.
+                NovumFastNav.awaitIdle()
                 runCatchingSuspend {
                     loader.execute(
                         ImageRequest.Builder(context).data(url).apply {
@@ -195,21 +206,23 @@ fun <T> NovumRow(
                     // （防系统再走一次 bring-into-view 一帧双滚）。
                     // 单按不拦截，位移与对齐交给内建 bring-into-view。
                     .onPreviewKeyEvent { event ->
-                        val isHorizontalNavDown = event.type == KeyEventType.KeyDown &&
-                            (event.key == Key.DirectionRight || event.key == Key.DirectionLeft)
-                        val isRepeatNav = isHorizontalNavDown &&
-                            event.nativeKeyEvent.repeatCount > 0
-                        if (isHorizontalNavDown && !isRepeatNav) {
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val horizontal = event.key == Key.DirectionRight || event.key == Key.DirectionLeft
+                        val isRepeatNav = horizontal && event.nativeKeyEvent.repeatCount > 0
+                        // A pending scroll owns only repeats in its original direction. A new
+                        // press, reversal or row change must not be undone on the next frame.
+                        if (!isRepeatNav || navigationDirection != event.key) navigationJob?.cancel()
+                        if (horizontal && !isRepeatNav) {
                             // 某些遥控器长按不提供 repeatCount，因此也按键流间隔检测。
                             NovumFastNav.onNavKeyDown()
                         }
                         if (isRepeatNav) {
                             NovumFastNav.poke()
-                            val layout = listState.layoutInfo
-                            val focused = layout.visibleItemsInfo.firstOrNull { it.index == focusedIndex }
                             if (navigationJob?.isActive == true) return@onPreviewKeyEvent true
+                            val layout = listState.layoutInfo
+                            val focused = layout.visibleItemsInfo.firstOrNull { it.key == focusedKey }
                             val forward = event.key == Key.DirectionRight
-                            val nextIndex = focusedIndex + if (forward) 1 else -1
+                            val nextIndex = (focused?.index ?: -1) + if (forward) 1 else -1
                             if (focused != null && nextIndex in elements.indices) {
                                 val next = layout.visibleItemsInfo.firstOrNull { it.index == nextIndex }
                                 val nextSize = next?.size ?: focused.size
@@ -227,10 +240,12 @@ fun <T> NovumRow(
                                 }
                                 if (delta != 0f) {
                                     val targetKey = key(elements[nextIndex])
+                                    navigationDirection = event.key
                                     navigationJob = navigationScope.launch {
                                         listState.scrollBy(delta)
                                         repeat(3) {
                                             withFrameNanos { }
+                                            if (focusedKey != focused.key) return@launch
                                             if (itemFocus.requestFocus(targetKey)) return@launch
                                         }
                                     }
@@ -258,8 +273,12 @@ fun <T> NovumRow(
                 ) { index, element ->
                     // 不再手动 bringIntoView：Compose 1.7+ 的 LazyList 在焦点移动时会自动滚动，
                     // 再叠加一层会让「聚焦 → 滚动 → 再滚动」互相拉扯，表现为画面抖动。
-                    val requester = itemFocus.rememberRequester(key(element))
-                    Box(Modifier.focusRequester(requester).onFocusChanged { if (it.hasFocus) focusedIndex = index }) {
+                    val itemKey = key(element)
+                    val requester = itemFocus.rememberRequester(itemKey)
+                    Box(Modifier.focusRequester(requester).onFocusChanged {
+                        if (it.hasFocus) focusedKey = itemKey
+                        else if (focusedKey == itemKey) focusedKey = null
+                    }) {
                         itemContent(index, element)
                     }
                 }
@@ -268,5 +287,5 @@ fun <T> NovumRow(
     }
 }
 
-/** 方向性预取张数：可见区间向后多取 6 张（Netflix 快扫口径）。 */
+/** 可见区间沿滚动方向多取 6 张。 */
 private const val PREFETCH_AHEAD = 6

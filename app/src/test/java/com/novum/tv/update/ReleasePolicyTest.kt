@@ -12,6 +12,20 @@ import org.junit.Test
 
 class ReleasePolicyTest {
     @Test
+    fun stableUpdateKeepsTheInstalledSplitAndItsOwnDigestOnDualAbiTvs() {
+        val arm32 = asset("app-armeabi-v7a-release.apk").copy(digest = "sha256:" + "a".repeat(64))
+        val arm64 = asset("app-arm64-v8a-release.apk").copy(digest = "sha256:" + "b".repeat(64))
+        val latest = release(arm64, asset("SHA256SUMS.txt"), asset("licenses.zip"), arm32)
+        val supported = listOf("arm64-v8a", "armeabi-v7a")
+        for ((directory, expected) in listOf("arm" to arm32, "arm64" to arm64)) {
+            val abis = installedAppAbis("/data/app/com.novum.tv/lib/$directory", supported)
+            val update = requireNotNull(latest.toAppRelease(abis))
+            assertEquals(expected.url, update.downloadUrl)
+            assertEquals(expected.digest, "sha256:" + update.sha256)
+        }
+    }
+
+    @Test
     fun comparesNumericVersionComponentsRatherThanLexicographicOrder() {
         assertTrue(isNewerVersion("v0.10.0", "0.9.9"))
         assertTrue(isNewerVersion("V2.0", "1.99.99"))

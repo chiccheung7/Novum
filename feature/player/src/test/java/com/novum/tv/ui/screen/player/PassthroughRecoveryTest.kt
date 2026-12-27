@@ -1,5 +1,6 @@
 package com.novum.tv.ui.screen.player
 
+import android.media.AudioFormat
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
@@ -32,6 +33,9 @@ class PassthroughRecoveryTest {
         AnalyticsListener.EventTime(0, Timeline.EMPTY, 0, period, 0, Timeline.EMPTY, 0, current, 180_000, bufferMs)
     private val time = event()
     private val encoded = AudioSink.AudioTrackConfig(C.ENCODING_E_AC3, 48_000, 12, false, false, 4096)
+    private val dtsHd = AudioSink.AudioTrackConfig(
+        AudioFormat.ENCODING_DTS_HD, 48_000, AudioFormat.CHANNEL_OUT_5POINT1, false, false, 32_768,
+    )
     private val pcm = AudioSink.AudioTrackConfig(C.ENCODING_PCM_16BIT, 48_000, 12, false, false, 4096)
     private val recovery = PassthroughRecovery()
 
@@ -68,7 +72,7 @@ class PassthroughRecoveryTest {
     @Test fun playingTimeoutRetriesOnceAndConfirmsOnlyTheNewPcmClock() {
         val timeout = PlaybackException("stuck", StuckPlayerException(
             StuckPlayerException.STUCK_PLAYING_NO_PROGRESS, 10_000), PlaybackException.ERROR_CODE_TIMEOUT)
-        recovery.onAudioTrackInitialized(time, encoded)
+        recovery.onAudioTrackInitialized(time, dtsHd)
         recovery.onIsPlayingChanged(time, true)
         recovery.onAudioUnderrun(event(bufferMs = 7_500), 4096, 100, 500)
         recovery.onAudioUnderrun(event(900, MediaSource.MediaPeriodId("old")), 4096, 100, 500)
@@ -77,6 +81,8 @@ class PassthroughRecoveryTest {
         val message = ShadowLog.getLogsForTag("NovumPlayer").last().msg
         assertTrue(message.contains("underrunBufferMs=7500"))
         assertTrue(message.contains("underrunPositionMs=180000"))
+        assertTrue(message.contains("underrunAudioBufferMs=100"))
+        assertTrue(message.contains("underrunFeedGapMs=500"))
         assertTrue(message.contains("playingBufferMs=8000"))
         assertTrue(message.contains("rebufferMs=0"))
         fun advances() = ShadowLog.getLogsForTag("NovumPlayer").count { it.msg == "pcmAudioAdvancing=true positionMs=180000" }
@@ -89,6 +95,54 @@ class PassthroughRecoveryTest {
         recovery.onAudioPositionAdvancing(time, 4L)
         assertEquals(1, advances())
         assertFalse(recovery.tryFallback(plan, timeout))
+    }
+
+    @Test fun changingToDtsHdWhileBufferingRequiresFreshEvidenceBeforePcmRetry() {
+        val stalled = stall(StuckPlayerException.STUCK_BUFFERING_NO_PROGRESS)
+        recovery.onAudioTrackInitialized(time, encoded)
+        recovery.onIsPlayingChanged(time, true)
+        recovery.samplePlayingBuffer(8_000)
+        recovery.onAudioUnderrun(event(7_000), 4096, 200, 250)
+        recovery.onPlaybackStateChanged(event(6_000), Player.STATE_BUFFERING)
+
+        recovery.onAudioTrackInitialized(time, dtsHd)
+        assertFalse(recovery.tryFallback(plan, stalled))
+        val message = ShadowLog.getLogsForTag("NovumPlayer").last().msg
+        assertTrue(message.contains("rebufferMs=0"))
+        assertTrue(message.contains("playingBufferMs=null"))
+        assertTrue(message.contains("underrunPositionMs=null"))
+        assertTrue(message.contains("underrunFeedGapMs=null"))
+
+        recovery.onAudioUnderrun(event(1_000), 32_768, C.TIME_UNSET, 450)
+        recovery.sampleBuffer(2_999)
+        assertFalse(recovery.tryFallback(plan, stalled))
+        recovery.sampleBuffer(3_000)
+        recovery.onPlaybackStateChanged(time, Player.STATE_IDLE)
+        assertTrue(recovery.tryFallback(plan, stalled))
+        val retried = ShadowLog.getLogsForTag("NovumPlayer").last().msg
+        assertTrue(retried.contains("underrunAudioBufferMs=null"))
+        assertTrue(retried.contains("underrunFeedGapMs=450"))
+        assertFalse(recovery.tryFallback(plan, stalled))
+    }
+
+    @Test fun detachedAudioEventsCannotReplaceTheOutputOrConfirmARecovery() {
+        val detached = AnalyticsListener.EventTime(
+            0, Timeline.EMPTY, 0, MediaSource.MediaPeriodId("previous"), 0,
+            Timeline.EMPTY, 0, null, 120_000, 9_000,
+        )
+        recovery.onAudioTrackInitialized(time, pcm)
+        recovery.onIsPlayingChanged(time, true)
+        recovery.onAudioTrackInitialized(detached, dtsHd)
+        val stalled = stall(StuckPlayerException.STUCK_PLAYING_NO_PROGRESS)
+        assertFalse(recovery.tryFallback(plan, stalled))
+        recovery.onAudioTrackInitialized(time, dtsHd)
+        recovery.onAudioUnderrun(detached, 32_768, 250, 950)
+        assertTrue(recovery.tryFallback(plan, stalled))
+        assertTrue(ShadowLog.getLogsForTag("NovumPlayer").last().msg.contains("underrunPositionMs=null"))
+        recovery.onAudioTrackInitialized(time, pcm)
+        recovery.onAudioPositionAdvancing(detached, 1L)
+        recovery.onAudioPositionAdvancing(time, 2L)
+        assertEquals("pcmAudioAdvancing=true positionMs=180000", ShadowLog.getLogsForTag("NovumPlayer").last().msg)
     }
 
     @Test fun emptyBufferOrStaleOutputDoesNotTurnASlowReadIntoAPcmRetry() {
