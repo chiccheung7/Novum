@@ -314,7 +314,7 @@ fun PlayerScreen(
     if (!viewModel.isExternalCast) WatchPartyPlayback(
         repository = watchPartyViewModel.repository, player = player,
         itemId = viewModel.itemId, plan = plan,
-        versionSwitching = state.versionSwitching, versionSwitchError = state.versionSwitchError,
+        versionSwitching = state.changingStream, versionSwitchError = state.versionSwitchError,
         onOpenMedia = { id, asset -> onOpenEpisode(id, asset, false) },
         onChangeVersion = { asset -> viewModel.selectMediaVersion(asset,
             party.room?.positionMs ?: 0L, player.activePlaybackPlan()) },
@@ -551,12 +551,18 @@ fun PlayerScreen(
                     },
                     selectedVersionId = plan.mediaSourceId,
                     onSelectVersion = { sourceId ->
-                        if (viewModel.isExternalCast) return@PlayerStage
+                        if (viewModel.isExternalCast || viewModel.state.value.changingStream) return@PlayerStage
                         if (party.room != null) {
                             if (party.isHost) watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
                         } else viewModel.selectMediaVersion(sourceId, player.mediaPositionMs(), player.activePlaybackPlan())
                     },
                     versionSwitching = state.versionSwitching,
+                    lineRetryPositionMs = state.lineRetryPositionMs,
+                    onLineRetrySeek = { target ->
+                        viewModel.seekDuringLineRetry(target).also { accepted ->
+                            if (accepted) checkpoints.beginLineRetry(player, target)
+                        }
+                    },
                     versionStrategy = state.versionStrategy,
                     onExit = {
                         exitPlayback()
@@ -584,6 +590,7 @@ fun PlayerScreen(
                     audioPassthrough = usePassthrough,
                     passthroughCapable = state.offloadCapable,
                     onSetPassthrough = { enabled ->
+                        if (viewModel.state.value.changingStream) return@PlayerStage
                         // Re-enabling after a local fallback only needs a new sink. The global
                         // preference is already on, and the current stream is still valid.
                         audioRecovery.reset()

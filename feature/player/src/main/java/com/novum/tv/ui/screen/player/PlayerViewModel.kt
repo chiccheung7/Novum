@@ -115,6 +115,8 @@ data class PlayerUiState(
     /** 弹幕会话（配置 + 加载状态 + 数据 + 偏移 + 手动搜索流程）。 */
     val danmu: DanmuSession = DanmuSession(),
     val versionSwitching: Boolean = false,
+    /** 自动换线期间保留报错位置，快进、快退时改为最新目标。 */
+    val lineRetryPositionMs: Long? = null,
     val versionSwitchError: NovumError? = null,
     val versionSwitchFailureCount: Int = 0,
     /** A refreshed signed URL may be identical; still prepare a new media attempt. */
@@ -123,6 +125,7 @@ data class PlayerUiState(
 
     /** 播放计划数据，非成功态为 null。 */
     val data: PlaybackPlan? get() = (plan as? UiState.Success)?.data
+    internal val changingStream: Boolean get() = versionSwitching || lineRetryPositionMs != null
 }
 
 /**
@@ -245,13 +248,18 @@ class PlayerViewModel @Inject constructor(
     private var danmuConfigAdopted = false
     private var danmuOffsetAdopted = false
 
-    private fun replan(versionSwitching: Boolean = false, block: suspend CoroutineScope.() -> Unit) {
+    private fun replan(
+        versionSwitching: Boolean = false,
+        lineRetryPositionMs: Long? = null,
+        block: suspend CoroutineScope.() -> Unit,
+    ) {
         if (stopped) return
         playbackRequestRevision++
         planJob?.cancel()
         _state.update {
             it.copy(
                 versionSwitching = versionSwitching,
+                lineRetryPositionMs = lineRetryPositionMs,
                 versionSwitchError = null,
             )
         }
@@ -934,6 +942,7 @@ class PlayerViewModel @Inject constructor(
      * @param resumeAtMs 切换前的播放位置，重载后从此处继续。
      */
     fun setAudioPassthrough(enabled: Boolean, resumeAtMs: Long) {
+        if (_state.value.changingStream) return
         val request = ++playbackRequestRevision
         audioPassthroughAdopted = true
         _state.update { it.copy(
@@ -960,7 +969,8 @@ class PlayerViewModel @Inject constructor(
     fun selectMediaVersion(sourceId: String, positionMs: Long, activePlan: PlaybackPlan? = null) {
         if (isExternalCast) return
         val previous = activePlan ?: _state.value.data ?: return
-        if (sourceId.isBlank() || sourceId == previous.mediaSourceId || _state.value.versionSwitching) return
+        // Cancelling automatic recovery would leave a failed stream behind if the version switch fails.
+        if (sourceId.isBlank() || sourceId == previous.mediaSourceId || _state.value.changingStream) return
         val position = positionMs.coerceAtLeast(0L)
         replan(versionSwitching = true) {
             val result = playback.plan(itemId = itemId, startPositionMs = position, mediaSourceId = sourceId)
@@ -1002,6 +1012,15 @@ class PlayerViewModel @Inject constructor(
     fun retryNextLine(positionMs: Long, activePlan: PlaybackPlan? = null) =
         retryPlayback(positionMs, activePlan, excludeCurrentLine = true)
 
+    /** 新线路尚未返回时直接更新起播位置，无需另发请求或等待新播放器可跳转。 */
+    internal fun seekDuringLineRetry(targetMs: Long): Boolean {
+        _state.update {
+            if (it.lineRetryPositionMs == null) return false
+            it.copy(lineRetryPositionMs = targetMs.coerceAtLeast(0L))
+        }
+        return true
+    }
+
     fun retryPlayback(
         positionMs: Long,
         activePlan: PlaybackPlan? = null,
@@ -1012,7 +1031,7 @@ class PlayerViewModel @Inject constructor(
         val previous = activePlan ?: _state.value.data ?: return
         val sourceId = previous.mediaSourceId ?: requestedMediaSourceId
         val position = positionMs.coerceAtLeast(0L)
-        replan {
+        replan(lineRetryPositionMs = position.takeIf { excludeCurrentLine }) {
             if (showLoading) _state.update { it.copy(plan = UiState.Loading) }
             val result = playback.plan(
                 itemId = itemId, startPositionMs = position, mediaSourceId = sourceId,
@@ -1022,19 +1041,21 @@ class PlayerViewModel @Inject constructor(
             when (result) {
                 is NovumResult.Success -> {
                     requestedMediaSourceId = result.value.mediaSourceId ?: sourceId
-                    method = result.value.method
-                    playSessionId = result.value.playSessionId
+                    val resumeAt = _state.value.lineRetryPositionMs ?: position
+                    val next = if (resumeAt == position) result.value else result.value.copy(startPositionMs = resumeAt)
+                    method = next.method
+                    playSessionId = next.playSessionId
                     _state.update { it.copy(
-                        plan = UiState.Success(result.value), subtitle = result.value.method.label(appContext),
-                        playbackAttempt = it.playbackAttempt + 1,
+                        plan = UiState.Success(next), subtitle = next.method.label(appContext),
+                        playbackAttempt = it.playbackAttempt + 1, lineRetryPositionMs = null,
                     ) }
-                    if (previous.playSessionId != result.value.playSessionId) {
+                    if (previous.playSessionId != next.playSessionId) {
                         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                            reporter.reportStopped(itemId, position, previous.method, previous.playSessionId)
+                            reporter.reportStopped(itemId, resumeAt, previous.method, previous.playSessionId)
                         }
                     }
                 }
-                is NovumResult.Failure -> _state.update { it.copy(plan = UiState.Error(result.error)) }
+                is NovumResult.Failure -> _state.update { it.copy(plan = UiState.Error(result.error), lineRetryPositionMs = null) }
             }
         }
     }
@@ -1064,7 +1085,7 @@ class PlayerViewModel @Inject constructor(
                 autoSkipMarkers = saved.autoSkipMarkers,
             )) }
             if (bufferChanged && previous.parallelBuffering != saved.parallelBuffering &&
-                request == playbackRequestRevision && !_state.value.versionSwitching &&
+                request == playbackRequestRevision && !_state.value.changingStream &&
                 (activePlan == null || activePlan === _state.value.data)
             ) retryPlayback(positionMs, activePlan)
         }
@@ -1093,7 +1114,7 @@ class PlayerViewModel @Inject constructor(
     fun onProgress(positionMs: Long, isPaused: Boolean = false, activePlan: PlaybackPlan? = null) {
         // The outgoing Compose screen may stay alive for a navigation animation.
         // A late timer/seek/pause callback must never overwrite its final stop.
-        if (stopped || isExternalCast) return
+        if (stopped || isExternalCast || _state.value.lineRetryPositionMs != null) return
         // A version or line switch can retire the old session before Compose replaces
         // its MediaItem. The item tag is the exact plan passed to preparePlayback.
         if (activePlan != null && activePlan !== _state.value.data) return
@@ -1126,6 +1147,7 @@ class PlayerViewModel @Inject constructor(
         if (stopped || isExternalCast) return false
         stopped = true
         planJob?.cancel()
+        _state.update { it.copy(lineRetryPositionMs = null, versionSwitching = false) }
         return true
     }
 

@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -18,11 +20,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
@@ -66,7 +71,7 @@ internal fun PlayerProgressBar(
     downRequester: FocusRequester? = null,
 ) {
     val total = duration.value
-    val current = (scrubTarget ?: position.value).coerceAtLeast(0L)
+    val current = (scrubTarget ?: position.value).coerceIn(0L, total.takeIf { it > 0 } ?: Long.MAX_VALUE)
     val fraction = if (total > 0) (current.toFloat() / total).coerceIn(0f, 1f) else 0f
     val bufferedFraction = if (total > 0) {
         (buffered.value.toFloat() / total).coerceIn(0f, 1f)
@@ -74,6 +79,14 @@ internal fun PlayerProgressBar(
         0f
     }
     val description = stringResource(R.string.player_progress)
+    // 数字使用等宽字形。按总时长预留小时位，跨过整点时轨道两端保持原位。
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val labelWidth = remember(measurer, density, total) {
+        val label = "-" + formatTime(total)
+        with(density) { measurer.measure(label, style = TimelineTimeStyle, maxLines = 1).size.width.toDp() }
+    }
+    val labelModifier = Modifier.padding(horizontal = 12.dp).widthIn(min = labelWidth)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -81,9 +94,9 @@ internal fun PlayerProgressBar(
     ) {
         Text(
             text = formatTime(current),
-            style = NovumType.Caption,
+            style = TimelineTimeStyle,
             color = NovumPalette.Paper,
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = labelModifier,
         )
 
         Canvas(
@@ -125,8 +138,7 @@ internal fun PlayerProgressBar(
                 )
             }
             // 已播进度
-            val maxX = (size.width - knobRadius).coerceAtLeast(knobRadius)
-            val playedX = (size.width * fraction).coerceIn(knobRadius, maxX)
+            val playedX = playbackThumbX(size.width, knobRadius, fraction)
             drawRoundRect(
                 color = NovumPalette.Accent,
                 topLeft = Offset(0f, centerY - trackHeight / 2f),
@@ -151,12 +163,20 @@ internal fun PlayerProgressBar(
         }
         Text(
             text = formatRemaining(current, total),
-            style = NovumType.Caption,
+            style = TimelineTimeStyle,
             color = NovumPalette.PaperMuted,
-            modifier = Modifier.padding(horizontal = 12.dp),
+            modifier = labelModifier,
         )
     }
 }
+
+// 按滑块中心的可用行程映射进度，避免片首、片尾各有一段时间滑块不动。
+internal fun playbackThumbX(width: Float, radius: Float, fraction: Float): Float {
+    val inset = radius.coerceAtMost(width / 2)
+    return inset + (width - 2 * inset) * fraction
+}
+
+private val TimelineTimeStyle = NovumType.Caption.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End)
 
 /** 进度条命中区高度。 */
 private val HIT_HEIGHT = 48.dp

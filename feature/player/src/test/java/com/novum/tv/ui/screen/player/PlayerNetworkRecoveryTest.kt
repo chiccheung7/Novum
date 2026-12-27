@@ -94,20 +94,22 @@ class PlayerNetworkRecoveryTest {
         checkpoints.beginLineRetry(fake.player, 131_000L)
         assertEquals(131_000L, checkpoints.captureActive()?.positionMs)
         fake.positionMs = 0L
+        // Another key press during the retry changes the checkpoint, even if the next line fails.
+        checkpoints.beginLineRetry(fake.player, 141_000L)
         val snapshot = requireNotNull(checkpoints.capture(fake.player))
         fake.player.stopFailedPlayback()
-        assertEquals(131_000L, snapshot.positionMs)
+        assertEquals(141_000L, snapshot.positionMs)
         assertEquals(240_000L, snapshot.durationMs)
         assertNull(fake.mediaItem)
 
         val stopped = mutableListOf<Long>()
         checkpoints.reportStopped(report = stopped::add)
         checkpoints.reportStopped(report = stopped::add)
-        assertEquals(listOf(131_000L), stopped)
+        assertEquals(listOf(141_000L), stopped)
 
         fake.player.preparePlayback(snapshot.plan.copy(startPositionMs = snapshot.positionMs), false)
         assertFalse(fake.playWhenReady)
-        assertEquals(131_000L, fake.positionMs)
+        assertEquals(141_000L, fake.positionMs)
         fake.positionMs = 135_000L
         assertEquals(135_000L, checkpoints.captureActive()?.positionMs)
         // A successful retry on the same player and plan must use the new clock.

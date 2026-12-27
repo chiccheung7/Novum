@@ -11,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -63,6 +64,22 @@ class PlayerTimelineTest {
         assertEquals(95_000L, target)
         assertEquals(0L, playbackSeekTarget(60_000, target, -120_000, 95_000))
         assertEquals(70_000L, playbackSeekTarget(60_000, null, 10_000, 0))
+        // The duration arrived after a burst. Reverse from the actual end immediately.
+        assertEquals(55_000L, playbackSeekTarget(0, 70_000, -5_000, 60_000))
+    }
+
+    @Test
+    fun thumbMovesOnEveryStepNearBothEndsOfALongVideo() {
+        for (radius in listOf(4f, 7f)) {
+            fun x(seconds: Int) = playbackThumbX(700f, radius, seconds / 6_000f)
+            assertEquals(radius, x(0), 0.001f)
+            assertEquals(350f, x(3000), 0.001f)
+            assertEquals(700f - radius, x(6000), 0.001f)
+            for (seconds in 0..55 step 5) {
+                assertTrue(x(seconds + 5) > x(seconds))
+                assertTrue(x(6000 - seconds - 5) < x(6000 - seconds))
+            }
+        }
     }
 
     @Test
@@ -97,6 +114,21 @@ class PlayerTimelineTest {
         val reached = withTimeout(4_000L) { stream.confirmLocalSeek(15_000L) { true } }
         assertEquals(true, reached)
         assertEquals(listOf(15_000L), seeks)
+    }
+
+    @Test
+    fun smallReversalsAreNotConfirmedByTheUnchangedClock() = runTest {
+        for (target in listOf(7_000L, 12_000L)) {
+            var position = 10_000L
+            val seeks = mutableListOf<Long>()
+            val stream = player(plan(), currentPosition = { position }, onSeek = {
+                seeks += it
+                if (seeks.size == 2) position = it
+            })
+            assertEquals(true, withTimeout(2_000L) { stream.confirmLocalSeek(target) { true } })
+            assertEquals(listOf(target, target), seeks)
+            assertEquals(target, position)
+        }
     }
 
     @Test

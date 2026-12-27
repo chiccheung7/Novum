@@ -83,6 +83,10 @@ class GridViewModel @Inject constructor(
     private val _loadMoreFailed = MutableStateFlow(false)
     val loadMoreFailed: StateFlow<Boolean> = _loadMoreFailed.asStateFlow()
 
+    // 即使刷新结果与原列表相同，也要让网格按当前可见范围重新判断是否需要翻页。
+    private val _favoritesRefreshVersion = MutableStateFlow(0)
+    val favoritesRefreshVersion = _favoritesRefreshVersion.asStateFlow()
+
     // 默认按年份从新到旧，按下当前选中项即翻转箭头。
     private val _sortOption = MutableStateFlow(SortOption.Year)
     private val _sortDescending = MutableStateFlow(true)
@@ -100,6 +104,7 @@ class GridViewModel @Inject constructor(
     // Contains only IDs in the published list. A failed silent refresh leaves both unchanged.
     private var displayedIds = hashSetOf<String>()
     private var hasFavoritesResumed = false
+    private var lastFavoriteTargetId: String? = null
     // Only the in-flight refresh reads this bound. Moving focus must not recompose the grid.
     private var favoriteRefreshSize = 0
 
@@ -179,17 +184,17 @@ class GridViewModel @Inject constructor(
         load(reset = true, silent = hasContent, requiredItems = (index + 1).coerceAtLeast(1))
     }
 
-    /** First resume shares start's load; later resumes pick up changes made in detail. */
+    /** 首次进入复用初始请求。从后台返回时没有详情入口，按上次移焦目标刷新。 */
     fun onFavoritesResume(openedId: String? = null) {
-        if (hasFavoritesResumed) refreshFavorites(openedId)
+        if (hasFavoritesResumed) refreshFavorites(openedId ?: lastFavoriteTargetId)
         hasFavoritesResumed = true
     }
 
-    /** 慢刷新期间，保留用户已移到或长按即将移到的卡片。 */
+    /** 记录焦点或长按排队的目标。刷新期间只扩大查询范围，避免截掉尚未移开的卡片。 */
     fun onFavoriteTarget(index: Int) {
-        if (favoriteRefreshSize > 0 && index in favoriteRefreshSize until currentItems().size) {
-            favoriteRefreshSize = index + 1
-        }
+        if (source !is GridSource.Favorites) return
+        lastFavoriteTargetId = currentItems().getOrNull(index)?.id ?: return
+        if (favoriteRefreshSize > 0) favoriteRefreshSize = maxOf(favoriteRefreshSize, index + 1)
     }
 
     /** 错误态重试。 */
@@ -216,6 +221,7 @@ class GridViewModel @Inject constructor(
     }
 
     private fun clearResults() {
+        lastFavoriteTargetId = null
         startIndex = 0
         total = 0
         more = null
@@ -233,8 +239,8 @@ class GridViewModel @Inject constructor(
      */
     private fun load(reset: Boolean, silent: Boolean = false, requiredItems: Int = 1) {
         val current = source ?: return
-        loadJob?.cancel()
         val seq = ++requestSeq
+        loadJob?.cancel()
         val start = if (reset) 0 else startIndex
         loading = true
         favoriteRefreshSize = if (silent) requiredItems else 0
@@ -273,8 +279,9 @@ class GridViewModel @Inject constructor(
                             displayedIds = ids
                             total = page.total
                             more = hasMore
+                            // 同一游标的失败仍需用户手动重试，不能因静默刷新而反复请求。
+                            if (!silent || !hasMore || next != startIndex) _loadMoreFailed.value = false
                             startIndex = next
-                            _loadMoreFailed.value = false
                             _totalCount.value = if (page.totalIsExact) page.total else 0
                             _state.value = if (merged.isEmpty()) UiState.Empty() else UiState.Success(merged)
                         }
@@ -294,6 +301,7 @@ class GridViewModel @Inject constructor(
                 if (seq == requestSeq) {
                     loading = false
                     favoriteRefreshSize = 0
+                    if (silent) _favoritesRefreshVersion.value = seq
                 }
             }
         }

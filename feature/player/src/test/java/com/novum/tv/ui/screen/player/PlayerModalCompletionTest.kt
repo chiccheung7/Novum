@@ -7,8 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
@@ -103,16 +105,19 @@ class PlayerModalCompletionTest {
         val back = compose.onNodeWithContentDescription("后退5秒")
         forward.performSemanticsAction(SemanticsActions.OnClick)
         settle()
+        assertProgressAt(20)
         forward.performSemanticsAction(SemanticsActions.OnClick)
         settle()
+        assertProgressAt(30)
         back.performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertTrue(player.seeks.isEmpty())
-        compose.onNodeWithText("00:25").assertExists()
+        assertProgressAt(25)
         compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
         settle()
         assertEquals(listOf(25_000L), player.seeks)
         assertEquals(25_000L, player.positionMs)
+        assertProgressAt(25)
     }
 
     @Test fun ignoredFirstSeekIsRetriedOnceAndAnOldTargetCannotWin() = withStage { player, _, _ ->
@@ -137,19 +142,90 @@ class PlayerModalCompletionTest {
 
     @Test fun consecutiveRemoteKeyBurstsApplyEveryStepAndCoalesceWithinOneFrame() = withStage { player, _, _ ->
         compose.runOnIdle { player.seekable = true }
-        fun tap(code: Int) {
-            for (action in listOf(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.ACTION_UP)) {
-                compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0, action, code, 0)))
-            }
-        }
-        repeat(2) {
-            tap(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-            tap(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-            tap(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+        for (seconds in listOf(16, 31)) {
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            compose.mainClock.advanceTimeBy(48L)
+            assertProgressAt(seconds)
             settle()
+            assertProgressAt(seconds)
         }
         assertEquals(listOf(16_000L, 31_000L), player.seeks)
         assertEquals(31_000L, player.positionMs)
+    }
+
+    @Test fun longPressAndReversalShowTheLatestTargetOnTheFocusedTimeline() = withStage { player, _, _ ->
+        compose.runOnIdle { player.state = Player.STATE_BUFFERING }
+        compose.onNodeWithContentDescription("播放进度").performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        compose.onNodeWithContentDescription("播放进度").assertIsFocused()
+        // Four normal steps and a doubled repeat reach the end of this minute-long video.
+        for (repeat in 0..4) pressRemote(NativeKeyEvent.KEYCODE_DPAD_RIGHT, repeat)
+        settle()
+        assertProgressAt(60)
+        pressRemote(NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        pressRemote(NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        settle()
+        assertProgressAt(50)
+        assertTrue(player.seeks.isEmpty())
+        compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
+        settle()
+        assertEquals(listOf(50_000L), player.seeks)
+        assertProgressAt(50)
+    }
+
+    @Test fun floatingNextKeyShowsThePreviewUntilTheBufferedSeekFinishes() = withStage(nextEpisodeId = "next") { player, _, advanced ->
+        showFloatingNextButton(player)
+        compose.runOnIdle { player.state = Player.STATE_BUFFERING }
+        // The controls remain composed at alpha zero. The speed label exists only while shown.
+        val visibleLabel = compose.onNodeWithText("0.00MB/s")
+        visibleLabel.assertDoesNotExist()
+        pressRemote(NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        settle()
+        visibleLabel.assertIsDisplayed()
+        assertProgressAt(46)
+        compose.mainClock.advanceTimeBy(3_000L)
+        visibleLabel.assertIsDisplayed()
+        pressRemote(NativeKeyEvent.KEYCODE_DPAD_LEFT, 4)
+        pressRemote(NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        settle()
+        assertProgressAt(41)
+        compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
+        settle()
+        assertEquals(listOf(41_000L), player.seeks)
+        assertProgressAt(41)
+        compose.mainClock.advanceTimeBy(3_000L)
+        visibleLabel.assertDoesNotExist()
+        assertTrue(advanced.isEmpty())
+    }
+
+    @Test fun lineRecoveryTakesOverThePendingTargetWithoutReplayingTheSeek() {
+        val attempt = mutableStateOf(0)
+        val retries = mutableListOf<Long>()
+        withStage(playbackAttempt = { attempt.value }, onRetryPlayback = { position, _ -> retries += position }) { player, _, _ ->
+            compose.runOnIdle { player.state = Player.STATE_BUFFERING }
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            assertProgressAt(21)
+            compose.runOnIdle {
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+                player.positionMs = 0L
+            }
+            settle()
+            assertEquals(listOf(21_000L), retries)
+            assertProgressAt(21)
+            compose.runOnIdle {
+                player.positionMs = retries.single()
+                player.seekable = true
+                player.state = Player.STATE_READY
+                attempt.value++
+            }
+            settle()
+            assertTrue(player.seeks.isEmpty())
+            assertProgressAt(21)
+        }
     }
 
     @Test fun ignoredSeekNearTheEndCannotAdvanceTheEpisode() = withStage(nextEpisodeId = "next") { player, completed, advanced ->
@@ -253,6 +329,67 @@ class PlayerModalCompletionTest {
             compose.runOnIdle { switching.value = false }
             settle()
             assertEquals(listOf(17_000L), retries)
+        }
+    }
+
+    @Test fun seekingDuringLineRecoveryUpdatesTheStartPositionWithoutSeekingTwice() {
+        val attempt = mutableStateOf(0)
+        val retryPosition = mutableStateOf<Long?>(null)
+        val savedTargets = mutableListOf<Long>()
+        withStage(playbackAttempt = { attempt.value }, lineRetryPositionMs = { retryPosition.value },
+            onRetryPlayback = { position, _ -> retryPosition.value = position },
+            onLineRetrySeek = { target ->
+                savedTargets += target
+                retryPosition.value = target
+                true
+            },
+        ) { player, _, _ ->
+            compose.runOnIdle {
+                player.seekable = true
+                player.positionMs = 17_000L
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+                player.positionMs = 0L
+            }
+            settle()
+            assertEquals(17_000L, retryPosition.value)
+            compose.onNodeWithContentDescription("快进10秒").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.onNodeWithText("00:27").assertExists()
+            compose.onNodeWithContentDescription("后退5秒").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf(27_000L, 22_000L), savedTargets)
+            assertEquals(22_000L, retryPosition.value)
+            compose.onNodeWithText("00:22").assertExists()
+            assertTrue(player.seeks.isEmpty())
+            compose.runOnIdle {
+                player.positionMs = requireNotNull(retryPosition.value)
+                retryPosition.value = null
+                attempt.value++
+            }
+            settle()
+            assertTrue(player.seeks.isEmpty())
+            compose.onNodeWithText("00:22").assertExists()
+            compose.onNodeWithContentDescription("快进10秒").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf(32_000L), player.seeks)
+        }
+    }
+
+    @Test fun openVersionMenuWaitsForLineRecoveryEvenWhenThePlanDoesNotChange() {
+        val attempt = mutableStateOf(0)
+        withStage(versions = season[1].versions, playbackAttempt = { attempt.value }) { player, _, _ ->
+            compose.onNodeWithContentDescription("版本").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            val version = compose.onNodeWithText("Modal completion · 4K")
+            version.assertIsEnabled()
+            compose.runOnIdle {
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+            }
+            settle()
+            version.assertIsNotEnabled()
+            compose.runOnIdle { attempt.value++ }
+            settle()
+            version.assertIsEnabled()
         }
     }
 
@@ -501,6 +638,19 @@ class PlayerModalCompletionTest {
         firstVersion.assertDoesNotExist()
     }
 
+    private fun pressRemote(code: Int, repeats: Int = 0) {
+        for (action in listOf(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.ACTION_UP)) {
+            compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0, action, code, repeats)))
+        }
+    }
+
+    private fun assertProgressAt(seconds: Int) {
+        compose.onNodeWithText(formatTime(seconds * 1_000L)).assertExists()
+        compose.onNodeWithText(formatRemaining(seconds * 1_000L, 60_000L)).assertExists()
+        val progress = compose.onNodeWithContentDescription("播放进度").fetchSemanticsNode()
+        assertEquals(seconds / 60f, progress.config[SemanticsProperties.ProgressBarRangeInfo].current, 0.0001f)
+    }
+
     private fun showFloatingNextButton(player: ClockPlayer) {
         // Hide before the auto-next window so the Back key does not cancel auto-play.
         compose.onRoot().performKeyPress(KeyEvent(NativeKeyEvent(0, 0,
@@ -515,8 +665,11 @@ class PlayerModalCompletionTest {
         outroStartMs: Long? = null,
         nextEpisodeId: String? = null,
         episodes: List<Episode> = emptyList(),
+        versions: List<MediaVersionOption> = emptyList(),
         versionStrategy: String = "",
         versionSwitching: () -> Boolean = { false },
+        lineRetryPositionMs: () -> Long? = { null },
+        onLineRetrySeek: (Long) -> Boolean = { false },
         playbackAttempt: () -> Int = { 0 },
         onRetryPlayback: (Long, PlaybackPlan) -> Unit = { _, _ -> },
         onTryLocalFallback: (PlaybackException, Long) -> Boolean = { _, _ -> false },
@@ -541,9 +694,10 @@ class PlayerModalCompletionTest {
                         plan = plan, videoAspectRatio = null, title = "Modal completion", logoUrl = null,
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
                         outroStartMs = outroStartMs, nextEpisodeId = nextEpisodeId,
-                        episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id,
+                        episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id, versions = versions,
                         versionStrategy = versionStrategy,
                         versionSwitching = versionSwitching(), playbackAttempt = playbackAttempt(),
+                        lineRetryPositionMs = lineRetryPositionMs(), onLineRetrySeek = onLineRetrySeek,
                         onRetryPlayback = onRetryPlayback,
                         onOpenEpisode = { id, _, _ -> advances += id }, onExit = {},
                         onPlaybackCompleted = { completions++ },

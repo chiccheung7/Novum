@@ -166,6 +166,32 @@ class GridViewModelTest {
     }
 
     @Test
+    fun changingSortDiscardsThePendingRefreshAndItsFailedPagingCursor() = runTest {
+        val repository = FakeGridRepository(total = 90)
+        val model = GridViewModel(repository)
+        model.start(GridSource.Favorites())
+        advanceUntilIdle()
+        repository.response = { NovumResult.Failure(NovumError.Network()) }
+        model.loadMore()
+        advanceUntilIdle()
+        model.retryLoadMore()
+        advanceUntilIdle()
+        assertTrue(model.loadMoreFailed.value)
+        repository.response = { awaitCancellation() }
+        model.refreshFavorites()
+        runCurrent()
+        repository.response = null
+        model.setSortOption(SortOption.Name)
+        advanceUntilIdle()
+        assertEquals(0, model.favoritesRefreshVersion.value)
+        assertEquals(false, model.loadMoreFailed.value)
+        model.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 60), repository.calls.filter { it.sortBy == "SortName" }.map { it.startIndex })
+        assertEquals(90, successItems(model).size)
+    }
+
+    @Test
     fun refreshFavoritesRequeriesSilently() = runTest {
         val repository = FakeGridRepository(total = 8)
         val viewModel = GridViewModel(repository)
@@ -444,6 +470,60 @@ class GridViewModelTest {
         assertEquals(fresh, successItems(viewModel))
         assertEquals(119, viewModel.totalCount.value)
         assertEquals(120, original.size)
+    }
+
+    @Test
+    fun backgroundResumeKeepsTheLatestFavoriteTargetAndContinuesFromTheFreshCursor() = runTest {
+        val repository = FakeGridRepository(total = 120)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Favorites())
+        viewModel.onFavoritesResume()
+        advanceUntilIdle()
+        viewModel.loadMore()
+        advanceUntilIdle()
+        val original = successItems(viewModel)
+        repository.response = {
+            val call = calls.last()
+            NovumResult.Success(MediaPage(original.drop(call.startIndex).take(call.limit), original.size))
+        }
+
+        viewModel.onFavoriteTarget(110)
+        viewModel.onFavoriteTarget(70)
+        viewModel.onFavoriteTarget(120) // 已失效的排队目标不能覆盖最近的有效位置。
+        viewModel.onFavoritesResume()
+        advanceUntilIdle()
+        assertEquals(listOf(0 to 100), repository.calls.drop(2).map { it.startIndex to it.limit })
+        assertEquals(original.take(100), successItems(viewModel))
+        viewModel.loadMore()
+        advanceUntilIdle()
+        assertEquals(100, repository.calls.last().startIndex)
+        assertEquals(original, successItems(viewModel))
+
+        viewModel.onFavoritesResume("item-4")
+        advanceUntilIdle()
+        assertEquals(original.take(60), successItems(viewModel))
+    }
+
+    @Test
+    fun sortingOrChangingFavoritesTypeClearsTheBackgroundTargetEvenIfTheSameIdReturns() = runTest {
+        val repository = FakeGridRepository(total = 120)
+        val viewModel = GridViewModel(repository)
+        viewModel.start(GridSource.Favorites())
+        viewModel.onFavoritesResume()
+        advanceUntilIdle()
+        for (sort in listOf(true, false)) {
+            viewModel.loadMore()
+            advanceUntilIdle()
+            viewModel.onFavoriteTarget(70)
+            if (sort) viewModel.setSortOption(SortOption.Name) else viewModel.setFavoritesType(SearchType.Movie)
+            advanceUntilIdle()
+            viewModel.loadMore()
+            advanceUntilIdle()
+            assertEquals(120, successItems(viewModel).size)
+            viewModel.onFavoritesResume()
+            advanceUntilIdle()
+            assertEquals(60, successItems(viewModel).size)
+        }
     }
 
     @Test

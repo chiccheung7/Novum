@@ -495,6 +495,16 @@ class PlayerSettingsDrawerFocusTest {
         assertFullText("1:02:03")
         assertFullText("-1:01:01")
         saveStressPreview("player-timeline-large-font.png")
+        for ((ms, current, remaining) in listOf(
+            Triple(3_595_000L, "59:55", "-1:03:09"),
+            Triple(3_605_000L, "1:00:05", "-1:02:59"),
+            Triple(3_785_000L, "1:03:05", "-59:59"),
+        )) {
+            composeRule.runOnIdle { position.longValue = ms }
+            assertFullText(current)
+            assertFullText(remaining)
+            assertEquals(shownTrackBounds, composeRule.onNodeWithContentDescription("播放进度").fetchSemanticsNode().boundsInRoot)
+        }
     }
 
     private fun saveStressPreview(filename: String) {

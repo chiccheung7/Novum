@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.cast.CastSession
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
+import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.DanmuRepository
 import com.novum.tv.model.DanmuComment
@@ -666,6 +667,7 @@ class PlayerViewModelPlanReloadTest {
             assertEquals(2, playback.calls.size)
             assertEquals(initial, vm.state.value.data)
             if (changeVersion) vm.onFinished(60_000L) else vm.onStopped(25_000L)
+            assertFalse(vm.state.value.changingStream)
             gate.complete(Unit)
             advanceUntilIdle()
             vm.retryNextLine(21_000L)
@@ -718,6 +720,81 @@ class PlayerViewModelPlanReloadTest {
             ReportCall("stopped", 19_000L, PlayMethod.DirectPlay, "original"),
             ReportCall("started", 19_000L, PlayMethod.DirectPlay, "resumed"),
             ReportCall("stopped", 21_000L, PlayMethod.DirectPlay, "resumed"),
+        ), playback.reports)
+    }
+
+    @Test
+    fun versionAndAudioChangesCannotCancelAPendingLineRetryOrUseTheFailedClock() = runTest {
+        for (fails in listOf(false, true)) {
+            val original = plan("https://line-a.example").copy(startPositionMs = 17_000L, mediaSourceId = "hd")
+            val playback = RecordingPlaybackRepository(original)
+            val settings = FakeSettingsRepository(AppSettings(audioPassthrough = true))
+            val vm = viewModel(playback, settings,
+                playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined))
+            advanceUntilIdle()
+            val gate = CompletableDeferred<Unit>()
+            playback.planGate = gate
+            if (fails) playback.planFailure = NovumError.Network()
+            vm.retryNextLine(17_000L, original)
+            runCurrent()
+            assertTrue(vm.state.value.changingStream)
+            assertEquals(17_000L, vm.state.value.lineRetryPositionMs)
+            assertFalse(vm.state.value.versionSwitching)
+            vm.selectMediaVersion("uhd", 0L, original)
+            vm.setAudioPassthrough(false, 0L)
+            runCurrent()
+            assertTrue(vm.state.value.audioPassthrough)
+            assertTrue(settings.settings.first().audioPassthrough)
+            assertEquals(2, playback.calls.size)
+            assertEquals(PlanCall(ITEM_ID, 17_000L, original.lineBaseUrl, "hd"), playback.calls.last())
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(vm.state.value.changingStream)
+            if (fails) {
+                assertTrue(vm.state.value.plan is UiState.Error)
+                playback.planFailure = null
+                vm.retryPlayback(17_000L, original, showLoading = true)
+                advanceUntilIdle()
+            }
+            // The same URL and plan still start a fresh attempt and release the version controls.
+            assertEquals(original, vm.state.value.data)
+            assertEquals(1, vm.state.value.playbackAttempt)
+            playback.nextPlan = original.copy(mediaSourceId = "uhd", startPositionMs = 18_000L)
+            vm.selectMediaVersion("uhd", 18_000L)
+            advanceUntilIdle()
+            assertEquals(PlanCall(ITEM_ID, 18_000L, null, "uhd"), playback.calls.last())
+            assertEquals(playback.nextPlan, vm.state.value.data)
+        }
+    }
+
+    @Test
+    fun retryStartsAndReportsAtTheLatestSeekEvenWhenTheNewStreamIsNotYetSeekable() = runTest {
+        val original = plan("https://line-a.example").copy(mediaSourceId = "hd", playSessionId = "old")
+        val playback = RecordingPlaybackRepository(original)
+        val vm = viewModel(playback, FakeSettingsRepository())
+        advanceUntilIdle()
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        playback.nextPlan = original.copy(playSessionId = "new", startPositionMs = 17_000L)
+        vm.retryNextLine(17_000L)
+        runCurrent()
+        assertTrue(vm.seekDuringLineRetry(27_000L))
+        assertTrue(vm.seekDuringLineRetry(22_000L))
+        vm.onProgress(0L, activePlan = original)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(2, playback.calls.size)
+        assertFalse(vm.seekDuringLineRetry(32_000L))
+        val next = requireNotNull(vm.state.value.data)
+        assertEquals(playback.nextPlan.copy(startPositionMs = 22_000L), next)
+        vm.onStarted(next.startPositionMs)
+        vm.onStopped(next.startPositionMs)
+        advanceUntilIdle()
+        assertEquals(listOf(
+            ReportCall("stopped", 22_000L, PlayMethod.DirectPlay, "old"),
+            ReportCall("started", 22_000L, PlayMethod.DirectPlay, "new"),
+            ReportCall("stopped", 22_000L, PlayMethod.DirectPlay, "new"),
         ), playback.reports)
     }
 

@@ -79,6 +79,7 @@ import kotlinx.coroutines.launch
  * @param onRetryLoadMore 翻页失败时传入重试动作，保留当前海报和滚动位置。
  * @param focusOnEnter 数据就绪后是否将焦点交给首卡；有其他初始焦点的宿主应传 false。
  * @param onCardTargeted 当前焦点或长按排队移动的目标下标，不含页头。
+ * @param resumeRefreshVersion 若页面恢复时会刷新列表，传入最近一次已结束的刷新序号，重查分页并保留焦点。
  */
 @Composable
 fun PosterGrid(
@@ -92,8 +93,12 @@ fun PosterGrid(
     contentHorizontalPadding: Dp = NovumDimens.SafeHorizontal,
     onRetryLoadMore: (() -> Unit)? = null,
     onCardTargeted: ((Int) -> Unit)? = null,
+    resumeRefreshVersion: Int? = null,
 ) {
     val gridState = rememberLazyGridState()
+    val refreshOnResume = resumeRefreshVersion != null
+    val latestItems by rememberUpdatedState(items)
+    val headerOffset = if (header != null) 1 else 0
     NovumTabScrollBinding(gridState)
     val firstFocus = remember { FocusRequester() }
     var lastCardFocus by remember { mutableStateOf(firstFocus) }
@@ -118,9 +123,19 @@ fun PosterGrid(
     val lifecycleOwner = LocalLifecycleOwner.current
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
     val inputModeManager = LocalInputModeManager.current
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, refreshOnResume, headerOffset) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE && detailReturnPending) restoreOnResume = true
+            if (event != Lifecycle.Event.ON_PAUSE) return@LifecycleEventObserver
+            if (detailReturnPending) {
+                restoreOnResume = true
+            } else if (refreshOnResume) {
+                // Capture only a focused poster, never a previous visit to the grid from the header or sort bar.
+                val index = focusedIndex - headerOffset
+                val card = latestItems.getOrNull(index) ?: return@LifecycleEventObserver
+                returnItemId = card.id
+                returnContentIndex = index
+                suppressInitialFocus = true
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -149,12 +164,12 @@ fun PosterGrid(
     // 首焦落首卡：NovumInitialFocus 等帧重试——网格 item 在 measure 期才组合，
     // 数据刚到位的那一帧 requestFocus 会因节点未挂载而静默失败
     if (focusOnEnter && !suppressInitialFocus) {
-        NovumInitialFocus(firstFocus, key = items.firstOrNull()?.id)
+        // A new first favorite after a background refresh must not take focus from the sort bar.
+        NovumInitialFocus(firstFocus, key = if (refreshOnResume) Unit else items.firstOrNull()?.id)
     }
 
     // 页头槽占 item 0：预取/加载更多的「最后可见下标」按内容 item 数
     // 平移（header 非空时 layout 下标 = 内容下标 + 1），快照流统一用内容下标
-    val headerOffset = if (header != null) 1 else 0
     val returnTargetIndex = remember(items, returnItemId, returnContentIndex) {
         if (returnItemId == null) 0
         else if (items.getOrNull(returnContentIndex)?.id == returnItemId) returnContentIndex
@@ -216,7 +231,8 @@ fun PosterGrid(
     }
 
     val loadMore by rememberUpdatedState(onLoadMore)
-    LaunchedEffect(gridState, items.size, headerOffset) {
+    // A refresh can interrupt paging without changing the list or viewport. Recheck the current edge once.
+    LaunchedEffect(gridState, items.size, headerOffset, resumeRefreshVersion) {
         snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
             .collect { lastVisible ->
                 if (lastVisible >= items.size + headerOffset - PRELOAD_DISTANCE) loadMore()
@@ -242,7 +258,6 @@ fun PosterGrid(
             .roundToInt().coerceAtLeast(1)
         IntSize(cardPx, (cardPx / POSTER_ASPECT).roundToInt())
     }
-    val latestItems by rememberUpdatedState(items)
     LaunchedEffect(prefetchSize, headerOffset, context) {
         val loader = SingletonImageLoader.get(context)
         snapshotFlow {

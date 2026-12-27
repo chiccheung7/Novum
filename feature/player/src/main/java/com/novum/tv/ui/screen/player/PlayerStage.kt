@@ -179,6 +179,8 @@ internal fun PlayerStage(
     selectedVersionId: String? = null,
     onSelectVersion: (String) -> Unit = {},
     versionSwitching: Boolean = false,
+    lineRetryPositionMs: Long? = null,
+    onLineRetrySeek: (Long) -> Boolean = { false },
     /** 优先视频质量策略（「每次询问」时抽屉换集先弹版本层）。 */
     versionStrategy: String = "",
     onExit: () -> Unit,
@@ -288,7 +290,7 @@ internal fun PlayerStage(
     var playbackFailed by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
     var failedPositionMs by remember(player, plan, playbackAttempt) { mutableLongStateOf(plan.startPositionMs) }
     var failedPlan by remember(player, plan, playbackAttempt) { mutableStateOf(plan) }
-    var recoveryPending by remember(player, plan, playbackAttempt) { mutableStateOf(false) }
+    var recoveringFromMs by remember(player, plan, playbackAttempt) { mutableStateOf<Long?>(null) }
     var pendingFailure by remember(player) { mutableStateOf<PendingPlaybackFailure?>(null) }
     val liveAttempt by rememberUpdatedState(playbackAttempt)
     // A local output replacement or signed URL refresh must not grant another network retry.
@@ -339,9 +341,9 @@ internal fun PlayerStage(
     val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false && !watchPartyActive)
     val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
     // A previous timeline can still report READY or ENDED while its replacement is loading.
-    val transitionPending by rememberUpdatedState(
-        versionSwitching || recoveryPending || pendingFailure != null || playbackFailed,
-    )
+    val recoveryPositionMs by rememberUpdatedState(lineRetryPositionMs ?: recoveringFromMs ?: pendingFailure?.positionMs)
+    val seekBlocked by rememberUpdatedState(recoveryPositionMs != null || playbackFailed)
+    val transitionPending by rememberUpdatedState(versionSwitching || seekBlocked)
     val openEpisodeLive by rememberUpdatedState(onOpenEpisode)
     val playbackCompletedLive by rememberUpdatedState(onPlaybackCompleted)
     val playbackFinishedLive by rememberUpdatedState(onPlaybackFinished)
@@ -402,7 +404,7 @@ internal fun PlayerStage(
 
     /** Preserve the selected tracks and position before replacing the output or retrying the stream. */
     fun handlePlaybackFailure(positionMs: Long, error: PlaybackException) {
-        if (recoveryPending || playbackFailed) return
+        if (recoveringFromMs != null || lineRetryPositionMs != null || playbackFailed) return
         val networkError = playbackNetworkError(error)
         fun showFailure() {
             displayedNetworkError = networkError
@@ -428,13 +430,15 @@ internal fun PlayerStage(
             networkError, networkRetryUsed,
         )
         if (networkError == null && onTryLocalFallback(error, positionMs)) {
-            recoveryPending = true
+            recoveringFromMs = positionMs
             return
         }
         when (recoveryAction) {
             PlaybackRecoveryAction.RetryPlayback -> {
                 networkRetryUsed = true
-                recoveryPending = true
+                recoveringFromMs = positionMs
+                // 待跳转位置已成为新线路的起播点，恢复后不再向播放器重复发送。
+                scrubTarget = null
                 onRetryPlayback(positionMs, current)
             }
             PlaybackRecoveryAction.ShowFailure -> showFailure()
@@ -573,10 +577,12 @@ internal fun PlayerStage(
     // network timeouts; only their error callback may spend the recovery budget.
 
     // 位置与时长轮询：Compose 不订阅播放器内部时钟，用 500ms 采样换来稳定的重组频率
-    LaunchedEffect(player, pendingSeek, passthroughRecovery) {
+    LaunchedEffect(player, pendingSeek, passthroughRecovery, playbackAttempt) {
         while (isActive) {
             position.longValue = player.mediaPositionMs()
-            duration.longValue = player.mediaDurationMs()
+            val total = player.mediaDurationMs()
+            if (total > 0 && (scrubTarget ?: 0L) > total) scrubTarget = total
+            duration.longValue = total
             buffered.longValue = player.mediaBufferedPositionMs()
             if (passthroughRecovery != null) {
                 when {
@@ -709,10 +715,12 @@ internal fun PlayerStage(
     val windowInfo = LocalWindowInfo.current
     val inputModeManager = LocalInputModeManager.current
     var restoringFocus by remember { mutableStateOf(false) }
-    // 自动隐藏从窗口焦点交还、操作入口恢复之后开始计时。
+    // 缓冲或换线可能超过预览时限。实际跳转完成后再计时，仍允许按返回主动收起。
+    val previewPending = scrubTarget != null || recoveryPositionMs != null
     LaunchedEffect(controlsVisible, peeked, interactionTick, focusedItem, osdMenuState, versionPickEpisode,
-        restoringFocus, windowInfo.isWindowFocused) {
+        restoringFocus, windowInfo.isWindowFocused, previewPending) {
         if (!controlsVisible && !peeked) return@LaunchedEffect
+        if (previewPending) return@LaunchedEffect
         if (osdMenuState != null || versionPickEpisode != null) return@LaunchedEffect
         if (restoringFocus || !windowInfo.isWindowFocused) return@LaunchedEffect
         if (controlsVisible && focusedItem == ControlItem.Progress) return@LaunchedEffect
@@ -765,14 +773,22 @@ internal fun PlayerStage(
      */
     fun seekBy(deltaMs: Long) {
         if (timelineLockedLive) { notice = partyControlLocked; return }
-        scrubTarget = playbackSeekTarget(player.mediaPositionMs(), scrubTarget, deltaMs, duration.longValue)
+        // A failed media item can report zero while its replacement is loading.
+        // A burst can arrive before Compose receives the ViewModel's updated position.
+        val start = recoveringFromMs ?: recoveryPositionMs ?: player.mediaPositionMs()
+        val target = playbackSeekTarget(start, scrubTarget, deltaMs, duration.longValue)
+        if ((recoveringFromMs != null || lineRetryPositionMs != null) && onLineRetrySeek(target)) {
+            recoveringFromMs = target
+            scrubTarget = null
+        } else scrubTarget = target
+        if (!controlsVisible) peeked = true
         interactionTick++
     }
 
     // Keep one consumer per playback attempt. A completed seek and the next key can share a
     // frame, so recomposition may never see the intermediate null target.
-    LaunchedEffect(player, plan, playbackAttempt, pendingSeek, timelineLocked, recoveryPending, playbackFailed) {
-        if (recoveryPending || playbackFailed) return@LaunchedEffect
+    LaunchedEffect(player, plan, playbackAttempt, pendingSeek, timelineLocked, seekBlocked) {
+        if (seekBlocked) return@LaunchedEffect
         if (timelineLocked) {
             if (scrubTarget != null) {
                 scrubTarget = null
@@ -786,21 +802,15 @@ internal fun PlayerStage(
             delay(SCRUB_THROTTLE_MS)
             val target = scrubTarget ?: continue
             val reached = player.confirmLocalSeek(target) {
-                scrubTarget == target && !timelineLockedLive && !recoveryPending && !playbackFailed
+                scrubTarget == target && !timelineLockedLive && !seekBlocked
             }
             if (scrubTarget != target) continue
-            if (reached == null || timelineLockedLive || recoveryPending || playbackFailed) return@LaunchedEffect
+            if (reached == null || timelineLockedLive || seekBlocked) return@LaunchedEffect
             // Only the confirmed clock may feed marker skipping and automatic episode changes.
             position.longValue = player.mediaPositionMs()
             scrubTarget = null
             if (!reached) notice = seekUnavailableText
         }
-    }
-
-    /** 隐藏态按 OK / 左右键：控制条亮一下但不抢焦点。 */
-    fun peekControls() {
-        peeked = true
-        interactionTick++
     }
 
     /** 呼出控制条并把焦点放到播放键。 */
@@ -1015,6 +1025,7 @@ internal fun PlayerStage(
                 PlayerOsdSettingsList {
                     AudioSettings(
                         audioPassthrough, audioDelayMs, onAudioDelayChanged,
+                        passthroughEnabled = !transitionPending,
                         onTogglePassthrough = {
                             closeMenu()
                             onSetPassthrough(!audioPassthrough)
@@ -1048,19 +1059,20 @@ internal fun PlayerStage(
             PlayerOsdMenuPage.Versions, PlayerOsdMenuPage.EpisodeVersions -> {
                 val target = episodes.firstOrNull { it.id == state.episodeId }
                 val choices = if (state.episodeId == null) versions else target?.versions.orEmpty()
+                val enabled = if (target == null) !transitionPending else !versionSwitching
                 val prefix = if (target == null) versionTitlePrefix.ifBlank { title } else title.ifBlank { target.title }
                 menu(stringResource(R.string.player_drawer_versions), choices.mapIndexed { index, version ->
                     val selected = target == null && version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
                     PlayerOsdMenuOption(
                         version.displayLine(titlePrefix = prefix),
-                        selected = selected, enabled = !versionSwitching,
+                        selected = selected, enabled = enabled,
                         key = version.sourceId,
                         onDetails = { osdMenuState = state.push(PlayerOsdMenuPage.VersionDetails, index, version.sourceId).copy(versionId = version.sourceId) },
                     ) {
                         closeMenu()
                         if (timelineLockedLive) notice = partyControlLocked
                         else if (target != null) openManualEpisode(target.id, version.sourceId, finished = false)
-                        else if (!selected && !versionSwitching) onSelectVersion(version.sourceId)
+                        else if (!selected && !transitionPending) onSelectVersion(version.sourceId)
                     }
                 })
             }
@@ -1106,8 +1118,8 @@ internal fun PlayerStage(
                 else if (player.playWhenReady) player.pause() else player.play()
             }
 
-            ControlItem.SeekBack -> seekBy(-seekStepMs(0, seekBackStepSeconds * 1_000L))
-            ControlItem.SeekFwd -> seekBy(seekStepMs(0, seekForwardStepSeconds * 1_000L))
+            ControlItem.SeekBack -> return seekBy(-seekStepMs(0, seekBackStepSeconds * 1_000L))
+            ControlItem.SeekFwd -> return seekBy(seekStepMs(0, seekForwardStepSeconds * 1_000L))
 
             ControlItem.PreviousEpisode -> previousEpisodeId?.let { chooseEpisode(it) }
             ControlItem.NextEpisode -> nextEpisodeId?.let { chooseEpisode(it, finished = nearEpisodeEnd) }
@@ -1203,17 +1215,7 @@ internal fun PlayerStage(
                             return@onPreviewKeyEvent true
                         }
 
-                        Key.DirectionLeft -> {
-                            requestPlayerFocus(rootRequester)
-                            seekBy(-seekStepMs(event.nativeKeyEvent.repeatCount, seekBackStepSeconds * 1_000L))
-                            return@onPreviewKeyEvent true
-                        }
-
-                        Key.DirectionRight -> {
-                            requestPlayerFocus(rootRequester)
-                            seekBy(seekStepMs(event.nativeKeyEvent.repeatCount, seekForwardStepSeconds * 1_000L))
-                            return@onPreviewKeyEvent true
-                        }
+                        Key.DirectionLeft, Key.DirectionRight -> requestPlayerFocus(rootRequester)
 
                         else -> {}
                     }
@@ -1244,14 +1246,11 @@ internal fun PlayerStage(
                     PlayerCommand.TogglePlay -> {
                         if (timelineLockedLive) notice = partyControlLocked
                         else if (player.playWhenReady) player.pause() else player.play()
-                        peekControls()
+                        peeked = true
+                        interactionTick++
                     }
 
-                    is PlayerCommand.SeekBy -> {
-                        seekBy(command.deltaMs)
-                        peekControls()
-                    }
-
+                    is PlayerCommand.SeekBy -> seekBy(command.deltaMs)
                     PlayerCommand.ShowControls -> showControls()
                     PlayerCommand.OpenSettings -> openDrawer()
 
@@ -1371,7 +1370,8 @@ internal fun PlayerStage(
             position = position,
             duration = duration,
             buffered = buffered,
-            scrubTarget = scrubTarget,
+            // 恢复位置和快进预览直接驱动进度条，避免旧播放器的定时采样覆盖最新按键。
+            scrubTarget = scrubTarget ?: recoveryPositionMs,
             requesters = requesters,
             progressRequester = progressRequester,
             onFocusedItemChange = { if (osdMenuState == null) focusedItem = it },
@@ -1496,7 +1496,7 @@ internal fun PlayerStage(
                     drawerVisible = false
                     if (timelineLockedLive) notice = partyControlLocked else onSelectVersion(sourceId)
                 },
-                versionSwitching = versionSwitching,
+                changingStream = transitionPending,
                 onSelectEpisode = { episodeId ->
                     drawerVisible = false
                     chooseEpisode(episodeId)

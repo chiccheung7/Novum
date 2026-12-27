@@ -201,7 +201,7 @@ internal fun PlayerSettingsDrawer(
     versionTitlePrefix: String = "",
     selectedVersionId: String? = null,
     onSelectVersion: (String) -> Unit = {},
-    versionSwitching: Boolean = false,
+    changingStream: Boolean = false,
     /** 影片/剧集简介（简介 tab 兜底；电影只有它）。 */
     overview: String? = null,
     /** 音频延迟毫秒（音画同步微调；直通 bitstream 路径不生效）。 */
@@ -441,7 +441,7 @@ internal fun PlayerSettingsDrawer(
                             titlePrefix = versionTitlePrefix.ifBlank { title },
                             selectedVersionId = selectedVersionId,
                             onSelectVersion = onSelectVersion,
-                            switching = versionSwitching,
+                            switching = changingStream,
                         )
 
                         DrawerTab.Overview -> OverviewTab(
@@ -468,6 +468,7 @@ internal fun PlayerSettingsDrawer(
                         DrawerTab.Audio -> AudioTab(
                             audioTracks = audioTracks,
                             passthrough = passthrough,
+                            passthroughEnabled = !changingStream,
                             audioDelayMs = audioDelayMs,
                             onAudioDelayChanged = onAudioDelayChanged,
                             onSelectAudio = onSelectAudio,
@@ -1208,6 +1209,7 @@ private fun formatDanmuOffset(ms: Long): String {
 private fun AudioTab(
     audioTracks: List<TrackOption>,
     passthrough: Boolean,
+    passthroughEnabled: Boolean,
     audioDelayMs: Long,
     onAudioDelayChanged: (Long) -> Unit,
     onSelectAudio: (TrackOption) -> Unit,
@@ -1218,7 +1220,8 @@ private fun AudioTab(
         HintRow(stringResource(R.string.player_drawer_no_audio_operations))
         return
     }
-    AudioSettings(passthrough, audioDelayMs, onAudioDelayChanged, onTogglePassthrough, onAdjustFocus)
+    AudioSettings(passthrough, audioDelayMs, onAudioDelayChanged, onTogglePassthrough, onAdjustFocus,
+        passthroughEnabled = passthroughEnabled)
     // 单音轨没有切换对象：保留当前格式作只读信息。
     val single = audioTracks.size == 1
     audioTracks.forEach { option ->
@@ -1240,7 +1243,16 @@ internal fun AudioSettings(
     onTogglePassthrough: () -> Unit,
     onAdjustFocus: (Boolean) -> Unit = {},
     initialFocus: FocusRequester? = null,
+    passthroughEnabled: Boolean = true,
 ) {
+    // 换线可能在音频页已打开时开始。只在开关原本持有焦点时移到下一行。
+    var switchFocused by remember { mutableStateOf(false) }
+    val fallbackFocus = remember { FocusRequester() }
+    val delayFocus = if (!passthroughEnabled && initialFocus != null) initialFocus else fallbackFocus
+    val moveToDelay = !passthroughEnabled && switchFocused
+    LaunchedEffect(passthroughEnabled) {
+        if (moveToDelay) delayFocus.requestFocus()
+    }
     NovumSwitchRow(
         text = stringResource(R.string.player_drawer_passthrough),
         // 长按右键进入音频设置时，上一页的重复按键不能重新开启刚刚回退的直通。
@@ -1248,7 +1260,9 @@ internal fun AudioSettings(
             event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount > 0 &&
                 (event.key == Key.DirectionRight || event.key == Key.DirectionLeft)
         },
-        focusRequester = initialFocus,
+        focusRequester = initialFocus.takeIf { passthroughEnabled },
+        enabled = passthroughEnabled,
+        onFocused = { switchFocused = it },
         checked = passthrough,
         onCheckedChange = { onTogglePassthrough() },
         consumeAtBoundary = true,
@@ -1257,6 +1271,7 @@ internal fun AudioSettings(
     // 左右键无级 ±100ms（OK 保留循环兼容）；是否生效见「画质」tab 的「音频输出」行
     DrawerRow(
         label = stringResource(R.string.player_drawer_audio_delay),
+        focusRequester = delayFocus,
         value = formatDelay(audioDelayMs),
         selected = audioDelayMs != 0L,
         onClick = { onAudioDelayChanged(if (audioDelayMs >= 2_000L) -2_000L else audioDelayMs + 100L) },

@@ -7,7 +7,9 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsOff
@@ -117,6 +119,23 @@ class PlayerOsdTrackSelectionTest {
         compose.onNodeWithContentDescription("弹幕").assertIsFocused()
         assertEquals(listOf(true, false), danmuChanges)
         assertTrue(remembered.isEmpty())
+    }
+
+    @Test fun lineRetryMovesFocusFromPassthroughToDelayAndDoesNotStealItBack() = withStage {
+        openTool("音轨")
+        compose.onNodeWithText("音频设置").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        val toggle = compose.onNodeWithContentDescription("音频直通（杜比 / DTS）")
+        val delay = compose.onNodeWithContentDescription("音频延迟")
+        toggle.assertIsEnabled().assertIsFocused()
+        compose.runOnIdle { lineRetryPosition.value = 0L }
+        settle()
+        toggle.assertIsNotEnabled()
+        delay.assertIsFocused()
+        compose.runOnIdle { lineRetryPosition.value = null }
+        settle()
+        toggle.assertIsEnabled()
+        delay.assertIsFocused()
     }
 
     @Test fun advancedToolPagesStayInTheAnchoredListAndRestoreEachParent() = withStage {
@@ -241,6 +260,7 @@ class PlayerOsdTrackSelectionTest {
     }
 
     private val streamUrl = mutableStateOf("https://fixture.invalid/video")
+    private val lineRetryPosition = mutableStateOf<Long?>(null)
 
     private fun withStage(test: (TrackPlayer) -> Unit) {
         val player = TrackPlayer(ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build())
@@ -272,6 +292,7 @@ class PlayerOsdTrackSelectionTest {
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
                         nextEpisodeId = null, onOpenEpisode = { _, _, _ -> }, onExit = {},
                         audioPassthrough = false, onSetPassthrough = {},
+                        lineRetryPositionMs = lineRetryPosition.value,
                         versions = listOf(MediaVersionOption("hd", resolution = "1080p"),
                             MediaVersionOption("uhd", resolution = "4K")),
                         onSelectVersion = { versions += it }, danmu = danmu.value, danmuActions = actions,
