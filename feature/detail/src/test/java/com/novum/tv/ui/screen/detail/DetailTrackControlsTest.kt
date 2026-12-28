@@ -15,7 +15,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
@@ -89,24 +90,43 @@ class DetailTrackControlsTest {
         play.assertIsFocused().assertIsDisplayed()
     }
 
-    @Test fun subtitleDialogDistinguishesFollowOffAndExplicitTracks() {
+    @Test fun subtitleDialogFocusesTheResolvedTrackAndMapsRemoteChoicesPastOff() {
         val choices = mutableListOf<Int>()
         compose.setContent {
             NovumTheme {
                 DetailTrackDialog(
                     isSubtitle = true,
                     tracks = listOf(MediaTrackOption("简体", "chi"), MediaTrackOption("繁体", "chi")),
-                    selectedIndex = -2, onSelect = { choices.add(it) }, onDismiss = {},
+                    selectedIndex = 1, onSelect = { choices.add(it) }, onDismiss = {},
+                )
+            }
+        }
+        focusDialog()
+        compose.onNodeWithText("跟随设置").assertDoesNotExist()
+        compose.onNodeWithText("繁体").assertIsSelected().assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNodeWithText("简体").assertIsFocused()
+        compose.runOnIdle { assertTrue(choices.isEmpty()) }
+        compose.onNodeWithText("简体").performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionUp)
+        }
+        compose.onNodeWithText("关闭字幕").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        compose.runOnIdle { assertEquals(listOf(0, SUBTITLES_OFF), choices) }
+    }
+
+    @Test fun disabledSubtitlesFocusOffWithoutSavingAnyChoice() {
+        compose.setContent {
+            NovumTheme {
+                DetailTrackDialog(
+                    isSubtitle = true, tracks = listOf(MediaTrackOption("简体", "chi")),
+                    selectedIndex = SUBTITLES_OFF, onSelect = { error("打开列表不应写入选择") }, onDismiss = {},
                 )
             }
         }
         focusDialog()
         compose.onNodeWithText("关闭字幕").assertIsFocused().assertIsSelected()
-            .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithText("跟随设置").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithText("简体").performSemanticsAction(SemanticsActions.OnClick)
-        compose.onNodeWithText("繁体").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf(-2, -1, 0, 1), choices)
     }
 
     @Test fun audioDialogUsesTheIndexForDuplicateLabelsAndOmitsSubtitleOff() {
@@ -121,11 +141,15 @@ class DetailTrackControlsTest {
             }
         }
         focusDialog()
+        compose.onNodeWithText("跟随设置").assertDoesNotExist()
         compose.onNodeWithText("关闭字幕").assertDoesNotExist()
-        compose.onAllNodesWithText("英语")[1].assertIsFocused().assertIsSelected()
+        compose.onNode(hasText("英语") and isSelected()).assertIsFocused().assertIsSelected().performKeyInput {
+            pressKey(Key.DirectionCenter)
+            pressKey(Key.DirectionUp)
+        }
+        compose.onNode(hasText("英语") and !isSelected()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
-        compose.onNodeWithText("跟随设置").performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(listOf(1, -1), choices)
+        compose.runOnIdle { assertEquals(listOf(1, 0), choices) }
     }
 
     private fun focusDialog() {

@@ -14,6 +14,8 @@ import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.repository.TrackSelectionMatcher
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
@@ -28,6 +30,7 @@ import com.novum.tv.navigation.DetailRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -69,19 +72,23 @@ data class DetailUiState(
     val episodesLoading: Boolean = false,
 
     /**
-     * 当前播放目标（剧集为当前集、电影为条目本身）记忆的版本 sourceId；
-     * 版本浮层据此高亮，选择后同步更新。
+     * 当前播放目标上次播放时的手动选择。
      *
      * 记忆键必须与播放层一致：播放器按**分集 id** 读取条目级偏好，详情页若
      * 写剧集 id，选过的版本在起播时永远不会生效。
      */
     val rememberedPrefs: ItemPlaybackPrefsStore.ItemPrefs? = null,
+    /** 详情页只暂存本次改动，按播放时再合并到条目记忆。 */
+    val preselection: DetailPreselection? = null,
     /**
      * 优先视频质量策略（设置页 `AppSettings.versionStrategy`，加
      * 「每次询问」档）：`ask` = 播放按钮 OK 时先弹版本选择；其余档由播放层按
      * 策略挑版本。空串 = 默认档。
      */
     val versionStrategy: String = "",
+    val audioLanguage: String = defaultSettings.audioLanguage,
+    val subtitleLanguage: String = defaultSettings.subtitleLanguage,
+    val subtitleEnabledByDefault: Boolean = defaultSettings.subtitleEnabledByDefault,
 
     /**
      * 「当前集」id（默认定位）：ViewModel 按服务端 NextUp 给出——没看过
@@ -203,27 +210,51 @@ data class DetailUiState(
     private val currentPrefs: ItemPlaybackPrefsStore.ItemPrefs?
         get() = rememberedPrefs?.takeIf { it.itemId == (currentEpisode?.id ?: data?.id) }
 
+    private val currentPreselection: DetailPreselection?
+        get() = preselection?.takeIf { it.itemId == (currentEpisode?.id ?: data?.id) }
+
     val rememberedMediaSourceId: String?
-        get() = currentPrefs?.mediaSourceId
+        get() = currentPreselection?.mediaSourceId ?: currentPrefs?.mediaSourceId
 
     val currentVersion: MediaVersionOption?
         get() = currentVersions.preferredVersion(versionStrategy, rememberedMediaSourceId)
 
-    /** 不以轨道在列表中的位置记忆，避免切换版本或服务器调整顺序后选错轨。 */
+    /** 只在当前版本存在唯一匹配时恢复手选，失效的记录不妨碍使用最新设置。 */
     internal fun selectedTrackIndex(subtitle: Boolean): Int {
-        val version = currentVersion ?: return FOLLOW_SETTINGS
-        val prefs = currentPrefs ?: return FOLLOW_SETTINGS
-        if (subtitle && prefs.subtitleDisabled) return SUBTITLES_OFF
-        val ref = (if (subtitle) prefs.subtitleTrack else prefs.audioTrack) ?: return FOLLOW_SETTINGS
-        if (ref.sourceId != null && ref.sourceId != version.sourceId) return FOLLOW_SETTINGS
+        val version = currentVersion ?: return if (subtitle) SUBTITLES_OFF else 0
+        val pending = currentPreselection?.forVersion(version.sourceId)
+        val prefs = currentPrefs
+        val disabled = pending?.subtitleDisabled == true || (pending?.subtitleTrack == null && prefs?.subtitleDisabled == true)
+        if (subtitle && disabled) return SUBTITLES_OFF
         val tracks = if (subtitle) version.subtitleTracks else version.audioTracks
-        return tracks.indices.singleOrNull { i ->
-            val option = tracks[i]
-            val titleMatches = if (ref.rawLabel == null) option.label == ref.label else option.rawLabel == ref.rawLabel
-            titleMatches && (ref.channels == null || ref.channels == option.channels) &&
-                (ref.language == null || ref.language.equals(option.language, ignoreCase = true))
-        } ?: FOLLOW_SETTINGS
+        val ref = if (subtitle) pending?.subtitleTrack ?: prefs?.subtitleTrack
+            else pending?.audioTrack ?: prefs?.audioTrack
+        if (ref != null && (ref.sourceId == null || ref.sourceId == version.sourceId)) {
+            TrackSelectionMatcher.uniqueIndex(tracks, ref)?.let { return it }
+        }
+        if (subtitle && !subtitleEnabledByDefault) return SUBTITLES_OFF
+        val language = if (subtitle) subtitleLanguage else audioLanguage
+        return TrackSelectionMatcher.preferredIndex(tracks, language, subtitle) ?: if (subtitle) SUBTITLES_OFF else 0
     }
+}
+
+private val defaultSettings = AppSettings()
+
+/** 尚未播放的改动。关闭字幕和具体轨道都只在确认播放对应版本时才生效。 */
+data class DetailPreselection(
+    val itemId: String,
+    val mediaSourceId: String? = null,
+    val audioTrack: ItemPlaybackPrefsStore.TrackRef? = null,
+    val subtitleTrack: ItemPlaybackPrefsStore.TrackRef? = null,
+    val subtitleOffSourceId: String? = null,
+) {
+    fun forVersion(versionId: String?) = ItemPlaybackPrefsStore.ItemPrefs(
+        itemId = itemId,
+        mediaSourceId = mediaSourceId?.takeIf { it == versionId },
+        audioTrack = audioTrack?.takeIf { it.sourceId == versionId },
+        subtitleTrack = subtitleTrack?.takeIf { it.sourceId == versionId },
+        subtitleDisabled = subtitleOffSourceId != null && subtitleOffSourceId == versionId,
+    )
 }
 
 /**
@@ -283,43 +314,43 @@ class DetailViewModel @Inject constructor(
     private var episodeVersionsJob: Job? = null
     private var episodeVersionsId: String? = null
 
-    /**
-     * 版本记忆读取代次：用户刚选过版本后，更早发出的读取不能把它覆盖回旧值。
-     */
-    private var versionEpoch = 0
+    // 只在详情页存在期间保留，浏览其他版本后直接离开不会覆盖上次播放记录。
+    private val pendingSelections = mutableMapOf<String, DetailPreselection>()
 
     init {
         load()
-        // 优先视频质量策略：设置页改动即时反映到播放按钮行为（「每次询问」档
-        // 需要页面在点击时就知道），失败不影响页面（保持默认档）
+        // 设置变化只影响自动预选，不写入条目级播放记忆。
         viewModelScope.launch {
             // 设置流异常通过 catch 记录，失败时继续使用默认策略。
             settings.settings
-                .catch { logger.w(TAG, "设置流读取失败（画质策略保持默认）", it) }
+                .catch { logger.w(TAG, "设置流读取失败，保留当前播放偏好", it) }
                 .collect { snapshot ->
-                    _state.update { it.copy(versionStrategy = snapshot.versionStrategy) }
+                    _state.update {
+                        it.copy(
+                            versionStrategy = snapshot.versionStrategy,
+                            audioLanguage = snapshot.audioLanguage,
+                            subtitleLanguage = snapshot.subtitleLanguage,
+                            subtitleEnabledByDefault = snapshot.subtitleEnabledByDefault,
+                        )
+                    }
                 }
         }
     }
 
-    /**
-     * 读取**当前播放目标**的记忆版本，供版本浮层高亮。
-     *
-     * 播放层按分集 id 读取条目偏好（见 PlayerViewModel.load），这里必须用同一
-     * 个 id；电影则回落到条目 id。读取失败保持 null（走服务端默认）。
-     */
-    private fun refreshRememberedVersion() {
+    /** 与播放器共用电影或分集 id。读盘期间的新预选始终优先。 */
+    private fun refreshPlaybackPrefs() {
         refreshEpisodeVersions()
         val targetId = _state.value.currentEpisode?.id ?: itemId
-        val epoch = versionEpoch
         versionJob?.cancel()
-        if (_state.value.rememberedPrefs?.itemId != targetId) _state.update { it.copy(rememberedPrefs = null) }
+        _state.update { state ->
+            state.copy(
+                rememberedPrefs = state.rememberedPrefs?.takeIf { it.itemId == targetId },
+                preselection = pendingSelections[targetId],
+            )
+        }
         versionJob = viewModelScope.launch {
-            val prefs = runCatchingSuspend { playbackPrefs.get(targetId) }.getOrNull()
-            // 读取期间用户可能已经选了新版本：代次变化就不回写旧值
-            if (isActive && epoch == versionEpoch) {
-                _state.update { it.copy(rememberedPrefs = prefs) }
-            }
+            val stored = runCatchingSuspend { playbackPrefs.get(targetId) }.getOrNull()
+            if (isActive) _state.update { it.copy(rememberedPrefs = stored) }
         }
     }
 
@@ -350,58 +381,68 @@ class DetailViewModel @Inject constructor(
         return _state.value.currentEpisode?.takeIf { it.id == episodeId }?.versions
     }
 
-    /**
-     * 版本浮层打开后，静默刷新可能改变默认分集。始终按浮层对应的播放目标持久化。
-     *
-     * 写入键与播放层读取键必须一致，否则「选过的版本」只影响本次带路由参数的
-     * 起播，下次直接点播放又回到默认版本。
-     */
-    fun rememberVersion(targetId: String, sourceId: String?) {
-        if (targetId == (_state.value.currentEpisode?.id ?: itemId)) {
-            changePrefs(targetId) { it.copy(mediaSourceId = sourceId) }
-        }
-        viewModelScope.launch {
-            runCatchingSuspend {
-                playbackPrefs.update(itemId = targetId, mediaSourceId = sourceId, clearMediaSourceId = sourceId == null)
-            }
-                .onFailure { logger.w(TAG, "版本记忆写入失败", it) }
-        }
+    /** 浮层打开后默认分集可能变化，预选始终属于打开浮层时的目标。 */
+    fun preselectVersion(targetId: String, sourceId: String) {
+        changeSelection(targetId) { it.copy(mediaSourceId = sourceId) }
     }
 
-    private fun changePrefs(targetId: String, change: (ItemPlaybackPrefsStore.ItemPrefs) -> ItemPlaybackPrefsStore.ItemPrefs) {
-        versionEpoch++
-        versionJob?.cancel()
-        _state.update { state ->
-            val prefs = state.rememberedPrefs?.takeIf { it.itemId == targetId } ?: ItemPlaybackPrefsStore.ItemPrefs(targetId)
-            state.copy(rememberedPrefs = change(prefs))
-        }
+    private fun changeSelection(
+        targetId: String,
+        change: (DetailPreselection) -> DetailPreselection,
+    ) {
+        val selection = change(pendingSelections[targetId] ?: DetailPreselection(targetId))
+        pendingSelections[targetId] = selection
+        if (targetId == (_state.value.currentEpisode?.id ?: itemId)) _state.update { it.copy(preselection = selection) }
     }
 
-    /** 只更新本次选择的字段，保留版本、另一条轨及弹幕等偏好。 */
-    fun rememberTrack(targetId: String, sourceId: String, subtitle: Boolean, option: MediaTrackOption?, disabled: Boolean) {
+    fun preselectTrack(targetId: String, sourceId: String, subtitle: Boolean, option: MediaTrackOption?, disabled: Boolean) {
         val state = _state.value
         if (targetId != (state.currentEpisode?.id ?: itemId)) return
         val version = state.currentVersion?.takeIf { it.sourceId == sourceId } ?: return
         val tracks = if (subtitle) version.subtitleTracks else version.audioTracks
-        if ((option != null && option !in tracks) || (disabled && (!subtitle || option != null))) return
+        if (disabled) {
+            if (!subtitle || option != null) return
+        } else if (option == null || option !in tracks) return
         val ref = option?.let {
             ItemPlaybackPrefsStore.TrackRef(it.label, it.language, it.rawLabel, it.channels, sourceId = sourceId)
         }
-        changePrefs(targetId) { prefs ->
-            if (subtitle) prefs.copy(subtitleTrack = ref, subtitleDisabled = disabled) else prefs.copy(audioTrack = ref)
+        if (ref != null && TrackSelectionMatcher.uniqueIndex(tracks, ref) == null) {
+            toast.show(appContext.getString(R.string.detail_track_ambiguous))
+            return
         }
-        viewModelScope.launch {
+        changeSelection(targetId) {
+            if (subtitle) it.copy(subtitleTrack = ref, subtitleOffSourceId = sourceId.takeIf { disabled })
+            else it.copy(audioTrack = ref)
+        }
+    }
+
+    /** 点击播放时一次合并本次手选。先进入存储锁队列，播放器随后读取的就是这次选择。 */
+    fun commitPlaybackSelection(targetId: String): String? {
+        val pending = pendingSelections.remove(targetId) ?: return null
+        val state = _state.value
+        val isCurrent = targetId == (state.currentEpisode?.id ?: itemId)
+        val sourceId = if (isCurrent && state.currentVersions.isNotEmpty()) state.currentVersion?.sourceId else pending.mediaSourceId
+        val selection = pending.forVersion(sourceId)
+        val chosenVersion = selection.mediaSourceId
+        val disabled = when {
+            selection.subtitleDisabled -> true
+            selection.subtitleTrack != null -> false
+            else -> null
+        }
+        if (chosenVersion == null && selection.audioTrack == null && disabled == null) return null
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatchingSuspend {
                 playbackPrefs.update(
                     itemId = targetId,
-                    audioTrack = ref.takeUnless { subtitle },
-                    subtitleTrack = ref.takeIf { subtitle },
-                    subtitleDisabled = disabled.takeIf { subtitle },
-                    clearAudioTrack = !subtitle && ref == null,
-                    clearSubtitleTrack = subtitle && ref == null,
+                    mediaSourceId = chosenVersion,
+                    audioTrack = selection.audioTrack,
+                    subtitleTrack = selection.subtitleTrack,
+                    subtitleDisabled = disabled,
+                    clearSubtitleTrack = selection.subtitleDisabled,
                 )
-            }.onFailure { logger.w(TAG, "轨道记忆写入失败", it) }
+            }.onFailure { logger.w(TAG, "播放选择写入失败", it) }
         }
+        return chosenVersion
     }
 
     /** 首次加载或错误态重试。 */
@@ -413,7 +454,6 @@ class DetailViewModel @Inject constructor(
         seasonCastJob?.cancel()
         versionJob?.cancel()
         episodeVersionsJob?.cancel()
-        versionEpoch++
         loadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -425,6 +465,7 @@ class DetailViewModel @Inject constructor(
                     seasonCast = null,
                     seasonCastLoading = false,
                     rememberedPrefs = null,
+                    preselection = null,
                     episodesFailed = false,
                     episodesLoading = false,
                     // 整页重载回剧级态：集级语境指向的分集随重载失效
@@ -441,7 +482,7 @@ class DetailViewModel @Inject constructor(
                         launchSeasons()
                     } else {
                         // 电影没有分集链路，详情到达即可按条目 id 读版本记忆
-                        refreshRememberedVersion()
+                        refreshPlaybackPrefs()
                     }
                 }
 
@@ -454,7 +495,11 @@ class DetailViewModel @Inject constructor(
 
     /** 首次 RESUME 已由 init 加载，离开详情再返回时静默同步观看和收藏状态。 */
     fun onResume() {
-        if (hasResumed) refreshWatchState()
+        if (hasResumed) {
+            // 播放中可能换过版本或轨道，无需等待远端进度刷新。
+            refreshPlaybackPrefs()
+            refreshWatchState()
+        }
         hasResumed = true
     }
 
@@ -465,7 +510,7 @@ class DetailViewModel @Inject constructor(
         if (snapshot.playedBusy) return
         val seasonId = snapshot.selectedSeasonId
         val episodeRequest = episodesEpoch
-        val rememberedVersionEpoch = versionEpoch
+        val originalTarget = snapshot.currentEpisode?.id
         val favoriteRevision = confirmedFavoriteRevision
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
@@ -517,7 +562,7 @@ class DetailViewModel @Inject constructor(
                     )
                 }
             }
-            if (rememberedVersionEpoch == versionEpoch) refreshRememberedVersion() else refreshEpisodeVersions()
+            if (originalTarget != _state.value.currentEpisode?.id) refreshPlaybackPrefs() else refreshEpisodeVersions()
         }
     }
 
@@ -571,6 +616,7 @@ class DetailViewModel @Inject constructor(
             it.copy(
                 selectedSeasonId = seasonId,
                 rememberedPrefs = null,
+                preselection = null,
                 episodes = emptyList(),
                 // 先回落剧集级演职员，季级数据到达后再替换，避免出现空行
                 seasonCast = null,
@@ -598,7 +644,7 @@ class DetailViewModel @Inject constructor(
             it.copy(episodeContextId = episodeId, episodeContextFromEntry = false)
         }
         // 播放目标换成这一集：版本高亮要跟着换（每集可各自记忆不同版本）
-        refreshRememberedVersion()
+        refreshPlaybackPrefs()
     }
 
     /** 显式清空当前集选中，操作目标回落默认播放集；页面返回不调用此操作。 */
@@ -606,7 +652,7 @@ class DetailViewModel @Inject constructor(
         _state.update {
             it.copy(episodeContextId = null, episodeContextFromEntry = false)
         }
-        refreshRememberedVersion()
+        refreshPlaybackPrefs()
     }
 
     /**
@@ -1017,7 +1063,7 @@ class DetailViewModel @Inject constructor(
                     )
                 }
                 // 分集到达后播放目标才确定：此时才能按该集 id 读版本记忆
-                refreshRememberedVersion()
+                refreshPlaybackPrefs()
             }
 
             is NovumResult.Failure -> _state.update {

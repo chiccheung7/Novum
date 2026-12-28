@@ -10,7 +10,6 @@ import com.novum.tv.model.Season
 import com.novum.tv.model.displayLine
 import com.novum.tv.ui.component.NovumOptionListDialog
 
-internal const val FOLLOW_SETTINGS = -1
 internal const val SUBTITLES_OFF = -2
 
 /**
@@ -42,10 +41,8 @@ internal fun VersionDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
     awaitKeyRelease: Boolean = false,
-    onFollowSettings: (() -> Unit)? = null,
 ) {
-    val lines = versions.map { it.displayLine(titlePrefix = titlePrefix) } +
-        listOfNotNull(if (onFollowSettings != null) stringResource(R.string.detail_track_follow_settings) else null)
+    val lines = versions.map { it.displayLine(titlePrefix = titlePrefix) }
     val selectedIndex = versions.indexOfFirst { it.sourceId == selectedId }
         .takeIf { it >= 0 }
         ?: 0
@@ -54,15 +51,13 @@ internal fun VersionDialog(
         options = lines,
         optionDetails = versions.map { it.detailsText() },
         selectedIndex = selectedIndex,
-        onSelect = { index ->
-            if (index == versions.size) onFollowSettings?.invoke() else onSelect(versions[index].sourceId)
-        },
+        onSelect = { index -> onSelect(versions[index].sourceId) },
         onDismiss = onDismiss,
         awaitKeyRelease = awaitKeyRelease,
     )
 }
 
-/** 轨道使用当前版本列表的下标，-1 跟随设置，-2 关闭字幕。音轨不提供关闭项。 */
+/** 轨道使用当前版本列表的下标，只有字幕列表额外提供关闭项。 */
 @Composable
 internal fun DetailTrackDialog(
     isSubtitle: Boolean,
@@ -71,11 +66,10 @@ internal fun DetailTrackDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val actions = listOfNotNull(
-        FOLLOW_SETTINGS to stringResource(R.string.detail_track_follow_settings),
-        if (isSubtitle) SUBTITLES_OFF to stringResource(R.string.player_drawer_subtitle_off) else null,
-    )
-    val rows = actions + tracks.mapIndexed { index, track -> index to track.label }
+    val rows = buildList {
+        if (isSubtitle) add(SUBTITLES_OFF to stringResource(R.string.player_drawer_subtitle_off))
+        tracks.forEachIndexed { index, track -> add(index to track.label) }
+    }
     NovumOptionListDialog(
         title = stringResource(if (isSubtitle) R.string.player_drawer_subtitle else R.string.player_drawer_audio),
         options = rows.map { it.second },

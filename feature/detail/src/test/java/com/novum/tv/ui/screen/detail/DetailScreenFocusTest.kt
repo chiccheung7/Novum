@@ -195,7 +195,7 @@ class DetailScreenFocusTest {
     }
 
     @Test
-    fun episodeVersionAndTrackIconsSaveOnlyTheChosenSourceWithoutStartingPlayback() {
+    fun episodeChoicesStayLocalUntilPlayAndCommitOnlyForTheChosenEpisode() {
         val english = MediaTrackOption("英语", "eng", rawLabel = "English", channels = 2)
         val versions = listOf(
             MediaVersionOption(
@@ -223,10 +223,16 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("测试剧集 · S01E01 · 4K · HDR10").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
         audio.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("英语") and isSelected()).assertIsFocused()
         composeRule.onNodeWithText("国语").performSemanticsAction(SemanticsActions.OnClick)
         subtitles.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
-        composeRule.onNodeWithText("双语字幕").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNode(hasText("双语字幕") and isSelected()).assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { assertTrue("预选不应触发播放", plays.isEmpty()) }
+        runBlocking { assertEquals(null, prefs.get("e1")) }
+        composeRule.onNodeWithText("播放 S01E01").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(listOf(Triple("e1", null, "uhd")), plays) }
         runBlocking {
             assertEquals(null, prefs.get("series"))
             val saved = checkNotNull(prefs.get("e1"))
@@ -234,9 +240,6 @@ class DetailScreenFocusTest {
             assertEquals(ItemPlaybackPrefsStore.TrackRef("国语", "chi", "Mandarin", 6, sourceId = "uhd"), saved.audioTrack)
             assertEquals(ItemPlaybackPrefsStore.TrackRef("双语字幕", "chi", "Bilingual", sourceId = "uhd"), saved.subtitleTrack)
         }
-        composeRule.onNodeWithText("播放 S01E01").performSemanticsAction(SemanticsActions.RequestFocus)
-            .performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.runOnIdle { assertEquals(listOf(Triple("e1", null, null)), plays) }
     }
 
     @Test

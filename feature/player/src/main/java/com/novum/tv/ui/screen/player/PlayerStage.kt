@@ -171,6 +171,8 @@ internal fun PlayerStage(
     onOpenEpisode: (itemId: String, mediaSourceId: String?, finished: Boolean) -> Unit,
     /** 当前季分集（抽屉「选集」页）；电影为空。 */
     episodes: List<Episode> = emptyList(),
+    rememberedEpisodeVersions: Map<String, String> = emptyMap(),
+    onRememberEpisodeVersion: (episodeId: String, sourceId: String) -> Unit = { _, _ -> },
     /** 当前播放分集 id（抽屉选集页高亮）；电影为 null。 */
     currentEpisodeId: String? = null,
     /** 当前播放条目的版本（剧集按当前分集）；抽屉「版本」页使用。 */
@@ -782,7 +784,14 @@ internal fun PlayerStage(
         // A failed media item can report zero while its replacement is loading.
         // A burst can arrive before Compose receives the ViewModel's updated position.
         val start = recoveringFromMs ?: recoveryPositionMs ?: checkpoints?.failedPositionFor(player) ?: player.mediaPositionMs()
-        val target = playbackSeekTarget(start, scrubTarget, deltaMs, duration.longValue)
+        // Read the player's live timeline before every key. The 500 ms progress sampler
+        // can lag behind Media3 when a stream first exposes its duration, which used to
+        // let a fast-forward burst overshoot the end and make the following rewind use
+        // a stale unbounded target. Keep the displayed progress on the same duration.
+        val liveDuration = player.mediaDurationMs()
+        val seekDuration = liveDuration.takeIf { it > 0 } ?: duration.longValue
+        if (liveDuration > 0) duration.longValue = liveDuration
+        val target = playbackSeekTarget(start, scrubTarget, deltaMs, seekDuration)
         if ((recoveringFromMs != null || lineRetryPositionMs != null) && onLineRetrySeek(target)) {
             recoveringFromMs = target
             scrubTarget = null
@@ -871,10 +880,16 @@ internal fun PlayerStage(
         interactionTick++
     }
 
+    fun Episode.versionPickIndex(): Int {
+        val savedId = rememberedEpisodeVersions[id]
+        return this.versions.indexOfFirst { it.sourceId == savedId }.coerceAtLeast(0)
+    }
+
     fun openManualEpisode(id: String, sourceId: String?, finished: Boolean) {
         // 关掉选集浮层时旧页面仍在退出动画中，不能再让其片尾逻辑覆盖手动选择。
         if (autoNextFired) return
         if (!watchPartyActiveLive) autoNextFired = true
+        if (sourceId != null) onRememberEpisodeVersion(id, sourceId)
         onOpenEpisode(id, sourceId, finished)
     }
 
@@ -1070,8 +1085,10 @@ internal fun PlayerStage(
                 val choices = if (state.episodeId == null) versions else target?.versions.orEmpty()
                 val enabled = if (target == null) !transitionPending else !versionSwitching
                 val prefix = if (target == null) versionTitlePrefix.ifBlank { title } else title.ifBlank { target.title }
+                val pickedIndex = target?.versionPickIndex()
                 menu(stringResource(R.string.player_drawer_versions), choices.mapIndexed { index, version ->
-                    val selected = target == null && version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
+                    val selected = if (pickedIndex != null) index == pickedIndex
+                        else version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
                     PlayerOsdMenuOption(
                         version.displayLine(titlePrefix = prefix),
                         selected = selected, enabled = enabled,
@@ -1521,7 +1538,7 @@ internal fun PlayerStage(
                 title = stringResource(R.string.detail_pref_dialog_version),
                 options = episode.versions.map { it.displayLine(titlePrefix = prefix) },
                 optionDetails = episode.versions.map { it.detailsText() },
-                selectedIndex = 0,
+                selectedIndex = episode.versionPickIndex(),
                 onSelect = { index ->
                     val version = episode.versions.getOrNull(index)
                     versionPickEpisode = null
@@ -1727,4 +1744,4 @@ private val NEXT_EPISODE_BOTTOM_PAD = 140.dp
 private val PLAYBACK_SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
 /** 「优先视频质量」策略值：每次询问（抽屉换集先弹版本选择层）。 */
-private const val ASK_STRATEGY = "ask"
+internal const val ASK_STRATEGY = "ask"

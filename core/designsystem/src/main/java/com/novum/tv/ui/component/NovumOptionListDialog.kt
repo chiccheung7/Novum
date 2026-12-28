@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -62,7 +64,7 @@ import kotlinx.coroutines.launch
  * @param onSelect 选中回调（携带下标）。
  * @param onDismiss 关闭回调。
  * @param width 列表宽度；短选项使用默认紧凑宽度，长规格列表可按语境显式加宽。
- * @param optionDetails 当前聚焦项可按右键或详情按钮展开；查看参数不触发选中回调。
+ * @param optionDetails 右键直接查看当前项，左键或末行下键聚焦详情按钮；查看参数不触发选中回调。
  */
 @Composable
 fun NovumOptionListDialog(
@@ -79,6 +81,7 @@ fun NovumOptionListDialog(
     optionValues: List<String?> = emptyList(),
 ) {
     val rowFocuses = remember(options.size) { List(options.size) { FocusRequester() } }
+    val detailsFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val focusIndex = selectedIndex?.takeIf { it in options.indices } ?: 0
     var focusedIndex by remember(options) { mutableIntStateOf(focusIndex) }
@@ -92,11 +95,6 @@ fun NovumOptionListDialog(
         modifier = Modifier.onPreviewKeyEvent { event ->
             if (!armed && event.isOkKey()) {
                 if (event.type == KeyEventType.KeyUp) armed = true
-                true
-            } else if (armed && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight &&
-                !optionDetails.getOrNull(focusedIndex).isNullOrBlank()
-            ) {
-                detailsIndex = focusedIndex
                 true
             } else {
                 false
@@ -150,6 +148,17 @@ fun NovumOptionListDialog(
             ) {
                 options.forEachIndexed { index, option ->
                     val bringIntoView = remember { BringIntoViewRequester() }
+                    val detailsNavigation = if (optionDetails.getOrNull(index).isNullOrBlank()) Modifier else {
+                        Modifier.focusProperties {
+                            left = detailsFocus
+                            if (index == options.lastIndex) down = detailsFocus
+                        }.onPreviewKeyEvent { event ->
+                            if (armed && event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                                detailsIndex = index
+                                true
+                            } else false
+                        }
+                    }
                     NovumOptionRow(
                         text = option,
                         selected = index == selectedIndex,
@@ -160,7 +169,7 @@ fun NovumOptionListDialog(
                         onFocused = { focused ->
                             if (focused) {
                                 focusedIndex = index
-                                // 详情操作显示后列表高度会改变，等下一帧再完整露出聚焦行。
+                                // 等待布局稳定，再完整露出聚焦行。
                                 scope.launch {
                                     withFrameNanos { }
                                     if (focusedIndex == index) bringIntoView.bringIntoView()
@@ -169,15 +178,33 @@ fun NovumOptionListDialog(
                         },
                         modifier = Modifier
                             .then(if (selectedIndex != null) Modifier.semantics { role = Role.RadioButton } else Modifier)
+                            .then(detailsNavigation)
                             .bringIntoViewRequester(bringIntoView)
                             .padding(horizontal = 12.dp, vertical = 2.dp),
                     )
                 }
             }
-            if (!optionDetails.getOrNull(focusedIndex).isNullOrBlank()) {
+            // 无参数的行只禁用按钮，避免焦点移动时卸载焦点目标、改变列表高度。
+            if (options.indices.any { !optionDetails.getOrNull(it).isNullOrBlank() }) {
+                val available = !optionDetails.getOrNull(focusedIndex).isNullOrBlank()
                 NovumButton(
-                    onClick = { detailsIndex = focusedIndex },
-                    modifier = Modifier.align(Alignment.End).padding(horizontal = 16.dp, vertical = 12.dp),
+                    onClick = {
+                        // 新窗口关闭时 Android 会先恢复原窗口的焦点。打开前就将它交回版本行，
+                        // 以免系统把焦点还给按钮，覆盖弹层关闭后的初始焦点请求。
+                        val index = focusedIndex
+                        rowFocuses[index].requestFocus()
+                        detailsIndex = index
+                    },
+                    enabled = available,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .focusRequester(detailsFocus)
+                        .focusProperties {
+                            canFocus = available
+                            up = rowFocuses[focusedIndex]
+                            right = rowFocuses[focusedIndex]
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(stringResource(R.string.version_details_action))
                 }

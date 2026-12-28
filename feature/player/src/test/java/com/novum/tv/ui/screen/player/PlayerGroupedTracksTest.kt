@@ -225,9 +225,23 @@ class PlayerGroupedTracksTest {
         assertFalse(applySubtitleEnabledState(player.instance, closed, true))
         assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
         assertFalse(applySubtitleEnabledState(player.instance, null, false))
-        val opened = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleTrack = ItemPlaybackPrefsStore.TrackRef("saved"))
+        val opened = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleTrack = ItemPlaybackPrefsStore.TrackRef("普通字幕", "eng"))
         assertTrue(applySubtitleEnabledState(player.instance, opened, false))
         assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+    }
+
+    @Test
+    fun stalePlayerSubtitleMemoryDoesNotForceAnUnrelatedOrAmbiguousSubtitleOn() {
+        val ref = ItemPlaybackPrefsStore.TrackRef("普通字幕", "eng", rawLabel = "普通字幕", formatId = "gone")
+        val prefs = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleTrack = ref)
+        val duplicate = subtitleFormats.first().buildUpon().setId("other").build()
+        for (tracks in listOf(listOf(subtitleFormats.last()), listOf(subtitleFormats.first(), duplicate))) {
+            val player = FakePlayer(Tracks(listOf(group("text", tracks))))
+            prepareTrackSelection(player.instance, prefs, enabledByDefault = false)
+            assertFalse(applySubtitleEnabledState(player.instance, prefs, enabledByDefault = false))
+            assertFalse(applyRememberedSubtitle(player.instance, prefs))
+            assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+        }
     }
 
     private fun version(id: String?) = buildMediaItem(

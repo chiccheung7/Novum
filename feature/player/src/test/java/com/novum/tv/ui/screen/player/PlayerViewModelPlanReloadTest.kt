@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.player
 
 import android.content.Context
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.cast.CastSession
 import com.novum.tv.core.error.NovumError
@@ -36,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.Flow
@@ -1335,6 +1337,65 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun askVersionUsesOnlyAvailableEpisodeChoicesAndSavesTheTargetWithoutOverwritingTracks() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update("ep-2", mediaSourceId = "uhd", subtitleDisabled = true)
+        prefs.update("ep-3", mediaSourceId = "gone")
+        val versions = listOf(MediaVersionOption("hd"), MediaVersionOption("uhd"))
+        val rows = listOf(episode(ITEM_ID, 1), episode("ep-2", 2), episode("ep-3", 3)).map { it.copy(versions = versions) }
+        val media = object : MediaRepository by episodeMedia("series") {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
+                (episodeMedia("series").detail(itemId) as NovumResult.Success).let {
+                    NovumResult.Success(it.value.copy(seasonIndex = 1))
+                }
+            override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("season", "S1", 1, 3)))
+            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(rows)
+        }
+        val settings = FakeSettingsRepository(AppSettings(versionStrategy = "ask"))
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "hd"))
+        val vm = viewModel(playback, settings, playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        assertEquals(mapOf("ep-2" to "uhd"), vm.state.value.rememberedEpisodeVersions)
+        assertNull(prefs.get(ITEM_ID))
+        vm.rememberEpisodeVersion("ep-2", "hd")
+        vm.rememberEpisodeVersion("ep-2", "removed")
+        vm.rememberEpisodeVersion("unrelated", "uhd")
+        advanceUntilIdle()
+        assertEquals(ItemPlaybackPrefsStore.ItemPrefs("ep-2", mediaSourceId = "hd", subtitleDisabled = true), prefs.get("ep-2"))
+        assertNull(prefs.get("unrelated"))
+        assertEquals("gone", prefs.get("ep-3")?.mediaSourceId)
+        assertEquals(1, playback.calls.size)
+        viewModel(playback, settings, playbackPrefs = prefs, media = media, routeItemId = "ep-2")
+        advanceUntilIdle()
+        assertEquals("hd", playback.calls.last().mediaSourceId)
+    }
+
+    @Test
+    fun routeAndPassiveRoomVersionChangesKeepTheManualChoiceForLaterPlayback() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, mediaSourceId = "personal", subtitleDisabled = true)
+        val saved = prefs.get(ITEM_ID)
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "route"))
+        val settings = FakeSettingsRepository()
+        val vm = viewModel(playback, settings, mediaSourceId = "route", playbackPrefs = prefs)
+        advanceUntilIdle()
+        assertEquals("route", playback.calls.single().mediaSourceId)
+        assertEquals(saved, prefs.get(ITEM_ID))
+        playback.nextPlan = plan().copy(mediaSourceId = "room")
+        vm.selectMediaVersion("room", 17_000L, rememberSelection = false)
+        advanceUntilIdle()
+        assertEquals("room", vm.state.value.data?.mediaSourceId)
+        assertEquals(saved, vm.state.value.rememberedPrefs)
+        assertEquals(saved, prefs.get(ITEM_ID))
+        vm.load()
+        advanceUntilIdle()
+        assertEquals("room", playback.calls.last().mediaSourceId)
+        viewModel(playback, settings, playbackPrefs = prefs)
+        advanceUntilIdle()
+        assertEquals("personal", playback.calls.last().mediaSourceId)
+    }
+
+    @Test
     fun mediaVersionSwitchPersistsVersionAndResumesAtRequestedPosition() = runTest {
         val playback = RecordingPlaybackRepository(plan())
         val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
@@ -1348,6 +1409,21 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(80_000L, playback.calls.last().startPositionMs)
         assertEquals("source-1080p", prefs.get(ITEM_ID)?.mediaSourceId)
         assertEquals("source-1080p", vm.state.value.rememberedPrefs?.mediaSourceId)
+    }
+
+    @Test
+    fun manualTracksReachDiskWhenThePlayerClosesImmediatelyAfterSelection() = runTest {
+        val file = temporaryFolder.newFile()
+        val prefs = ItemPlaybackPrefsStore(file, StandardTestDispatcher(testScheduler))
+        val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(), playbackPrefs = prefs)
+        advanceUntilIdle()
+        vm.rememberManualTrack(false, "原声", "ja", rawLabel = "Original", channels = 6)
+        vm.rememberManualTrack(true, "关闭字幕", null, disabled = true)
+        vm.viewModelScope.cancel()
+        advanceUntilIdle()
+        val saved = checkNotNull(ItemPlaybackPrefsStore(file, Dispatchers.Unconfined).get(ITEM_ID))
+        assertEquals("Original", saved.audioTrack?.rawLabel)
+        assertTrue(saved.subtitleDisabled)
     }
 
     @Test

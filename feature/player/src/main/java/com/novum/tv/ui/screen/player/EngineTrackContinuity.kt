@@ -7,10 +7,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
+import com.novum.tv.data.repository.TrackSelectionMatcher
+import com.novum.tv.data.repository.TrackSelectionMatcher.normalizeLabel
+import com.novum.tv.data.repository.TrackSelectionMatcher.normalizeLanguage
 import com.novum.tv.model.PlaybackPlan
 import java.lang.ref.WeakReference
-import java.text.Normalizer
-import java.util.Locale
 
 /** A signed URL can change during a retry. Without two stable IDs require an exact URL match. */
 internal class PlaybackSource(plan: PlaybackPlan) {
@@ -210,29 +211,6 @@ internal class EngineTrackContinuity {
     }
 
     internal companion object {
-        private val whitespace = Regex("\\s+")
-        private val languageCodes: Map<String, String> by lazy {
-            buildMap {
-                Locale.getISOLanguages().forEach { code ->
-                    put(code, code)
-                    runCatching { Locale.forLanguageTag(code).isO3Language }.getOrNull()?.let { put(it, code) }
-                }
-                // ISO 639-2 bibliographic aliases differ from Java's terminologic codes.
-                putAll(mapOf("chi" to "zh", "ger" to "de", "fre" to "fr", "dut" to "nl",
-                    "cze" to "cs", "gre" to "el", "rum" to "ro", "slo" to "sk",
-                    "alb" to "sq", "arm" to "hy", "baq" to "eu", "bur" to "my",
-                    "geo" to "ka", "ice" to "is", "mac" to "mk", "may" to "ms",
-                    "per" to "fa", "tib" to "bo", "wel" to "cy"))
-            }
-        }
-        fun normalizeLabel(value: String?): String = Normalizer.normalize(value.orEmpty(), Normalizer.Form.NFKC)
-            .trim().lowercase(Locale.ROOT).replace(whitespace, " ")
-        fun normalizeLanguage(value: String?): String {
-            val parts = value.orEmpty().trim().replace('_', '-').lowercase(Locale.ROOT).split('-')
-            val primary = parts.first()
-            if (primary.isBlank() || primary == "und") return ""
-            return listOf(languageCodes[primary] ?: primary).plus(parts.drop(1)).joinToString("-")
-        }
         private fun script(language: String): String? = language.split('-').firstOrNull { it.length == 4 }
     }
 }
@@ -246,10 +224,7 @@ internal class EngineLanguagePreferences {
     fun apply(player: Player, audio: String, text: String) {
         val current = player.trackSelectionParameters
         // 旧版以简繁区分音轨。等价的语言码变化不应清除用户已经手选的音轨。
-        val audioTag = when (val tag = EngineTrackContinuity.normalizeLanguage(audio)) {
-            "zht" -> "zh"
-            else -> tag
-        }
+        val audioTag = TrackSelectionMatcher.audioLanguageTag(audio)
         var builder = current.buildUpon()
             .setPreferredAudioLanguage(audioTag.ifBlank { null })
             .setPreferredTextLanguage(subtitleLanguageTag(text))

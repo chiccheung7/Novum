@@ -7,6 +7,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
+import com.novum.tv.data.repository.TrackSelectionMatcher
 import com.novum.tv.core.player.subtitleLabel
 import java.util.Locale
 
@@ -34,7 +35,9 @@ private fun shouldEnableSubtitles(
     if (remembered?.subtitleDisabled == true) return false
     if (enabledByDefault) return true
     val ref = remembered?.subtitleTrack ?: return false
-    return ref.sourceId == null || (preparedPlayer != null && trackTarget(preparedPlayer, C.TRACK_TYPE_TEXT, ref) != null)
+    // 准备阶段可以先为播放器的手选打开字幕。实际轨道到达后，失效记忆仍应回落到全局关闭。
+    if (preparedPlayer == null) return ref.sourceId == null
+    return trackTarget(preparedPlayer, C.TRACK_TYPE_TEXT, ref) != null
 }
 
 /** Reset the TEXT gate for every plan so an earlier local subtitle choice cannot leak. */
@@ -136,10 +139,9 @@ private fun trackTarget(player: Player, type: Int, ref: ItemPlaybackPrefsStore.T
     val sourceId = ref.sourceId
     if (sourceId != null && (sourceId.isBlank() || sourceId != player.activePlaybackPlan()?.mediaSourceId)) return null
     val groups = player.currentTracks.groups.filter { it.type == type }
-    if (sourceId == null) {
-        // Player memory has the runtime format ID. Preserve the legacy fallback for older records.
-        return ref.formatId?.let { id -> groups.firstMatchingTrack { it.id == id && trackMatchesRef(it, ref) } }
-            ?: groups.firstMatchingTrack { trackMatchesRef(it, ref) }
+    // 同名轨可由上次播放的格式 ID 消歧。换引擎后 ID 可能变化，回落时仍需唯一命中。
+    if (sourceId == null && ref.formatId != null) {
+        groups.firstMatchingTrack { it.id == ref.formatId && trackMatchesRef(it, ref) }?.let { return it }
     }
     // Server stream indices and Media3 indices differ. A second match, even if unsupported,
     // makes it impossible to tell which track the user picked on the details page.
@@ -162,27 +164,8 @@ private fun trackTarget(player: Player, type: Int, ref: ItemPlaybackPrefsStore.T
  * 内嵌音/字幕轨通常没有 Format.label，旧实现拿「展示名 == Format.label」比对，
  * 这类轨的记忆永远恢复不了；旧记录（无 rawLabel）仍按展示名比对，行为与此前一致。
  */
-internal fun trackMatchesRef(
-    format: Format,
-    ref: ItemPlaybackPrefsStore.TrackRef,
-): Boolean {
-    if (ref.sourceId != null) {
-        if (ref.channels != null && format.channelCount != ref.channels) return false
-        val title = EngineTrackContinuity.normalizeLabel(ref.rawLabel ?: ref.label)
-        if (title != EngineTrackContinuity.normalizeLabel(format.label)) return false
-        val language = EngineTrackContinuity.normalizeLanguage(ref.language?.trim()?.substringBefore('&')?.substringBefore(' '))
-        val actual = EngineTrackContinuity.normalizeLanguage(format.language)
-        return language.isEmpty() || language == actual || ('-' !in language && actual.substringBefore('-') == language)
-    }
-    val labelMatches = if (ref.rawLabel != null) {
-        format.label.orEmpty() == ref.rawLabel
-    } else {
-        format.label == ref.label
-    }
-    val languageMatches = ref.language == null || format.language == ref.language
-    val channelsMatch = ref.channels == null || format.channelCount == ref.channels
-    return labelMatches && languageMatches && channelsMatch
-}
+internal fun trackMatchesRef(format: Format, ref: ItemPlaybackPrefsStore.TrackRef): Boolean =
+    TrackSelectionMatcher.matches(format.label, format.language, format.channelCount, ref)
 
 /** Chinese scripts must be matched explicitly; ISO chi/zh alone cannot distinguish 简/繁. */
 internal fun applySubtitleLanguagePreference(player: Player, preferredLanguage: String) {
@@ -209,29 +192,10 @@ internal fun applySubtitleLanguagePreference(player: Player, preferredLanguage: 
 }
 
 /** 设置沿用 Emby 三字母语言码，播放器可能给出两字母码或带地区的语言标签。 */
-internal fun subtitleLanguageTag(preference: String): String? = when (val tag = EngineTrackContinuity.normalizeLanguage(preference)) {
-    "", "zhdual" -> null
-    "zhs", "chs", "zh", "zh-cn", "zh-hans" -> "zh-Hans"
-    "zht", "cht", "zh-tw", "zh-hant" -> "zh-Hant"
-    else -> tag
-}
+internal fun subtitleLanguageTag(preference: String): String? = TrackSelectionMatcher.subtitleLanguageTag(preference)
 
-internal fun subtitleLanguageScore(format: Format, preference: String): Int {
-    val language = EngineTrackContinuity.normalizeLanguage(format.language)
-    val label = format.label.orEmpty().lowercase()
-    val traditional = language in setOf("zht", "cht", "zh-tw", "zh-hk", "zh-hant") ||
-        listOf("繁", "traditional", "hant", "cht").any(label::contains)
-    val simplified = language in setOf("zhs", "chs", "zh-cn", "zh-hans") ||
-        listOf("简", "簡", "simplified", "hans", "chs").any(label::contains)
-    val dual = DUAL_SUBTITLE_TITLE_KEYWORDS.any(label::contains)
-    val chinese = traditional || simplified || dual || language == "zh"
-    return when (val tag = subtitleLanguageTag(preference)) {
-        "zh-Hans" -> when { traditional && !simplified -> 0; simplified -> 400; chinese -> 200; else -> 0 }
-        "zh-Hant" -> when { simplified && !traditional -> 0; traditional -> 400; chinese -> 200; else -> 0 }
-        null -> if (preference.trim().equals("zhdual", true)) when { dual -> 500; simplified -> 300; chinese -> 100; else -> 0 } else 0
-        else -> if (language.substringBefore('-') == tag.substringBefore('-')) 300 else 0
-    }
-}
+internal fun subtitleLanguageScore(format: Format, preference: String): Int =
+    TrackSelectionMatcher.subtitleLanguageScore(format.language, format.label, preference)
 
 /**
  * 应用一条轨道选择。
@@ -352,9 +316,6 @@ internal fun audioCodecLabel(format: Format): String? {
         else -> raw.uppercase()
     }
 }
-
-/** 双语轨标题关键词（服务端 DisplayTitle 常见写法）。 */
-private val DUAL_SUBTITLE_TITLE_KEYWORDS = listOf("双语", "中英", "简英")
 
 /** 字幕「关闭」项的稳定 id。 */
 internal const val TEXT_OFF_ID = "text:off"

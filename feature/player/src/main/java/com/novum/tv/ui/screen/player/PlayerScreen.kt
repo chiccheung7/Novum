@@ -317,13 +317,15 @@ fun PlayerScreen(
     }
 
     val plan = state.data
+    // 房间变更也会走换版逻辑。只有本机房主刚刚确认的版本才属于个人选择。
+    var requestedPartyVersion by remember(party.room?.id, party.isHost, plan?.mediaSourceId) { mutableStateOf<String?>(null) }
     if (!viewModel.isExternalCast) WatchPartyPlayback(
         repository = watchPartyViewModel.repository, player = player,
         itemId = viewModel.itemId, plan = plan,
         versionSwitching = state.changingStream, versionSwitchError = state.versionSwitchError,
         onOpenMedia = { id, asset -> onOpenEpisode(id, asset, false) },
         onChangeVersion = { asset -> viewModel.selectMediaVersion(asset,
-            party.room?.positionMs ?: 0L, player.activePlaybackPlan()) },
+            party.room?.positionMs ?: 0L, player.activePlaybackPlan(), rememberSelection = requestedPartyVersion == asset) },
     )
     val versionSwitchErrorText = state.versionSwitchError?.userMessage()
     LaunchedEffect(state.versionSwitchFailureCount) {
@@ -550,6 +552,8 @@ fun PlayerScreen(
                         onOpenEpisode(nextId, sourceId, finished)
                     },
                     episodes = state.episodes,
+                    rememberedEpisodeVersions = state.rememberedEpisodeVersions,
+                    onRememberEpisodeVersion = viewModel::rememberEpisodeVersion,
                     currentEpisodeId = state.currentEpisodeId,
                     versions = state.versions,
                     versionTitlePrefix = buildString {
@@ -560,7 +564,10 @@ fun PlayerScreen(
                     onSelectVersion = { sourceId ->
                         if (viewModel.isExternalCast || viewModel.state.value.changingStream) return@PlayerStage
                         if (party.room != null) {
-                            if (party.isHost) watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
+                            if (party.isHost) {
+                                requestedPartyVersion = sourceId
+                                watchPartyViewModel.switchAsset(sourceId, player.mediaPositionMs(), player.playbackParameters.speed, player.playWhenReady)
+                            }
                         } else {
                             val outgoing = player.activePlaybackPlan() ?: plan
                             val position = checkpoints.positionFor(outgoing) ?: player.mediaPositionMs()

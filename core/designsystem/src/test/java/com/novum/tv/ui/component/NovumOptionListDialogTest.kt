@@ -6,6 +6,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.semantics.SemanticsActions
@@ -135,6 +136,61 @@ class NovumOptionListDialogTest {
         composeRule.onNodeWithText("1080p · SDR").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { assertEquals(1, selections) }
+    }
+
+    @Test
+    fun detailsActionRemainsReachableWhenMovingBetweenVersionRows() {
+        var selections = 0
+        composeRule.setContent {
+            val inputMode = LocalInputModeManager.current
+            LaunchedEffect(inputMode) { inputMode.requestInputMode(InputMode.Keyboard) }
+            NovumTheme {
+                NovumOptionListDialog(
+                    title = "版本", options = listOf("4K · HDR", "1080p · SDR"), selectedIndex = 0,
+                    onSelect = { selections++ }, onDismiss = {},
+                    optionDetails = listOf("4K 参数", "1080p 参数"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("4K · HDR").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("1080p · SDR").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("版本详情").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("1080p 参数").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, selections) }
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("1080p · SDR").assertIsFocused()
+    }
+
+    @Test
+    fun detailsActionKeepsItsPlaceAndReturnsToTheFocusedRowInALongList() {
+        composeRule.setContent {
+            NovumTheme {
+                NovumOptionListDialog(
+                    title = "版本", options = List(20) { "版本 $it" }, selectedIndex = 10,
+                    onSelect = { error("查看参数不应切换版本") }, onDismiss = {},
+                    optionDetails = List(20) { if (it == 11) null else "参数 $it" },
+                )
+            }
+        }
+        val details = composeRule.onNodeWithText("版本详情")
+        composeRule.onNodeWithText("版本 10").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        val missing = composeRule.onNodeWithText("版本 11").assertIsFocused()
+        details.assertIsDisplayed().assertIsNotEnabled()
+        missing.performKeyInput { pressKey(Key.DirectionDown) }
+        val row = composeRule.onNodeWithText("版本 12")
+        row.assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft) }
+        details.assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        row.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionLeft) }
+        details.assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNodeWithText("参数 12").assertIsDisplayed()
+        composeRule.onNodeWithText("关闭").performClick()
+        composeRule.waitForIdle()
+        row.assertIsFocused().assertIsDisplayed()
     }
 
     @Test

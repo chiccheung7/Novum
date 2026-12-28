@@ -94,11 +94,11 @@
     <string name="detail_status_continuing">连载中</string>
     <string name="detail_status_ended">已完结</string>
     <string name="detail_cast">演职员</string>
+    <string name="detail_track_ambiguous">无法区分这几条轨道，请在播放时选择</string>
     <string name="detail_pref_dialog_version">版本</string>
     <string name="detail_select_version">选择版本</string>
     <string name="detail_select_subtitle">选择字幕</string>
     <string name="detail_select_audio">选择音轨</string>
-    <string name="detail_track_follow_settings">跟随设置</string>
     <string name="player_drawer_audio_delay">音频延迟</string>
     <string name="player_drawer_versions">版本</string>
     <string name="player_drawer_no_versions">当前条目没有可选版本</string>

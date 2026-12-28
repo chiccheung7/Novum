@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.SemanticsMatcher
@@ -177,7 +178,7 @@ class DetailDialogsTest {
 
     @Test
     fun versionParametersExpandWithoutStartingPlaybackAndReturnToTheChosenVersion() {
-        var plays = 0
+        val selections = mutableListOf<String>()
         composeRule.setContent {
             NovumTheme {
                 VersionDialog(
@@ -188,10 +189,13 @@ class DetailDialogsTest {
                             subtitleDetails = listOf("Chinese · ASS")),
                         MediaVersionOption("hd", "普通版", "1080p", "SDR", "8 Mbps"),
                     ),
-                    titlePrefix = "作品", selectedId = "4k", onSelect = { plays++ }, onDismiss = {},
+                    titlePrefix = "作品", selectedId = "hd", onSelect = { selections.add(it) }, onDismiss = {},
                 )
             }
         }
+        composeRule.onNodeWithText("跟随设置").assertDoesNotExist()
+        val selected = composeRule.onNodeWithText("作品 · 1080p · SDR · 8 Mbps")
+        selected.assertIsSelected().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.onNodeWithText("作品 · 4K · HDR10 · 30 Mbps").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.onNodeWithText("版本参数").assertIsDisplayed()
@@ -199,9 +203,13 @@ class DetailDialogsTest {
         composeRule.onNodeWithText("23.976 fps", substring = true).assertExists()
         composeRule.onNodeWithText("10 bit", substring = true).assertExists()
         composeRule.onNodeWithText("Chinese · ASS", substring = true).assertExists()
-        composeRule.runOnIdle { assertEquals(0, plays) }
+        composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
         composeRule.onNodeWithText("关闭").performClick()
         composeRule.waitForIdle()
+        selected.assertIsSelected()
+        composeRule.runOnIdle { assertTrue(selections.isEmpty()) }
         composeRule.onNodeWithText("作品 · 4K · HDR10 · 30 Mbps").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(listOf("4k"), selections) }
     }
 }

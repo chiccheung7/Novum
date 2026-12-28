@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -173,6 +175,27 @@ class PlayerModalCompletionTest {
         settle()
         assertEquals(listOf(50_000L), player.seeks)
         assertProgressAt(50)
+    }
+
+    @Test fun aDurationReportedBetweenSeekBurstKeysBoundsTheNextReversal() = withStage(
+        planDurationMs = null, reportedDurationMs = C.TIME_UNSET,
+    ) { player, _, _ ->
+        compose.runOnIdle {
+            player.positionMs = 51_000L
+            player.state = Player.STATE_BUFFERING
+        }
+        pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+        pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+        settle()
+        compose.onNodeWithText(formatTime(71_000L)).assertExists()
+        compose.runOnIdle { player.reportedDurationMs = 60_000L }
+        // Reverse before the next 500 ms sampler tick. The new limit is 60 s and rewind is 5 s.
+        pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+        settle()
+        assertProgressAt(55)
+        compose.runOnIdle { player.seekable = true; player.state = Player.STATE_READY }
+        settle()
+        assertEquals(listOf(55_000L), player.seeks)
     }
 
     @Test fun floatingNextKeyShowsThePreviewUntilTheBufferedSeekFinishes() = withStage(nextEpisodeId = "next") { player, _, advanced ->
@@ -643,14 +666,14 @@ class PlayerModalCompletionTest {
     }
 
     @Test fun episodeVersionPromptAndDetailsReturnToTheInvokingRowsInTheSamePopup() = withStage(
-        nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+        nextEpisodeId = "next", episodes = season, versionStrategy = "ask", rememberedEpisodeVersions = mapOf("next" to "gone"),
     ) { _, completed, advanced ->
         openOsdEpisodes()
         val episode = compose.onNodeWithText("重逢", substring = true)
         episode.performSemanticsAction(SemanticsActions.OnClick)
         settle()
         val firstVersion = compose.onNodeWithText("Modal completion · 1080p")
-        firstVersion.assertIsFocused().performKeyPress(KeyEvent(NativeKeyEvent(
+        firstVersion.assertIsFocused().assertIsSelected().performKeyPress(KeyEvent(NativeKeyEvent(
             NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_RIGHT)))
         settle()
         compose.onNodeWithText("版本参数").assertIsDisplayed()
@@ -666,6 +689,43 @@ class PlayerModalCompletionTest {
         settle()
         assertEquals(listOf("next"), advanced)
         assertEquals(0, completed())
+    }
+
+    @Test fun episodeMenuFocusesTheRememberedVersionAndSavesOnlyTheConfirmedReplacement() {
+        val choices = mutableListOf<Pair<String, String>>()
+        withStage(nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+            rememberedEpisodeVersions = mapOf("next" to "uhd"),
+            onRememberEpisodeVersion = { id, source -> choices += id to source },
+        ) { _, _, advanced ->
+            openOsdEpisodes()
+            compose.onNodeWithText("重逢", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.onNodeWithText("Modal completion · 4K").assertIsFocused().assertIsSelected()
+                .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
+            settle()
+            assertTrue(choices.isEmpty())
+            compose.onNodeWithText("Modal completion · 1080p").assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next" to "hd"), choices)
+            assertEquals(listOf("next"), advanced)
+        }
+    }
+
+    @Test fun nextButtonFocusesAndConfirmsTheRememberedVersionForTheTargetEpisode() {
+        val choices = mutableListOf<Pair<String, String>>()
+        withStage(nextEpisodeId = "next", episodes = season, versionStrategy = "ask",
+            rememberedEpisodeVersions = mapOf("current" to "hd", "next" to "uhd"),
+            onRememberEpisodeVersion = { id, source -> choices += id to source },
+        ) { _, _, advanced ->
+            compose.onNodeWithContentDescription("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertTrue(choices.isEmpty())
+            compose.onNodeWithText("Modal completion · 4K").assertIsFocused().assertIsSelected()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next" to "uhd"), choices)
+            assertEquals(listOf("next"), advanced)
+        }
     }
 
     @Test fun everyToolRegainsRemoteFocusAfterItsPopupOutlivesTheAutoHideTimeout() = withStage { _, _, _ ->
@@ -813,8 +873,12 @@ class PlayerModalCompletionTest {
 
     private fun withStage(
         outroStartMs: Long? = null,
+        planDurationMs: Long? = 60_000L,
+        reportedDurationMs: Long = C.TIME_UNSET,
         nextEpisodeId: String? = null,
         episodes: List<Episode> = emptyList(),
+        rememberedEpisodeVersions: Map<String, String> = emptyMap(),
+        onRememberEpisodeVersion: (String, String) -> Unit = { _, _ -> },
         versions: List<MediaVersionOption> = emptyList(),
         versionStrategy: String = "",
         versionSwitching: () -> Boolean = { false },
@@ -829,9 +893,10 @@ class PlayerModalCompletionTest {
     ) {
         val base = ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build()
         val plan = PlaybackPlan("https://fixture.example/video", PlayMethod.DirectPlay,
-            emptyList(), emptyList(), emptyList(), 60_000L, 0L)
+            emptyList(), emptyList(), emptyList(), planDurationMs, 0L)
         base.setMediaItem(buildMediaItem(plan, subtitlesEnabled = true))
         val player = ClockPlayer(base)
+        player.reportedDurationMs = reportedDurationMs
         checkpoints?.attach(player)
         val mounted = mutableStateOf(true)
         var completions = 0
@@ -848,6 +913,7 @@ class PlayerModalCompletionTest {
                         subtitle = "", subtitleSize = 2, subtitlesEnabled = true,
                         outroStartMs = outroStartMs, nextEpisodeId = nextEpisodeId,
                         episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id, versions = versions,
+                        rememberedEpisodeVersions = rememberedEpisodeVersions, onRememberEpisodeVersion = onRememberEpisodeVersion,
                         versionStrategy = versionStrategy,
                         versionSwitching = versionSwitching(), playbackAttempt = playbackAttempt(),
                         lineRetryPositionMs = lineRetryPositionMs(), onLineRetrySeek = onLineRetrySeek,
@@ -895,12 +961,14 @@ class PlayerModalCompletionTest {
     /** A real surface/listener delegate with a deterministic timeline and no decoder or I/O. */
     private class ClockPlayer(base: Player) : ForwardingPlayer(base) {
         var positionMs = 1_000L
+        var reportedDurationMs = C.TIME_UNSET
         var state = Player.STATE_READY
         var seekable = false
         var ignoreSeeks = 0
         val seeks = mutableListOf<Long>()
         private val listeners = mutableSetOf<Player.Listener>()
         override fun getCurrentPosition(): Long = positionMs
+        override fun getDuration(): Long = reportedDurationMs
         override fun isCurrentMediaItemSeekable(): Boolean = seekable
         override fun seekTo(positionMs: Long) {
             seeks += positionMs

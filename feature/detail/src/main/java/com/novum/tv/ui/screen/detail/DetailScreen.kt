@@ -137,7 +137,10 @@ fun DetailScreen(
                     DetailBody(
                         data = data,
                         state = state,
-                        onPlay = onPlay,
+                        onPlay = { id, startMs, sourceId ->
+                            val preselectedId = viewModel.commitPlaybackSelection(id)
+                            onPlay(id, startMs, sourceId ?: preselectedId)
+                        },
                         onSelectEpisode = viewModel::selectEpisode,
                         onOpenPerson = onOpenPerson,
                         onToggleFavorite = viewModel::toggleFavorite,
@@ -147,8 +150,8 @@ fun DetailScreen(
                         onMarkSeasonPlayed = viewModel::markSeasonPlayed,
                         onSelectSeason = viewModel::selectSeason,
                         onRetryEpisodes = viewModel::retryEpisodes,
-                        onRememberVersion = viewModel::rememberVersion,
-                        onRememberTrack = viewModel::rememberTrack,
+                        onPreselectVersion = viewModel::preselectVersion,
+                        onPreselectTrack = viewModel::preselectTrack,
                         onAwaitVersions = viewModel::awaitEpisodeVersions,
                         listState = listState,
                         castListState = castListState,
@@ -181,8 +184,8 @@ private fun DetailBody(
     onMarkSeasonPlayed: (Boolean) -> Unit,
     onSelectSeason: (String) -> Unit,
     onRetryEpisodes: () -> Unit,
-    onRememberVersion: (targetId: String, sourceId: String?) -> Unit,
-    onRememberTrack: (String, String, Boolean, MediaTrackOption?, Boolean) -> Unit,
+    onPreselectVersion: (targetId: String, sourceId: String) -> Unit,
+    onPreselectTrack: (String, String, Boolean, MediaTrackOption?, Boolean) -> Unit,
     onAwaitVersions: suspend (String) -> List<MediaVersionOption>?,
     listState: androidx.compose.foundation.lazy.LazyListState,
     castListState: androidx.compose.foundation.lazy.LazyListState,
@@ -767,7 +770,7 @@ private fun DetailBody(
                 selectedId = selected?.sourceId,
                 onSelect = { sourceId ->
                     versionPick = null
-                    onRememberVersion(pick.targetId, sourceId)
+                    onPreselectVersion(pick.targetId, sourceId)
                     if (!pick.preselect) onPlay(pick.targetId, pick.startMs, sourceId)
                 },
                 onDismiss = {
@@ -775,10 +778,6 @@ private fun DetailBody(
                     playbackCardId = null
                 },
                 awaitKeyRelease = pick.byLongPress,
-                onFollowSettings = if (pick.preselect) ({
-                    versionPick = null
-                    onRememberVersion(pick.targetId, null)
-                }) else null,
             )
         }
         if (version != null) trackPickIsSubtitle?.let { subtitle ->
@@ -789,7 +788,7 @@ private fun DetailBody(
                 selectedIndex = state.selectedTrackIndex(subtitle),
                 onSelect = { index ->
                     trackPickIsSubtitle = null
-                    onRememberTrack(targetId, version.sourceId, subtitle, tracks.getOrNull(index), index == SUBTITLES_OFF)
+                    onPreselectTrack(targetId, version.sourceId, subtitle, tracks.getOrNull(index), index == SUBTITLES_OFF)
                 },
                 onDismiss = { trackPickIsSubtitle = null },
             )

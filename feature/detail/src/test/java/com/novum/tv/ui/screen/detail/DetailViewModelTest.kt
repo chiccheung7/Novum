@@ -16,6 +16,8 @@ import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
+import com.novum.tv.model.MediaTrackOption
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.testing.MainDispatcherRule
 import com.novum.tv.testing.RecordingToastSink
@@ -1449,6 +1451,157 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun settingsPreselectConcreteTracksWithoutCreatingAnItemPreference() = runTest {
+        val prefs = newPrefsStore()
+        val settings = FakeSettingsRepository(AppSettings(versionStrategy = "hdr", audioLanguage = "jpn", subtitleLanguage = "zhdual"))
+        val hd = MediaVersionOption("hd", dynamicRange = "SDR")
+        val hdr = MediaVersionOption(
+            "hdr", dynamicRange = "HDR10",
+            audioTracks = listOf(MediaTrackOption("英语", "eng", default = true), MediaTrackOption("日语", "ja-JP")),
+            subtitleTracks = listOf(MediaTrackOption("繁體", "chi"), MediaTrackOption("简体", "chi"), MediaTrackOption("中英双语", "zh")),
+        )
+        val vm = DetailViewModel(
+            FakeDetailRepository(movieDetail().copy(versions = listOf(hd, hdr))), RecordingToastSink(), settings, prefs,
+            NoopNovumLogger, ApplicationProvider.getApplicationContext(), SavedStateHandle(mapOf("itemId" to "m1")),
+        )
+        advanceUntilIdle()
+        assertEquals(hdr, vm.state.value.currentVersion)
+        assertEquals(1, vm.state.value.selectedTrackIndex(subtitle = false))
+        assertEquals(2, vm.state.value.selectedTrackIndex(subtitle = true))
+        settings.update { it.copy(audioLanguage = "kor", subtitleLanguage = "chi") }
+        advanceUntilIdle()
+        assertEquals(0, vm.state.value.selectedTrackIndex(subtitle = false))
+        assertEquals(1, vm.state.value.selectedTrackIndex(subtitle = true))
+        settings.update { it.copy(subtitleEnabledByDefault = false) }
+        advanceUntilIdle()
+        assertEquals(SUBTITLES_OFF, vm.state.value.selectedTrackIndex(subtitle = true))
+        assertNull(vm.commitPlaybackSelection("m1"))
+        assertNull(prefs.get("m1"))
+    }
+
+    @Test
+    fun manualSelectionsOverrideOnlyTheirOwnDefaultsAndFallbackWhenTheTrackDisappears() {
+        val audio = listOf(MediaTrackOption("英语", "eng", rawLabel = "Original", channels = 2),
+            MediaTrackOption("英语 5.1", "eng", rawLabel = "Original", channels = 6))
+        val text = listOf(MediaTrackOption("日文", "jpn", rawLabel = "JP"), MediaTrackOption("英文", "eng", rawLabel = "EN"))
+        val version = MediaVersionOption("hd", dynamicRange = "SDR", audioTracks = audio, subtitleTracks = text)
+        val movie = movieDetail().copy(resumePositionMs = 10_000L, versions = listOf(version, MediaVersionOption("hdr", dynamicRange = "HDR")))
+        val saved = ItemPlaybackPrefsStore.ItemPrefs(
+            "m1", mediaSourceId = "hd",
+            audioTrack = ItemPlaybackPrefsStore.TrackRef("English", "en", "original", 6, formatId = "1"),
+            subtitleTrack = ItemPlaybackPrefsStore.TrackRef("English", "en", "EN", sourceId = "hd"),
+        )
+        val state = DetailUiState(detail = UiState.Success(movie), rememberedPrefs = saved,
+            versionStrategy = "hdr", subtitleLanguage = "jpn", subtitleEnabledByDefault = false)
+        assertEquals(version, state.currentVersion)
+        assertEquals(1, state.selectedTrackIndex(subtitle = false))
+        assertEquals(1, state.selectedTrackIndex(subtitle = true))
+        val wrongVersion = saved.copy(subtitleTrack = saved.subtitleTrack!!.copy(sourceId = "other"))
+        assertEquals(SUBTITLES_OFF, state.copy(rememberedPrefs = wrongVersion).selectedTrackIndex(true))
+        val enabled = state.copy(subtitleEnabledByDefault = true)
+        assertEquals(0, enabled.copy(rememberedPrefs = wrongVersion).selectedTrackIndex(true))
+        assertEquals(SUBTITLES_OFF, enabled.copy(rememberedPrefs = saved.copy(subtitleDisabled = true)).selectedTrackIndex(true))
+        assertEquals(0, enabled.copy(rememberedPrefs = saved.copy(audioTrack = saved.audioTrack!!.copy(channels = 8))).selectedTrackIndex(false))
+        assertEquals("hdr", state.copy(rememberedPrefs = saved.copy(mediaSourceId = "gone")).currentVersion?.sourceId)
+        assertEquals("hdr", state.copy(rememberedPrefs = saved.copy(itemId = "other")).currentVersion?.sourceId)
+    }
+
+    @Test
+    fun switchingBackToTheOtherVersionDiscardsUnplayedTrackChanges() = runTest {
+        val prefs = newPrefsStore()
+        val audio = listOf(MediaTrackOption("英语", "en", rawLabel = "EN"), MediaTrackOption("原声", "ja", rawLabel = "JP"))
+        val text = MediaTrackOption("简体", "zh", rawLabel = "简中")
+        val a = MediaVersionOption("a", audioTracks = audio, subtitleTracks = listOf(text))
+        val b = a.copy(sourceId = "b")
+        val movie = movieDetail().copy(versions = listOf(a, b), resumePositionMs = 15_000L)
+        prefs.update("m1", mediaSourceId = "b", subtitleDisabled = true,
+            audioTrack = ItemPlaybackPrefsStore.TrackRef("原声", "ja", "JP", sourceId = "b"))
+        val original = prefs.get("m1")
+        val vm = DetailViewModel(FakeDetailRepository(movie), RecordingToastSink(), FakeSettingsRepository(), prefs,
+            NoopNovumLogger, ApplicationProvider.getApplicationContext(), SavedStateHandle(mapOf("itemId" to "m1")))
+        advanceUntilIdle()
+        vm.preselectVersion("m1", "a")
+        vm.preselectTrack("m1", "a", subtitle = false, option = audio.first(), disabled = false)
+        vm.preselectTrack("m1", "a", subtitle = true, option = text, disabled = false)
+        assertEquals(0, vm.state.value.selectedTrackIndex(true))
+        vm.preselectVersion("m1", "b")
+        assertEquals(1, vm.state.value.selectedTrackIndex(false))
+        assertEquals(SUBTITLES_OFF, vm.state.value.selectedTrackIndex(true))
+        assertEquals("b", vm.commitPlaybackSelection("m1"))
+        advanceUntilIdle()
+        assertEquals(original, prefs.get("m1"))
+    }
+
+    @Test
+    fun turningSubtitlesOffBeforeSwitchingVersionsDoesNotEraseThePlayedVersionsTrack() = runTest {
+        val prefs = newPrefsStore()
+        val track = MediaTrackOption("简体", "zh", rawLabel = "简中")
+        val a = MediaVersionOption("a", subtitleTracks = listOf(track))
+        val b = a.copy(sourceId = "b")
+        val movie = movieDetail().copy(versions = listOf(a, b), resumePositionMs = 15_000L)
+        prefs.update("m1", mediaSourceId = "b",
+            subtitleTrack = ItemPlaybackPrefsStore.TrackRef("简体", "zh", "简中", sourceId = "b"))
+        val original = prefs.get("m1")
+        val vm = DetailViewModel(FakeDetailRepository(movie), RecordingToastSink(),
+            FakeSettingsRepository(AppSettings(subtitleEnabledByDefault = false)), prefs,
+            NoopNovumLogger, ApplicationProvider.getApplicationContext(), SavedStateHandle(mapOf("itemId" to "m1")))
+        advanceUntilIdle()
+        vm.preselectVersion("m1", "a")
+        vm.preselectTrack("m1", "a", subtitle = true, option = null, disabled = true)
+        assertEquals(SUBTITLES_OFF, vm.state.value.selectedTrackIndex(true))
+        vm.preselectVersion("m1", "b")
+        assertEquals(0, vm.state.value.selectedTrackIndex(true))
+        assertEquals("b", vm.commitPlaybackSelection("m1"))
+        advanceUntilIdle()
+        assertEquals(original, prefs.get("m1"))
+    }
+
+    @Test
+    fun returningFromPlayerRestoresManualSelectionBeforeTheNetworkRefreshFinishes() = runTest {
+        val prefs = newPrefsStore()
+        val deferred = CompletableDeferred<Unit>()
+        val audio = MediaTrackOption("英语", "eng", rawLabel = "English")
+        val version = MediaVersionOption("v", audioTracks = listOf(audio, audio),
+            subtitleTracks = listOf(MediaTrackOption("简体", "zh", rawLabel = "简中")))
+        val movie = movieDetail().copy(versions = listOf(version), resumePositionMs = 1234L)
+        val repository = object : FakeDetailRepository(movie) {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
+                if (detailCallCount > 0) deferred.await()
+                return super.detail(itemId)
+            }
+        }
+        val toast = RecordingToastSink()
+        val vm = DetailViewModel(repository, toast, FakeSettingsRepository(), prefs,
+            NoopNovumLogger, ApplicationProvider.getApplicationContext(), SavedStateHandle(mapOf("itemId" to "m1")))
+        vm.onResume()
+        advanceUntilIdle()
+        vm.preselectTrack("m1", "v", subtitle = false, option = audio, disabled = false)
+        vm.commitPlaybackSelection("m1")
+        assertNull("同名且无法区分的轨道不应写入记忆", prefs.get("m1"))
+        assertTrue(toast.texts.single().contains("请在播放时选择"))
+        prefs.update("m1", subtitleDisabled = true, danmuOffsetMs = 500L)
+        vm.onResume()
+        advanceUntilIdle()
+        assertEquals(SUBTITLES_OFF, vm.state.value.selectedTrackIndex(true))
+        vm.preselectTrack("m1", "v", subtitle = true, option = version.subtitleTracks.single(), disabled = false)
+        deferred.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(0, vm.state.value.selectedTrackIndex(true))
+        assertTrue(prefs.get("m1")!!.subtitleDisabled)
+        vm.commitPlaybackSelection("m1")
+        advanceUntilIdle()
+        val saved = checkNotNull(prefs.get("m1"))
+        assertFalse(saved.subtitleDisabled)
+        assertEquals("简中", saved.subtitleTrack?.rawLabel)
+        assertEquals(500L, saved.danmuOffsetMs)
+        vm.preselectTrack("m1", "v", subtitle = true, option = null, disabled = true)
+        vm.commitPlaybackSelection("m1")
+        advanceUntilIdle()
+        assertTrue(prefs.get("m1")!!.subtitleDisabled)
+        assertNull(prefs.get("m1")!!.subtitleTrack)
+    }
+
+    @Test
     fun rememberedVersionFollowsCurrentEpisode() = runTest {
         // 版本记忆是「按分集」存的（播放层按分集 id 读偏好）。详情页若按剧集 id 读，
         // 选过的版本永远不生效；同时切集后高亮必须跟着换集，而不是一直停在上一集。
@@ -1483,7 +1636,9 @@ class DetailViewModelTest {
         advanceUntilIdle()
         assertEquals("清选中回落锚点集版本", "src-b", vm.state.value.rememberedMediaSourceId)
 
-        vm.rememberVersion(targetId = "e1", sourceId = "src-c")
+        vm.preselectVersion(targetId = "e1", sourceId = "src-c")
+        assertEquals("预选未播放时保留上次记忆", "src-a", prefs.get("e1")?.mediaSourceId)
+        assertEquals("src-c", vm.commitPlaybackSelection("e1"))
         advanceUntilIdle()
         assertEquals("保存在浮层打开时对应的那集", "src-c", prefs.get("e1")?.mediaSourceId)
         assertEquals("保留最新播放目标的版本", "src-b", prefs.get("e2")?.mediaSourceId)

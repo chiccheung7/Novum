@@ -41,6 +41,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +91,8 @@ data class PlayerUiState(
     val nextEpisodeId: String? = null,
     /** 当前季分集列表（抽屉「选集」页数据）；电影/定位失败为空。 */
     val episodes: List<Episode> = emptyList(),
+    /** 「每次询问」换集时，按目标分集恢复仍然可用的手选版本。 */
+    val rememberedEpisodeVersions: Map<String, String> = emptyMap(),
     /** 当前播放条目的版本列表（电影或当前分集；抽屉「版本」页）。 */
     val versions: List<MediaVersionOption> = emptyList(),
     /** 当前播放的分集 id（抽屉选集页高亮当前集用）；电影为 null。 */
@@ -409,17 +412,21 @@ class PlayerViewModel @Inject constructor(
             )
         }
         if (isExternalCast) return
-        viewModelScope.launch {
-            runCatchingSuspend {
-                playbackPrefs.update(
-                    itemId = itemId,
-                    subtitleTrack = if (isText && !disabled) ref else null,
-                    audioTrack = if (!isText) ref else null,
-                    subtitleDisabled = if (isText) disabled else null,
-                    // 关闭字幕时把旧的手动轨一并清掉，下次开启回到语言偏好默认轨
-                    clearSubtitleTrack = isText && disabled,
-                )
-            }.onFailure { logger.w(TAG, "轨道记忆写入失败", it) }
+        persistManualSelection {
+            playbackPrefs.update(
+                itemId = itemId,
+                subtitleTrack = if (isText && !disabled) ref else null,
+                audioTrack = if (!isText) ref else null,
+                subtitleDisabled = if (isText) disabled else null,
+                clearSubtitleTrack = isText && disabled,
+            )
+        }
+    }
+
+    /** 刚选完轨道或版本就退出、换集，也要完成写入。切到 IO 之前先固定当前账号。 */
+    private fun persistManualSelection(write: suspend () -> Unit) {
+        appScope.launch(Dispatchers.Main.immediate, start = CoroutineStart.UNDISPATCHED) {
+            runCatchingSuspend { write() }.onFailure { logger.w(TAG, "播放选择写入失败", it) }
         }
     }
 
@@ -927,13 +934,32 @@ class PlayerViewModel @Inject constructor(
         currentCoroutineContext().ensureActive()
         val position = episodes.indexOfFirst { it.id == detail.id }
         if (position < 0) return
+        // 分集列表单独加载，和记忆一起交给界面，避免版本弹窗先聚焦首行再跳走。
+        val rememberedVersions = buildMap {
+            if (!observedSettings.filterNotNull().first().versionStrategy.equals(ASK_STRATEGY, true)) return@buildMap
+            for (episode in episodes) {
+                if (episode.id == itemId || episode.versions.size < 2) continue
+                val saved = runCatchingSuspend { playbackPrefs.get(episode.id) }.getOrNull()?.mediaSourceId ?: continue
+                if (episode.versions.any { it.sourceId == saved }) put(episode.id, saved)
+            }
+        }
+        currentCoroutineContext().ensureActive()
         _state.update {
             it.copy(
                 nextEpisodeId = episodes.getOrNull(position + 1)?.id,
                 episodes = episodes,
+                rememberedEpisodeVersions = rememberedVersions,
                 currentEpisodeId = detail.id,
             )
         }
+    }
+
+    /** 仅从换集版本列表的确认动作调用。自动连播和房间导航都不经过此处。 */
+    internal fun rememberEpisodeVersion(episodeId: String, sourceId: String) {
+        if (isExternalCast || episodeId == itemId || sourceId.isBlank()) return
+        val episode = _state.value.episodes.firstOrNull { it.id == episodeId } ?: return
+        if (episode.versions.none { it.sourceId == sourceId }) return
+        persistManualSelection { playbackPrefs.update(itemId = episodeId, mediaSourceId = sourceId) }
     }
 
     /**
@@ -974,6 +1000,7 @@ class PlayerViewModel @Inject constructor(
         sourceId: String,
         positionMs: Long,
         activePlan: PlaybackPlan? = null,
+        rememberSelection: Boolean = true,
         currentPositionMs: (() -> Long?)? = null,
     ) {
         if (isExternalCast) return
@@ -990,26 +1017,28 @@ class PlayerViewModel @Inject constructor(
                     // supplies its own room position and never samples the outgoing local clock.
                     val resumeAt = currentPositionMs?.invoke()?.coerceAtLeast(0L) ?: position
                     val next = if (resumeAt == position) result.value else result.value.copy(startPositionMs = resumeAt)
-                    requestedMediaSourceId = next.mediaSourceId ?: sourceId
+                    val resolvedId = next.mediaSourceId ?: sourceId
+                    requestedMediaSourceId = resolvedId
                     method = next.method
                     playSessionId = next.playSessionId
                     planFileName = next.fileName
-                    val prefs = (_state.value.rememberedPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId))
-                        .copy(mediaSourceId = requestedMediaSourceId)
+                    val previousPrefs = _state.value.rememberedPrefs
+                    val prefs = if (rememberSelection) {
+                        (previousPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId)).copy(mediaSourceId = resolvedId)
+                    } else previousPrefs
                     _state.update { it.copy(
                         plan = UiState.Success(next), subtitle = next.method.label(appContext),
                         versionSwitching = false,
                         playbackAttempt = it.playbackAttempt + 1, rememberedPrefs = prefs,
                     ) }
-                    startDanmu(next.fileName, prefs.danmuEpisodeId)
+                    startDanmu(next.fileName, prefs?.danmuEpisodeId)
                     if (previous.playSessionId != next.playSessionId) {
                         appScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             reporter.reportStopped(itemId, resumeAt, previous.method, previous.playSessionId)
                         }
                     }
-                    viewModelScope.launch {
-                        runCatchingSuspend { playbackPrefs.update(itemId = itemId, mediaSourceId = requestedMediaSourceId) }
-                            .onFailure { logger.w(TAG, "播放版本记忆写入失败", it) }
+                    if (rememberSelection) persistManualSelection {
+                        playbackPrefs.update(itemId = itemId, mediaSourceId = resolvedId)
                     }
                 }
                 is NovumResult.Failure -> _state.update {
