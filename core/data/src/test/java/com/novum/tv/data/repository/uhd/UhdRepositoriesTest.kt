@@ -17,6 +17,7 @@ import com.novum.tv.data.remote.uhd.UhdNowClient
 import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.model.preferredVersion
 import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopNovumLogger
@@ -518,6 +519,101 @@ class UhdRepositoriesTest {
         }
         report.await()
         assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/playback/stopped") })
+    }
+
+    @Test fun dolbyStrategyRecognizesVideoRangeAndEncodingWithoutMatchingDvdOrAudio() = runBlocking {
+        val item = UhdMediaId.encode("episode", "episode-raw")
+        suspend fun selected(range: String, encoding: String = "hevc", strategy: String = "dolby", requested: String? = null): String? {
+            val fixture = Fixture { request -> when {
+                request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
+                request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+                request.url.encodedPath.endsWith("/assets") -> """{"videos":[
+                    {"asset_id":"default","episode_id":"episode-raw","video_range":"SDR","name":"DV.mkv","play_url":"/play/default"},
+                    {"asset_id":"hdr","episode_id":"episode-raw","video_range":"HDR10","play_url":"/play/hdr"},
+                    {"asset_id":"candidate","episode_id":"episode-raw","video_range":"$range","encoding":"$encoding","play_url":"/play/other"}
+                ],"subtitles":[]}"""
+                else -> error("Unexpected playback endpoint")
+            } }
+            val repository = fixture.playback(AppSettings(versionStrategy = strategy))
+            val plan = (repository.plan(item, mediaSourceId = requested) as NovumResult.Success).value
+            val versions = (fixture.media().episodeVersions(item) as NovumResult.Success).value
+            assertEquals(plan.mediaSourceId, versions.preferredVersion(strategy, requested)?.sourceId)
+            return plan.mediaSourceId
+        }
+        for (range in listOf("DOVI", "DoViWithHDR10", "Dolby Vision", "dolby_vision", "DV", "DV_HDR10")) {
+            assertEquals(range, "candidate", selected(range))
+        }
+        assertEquals("candidate", selected("HDR10", encoding = "dvh1.08.06"))
+        assertEquals("default", selected("DVD"))
+        assertEquals("default", selected("Dolby Atmos"))
+        assertEquals("hdr", selected("DOVI", requested = "hdr"))
+        assertEquals("hdr", selected("DOVI", strategy = "hdr"))
+    }
+
+    @Test fun uhdVersionPreviewKeepsRawRatePrecisionAndServerOrderWhenRatesAreMissing() {
+        fun version(id: String, bps: Long, bytes: Long) = Json.parseToJsonElement(
+            """{"asset_id":"$id","video_bit_rate":$bps,"file_size":$bytes,"duration":120}""",
+        ).jsonObject.version()
+        val slow = version("slow", 12_000_001L, 500_000_000L)
+        val fast = version("fast", 12_000_002L, 200_000_000L)
+        assertEquals(slow.bitrate, fast.bitrate)
+        assertEquals(fast, listOf(slow, fast).preferredVersion("bitrate", "gone"))
+        val noRates = listOf(version("a", 0, 100), version("b", 0, 1000))
+        assertEquals("a", noRates.preferredVersion("bitrate", null)?.sourceId)
+    }
+
+    @Test fun requestedEpisodeVersionsUseOnlyAssetsAndMatchThePlayersSidecars() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/episodes/episode-raw/assets") -> """{"videos":[
+                {"asset_id":"other","episode_id":"other-episode"},
+                {"asset_id":"sd","episode_id":"episode-raw","play_url":"/play/sd",
+                    "audio_tracks":[{"index":1,"language":"chi","channels":2}]},
+                {"asset_id":"4k","episode_id":"episode-raw","play_url":"/play/4k",
+                    "audio_tracks":[{"index":1,"title":"Original","language":"eng","channels":6,"codec_name":"eac3","is_default":true}],
+                    "subtitle_tracks":[{"index":2,"title":"简体","language":"zh"}]}
+            ],"subtitles":[
+                {"asset_id":"a","format":"ASS","languages":["chi"],"display_name":"双语","name":"other.ass","play_url":"/sidecar/a"},
+                {"asset_id":"b","format":"srt","languages":["en"],"name":"/files/English.srt","play_url":"/sidecar/b"},
+                {"asset_id":"c","format":"vtt","languages":["fr"],"play_url":"/sidecar/c"},
+                {"asset_id":"d","format":"xml","episode_id":"episode-raw","name":"XML","play_url":"/sidecar/d"},
+                {"asset_id":"unusable","format":"zip","play_url":"/sidecar/unusable"},
+                {"asset_id":"missing-url","format":"srt"},
+                {"asset_id":"unrelated","episode_id":"other-episode","format":"ass","play_url":"/sidecar/other"}
+            ]}"""
+            request.url.encodedPath.endsWith("/domains") -> """[{"id":"line","domain":"https://access.example","name":"Line","sort_order":0}]"""
+            request.url.encodedPath.endsWith("/resolve") -> """{"domain":"https://delivery.example"}"""
+            else -> error("Unexpected episode metadata request")
+        } }
+        val item = UhdMediaId.encode("episode", "episode-raw")
+        val versions = (fixture.provider().episodeVersions(item) as NovumResult.Success).value
+        assertEquals("/api/v1/stream/episodes/episode-raw/assets", fixture.requests.single().url.encodedPath)
+        assertEquals(listOf("sd", "4k"), versions.map { it.sourceId })
+        val (sd, uhd) = versions
+        assertEquals("", sd.audioTracks.single().rawLabel)
+        assertEquals(2, sd.audioTracks.single().channels)
+        assertEquals("Original", uhd.audioTracks.single().rawLabel)
+        assertEquals("eng", uhd.audioTracks.single().language)
+        assertEquals(6, uhd.audioTracks.single().channels)
+        assertTrue(uhd.audioTracks.single().default)
+        assertEquals(listOf("双语", "English.srt", "fr", "XML"), sd.subtitleTracks.map { it.label })
+        assertEquals("简体", uhd.subtitleTracks.first().rawLabel)
+        assertEquals(sd.subtitleTracks, uhd.subtitleTracks.drop(1))
+        assertFalse(versions.toString().contains("/sidecar/"))
+        assertFalse(versions.toString().contains("/files/"))
+        val plan = (fixture.playback().plan(item, mediaSourceId = "4k") as NovumResult.Success).value
+        assertEquals(listOf("text/x-ssa", "application/x-subrip", "text/vtt", "application/ttml+xml"), plan.subtitles.map { it.mimeType })
+        assertEquals(plan.subtitles.map { it.label.orEmpty() }, sd.subtitleTracks.map { it.rawLabel })
+        assertEquals(plan.subtitles.map { it.language }, sd.subtitleTracks.map { it.language })
+    }
+
+    @Test fun episodeVersionLookupsNeverUseAnUnrelatedProvider() = runBlocking {
+        val fixture = Fixture { error("No remote lookup expected") }
+        val provider = fixture.provider()
+        assertTrue(provider.episodeVersions("emby-id") is NovumResult.Failure)
+        fixture.sessions.update(Session("https://emby.example", "token", "user", "", "", "device"))
+        assertTrue(provider.episodeVersions(UhdMediaId.encode("episode", "episode-raw")) is NovumResult.Failure)
+        assertTrue((provider.episodeVersions("emby-id") as NovumResult.Success).value.isEmpty())
+        assertTrue(fixture.requests.isEmpty())
     }
 
     @Test fun episodePlaybackRejectsAssetsWithoutTheExactEpisodeId() = runBlocking {

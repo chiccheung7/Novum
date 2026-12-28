@@ -19,6 +19,7 @@ import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.PlayMethod
@@ -1044,6 +1045,53 @@ class PlayerViewModelPlanReloadTest {
 
 
     @Test
+    fun earlierSeekStepWritesCannotRewindTheLatestPreviewOrTheLiveControls() = runTest {
+        for (back in listOf(true, false)) {
+            val store = FakeSettingsRepository(AppSettings(seekBackStepSeconds = 5, seekForwardStepSeconds = 5))
+            val first = CompletableDeferred<Unit>()
+            val second = CompletableDeferred<Unit>()
+            val settings = object : SettingsRepository by store {
+                private var saves = 0
+                override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                    if (++saves == 1) first.await() else second.await()
+                    store.update(transform)
+                }
+            }
+            val playback = RecordingPlaybackRepository()
+            val vm = viewModel(playback, settings)
+            advanceUntilIdle()
+            val change = if (back) vm::setSeekBackStepSeconds else vm::setSeekForwardStepSeconds
+            change(10)
+            runCurrent()
+            change(15)
+            runCurrent()
+            first.complete(Unit)
+            runCurrent()
+            fun assertSteps(backSeconds: Int, forwardSeconds: Int) {
+                val state = vm.state.value
+                assertEquals(backSeconds, state.seekBackStepSeconds)
+                assertEquals(forwardSeconds, state.seekForwardStepSeconds)
+                assertEquals(backSeconds, state.playbackSettings.seekBackStepSeconds)
+                assertEquals(forwardSeconds, state.playbackSettings.seekForwardStepSeconds)
+            }
+            if (back) assertSteps(15, 5) else assertSteps(5, 15)
+            // 反方向的全局修改仍应实时生效。
+            store.update { if (back) it.copy(seekForwardStepSeconds = 30) else it.copy(seekBackStepSeconds = 30) }
+            runCurrent()
+            if (back) assertSteps(15, 30) else assertSteps(30, 15)
+            second.complete(Unit)
+            advanceUntilIdle()
+            val saved = store.settings.first()
+            assertEquals(15, if (back) saved.seekBackStepSeconds else saved.seekForwardStepSeconds)
+            assertSteps(saved.seekBackStepSeconds, saved.seekForwardStepSeconds)
+            store.update { it.copy(seekBackStepSeconds = 60, seekForwardStepSeconds = 60) }
+            advanceUntilIdle()
+            assertSteps(60, 60)
+            assertEquals(1, playback.calls.size)
+        }
+    }
+
+    @Test
     fun independentSeekStepsDoNotRevertWhenReloadReadsAnOlderSnapshot() = runTest {
         val vm = viewModel(RecordingPlaybackRepository(), StaleSettingsRepository(playbackSpeed = 1f))
         advanceUntilIdle()
@@ -1242,6 +1290,27 @@ class PlayerViewModelPlanReloadTest {
         assertEquals(30_000L, playback.calls.last().startPositionMs)
     }
 
+
+    @Test
+    fun unavailableRememberedVersionFallsBackButExplicitVersionIsStillRequested() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update(ITEM_ID, mediaSourceId = "old")
+        val media = object : MediaRepository by EmptyMediaRepository {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
+                val item = (resumedMedia(0L).detail(itemId) as NovumResult.Success).value
+                return NovumResult.Success(item.copy(versions = listOf(MediaVersionOption("available"))))
+            }
+        }
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "available"))
+        val settings = FakeSettingsRepository()
+        viewModel(playback, settings, playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        assertNull(playback.calls.single().mediaSourceId)
+
+        viewModel(playback, settings, mediaSourceId = "old", playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        assertEquals("old", playback.calls.last().mediaSourceId)
+    }
 
     @Test
     fun loadAndLineRetryPreservePositionAndSelectedVersion() = runTest {

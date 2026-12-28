@@ -182,6 +182,9 @@ class PlayerViewModel @Inject constructor(
 
     private val _state = MutableStateFlow(PlayerUiState(offloadCapable = audioPassthroughAvailable))
     private val observedSettings = MutableStateFlow<AppSettings?>(null)
+    // DataStore 按顺序提交。最新一步尚在写入时，上一档的回流不能覆盖遥控器预览。
+    private var seekBackSave: Job? = null
+    private var seekForwardSave: Job? = null
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
     /** 绑定进入播放页时的服务端/账号，离场后的排队上报不能改投新登录会话。 */
@@ -337,7 +340,7 @@ class PlayerViewModel @Inject constructor(
     fun setSeekBackStepSeconds(seconds: Int) {
         val value = seconds.clampedSeekStepSeconds()
         _state.update { it.copy(seekBackStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekBackStepSeconds = value)) }
-        viewModelScope.launch {
+        seekBackSave = viewModelScope.launch {
             runCatchingSuspend {
                 settings.update { it.copy(seekBackStepSeconds = value) }
             }.onFailure { logger.w(TAG, "快退步长偏好写入失败", it) }
@@ -348,7 +351,7 @@ class PlayerViewModel @Inject constructor(
     fun setSeekForwardStepSeconds(seconds: Int) {
         val value = seconds.clampedSeekStepSeconds()
         _state.update { it.copy(seekForwardStepSeconds = value, playbackSettings = it.playbackSettings.copy(seekForwardStepSeconds = value)) }
-        viewModelScope.launch {
+        seekForwardSave = viewModelScope.launch {
             runCatchingSuspend {
                 settings.update { it.copy(seekForwardStepSeconds = value) }
             }.onFailure { logger.w(TAG, "快进步长偏好写入失败", it) }
@@ -676,8 +679,8 @@ class PlayerViewModel @Inject constructor(
         val previous = observedSettings.value
         val back = value.seekBackStepSeconds.clampedSeekStepSeconds()
         val forward = value.seekForwardStepSeconds.clampedSeekStepSeconds()
-        val backChanged = previous?.seekBackStepSeconds?.clampedSeekStepSeconds() != back
-        val forwardChanged = previous?.seekForwardStepSeconds?.clampedSeekStepSeconds() != forward
+        val backChanged = seekBackSave?.isActive != true && previous?.seekBackStepSeconds?.clampedSeekStepSeconds() != back
+        val forwardChanged = seekForwardSave?.isActive != true && previous?.seekForwardStepSeconds?.clampedSeekStepSeconds() != forward
         if (previous == null || backChanged || forwardChanged || previous.parallelBuffering != value.parallelBuffering ||
             previous.autoSkipMarkers != value.autoSkipMarkers
         ) {
@@ -782,7 +785,11 @@ class PlayerViewModel @Inject constructor(
                     else -> resumeMs
                 }
             // 本次播放已生效的版本优先；路由与条目记忆只决定首次起播版本。
-            val versionId = requestedMediaSourceId ?: routeMediaSourceId ?: remembered?.mediaSourceId
+            val savedVersion = remembered?.mediaSourceId?.takeIf { id ->
+                val versions = detail?.versions.orEmpty()
+                versions.isEmpty() || versions.any { it.sourceId == id }
+            }
+            val versionId = requestedMediaSourceId ?: routeMediaSourceId ?: savedVersion
             requestedMediaSourceId = versionId
             val planResult = playback.plan(
                 itemId = itemId,

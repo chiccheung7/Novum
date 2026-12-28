@@ -24,10 +24,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -247,6 +249,8 @@ internal fun PlayerSettingsDrawer(
     val windowWidth = LocalWindowInfo.current.containerSize.width
     val viewportWidth = with(LocalDensity.current) { windowWidth.toDp() }
     val drawerWidth = (viewportWidth * .42f).coerceAtMost(DRAWER_MAX_WIDTH)
+    // 抽屉关闭时结束本次选集浏览，退出动画未完成就重开也应创建新的列表。
+    val episodeOpening = if (visible) remember { Any() } else null
     AnimatedVisibility(
         visible = visible,
         enter = slideInHorizontally(tween(DRAWER_ANIM_MS)) { it },
@@ -270,7 +274,17 @@ internal fun PlayerSettingsDrawer(
         val tabRowScroll = rememberScrollState()
         // 内容区独立滚动：标题与 tab 固定在上方，翻到列表底部也能直接切 tab
         val contentScroll = rememberScrollState()
-        val contentList = rememberLazyListState()
+        val playingIndex = if (currentTab == DrawerTab.Episodes) {
+            remember(episodes, currentEpisodeId) { episodes.indexOfFirst { it.id == currentEpisodeId } }
+        } else -1
+        val contentList = if (currentTab == DrawerTab.Episodes) {
+            // 退出时保留最后一帧的位置。重开、切回选集或分集迟到时直接从当前集布局。
+            var previousOpening by remember { mutableStateOf(episodeOpening) }
+            if (episodeOpening != null) SideEffect { previousOpening = episodeOpening }
+            remember(episodeOpening ?: previousOpening, currentEpisodeId, playingIndex) {
+                LazyListState(playingIndex.coerceAtLeast(0))
+            }
+        } else rememberLazyListState()
         val lazyContent = currentTab == DrawerTab.Episodes || currentTab == DrawerTab.Danmaku
         var manualDanmuSearch by remember { mutableStateOf(false) }
         BackHandler(enabled = visible, onBack = onClose)
@@ -282,15 +296,9 @@ internal fun PlayerSettingsDrawer(
         // Remove the request while exiting so a delayed retry cannot steal focus
         // from the controls. Reopening starts a fresh bounded focus hand-off.
         if (visible) NovumInitialFocus(tabFocus, key = initialTab)
-        // 切 tab 内容整页换掉：滚动位置必须归零，否则从长列表底部切到短内容会停在半截
-        LaunchedEffect(currentTab, currentEpisodeId) {
-            if (lazyContent) {
-                contentList.scrollToItem(if (currentTab == DrawerTab.Episodes) {
-                    episodes.indexOfFirst { it.id == currentEpisodeId }.coerceAtLeast(0)
-                } else 0)
-            } else {
-                contentScroll.scrollTo(0)
-            }
+        val playingEpisodeFocus = remember(currentEpisodeId) { FocusRequester() }
+        if (currentTab != DrawerTab.Episodes) LaunchedEffect(currentTab, currentEpisodeId) {
+            if (lazyContent) contentList.scrollToItem(0) else contentScroll.scrollTo(0)
         }
         LaunchedEffect(versions.size) {
             if (versions.size <= 1 && currentTab == DrawerTab.Versions) {
@@ -393,6 +401,14 @@ internal fun PlayerSettingsDrawer(
                                 selected = tab == currentTab,
                                 onClick = { currentTab = tab },
                                 focusRequester = tabFocus.takeIf { tab == initialTab },
+                                // 季末无法把当前集滚到首行。仅在它可见时直达，避免指向已卸载的行。
+                                modifier = if (tab == DrawerTab.Episodes && playingIndex >= 0) {
+                                    Modifier.focusProperties {
+                                        if (contentList.layoutInfo.visibleItemsInfo.any { it.key == currentEpisodeId }) {
+                                            down = playingEpisodeFocus
+                                        }
+                                    }
+                                } else Modifier,
                             )
                         }
                     }
@@ -413,7 +429,7 @@ internal fun PlayerSettingsDrawer(
                         if (currentTab == DrawerTab.Episodes) {
                             if (episodes.isEmpty()) item("episodes-empty") { HintRow(stringResource(R.string.player_drawer_no_episodes)) }
                             items(episodes, key = { it.id }, contentType = { "episode" }) { episode ->
-                                EpisodeDrawerRow(episode, currentEpisodeId, onSelectEpisode)
+                                EpisodeDrawerRow(episode, currentEpisodeId, playingEpisodeFocus, onSelectEpisode)
                             }
                         } else {
                             danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualDanmuSearch,
@@ -520,14 +536,16 @@ internal fun PlayerSettingsDrawer(
  *
  * 集简介已独立成「简介」页，这里只留列表——长简介不再把选集挤到屏幕外。
  *
- * @param episodes 当前季分集；空 = 电影/分集列表不可用，给空态提示。
+ * @param episode 当前行的分集。
  * @param currentEpisodeId 当前播放分集 id。
+ * @param playingEpisodeFocus 选集页签按下时直达当前集。
  * @param onSelectEpisode 选中某集（外部换集）。
  */
 @Composable
 private fun EpisodeDrawerRow(
     episode: Episode,
     currentEpisodeId: String?,
+    playingEpisodeFocus: FocusRequester,
     onSelectEpisode: (String) -> Unit,
 ) {
     val runtime = episode.runtimeMinutes
@@ -544,6 +562,7 @@ private fun EpisodeDrawerRow(
         label = drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
         value = value,
         selected = episode.id == currentEpisodeId,
+        focusRequester = playingEpisodeFocus.takeIf { episode.id == currentEpisodeId },
         played = episode.played,
         onClick = { onSelectEpisode(episode.id) },
     )

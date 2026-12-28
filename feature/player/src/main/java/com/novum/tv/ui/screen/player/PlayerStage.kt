@@ -1003,8 +1003,9 @@ internal fun PlayerStage(
             PlayerOsdMenuPage.Subtitles, PlayerOsdMenuPage.Audio -> {
                 val text = state.page == PlayerOsdMenuPage.Subtitles
                 val tracks = if (text) textTracks.takeIf { list -> list.any { it.id != TEXT_OFF_ID } }.orEmpty() else audioTracks
-                val rows = tracks.map { option ->
-                    PlayerOsdMenuOption(option.label, option.codec, option.selected, option.supported, key = option.id) {
+                val trackKeys = remember(tracks) { osdTrackKeys(tracks) }
+                val rows = tracks.mapIndexed { index, option ->
+                    PlayerOsdMenuOption(option.label, option.codec, option.selected, option.supported, key = trackKeys[index]) {
                         if (selectManualTrack(player, option, text) { onRememberTrack(option, text) }) closeMenu()
                     }
                 }.toMutableList()

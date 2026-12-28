@@ -142,7 +142,7 @@ class SettingsScreenLayoutTest {
         composeRule.onNode(hasText("字幕与弹幕") and hasClickAction()).assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.onNodeWithContentDescription("默认开启字幕").assertIsFocused()
-            .performKeyInput { repeat(10) { pressKey(Key.DirectionDown) } }
+            .performKeyInput { repeat(9) { pressKey(Key.DirectionDown) } }
         composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
         assertHeaderFixed()
         composeRule.onNodeWithContentDescription("密度").performKeyInput { pressKey(Key.DirectionLeft) }
@@ -195,7 +195,7 @@ class SettingsScreenLayoutTest {
             }
         composeRule.onNodeWithContentDescription("弹幕开关").assertIsFocused().assertIsDisplayed()
         composeRule.onNodeWithContentDescription("弹幕开关").performKeyInput {
-            repeat(9) { pressKey(Key.DirectionDown) }
+            repeat(8) { pressKey(Key.DirectionDown) }
         }
         composeRule.onNodeWithContentDescription("密度").assertIsFocused().assertIsDisplayed()
         fun assertFullyVisible(label: String) {
@@ -206,7 +206,7 @@ class SettingsScreenLayoutTest {
         // The page identity remains visible at the end of a long settings list.
         composeRule.onNodeWithText("字幕与弹幕").assertIsSelected()
         savePreview("settings-subtitles-danmaku.png")
-        composeRule.onNodeWithContentDescription("密度").performKeyInput { repeat(10) { pressKey(Key.DirectionUp) } }
+        composeRule.onNodeWithContentDescription("密度").performKeyInput { repeat(9) { pressKey(Key.DirectionUp) } }
         composeRule.onNodeWithContentDescription("默认开启字幕").assertIsFocused()
         assertFullyVisible("默认开启字幕")
         composeRule.onNodeWithText("首选字幕语言").performScrollTo().assertIsDisplayed()
@@ -539,6 +539,33 @@ class SettingsScreenLayoutTest {
         switch.assertIsFocused()
         composeRule.onAllNodesWithContentDescription("多线程缓冲").assertCountEquals(0)
         composeRule.onAllNodesWithText("自动联播").assertCountEquals(0)
+    }
+
+    @Test
+    fun audioLanguageLivesInPlaybackAndKeepsLegacyChineseIndependentOfSubtitleScripts() {
+        showSettings(AppSettings(audioLanguage = "zht", subtitleLanguage = "chi"), startSection = "播放设置")
+        composeRule.onNodeWithContentDescription("首选字幕语言").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("优先视频质量")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        val audio = composeRule.onNodeWithContentDescription("首选音频语言").assertIsFocused()
+        assertEquals("中文", audio.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        audio.performKeyInput { pressKey(Key.DirectionCenter) }
+        fun option(label: String) = composeRule.onNode(hasText(label) and hasAnyAncestor(isDialog()))
+        listOf("默认", "中文", "英语", "日语", "韩语").forEach { option(it).assertExists() }
+        listOf("简体中文", "繁体中文", "中英双语").forEach { option(it).assertDoesNotExist() }
+        option("中文").assertIsSelected()
+        option("日语").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.waitForIdle()
+        assertEquals("日语", audio.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+
+        selectSection("字幕与弹幕")
+        composeRule.onNodeWithContentDescription("首选音频语言").assertDoesNotExist()
+        val subtitle = composeRule.onNodeWithContentDescription("首选字幕语言")
+        assertEquals("简体中文", subtitle.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        subtitle.performSemanticsAction(SemanticsActions.OnClick)
+        listOf("简体中文", "繁体中文", "中英双语").forEach { option(it).assertExists() }
+        option("中文").assertDoesNotExist()
     }
 
     @Test

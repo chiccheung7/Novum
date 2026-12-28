@@ -115,6 +115,35 @@ class PlayerOsdMenuRestoreTest {
         assertEquals(0, initialOsdOption(rows, null, 0))
     }
 
+    @Test fun missingAndDuplicateTrackIdsProduceUniqueKeysAndKeepDistinctSubtitleLabelsStable() {
+        val first = TrackOption("1:0", "简体", selected = true)
+        val second = TrackOption("1:1", "繁体", selected = false, formatId = " ")
+        val original = osdTrackKeys(listOf(first, second))
+        val reversed = osdTrackKeys(listOf(second.copy(id = "2:0"), first.copy(id = "2:1")))
+        assertEquals(original.reversed(), reversed)
+        for (id in listOf(null, "", "reused")) {
+            val identical = listOf(first.copy(formatId = id), first.copy(id = "2:0", formatId = id))
+            assertEquals(2, osdTrackKeys(identical).distinct().size)
+        }
+    }
+
+    @Test fun reusedFormatIdDoesNotTransferFocusOrRenameAnExistingTrack() {
+        val off = TrackOption(TEXT_OFF_ID, "关闭字幕", selected = false)
+        val first = TrackOption("1:0", "简体", selected = true, formatId = "0")
+        val second = first.copy(id = "1:1", label = "繁体", selected = false)
+        val original = osdTrackKeys(listOf(off, first))
+        val appended = osdTrackKeys(listOf(off, first, second))
+        assertEquals(TEXT_OFF_ID, original.first())
+        assertEquals(original, appended.take(2))
+        assertEquals(3, appended.distinct().size)
+        assertEquals(appended.drop(1).reversed(), osdTrackKeys(listOf(
+            second.copy(id = "2:0", selected = true), first.copy(id = "2:1", selected = false),
+        )))
+        val identical = osdTrackKeys(listOf(first, first.copy(id = "1:1")))
+        assertEquals(original.last(), identical.first())
+        assertEquals(identical, osdTrackKeys(listOf(second, first.copy(id = "2:1"), first.copy(id = "2:2"))).drop(1))
+    }
+
     @Test fun scrollingIntoAChildAndBackKeepsTheSameVisibleRowAndRemotePosition() {
         val state = mutableStateOf(PlayerOsdMenuState(ControlItem.More, PlayerOsdMenuPage.Episodes))
         val loading = mutableStateOf(false)

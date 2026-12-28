@@ -34,6 +34,7 @@ class ProviderMediaRepository @Inject constructor(
     override suspend fun searchPersons(query: String, limit: Int) = target.searchPersons(query, limit)
     override suspend fun seasons(seriesId: String) = item(seriesId) { it.seasons(seriesId) }
     override suspend fun episodes(seriesId: String, seasonId: String?) = item(seriesId, seasonId) { it.episodes(seriesId, seasonId) }
+    override suspend fun episodeVersions(episodeId: String) = item(episodeId) { it.episodeVersions(episodeId) }
     override suspend fun seriesNextUp(seriesId: String) = item(seriesId) { it.seriesNextUp(seriesId) }
     override suspend fun seasonCast(seriesId: String, seasonId: String) = item(seriesId, seasonId) { it.seasonCast(seriesId, seasonId) }
     override suspend fun setFavorite(itemId: String, favorite: Boolean) = item(itemId) { it.setFavorite(itemId, favorite) }

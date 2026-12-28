@@ -98,6 +98,36 @@ class PlayerOsdTrackSelectionTest {
         }
     }
 
+    @Test fun insertedTrackReusingTheFocusedFormatIdKeepsFocusAndSelectsTheNewIndex() = withStage { player ->
+        openTool("音轨")
+        compose.onNodeWithText("原声").assertIsFocused()
+            .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)))
+        settle()
+        compose.onNodeWithText("导演评论").assertIsFocused()
+        compose.runOnIdle {
+            player.replaceAudio("配音", "原声", "导演评论") { if (it == "配音") "导演评论" else it }
+        }
+        settle()
+        compose.onNodeWithText("导演评论").assertIsDisplayed().assertIsFocused()
+        choose("导演评论", "音轨")
+        compose.runOnIdle {
+            assertEquals(listOf(2), player.trackSelectionParameters.overrides[player.audio]?.trackIndices)
+            assertEquals(listOf("0:2" to false), remembered)
+        }
+    }
+
+    @Test fun removingTheFocusedTrackReturnsToTheActiveOneWithoutMakingASelection() = withStage { player ->
+        openTool("音轨")
+        compose.onNodeWithText("原声").assertIsFocused()
+            .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)))
+        settle()
+        compose.onNodeWithText("导演评论").assertIsFocused()
+        compose.runOnIdle { player.replaceAudio("原声") }
+        settle()
+        compose.onNodeWithText("原声").assertIsSelected().assertIsFocused()
+        assertTrue(remembered.isEmpty())
+    }
+
     @Test fun versionAndDanmakuToolsDispatchOnlyTheChosenAction() = withStage {
         openTool("版本")
         compose.onNodeWithText("测试作品 · 1080p").assertIsFocused()
@@ -310,11 +340,20 @@ class PlayerOsdTrackSelectionTest {
 
     /** Publish the selected formats from the real Media3 overrides, without starting network I/O. */
     private class TrackPlayer(base: Player) : ForwardingPlayer(base) {
-        val audio = TrackGroup("audio", format("原声", MimeTypes.AUDIO_AAC), format("导演评论", MimeTypes.AUDIO_AC3))
+        var audio = TrackGroup("audio", format("原声", MimeTypes.AUDIO_AAC), format("导演评论", MimeTypes.AUDIO_AC3))
+            private set
         val text = TrackGroup("text", format("简体中文", MimeTypes.APPLICATION_SUBRIP),
             format("中英双语", MimeTypes.APPLICATION_SUBRIP))
         private val listeners = mutableSetOf<Player.Listener>()
         private var params = TrackSelectionParameters.Builder().build()
+
+        fun replaceAudio(vararg labels: String, formatId: (String) -> String = { it }) {
+            audio = TrackGroup("audio", *labels.map {
+                format(it, if (it == "导演评论") MimeTypes.AUDIO_AC3 else MimeTypes.AUDIO_AAC, formatId(it))
+            }.toTypedArray())
+            val updated = currentTracks
+            listeners.toList().forEach { it.onTracksChanged(updated) }
+        }
 
         override fun getCurrentTracks() = Tracks(listOf(audio, text).map { group ->
             val selected = params.overrides[group]?.trackIndices?.firstOrNull() ?: 0
@@ -332,6 +371,7 @@ class PlayerOsdTrackSelectionTest {
         override fun addListener(listener: Player.Listener) { listeners.add(listener); super.addListener(listener) }
         override fun removeListener(listener: Player.Listener) { listeners.remove(listener); super.removeListener(listener) }
 
-        private fun format(label: String, mime: String) = Format.Builder().setSampleMimeType(mime).setLabel(label).build()
+        private fun format(label: String, mime: String, id: String = label) =
+            Format.Builder().setId(id).setSampleMimeType(mime).setLabel(label).build()
     }
 }

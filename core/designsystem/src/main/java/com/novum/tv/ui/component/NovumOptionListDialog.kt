@@ -2,6 +2,7 @@ package com.novum.tv.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -106,7 +107,7 @@ fun NovumOptionListDialog(
             // 异步选项到达、选中项改变或长按松开后，目标挂载完成才抓焦。
             NovumInitialFocus(rowFocuses[requestedFocusIndex], key = requestedFocusIndex to options[requestedFocusIndex])
         }
-        Column(modifier = Modifier.novumDialogPanel(width).padding(vertical = 12.dp)) {
+        OptionDialogPanel(width) {
             NovumDialogTitle(
                 title = title,
                 modifier = Modifier.padding(
@@ -192,6 +193,14 @@ fun NovumOptionListDialog(
                 detailsIndex = null
             },
         )
+    }
+}
+
+/** 列表上下各有 8dp 留白。允许补齐最后几 dp，避免沿用海报滚动的 16dp 阈值而裁掉首尾行。 */
+@Composable
+private fun OptionDialogPanel(width: Dp, content: @Composable ColumnScope.() -> Unit) {
+    NovumFocusScrollScope(focusMargin = 6.dp, deadZone = 0.dp) {
+        Column(modifier = Modifier.novumDialogPanel(width).padding(vertical = 12.dp), content = content)
     }
 }
 

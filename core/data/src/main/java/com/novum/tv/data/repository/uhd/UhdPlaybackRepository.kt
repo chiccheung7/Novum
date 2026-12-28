@@ -22,16 +22,15 @@ import com.novum.tv.data.settings.pinnedLineUrlFor
 import com.novum.tv.data.settings.pinnedCleartextLineFor
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
-import com.novum.tv.model.SubtitleSource
 import com.novum.tv.model.TrackOption
 import com.novum.tv.model.VideoSpec
+import com.novum.tv.model.selectVersion
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -92,18 +91,11 @@ class UhdPlaybackRepository @Inject constructor(
                 val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = identity).asObject()
                 val videos = assets.videosFor(ref)
                 val chosen = if (mediaSourceId != null) videos.firstOrNull { it.text("asset_id") == mediaSourceId }
-                    else chooseVersion(videos, preferences.versionStrategy)
+                    else videos.selectVersion(preferences.versionStrategy) { it.versionSelection() }
                 chosen ?: return@withContext unavailable()
                 val assetId = chosen.requiredText("asset_id")
                 val url = UhdNowClient.resolveResource(delivery, chosen.requiredText("play_url")) ?: return@withContext unavailable()
-                val external = assets.rows("subtitles").mapNotNull { subtitle ->
-                    val format = subtitle.text("format")?.lowercase() ?: return@mapNotNull null
-                    val mime = subtitleMime(format) ?: return@mapNotNull null
-                    val resolved = subtitle.text("play_url")?.let { UhdNowClient.resolveResource(delivery, it) } ?: return@mapNotNull null
-                    SubtitleSource(subtitle.requiredText("asset_id"), resolved,
-                        (subtitle["languages"] as? kotlinx.serialization.json.JsonArray)?.firstOrNull()?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }?.takeIf { it.isNotBlank() },
-                        subtitle.text("display_name") ?: subtitle.text("name"), mime)
-                }
+                val external = assets.externalSubtitles(ref, delivery)
                 val audio = chosen.rows("audio_tracks")
                 val subtitles = chosen.rows("subtitle_tracks")
                 val firstAudio = audio.firstOrNull { it.flag("is_default") } ?: audio.firstOrNull()
@@ -213,21 +205,7 @@ class UhdPlaybackRepository @Inject constructor(
 
     private fun ensureOwner(owner: SessionSnapshot) { if (sessions.capture() !== owner) throw UhdHttpException(401) }
     private fun unavailable(): NovumResult.Failure = NovumResult.Failure(NovumError.PlaybackUnavailable(NovumError.PlaybackFailure.SourceUnavailable))
-    private fun chooseVersion(videos: List<JsonObject>, strategy: String): JsonObject? = when (strategy) {
-        "bitrate" -> videos.maxByOrNull { it.bitrateBps() ?: 0L }
-        "dolby" -> videos.firstOrNull { it.text("video_range").orEmpty().contains("dolby", true) || it.text("video_range").orEmpty().contains("dv", true) } ?: videos.firstOrNull()
-        "hdr" -> videos.firstOrNull { it.text("video_range").orEmpty().contains("hdr", true) } ?: videos.firstOrNull()
-        "sdr" -> videos.firstOrNull { it.text("video_range").equals("sdr", true) } ?: videos.firstOrNull()
-        else -> videos.firstOrNull()
-    }
     private fun origin(base: String): String = base.toHttpUrlOrNull()?.newBuilder()?.encodedPath("/")?.query(null)?.fragment(null)?.build()?.toString()?.trimEnd('/')
         ?: throw SerializationException("UHD delivery origin invalid")
-    private fun subtitleMime(format: String): String? = when (format) {
-        "srt", "subrip" -> "application/x-subrip"
-        "ass", "ssa" -> "text/x-ssa"
-        "vtt", "webvtt" -> "text/vtt"
-        "ttml", "xml" -> "application/ttml+xml"
-        else -> null
-    }
     private companion object { const val MAX_POSITION_MS = 604_800_000L }
 }

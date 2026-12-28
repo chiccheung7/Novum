@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.os.Looper
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.CompositionLocalProvider
@@ -71,9 +72,11 @@ import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
+import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.model.Episode
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.testing.FakeSettingsRepository
@@ -87,6 +90,7 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.component.NovumFastNav
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Before
 import org.junit.After
@@ -97,10 +101,12 @@ import org.junit.Assert.assertFalse
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-xhdpi")
@@ -186,6 +192,78 @@ class DetailScreenFocusTest {
         mountMovieOverview("简短剧情介绍。")
         composeRule.onNodeWithText("立即播放").assertIsDisplayed()
         composeRule.onNodeWithText("展开简介").assertDoesNotExist()
+    }
+
+    @Test
+    fun episodeVersionAndTrackIconsSaveOnlyTheChosenSourceWithoutStartingPlayback() {
+        val english = MediaTrackOption("英语", "eng", rawLabel = "English", channels = 2)
+        val versions = listOf(
+            MediaVersionOption(
+                "uhd", resolution = "4K", dynamicRange = "HDR10",
+                audioTracks = listOf(english, MediaTrackOption("国语", "chi", rawLabel = "Mandarin", channels = 6)),
+                subtitleTracks = listOf(MediaTrackOption("双语字幕", "chi", rawLabel = "Bilingual")),
+            ),
+            MediaVersionOption("hd", resolution = "1080p", dynamicRange = "SDR", audioTracks = listOf(english)),
+        )
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        val plays = mutableListOf<Triple<String, Long?, String?>>()
+        mountSeriesFixture(
+            series(), listOf(Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = null, versions = versions)),
+            versionStrategy = "sdr", playbackPrefs = prefs,
+            onPlay = { id, start, source -> plays.add(Triple(id, start, source)) },
+        )
+        val audio = composeRule.onNodeWithContentDescription("选择音轨")
+        val subtitles = composeRule.onNodeWithContentDescription("选择字幕")
+        audio.assertDoesNotExist()
+        subtitles.assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("选择版本").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.onNode(hasText("测试剧集 · S01E01 · 1080p · SDR") and isSelected())
+            .assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("测试剧集 · S01E01 · 4K · HDR10").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        audio.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("国语").performSemanticsAction(SemanticsActions.OnClick)
+        subtitles.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithText("双语字幕").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle { assertTrue("预选不应触发播放", plays.isEmpty()) }
+        runBlocking {
+            assertEquals(null, prefs.get("series"))
+            val saved = checkNotNull(prefs.get("e1"))
+            assertEquals("uhd", saved.mediaSourceId)
+            assertEquals(ItemPlaybackPrefsStore.TrackRef("国语", "chi", "Mandarin", 6, sourceId = "uhd"), saved.audioTrack)
+            assertEquals(ItemPlaybackPrefsStore.TrackRef("双语字幕", "chi", "Bilingual", sourceId = "uhd"), saved.subtitleTrack)
+        }
+        composeRule.onNodeWithText("播放 S01E01").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(listOf(Triple("e1", null, null)), plays) }
+    }
+
+    @Test
+    fun askBeforeVersionsArriveWaitsForTheEpisodeAndPlaysTheChosenVersionFromTheStart() {
+        val versions = CompletableDeferred<List<MediaVersionOption>>()
+        val plays = mutableListOf<Triple<String, Long?, String?>>()
+        mountSeriesFixture(
+            series(), listOf(Episode("e1", "第一集", 1, 1, false, 30_000L, 45, null, overview = null)),
+            versionStrategy = "ask",
+            loadVersions = { id ->
+                assertEquals("e1", id)
+                versions.await()
+            },
+            onPlay = { id, start, source -> plays.add(Triple(id, start, source)) },
+        )
+        composeRule.onNodeWithContentDescription("从头播放").performSemanticsAction(SemanticsActions.RequestFocus)
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        composeRule.runOnIdle {
+            assertTrue("每次询问不能在版本返回前按默认源起播", plays.isEmpty())
+            versions.complete(listOf(MediaVersionOption("hd", "高清"), MediaVersionOption("uhd", "超高清")))
+        }
+        composeRule.onNodeWithText("测试剧集 · S01E01 · 高清").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.onNodeWithText("测试剧集 · S01E01 · 超高清").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(listOf(Triple("e1", 0L, "uhd")), plays) }
     }
 
     @Test
@@ -1189,15 +1267,20 @@ class DetailScreenFocusTest {
         hostWidth: Dp = 960.dp,
         hostHeight: Dp = 540.dp,
         fontScale: Float = 1f,
+        versionStrategy: String = "",
+        playbackPrefs: ItemPlaybackPrefsStore = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+        loadVersions: suspend (String) -> List<MediaVersionOption> = { emptyList() },
+        onPlay: (String, Long?, String?) -> Unit = { _, _, _ -> },
     ): DetailViewModel {
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String) = NovumResult.Success(detail)
             override suspend fun seasons(seriesId: String) = NovumResult.Success(seasons)
             override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(episodes)
+            override suspend fun episodeVersions(episodeId: String) = NovumResult.Success(loadVersions(episodeId))
         }
         val model = DetailViewModel(
-            repository = repository, toast = RecordingToastSink(), settings = FakeSettingsRepository(),
-            playbackPrefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
+            repository = repository, toast = RecordingToastSink(),
+            settings = FakeSettingsRepository(AppSettings(versionStrategy = versionStrategy)), playbackPrefs = playbackPrefs,
             logger = NoopNovumLogger, appContext = ApplicationProvider.getApplicationContext<Context>(),
             savedStateHandle = SavedStateHandle(mapOf("itemId" to detail.id)),
         )
@@ -1205,7 +1288,7 @@ class DetailScreenFocusTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                 NovumTheme {
                     Box(Modifier.requiredSize(hostWidth, hostHeight).testTag("detail-test-host")) {
-                        DetailScreen(onBack = {}, onPlay = { _, _, _ -> }, onOpenPerson = { _, _ -> }, viewModel = model)
+                        DetailScreen(onBack = {}, onPlay = onPlay, onOpenPerson = { _, _ -> }, viewModel = model)
                     }
                 }
             }

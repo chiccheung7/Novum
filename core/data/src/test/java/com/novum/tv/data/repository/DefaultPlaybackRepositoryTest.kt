@@ -17,6 +17,7 @@ import com.novum.tv.data.session.Session
 import com.novum.tv.core.capability.DeviceCapabilities
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
+import com.novum.tv.model.preferredVersion
 import com.novum.tv.testing.FakeCapabilityProvider
 import com.novum.tv.testing.EmbyApiStub
 import com.novum.tv.testing.FakeMediaStrings
@@ -100,6 +101,7 @@ class DefaultPlaybackRepositoryTest {
             video.copy(DvProfile = 8, CodecTag = "dvhe.05.06") to "Dolby Vision P8",
             video.copy(CodecTag = "dvh1.08.05") to "Dolby Vision P8",
             video.copy(Profile = "Dolby Vision Profile 5") to "Dolby Vision P5",
+            video.copy(VideoRangeType = "Dolby_Vision_P5") to "Dolby Vision P5",
             video.copy(VideoRangeType = "DOVI", Profile = "5") to "Dolby Vision P5",
             video.copy(VideoRangeType = "DOVIWithHDR10", Profile = "Main 10") to "Dolby Vision",
             video.copy(VideoRange = "Dolby Vision") to "Dolby Vision",
@@ -227,6 +229,34 @@ class DefaultPlaybackRepositoryTest {
     }
 
     @Test
+    fun dolbyStrategyUsesVideoMetadataAndRespectsAnExplicitSource() = runTest(dispatcher) {
+        val video = MediaStreamDto(Type = "Video", Codec = "hevc")
+        val first = MediaSourceDto(Id = "hdr", MediaStreams = listOf(
+            video.copy(VideoRangeType = "HDR10"), MediaStreamDto(Type = "Audio", Profile = "Dolby Atmos"),
+        ))
+        suspend fun selected(stream: MediaStreamDto, strategy: String = "dolby", requested: String? = null): String? {
+            val other = MediaSourceDto(Id = "second", MediaStreams = listOf(stream))
+            val sources = listOf(first, other)
+            val api = StubPlaybackApi(info = PlaybackInfoDto(MediaSources = sources))
+            val settings = FakeSettingsRepository(AppSettings(versionStrategy = strategy))
+            val plan = (repository(api, settings).plan("movie", mediaSourceId = requested) as NovumResult.Success).value
+            val detail = ItemDto(Id = "movie", MediaSources = sources).toDetail("https://server.example", "movie", FakeMediaStrings)
+            assertEquals(plan.mediaSourceId, detail.versions.preferredVersion(strategy, requested)?.sourceId)
+            return plan.mediaSourceId
+        }
+        for (stream in listOf(
+            video.copy(VideoRangeType = "DOVIWithHDR10"), video.copy(VideoRange = "DOVI"),
+            video.copy(DvProfile = 8), video.copy(CodecTag = "dvhe.08.05"), video.copy(Profile = "Dolby Vision Profile 5"),
+        )) {
+            assertEquals(stream.toString(), "second", selected(stream))
+        }
+        assertEquals("hdr", selected(video.copy(VideoRangeType = "Dolby Audio")))
+        assertEquals("hdr", selected(video.copy(VideoRange = "DVD")))
+        assertEquals("hdr", selected(video.copy(DvProfile = 8), requested = "hdr"))
+        assertEquals("hdr", selected(video.copy(DvProfile = 8), strategy = "hdr"))
+    }
+
+    @Test
     fun bitrateStrategyComparesDeclaredAndEstimatedRatesInTheSameUnits() = runTest(dispatcher) {
         val declared = MediaSourceDto(
             Id = "declared-8mbps", SupportsDirectPlay = true, DirectStreamUrl = "/declared",
@@ -238,9 +268,14 @@ class DefaultPlaybackRepositoryTest {
         )
         val larger = smaller.copy(Id = "estimated-10mbps", DirectStreamUrl = "/larger", Size = 9_000_000_000L)
         val settings = FakeSettingsRepository(AppSettings(versionStrategy = "bitrate"))
-        suspend fun selected(vararg sources: MediaSourceDto): PlaybackPlan =
-            (repository(StubPlaybackApi(info = PlaybackInfoDto(MediaSources = sources.toList())), settings)
+        suspend fun selected(vararg sources: MediaSourceDto): PlaybackPlan {
+            val plan = (repository(StubPlaybackApi(info = PlaybackInfoDto(MediaSources = sources.toList())), settings)
                 .plan("movie-1") as NovumResult.Success).value
+            val detail = ItemDto(Id = "movie-1", MediaSources = sources.toList())
+                .toDetail("https://server.example", "movie-1", FakeMediaStrings)
+            assertEquals(plan.mediaSourceId, detail.versions.preferredVersion("bitrate", null)?.sourceId)
+            return plan
+        }
 
         assertEquals("declared-8mbps", selected(declared, smaller).mediaSourceId)
         assertEquals("estimated-10mbps", selected(declared, larger).mediaSourceId)

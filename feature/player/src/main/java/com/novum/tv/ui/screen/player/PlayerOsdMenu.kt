@@ -113,6 +113,21 @@ internal fun initialOsdOption(rows: List<PlayerOsdMenuOption>, restoreKey: Strin
         ?: rows.indexOfFirst { it.enabled && it.selected }.takeIf { it >= 0 }
         ?: rows.indexOfFirst { it.enabled }.coerceAtLeast(0)
 
+/** 轨道序号只用于向 Media3 提交选择。浏览时优先跟随格式，避免新轨道插入后焦点指向另一行。 */
+internal fun osdTrackKeys(tracks: List<TrackOption>): List<String> {
+    val occurrences = mutableMapOf<String, Int>()
+    return tracks.map { track ->
+        if (track.id == TEXT_OFF_ID) return@map TEXT_OFF_ID
+        // 不同轨道可能复用同一个格式 ID。只有格式和描述完全相同的行才按组内出现顺序区分。
+        val formatId = track.formatId.orEmpty().trim()
+        val title = track.rawLabel.ifBlank { track.label }
+        val identity = "${track.language}:${track.channels}:${track.sampleMimeType}:${formatId.length}:$formatId:$title"
+        val ordinal = occurrences[identity] ?: 0
+        occurrences[identity] = ordinal + 1
+        "track:$ordinal:$identity"
+    }
+}
+
 private data class OsdViewport(val firstKey: String, val offset: Int, val distanceToTarget: Int)
 
 /** 以工具按钮为锚点，子列表共用同一窗口。 */
@@ -124,10 +139,14 @@ internal fun PlayerOsdAnchoredMenu(
     onDismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
-    val rows = if (content.settings != null || content.options.any { it.enabled }) content.options else {
+    val hasOptions = content.options.any { it.enabled }
+    val rows = if (content.settings != null || hasOptions) content.options else {
         content.options + PlayerOsdMenuOption(stringResource(R.string.info_dialog_close), onClick = onBack)
     }
-    val initial = initialOsdOption(rows, content.restoreKey, content.restoreIndex)
+    val trackLayout = when (content.page) {
+        PlayerOsdMenuPage.Audio, PlayerOsdMenuPage.Subtitles -> rows.map { it.key to it.enabled }
+        else -> null
+    }
     Popup(
         popupPositionProvider = remember(density) { AboveAnchorPopupPositionProvider(density) },
         onDismissRequest = onDismiss,
@@ -176,8 +195,12 @@ internal fun PlayerOsdAnchoredMenu(
                     modifier = Modifier.padding(horizontal = 22.dp, vertical = 6.dp),
                 )
             }
-            // 换线时轨道可能短暂清空，真实列表到达后再从“关闭”交回焦点。
-            key(content.page, content.focusEpoch, content.options.any { it.enabled }) {
+            // 换线可能在两份非空轨道列表间直接切换。仅在行或可用性变化时重定位，
+            // 勾选状态更新不打断浏览。列表短暂清空时让“关闭”独立持有焦点。
+            var browsingKey by remember(content.page, content.focusEpoch, hasOptions) { mutableStateOf<String?>(null) }
+            key(content.page, content.focusEpoch, hasOptions, trackLayout) {
+                val entryKey = if (trackLayout != null) remember { browsingKey ?: content.restoreKey } else content.restoreKey
+                val initial = initialOsdOption(rows, entryKey, content.restoreIndex)
                 val initialFocus = remember { FocusRequester() }
                 // 同时校验首行和入口。中间插入或删除了选项时优先保证入口可见。
                 val saved = remember {
@@ -235,7 +258,10 @@ internal fun PlayerOsdAnchoredMenu(
                                     value = option.value ?: if (option.opensPage) "›" else null,
                                     enabled = option.enabled,
                                     focusRequester = requester,
-                                    onFocused = { if (it && option.onDetails != null) focusedKey = option.key },
+                                    onFocused = { focused ->
+                                        if (focused && trackLayout != null) browsingKey = option.key
+                                        if (focused && option.onDetails != null) focusedKey = option.key
+                                    },
                                     textMaxLines = 2,
                                     onClick = {
                                         if (option.opensPage) openChild(index, option.onClick) else option.onClick()

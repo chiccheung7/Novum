@@ -135,9 +135,11 @@ internal class EngineTrackContinuity {
             val semantic = supported.map { it to it.semanticScore(ref) }.filter { it.second > 0 }
             val bestScore = semantic.maxOfOrNull { it.second }
             val best = semantic.filter { it.second == bestScore }.map { it.first }
-            // Metadata may disappear between engines, but a known conflicting language
-            // must never win just because it inherited the previous track's ordinal.
-            val target = best.singleOrNull() ?: best.firstOrNull { it.ordinal == ref.ordinal }
+            // IDs can change between engines. Only use a unique ID among equally good
+            // candidates, before falling back to their order in the previous player.
+            val target = best.singleOrNull()
+                ?: ref.formatId?.let { id -> best.singleOrNull { it.formatId == id } }
+                ?: best.firstOrNull { it.ordinal == ref.ordinal }
                 ?: supported.firstOrNull { best.isEmpty() && it.ordinal == ref.ordinal && it.compatibleLanguage(ref) }
                 ?: continue
             appliedTypes += type
@@ -166,13 +168,14 @@ internal class EngineTrackContinuity {
     }
 
     private data class Snapshot(val source: PlaybackSource, val audio: Reference?, val text: Reference?, val textDisabled: Boolean)
-    private data class Reference(val label: String, val language: String, val channels: Int?, val ordinal: Int)
+    private data class Reference(val label: String, val language: String, val channels: Int?, val ordinal: Int, val formatId: String?)
     private data class Target(val group: Tracks.Group, val index: Int, val ordinal: Int) {
         private val format: Format get() = group.getTrackFormat(index)
+        val formatId: String? get() = format.id?.takeIf { it.isNotBlank() }
         val selected: Boolean get() = group.isTrackSelected(index)
         val supported: Boolean get() = group.isTrackSupported(index)
         fun reference() = Reference(normalizeLabel(format.label), normalizeLanguage(format.language),
-            format.channelCount.takeIf { it > 0 }, ordinal)
+            format.channelCount.takeIf { it > 0 }, ordinal, formatId)
 
         fun semanticScore(ref: Reference): Int {
             val current = reference()
@@ -206,9 +209,9 @@ internal class EngineTrackContinuity {
         }
     }
 
-    private companion object {
-        val whitespace = Regex("\\s+")
-        val languageCodes: Map<String, String> by lazy {
+    internal companion object {
+        private val whitespace = Regex("\\s+")
+        private val languageCodes: Map<String, String> by lazy {
             buildMap {
                 Locale.getISOLanguages().forEach { code ->
                     put(code, code)
@@ -230,7 +233,7 @@ internal class EngineTrackContinuity {
             if (primary.isBlank() || primary == "und") return ""
             return listOf(languageCodes[primary] ?: primary).plus(parts.drop(1)).joinToString("-")
         }
-        fun script(language: String): String? = language.split('-').firstOrNull { it.length == 4 }
+        private fun script(language: String): String? = language.split('-').firstOrNull { it.length == 4 }
     }
 }
 
@@ -242,12 +245,17 @@ internal class EngineLanguagePreferences {
 
     fun apply(player: Player, audio: String, text: String) {
         val current = player.trackSelectionParameters
+        // 旧版以简繁区分音轨。等价的语言码变化不应清除用户已经手选的音轨。
+        val audioTag = when (val tag = EngineTrackContinuity.normalizeLanguage(audio)) {
+            "zht" -> "zh"
+            else -> tag
+        }
         var builder = current.buildUpon()
-            .setPreferredAudioLanguage(audio.ifBlank { null })
+            .setPreferredAudioLanguage(audioTag.ifBlank { null })
             .setPreferredTextLanguage(subtitleLanguageTag(text))
-        if (this.audio != null && this.audio != audio) builder = builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        if (this.audio != null && this.audio != audioTag) builder = builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO)
         if (this.text != null && this.text != text) builder = builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
-        this.audio = audio
+        this.audio = audioTag
         this.text = text
         val next = builder.build()
         if (next != current) player.trackSelectionParameters = next

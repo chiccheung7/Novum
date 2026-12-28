@@ -27,6 +27,7 @@ import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -132,15 +133,17 @@ class UhdMediaRepository @Inject constructor(
         val state = media.obj("user_state")
         val parentMediaId = series?.requiredText("id") ?: ref.rawId
         // Once the item exists, its versions and credits can load independently.
-        val (videos, credits) = coroutineScope {
-            val assets = async {
-                if (ref.kind == "tv") emptyList() else optionalAssets(ref, identity).videosFor(ref)
+        val (assets, credits) = coroutineScope {
+            val files = async {
+                if (ref.kind == "tv") JsonObject(emptyMap()) else optionalAssets(ref, identity)
             }
             val people = readAllCursor(nativePath("media", parentMediaId, "credits"), emptyMap(), identity)
-            assets.await() to people
+            files.await() to people
         }
+        val videos = assets.videosFor(ref)
         val first = videos.firstOrNull()
-        val versions = videos.map { it.version() }
+        val external = assets.externalSubtitleTracks(ref, identity.server)
+        val versions = videos.map { it.version(external) }
         MediaDetail(
             id = itemId, title = media.text("title") ?: strings.episodeLabel(media.int("episode_number") ?: 0),
             type = when (ref.kind) { "tv" -> "Series"; "episode" -> "Episode"; else -> "Movie" },
@@ -163,10 +166,18 @@ class UhdMediaRepository @Inject constructor(
             studios = emptyList(), seriesId = series?.let { UhdMediaId.encode("tv", it.requiredText("id")) },
             seasonIndex = if (ref.kind == "episode") data.obj("season").int("season_number") else null,
             index = media.int("episode_number"), versions = versions,
-            audioTracks = first?.rows("audio_tracks")?.map { it.detailTrack() }.orEmpty(),
-            subtitleTracks = first?.rows("subtitle_tracks")?.map { it.detailTrack() }.orEmpty(),
+            audioTracks = versions.firstOrNull()?.audioTracks.orEmpty(),
+            subtitleTracks = versions.firstOrNull()?.subtitleTracks.orEmpty(),
         )
     }
+
+    override suspend fun episodeVersions(episodeId: String): NovumResult<List<MediaVersionOption>> =
+        operation(waitForPlayback = false) { identity ->
+            val ref = uhdRef(episodeId, "episode")
+            val assets = optionalAssets(ref, identity)
+            val external = assets.externalSubtitleTracks(ref, identity.server)
+            assets.videosFor(ref).map { it.version(external) }
+        }
 
     // Native seasons only expose total episodes, unlike Emby's unplayed count.
     override suspend fun seasons(seriesId: String): NovumResult<List<Season>> = operation(waitForPlayback = false) { identity ->

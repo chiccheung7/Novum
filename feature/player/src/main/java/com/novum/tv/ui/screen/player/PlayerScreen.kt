@@ -355,7 +355,7 @@ fun PlayerScreen(
         if (plan != null) {
             softwareVideo.onPlanApplied(plan)
             audioRecovery.onPlanApplied(plan)
-            applySubtitleEnabledState(player, viewModel.state.value.rememberedPrefs, subtitlesEnabled)
+            prepareTrackSelection(player, viewModel.state.value.rememberedPrefs, subtitlesEnabled)
             if (BuildConfig.DEBUG) {
                 android.util.Log.d(CUE_LOG_TAG, "prepare: subs=${plan.subtitles.size} method=${plan.method}")
             }

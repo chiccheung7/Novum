@@ -9,13 +9,20 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
+import com.novum.tv.ui.component.NovumFocusScrollTuning
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Rule
 import org.junit.Test
@@ -53,6 +60,83 @@ class DetailDialogsTest {
 
         composeRule.onNodeWithText("第 20 季").assertIsDisplayed().assertIsFocused()
         composeRule.onNodeWithText("选择季").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1129dp-h635dp-land-mdpi")
+    fun fiveSeasonsRemainFullyVisibleAtBothEndsWithSmallUi() = checkFiveSeasonMenu()
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-xhdpi")
+    fun fiveSeasonsRemainFullyVisibleAtBothEndsOfTheTvMenu() = checkFiveSeasonMenu()
+
+    @Test
+    @Config(qualifiers = "w835dp-h470dp-land-mdpi")
+    fun fiveSeasonsRemainFullyVisibleAtBothEndsWithMediumUi() = checkFiveSeasonMenu()
+
+    @Test
+    @Config(qualifiers = "w738dp-h415dp-land-mdpi")
+    fun fiveSeasonsRemainFullyVisibleAtBothEndsWithLargeUi() = checkFiveSeasonMenu()
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-mdpi")
+    fun fiveSeasonsRemainFullyVisibleAtBothEndsWithLargestUi() = checkFiveSeasonMenu()
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp-land-xhdpi")
+    fun fiveSeasonsRemainFullyVisibleWithLargerTextAndLargestUi() = checkFiveSeasonMenu(fontScale = 1.3f)
+
+    // 模拟 960×540dp 画布在设置中各档缩放后的空间，并沿用应用入口的滚动阈值。
+    private fun checkFiveSeasonMenu(fontScale: Float = 1f) {
+        var selected: String? = null
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                NovumTheme {
+                    NovumFocusScrollTuning {
+                        SeasonMenuDialog(
+                            seasons = (1..5).map { Season("s$it", "Season $it", it, 20, unplayedCount = 10 + it) },
+                            selectedSeasonId = "s1",
+                            onSelect = { selected = it },
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.runOnUiThread {
+            ShadowDialog.getLatestDialog().window!!.decorView.dispatchWindowFocusChanged(true)
+        }
+        val list = composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy))
+        val clipped = mutableListOf<String>()
+        fun checkEdge(index: Int) {
+            val viewport = list.getUnclippedBoundsInRoot()
+            val label = "第 $index 季"
+            val row = composeRule.onNodeWithText(label).assertIsFocused().getUnclippedBoundsInRoot()
+            if (row.top < viewport.top + 2.dp || row.bottom > viewport.bottom - 2.dp) {
+                clipped += "$label 行 $row 超出了列表安全区域 $viewport"
+            }
+            for (text in listOf(label, "${10 + index} 集未看")) {
+                val node = composeRule.onNodeWithText(text, useUnmergedTree = true)
+                val bounds = node.getUnclippedBoundsInRoot()
+                val layouts = mutableListOf<TextLayoutResult>()
+                node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                if (layouts.single().hasVisualOverflow || bounds.top < viewport.top || bounds.bottom > viewport.bottom ||
+                    bounds.left < viewport.left || bounds.right > viewport.right
+                ) clipped += "$text 文字 $bounds 在 $viewport 内未能完整显示"
+            }
+        }
+        for (index in 1..4) {
+            composeRule.onNodeWithText("第 $index 季").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        }
+        checkEdge(5)
+        for (index in 5 downTo 2) {
+            composeRule.onNodeWithText("第 $index 季").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        }
+        checkEdge(1)
+        assertTrue(clipped.joinToString("\n"), clipped.isEmpty())
+        assertEquals(null, selected)
+        composeRule.onNodeWithText("第 1 季").performKeyInput { pressKey(Key.DirectionCenter) }
+        assertEquals("s1", selected)
     }
 
     @Test

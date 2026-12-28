@@ -1,5 +1,6 @@
 package com.novum.tv.data.repository
 
+import com.novum.tv.core.network.ServerAddress
 import com.novum.tv.data.remote.emby.EmbyImages
 import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.MediaSourceDto
@@ -143,8 +144,9 @@ private fun MediaStreamDto.videoRangeLabel(): String? = when {
  * 服务端未提供视频流规格时回退到 [MediaVersionOption.label]。
  *
  * @param index 列表下标，版本名缺失时的兜底序号。
+ * @param server 服务端地址，用于校验外挂字幕的播放地址。
  */
-private fun MediaSourceDto.toVersionOption(index: Int, strings: MediaStrings): MediaVersionOption? {
+private fun MediaSourceDto.toVersionOption(index: Int, server: String, strings: MediaStrings): MediaVersionOption? {
     val sourceId = Id ?: return null
     val video = MediaStreams.firstOrNull { it.Type == "Video" }
     val height = video?.Height ?: 0
@@ -172,8 +174,29 @@ private fun MediaSourceDto.toVersionOption(index: Int, strings: MediaStrings): M
         bitDepth = video?.BitDepth?.takeIf { it > 0 },
         audioDetails = MediaStreams.filter { it.Type == "Audio" }.mapNotNull { it.versionTrackDetail() },
         subtitleDetails = MediaStreams.filter { it.Type == "Subtitle" }.mapNotNull { it.versionTrackDetail() },
+        audioTracks = MediaStreams.detailTracks("Audio", server, strings),
+        subtitleTracks = MediaStreams.detailTracks("Subtitle", server, strings),
+        selection = versionSelection(video),
     )
 }
+
+private fun List<MediaStreamDto>.detailTracks(type: String, server: String, strings: MediaStrings): List<MediaTrackOption> =
+    filter { it.Type == type }.mapIndexedNotNull { index, stream ->
+        val audio = type == "Audio"
+        // DeliveryUrl can identify a sidecar even without IsExternal. Apply the same MIME
+        // filter as externalSubtitles, leaving embedded formats to the container extractor.
+        val external = !audio && (stream.IsExternal || stream.DeliveryUrl?.takeIf { it.isNotBlank() }
+            ?.let { ServerAddress.resolveUrl(server, it) } != null)
+        if (external && stream.Codec.toSubtitleMime() == null) return@mapIndexedNotNull null
+        MediaTrackOption(
+            label = stream.versionTrackDetail()
+                ?: if (audio) strings.audioTrackLabel(index + 1) else strings.subtitleTrackLabel(index + 1),
+            language = stream.Language?.takeIf { it.isNotBlank() },
+            default = stream.IsDefault,
+            rawLabel = (if (external) stream.DisplayTitle ?: stream.Title else stream.Title).orEmpty(),
+            channels = stream.Channels?.takeIf { audio && it > 0 },
+        )
+    }
 
 private fun MediaStreamDto.versionTrackDetail(): String? =
     DisplayTitle?.takeIf { it.isNotBlank() } ?: Title?.takeIf { it.isNotBlank() }
@@ -352,36 +375,12 @@ private fun formatBitrate(bps: Long): String = when {
         cast = toCastMembers(server, strings).take(MAX_CAST),
         // 多个 MediaSource 提供版本选项，单版本不显示选择浮层。
         versions = MediaSources.mapIndexedNotNull { index, sourceDto ->
-            sourceDto.toVersionOption(index, strings)
+            sourceDto.toVersionOption(index, server, strings)
         }.distinctBy { it.sourceId },
         studios = Studios.mapNotNull { it.Name },
-        // 展示所有字幕和音轨，优先使用 DisplayTitle；默认轨标记供偏好界面高亮。
-        audioTracks = MediaStreams
-            .filter { it.Type == "Audio" }
-            .mapIndexed { index, stream ->
-                MediaTrackOption(
-                    label = stream.DisplayTitle?.takeIf { it.isNotBlank() }
-                        ?: stream.Title?.takeIf { it.isNotBlank() }
-                        ?: stream.Language?.takeIf { it.isNotBlank() }
-                        ?: strings.audioTrackLabel(index + 1),
-                    language = stream.Language?.takeIf { it.isNotBlank() },
-                    default = stream.IsDefault,
-                )
-            }
-            .take(16),
-        subtitleTracks = MediaStreams
-            .filter { it.Type == "Subtitle" }
-            .mapIndexed { index, stream ->
-                MediaTrackOption(
-                    label = stream.DisplayTitle?.takeIf { it.isNotBlank() }
-                        ?: stream.Title?.takeIf { it.isNotBlank() }
-                        ?: stream.Language?.takeIf { it.isNotBlank() }
-                        ?: strings.subtitleTrackLabel(index + 1),
-                    language = stream.Language?.takeIf { it.isNotBlank() },
-                    default = stream.IsDefault,
-                )
-            }
-            .take(16),
+        // 展示可选择的字幕和音轨，优先使用 DisplayTitle；默认轨标记供偏好界面高亮。
+        audioTracks = MediaStreams.detailTracks("Audio", server, strings).take(16),
+        subtitleTracks = MediaStreams.detailTracks("Subtitle", server, strings).take(16),
         // 分集定位三件套：播放器的上一集/下一集按它们找同季邻居
         seriesId = SeriesId,
         seasonIndex = ParentIndexNumber,
@@ -455,7 +454,7 @@ internal fun ItemDto.toEpisode(server: String, index: Int, strings: MediaStrings
         premiereDate = PremiereDate?.take(10)?.takeIf { it.isNotBlank() },
         // 单集多版本由详情页播放按钮的长按操作选择。
         versions = MediaSources.mapIndexedNotNull { index, sourceDto ->
-            sourceDto.toVersionOption(index, strings)
+            sourceDto.toVersionOption(index, server, strings)
         }.distinctBy { it.sourceId },
         seasonId = SeasonId,
     )

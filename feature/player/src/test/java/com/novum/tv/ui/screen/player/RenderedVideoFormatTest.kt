@@ -102,9 +102,79 @@ class RenderedVideoFormatTest {
         assertTrue(audio(MimeTypes.AUDIO_TRUEHD, "英文_Atmos_7.1").isAtmosTrack())
         assertTrue(audio(MimeTypes.AUDIO_E_AC3, "国语杜比全景声").isAtmosTrack())
         assertFalse(audio(MimeTypes.AUDIO_TRUEHD, "No Dolby Atmos").isAtmosTrack())
+        assertFalse(audio(MimeTypes.AUDIO_E_AC3, "English_Not_Atmos").isAtmosTrack())
+        assertFalse(audio(MimeTypes.AUDIO_E_AC3, "原声非杜比全景声").isAtmosTrack())
         assertFalse(audio(MimeTypes.AUDIO_TRUEHD, "Atmosphere").isAtmosTrack())
         assertFalse(audio(MimeTypes.AUDIO_E_AC3, "5.1").isAtmosTrack())
         assertFalse(audio(MimeTypes.AUDIO_AAC, "Atmos").isAtmosTrack())
+    }
+
+    @Test fun jocIsAnExplicitCodecOnAnEac3TrackOnly() {
+        fun withCodecs(codecs: String, mime: String = MimeTypes.AUDIO_E_AC3) =
+            audio(mime, "原声").buildUpon().setCodecs(codecs).build().isAtmosTrack()
+
+        assertTrue(withCodecs("ec+3"))
+        assertTrue(withCodecs("hvc1.2.4.L153.B0, EC+3 "))
+        assertFalse(withCodecs("ec-3"))
+        assertFalse(withCodecs("ec-3,ec+3"))
+        assertFalse(withCodecs("ec+30"))
+        assertFalse(withCodecs("ec+3", MimeTypes.AUDIO_TRUEHD))
+        assertFalse(withCodecs("ec+3", MimeTypes.AUDIO_AAC))
+        assertFalse(audio(MimeTypes.AUDIO_E_AC3, "ec+3").isAtmosTrack())
+    }
+
+    private fun audioTracks(vararg tracks: Pair<Format, Boolean>): Tracks = Tracks(tracks.mapIndexed { index, (format, selected) ->
+        Tracks.Group(TrackGroup("audio-$index", format), false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(selected))
+    })
+
+    @Test fun externalSubtitleMergeKeepsBothBadgesForTheOriginalDecoderTracks() {
+        val frame = video.buildUpon().setId("1").setCodecs("dvhe.08.06").setWidth(3840).setHeight(1740).build()
+        val sound = audio(MimeTypes.AUDIO_E_AC3, "English [Dolby Digital Plus with Dolby Atmos 5.1]")
+            .buildUpon().setId("2").setLanguage("en").setChannelCount(6).build()
+        fun group(format: Format, prefix: String) = Tracks.Group(
+            TrackGroup(prefix + "group", format.buildUpon().setId(prefix + format.id).build()),
+            false, intArrayOf(C.FORMAT_HANDLED), booleanArrayOf(true),
+        )
+        val observer = RenderedVideoFormat().apply {
+            onDecoderConfigured(MimeTypes.VIDEO_DOLBY_VISION)
+            onVideoFrameAboutToBeRendered(0, 0, frame, output(2))
+        }
+        val tracks = Tracks(listOf(group(frame, "0:"), group(sound, "0:")))
+        assertEquals(VideoBadge.DolbyVision, observer.badgeFor(tracks.selectedVideoFormat(frame)))
+        assertTrue(tracks.hasSelectedAtmos(sound))
+        assertFalse(tracks.hasSelectedAtmos(sound.buildUpon().setId("3").build()))
+        val other = Tracks(listOf(group(frame, "1:"), group(sound, "1:")))
+        assertNull(observer.badgeFor(other.selectedVideoFormat(frame)))
+        assertFalse(other.hasSelectedAtmos(sound))
+        val changed = Tracks(listOf(group(frame.buildUpon().setId("6").build(), "0:")))
+        assertNull(observer.badgeFor(changed.selectedVideoFormat(frame)))
+    }
+
+    @Test fun activeMetadataIdentifiesOnlyTheMatchingSelectedTrack() {
+        val first = audio(MimeTypes.AUDIO_E_AC3, "原声").buildUpon().setId("a").build()
+        val second = first.buildUpon().setId("b").build()
+        val active = first.buildUpon().setCodecs("ec+3").build()
+        val playingFirst = audioTracks(first to true, second to false)
+        assertTrue(playingFirst.hasSelectedAtmos(active))
+        assertTrue(playingFirst.hasSelectedAtmos(audio(MimeTypes.AUDIO_E_AC3_JOC, "原声").buildUpon().setId("a").build()))
+        assertTrue(playingFirst.hasSelectedAtmos(audio(MimeTypes.AUDIO_E_AC3, "原声 Dolby Atmos").buildUpon().setId("a").build()))
+        assertFalse(playingFirst.hasSelectedAtmos(audio(MimeTypes.AUDIO_TRUEHD, "Dolby Atmos").buildUpon().setId("a").build()))
+        assertFalse(playingFirst.hasSelectedAtmos(first))
+        assertFalse(audioTracks(first to false, second to true).hasSelectedAtmos(active))
+        assertFalse(audioTracks(first to false, second to false).hasSelectedAtmos(active))
+        assertTrue(audioTracks(first to true, second to true).hasSelectedAtmos(active))
+    }
+
+    @Test fun ambiguousOrConflictingActiveFormatsCannotSupplyAtmos() {
+        val unnamed = audio(MimeTypes.AUDIO_E_AC3, "原声")
+        val selected = unnamed.buildUpon().setId("1").setLanguage("en").setChannelCount(6).build()
+        val active = selected.buildUpon().setCodecs("ec+3").build()
+        val playing = audioTracks(selected to true)
+        assertFalse(playing.hasSelectedAtmos(active.buildUpon().setLanguage("zh").build()))
+        assertFalse(playing.hasSelectedAtmos(active.buildUpon().setChannelCount(2).build()))
+        assertFalse(audioTracks(selected to true, active to false).hasSelectedAtmos(active))
+        assertFalse(audioTracks(unnamed to true).hasSelectedAtmos(unnamed.buildUpon().setCodecs("ec+3").build()))
+        assertFalse(audioTracks(unnamed to true).hasSelectedAtmos(audio(MimeTypes.AUDIO_E_AC3_JOC, "原声")))
     }
 
     @Test fun deselectingAtmosHidesTheLogoEvenBeforeTheDecoderUpdates() {

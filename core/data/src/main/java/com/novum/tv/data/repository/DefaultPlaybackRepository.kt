@@ -27,7 +27,10 @@ import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.model.SubtitleSource
 import com.novum.tv.model.TrackOption
+import com.novum.tv.model.VersionSelection
 import com.novum.tv.model.VideoSpec
+import com.novum.tv.model.hasDolbyVisionMarker
+import com.novum.tv.model.selectVersion
 import java.net.URI
 import java.net.URLDecoder
 import javax.inject.Inject
@@ -187,33 +190,7 @@ class DefaultPlaybackRepository @Inject constructor(
     private fun pickVersionByStrategy(
         sources: List<MediaSourceDto>,
         strategy: String?,
-    ): MediaSourceDto? {
-        val fallback = sources.firstOrNull() ?: return null
-        when (strategy?.lowercase()) {
-            "dolby", "hdr", "sdr" -> {
-                val matched = sources.firstOrNull { source ->
-                    val video = source.MediaStreams.firstOrNull { it.Type == "Video" }
-                    val vrt = video?.VideoRangeType.orEmpty()
-                    val vr = video?.VideoRange.orEmpty()
-                    when (strategy.lowercase()) {
-                        "dolby" -> vrt.startsWith("DOVI", true) || vrt.contains("Dolby", true)
-                        "hdr" -> vrt.contains("HDR", true) || vrt.contains("HLG", true) ||
-                            vr.contains("HDR", true)
-                        else -> vrt.contains("SDR", true) || vr.contains("SDR", true)
-                    }
-                }
-                return matched ?: fallback
-            }
-
-            "bitrate" -> return sources
-                .mapNotNull { source -> source.selectionBitrate()?.let { source to it } }
-                .maxByOrNull { (_, bitrate) -> bitrate }?.first
-                ?: sources.maxByOrNull { it.Size?.coerceAtLeast(0L) ?: 0L }
-                ?: fallback
-
-            else -> return fallback
-        }
-    }
+    ): MediaSourceDto? = sources.selectVersion(strategy?.lowercase()) { it.versionSelection() }
 
     override suspend fun reportStarted(
         itemId: String,
@@ -359,14 +336,12 @@ class DefaultPlaybackRepository @Inject constructor(
     }
 }
 
-private val dolbyVisionMarker = Regex("""(?i)\b(?:dolby[ -]?vision|dovi|dvhe|dvh1|dva1|dvav|dav1|dv\b)""")
 private val dolbyVisionProfileTag = Regex("""(?i)\b(?:dvhe|dvh1|dva1|dvav|dav1)\.(\d{1,2})\b""")
-private val dolbyVisionProfileName = Regex("""(?i)\b(?:dolby[ -]?vision|dovi|dv)[ ._-]*(?:p(?:rofile)?\s*)?(\d{1,2})\b""")
+private val dolbyVisionProfileName = Regex("""(?i)\b(?:dolby[ _-]?vision|dovi|dv)[ ._-]*(?:p(?:rofile)?\s*)?(\d{1,2})\b""")
 private val numericProfile = Regex("""(?i)(?:p(?:rofile)?\s*)?(\d{1,2})""")
 
 private fun MediaStreamDto.isDolbyVision(): Boolean =
-    DvProfile?.let { it > 0 } == true ||
-        listOfNotNull(VideoRangeType, VideoRange, CodecTag, Profile).any(dolbyVisionMarker::containsMatchIn)
+    DvProfile?.let { it > 0 } == true || hasDolbyVisionMarker(VideoRangeType, VideoRange, CodecTag, Profile)
 
 /** 服务器明确的档位优先。dvhe.08.05 的 08 是档位，05 是级别。 */
 private fun MediaStreamDto.dolbyVisionProfile(): Int? {
@@ -400,13 +375,21 @@ private fun queryParameter(path: String, name: String): String? =
         }
     }.getOrNull()
 
-/** Compare rates in bits/second; raw file bytes cannot be compared with a stream's BitRate. */
-private fun MediaSourceDto.selectionBitrate(): Double? {
-    MediaStreams.firstOrNull { it.Type == "Video" }?.BitRate
-        ?.takeIf { it > 0L }?.let { return it.toDouble() }
-    val bytes = Size?.takeIf { it > 0L } ?: return null
-    val ticks = RunTimeTicks?.takeIf { it > 0L } ?: return null
-    return bytes.toDouble() * 80_000_000.0 / ticks
+internal fun MediaSourceDto.versionSelection(video: MediaStreamDto? = MediaStreams.firstOrNull { it.Type == "Video" }): VersionSelection {
+    val type = video?.VideoRangeType.orEmpty()
+    val range = video?.VideoRange.orEmpty()
+    val bytes = Size?.takeIf { it > 0L }
+    val ticks = RunTimeTicks?.takeIf { it > 0L }
+    // Compare declared and estimated rates in bits/second. Size only breaks ties when all rates are absent.
+    val rate = video?.BitRate?.takeIf { it > 0L }?.toDouble()
+        ?: if (bytes != null && ticks != null) bytes.toDouble() * 80_000_000.0 / ticks else null
+    return VersionSelection(
+        dolby = video?.isDolbyVision() == true,
+        hdr = type.contains("HDR", true) || type.contains("HLG", true) || range.contains("HDR", true),
+        sdr = type.contains("SDR", true) || range.contains("SDR", true),
+        bitrateBps = rate,
+        fallbackSizeBytes = bytes,
+    )
 }
 
 /**

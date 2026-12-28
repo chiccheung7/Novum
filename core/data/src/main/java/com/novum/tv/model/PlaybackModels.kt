@@ -56,6 +56,10 @@ data class MediaVersionOption(
     val bitDepth: Int? = null,
     val audioDetails: List<String> = emptyList(),
     val subtitleDetails: List<String> = emptyList(),
+    /** 仅包含此版本声明的轨道。起播后仍需按播放器支持情况核对。 */
+    val audioTracks: List<MediaTrackOption> = emptyList(),
+    val subtitleTracks: List<MediaTrackOption> = emptyList(),
+    val selection: VersionSelection? = null,
 ) {
     /** 规格三段（清晰度 · 动态范围 · 码率），全缺为空列表。 */
     val specs: List<String> get() = listOfNotNull(resolution, dynamicRange, bitrate)

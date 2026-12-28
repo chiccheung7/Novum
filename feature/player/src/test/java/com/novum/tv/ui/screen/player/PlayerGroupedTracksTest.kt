@@ -162,6 +162,22 @@ class PlayerGroupedTracksTest {
     }
 
     @Test
+    fun threeLetterSubtitlePreferencesSelectRegionalTracksAndIgnoreUnrelatedLanguages() {
+        fun text(language: String) = Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_SUBRIP)
+            .setLanguage(language).build()
+        for ((preference, runtime) in listOf("eng" to "en-US", "jpn" to "ja", "kor" to "ko-KR")) {
+            val target = group(runtime, listOf(text(runtime)), selected = -1)
+            val other = group("other", listOf(text("de")), selected = 0)
+            val player = FakePlayer(Tracks(listOf(other, target)))
+            assertEquals(runtime.substringBefore('-'), subtitleLanguageTag(preference))
+            assertEquals(0, subtitleLanguageScore(text("de"), preference))
+            assertEquals(0, subtitleLanguageScore(text("und"), preference))
+            applySubtitleLanguagePreference(player.instance, preference)
+            assertEquals(listOf(0), player.parameters.overrides[target.mediaTrackGroup]?.trackIndices)
+        }
+    }
+
+    @Test
     fun simplifiedPreferenceOverridesAnEarlierTraditionalTrackAndDoesNotLoop() {
         val formats = listOf(
             Format.Builder().setSampleMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage("chi").setLabel("繁體中文").build(),
@@ -212,6 +228,79 @@ class PlayerGroupedTracksTest {
         val opened = ItemPlaybackPrefsStore.ItemPrefs("movie", subtitleTrack = ItemPlaybackPrefsStore.TrackRef("saved"))
         assertTrue(applySubtitleEnabledState(player.instance, opened, false))
         assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+    }
+
+    private fun version(id: String?) = buildMediaItem(
+        PlaybackPlan("https://example.test/movie", PlayMethod.DirectPlay,
+            emptyList(), emptyList(), emptyList(), null, 0L, mediaSourceId = id), false,
+    )
+
+    @Test
+    fun detailAudioMatchesTheVersionLanguageAndChannelsAfterReordering() {
+        val formats = listOf(2, 6).map { channels ->
+            Format.Builder().setSampleMimeType(MimeTypes.AUDIO_E_AC3).setLanguage("en")
+                .setChannelCount(channels).setLabel("Original").build()
+        }
+        val audio = group("audio", formats)
+        val player = FakePlayer(Tracks(listOf(audio)))
+        val ref = ItemPlaybackPrefsStore.TrackRef("Original · eng · EAC3", "eng", "Original", 6, sourceId = "4k")
+        val prefs = ItemPlaybackPrefsStore.ItemPrefs("episode", mediaSourceId = "4k", audioTrack = ref)
+        player.mediaItem = version("4k")
+        applyRememberedAudio(player.instance, prefs)
+        assertEquals(listOf(1), player.parameters.overrides[audio.mediaTrackGroup]?.trackIndices)
+
+        prepareTrackSelection(player.instance, prefs, enabledByDefault = true)
+        player.mediaItem = version("HD")
+        applyRememberedAudio(player.instance, prefs)
+        assertTrue(player.parameters.overrides.isEmpty())
+        player.mediaItem = version(null)
+        applyRememberedAudio(player.instance, prefs)
+        assertTrue(player.parameters.overrides.isEmpty())
+    }
+
+    @Test
+    fun detailSubtitleWaitsForItsOwnVersionAndMatchesAnUntitledExternalTrack() {
+        val subtitle = Format.Builder().setId("sidecar").setLanguage("zh").setSampleMimeType(MimeTypes.APPLICATION_SUBRIP).build()
+        val text = group("text", listOf(subtitle), selected = -1)
+        val player = FakePlayer(Tracks(listOf(text)))
+        val ref = ItemPlaybackPrefsStore.TrackRef("中文 · SRT", "chi", rawLabel = "", sourceId = "4k")
+        val prefs = ItemPlaybackPrefsStore.ItemPrefs("episode", subtitleTrack = ref)
+        player.mediaItem = version("4k")
+        prepareTrackSelection(player.instance, prefs, enabledByDefault = false)
+        assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+        assertTrue(applySubtitleEnabledState(player.instance, prefs, false))
+        assertTrue(applyRememberedSubtitle(player.instance, prefs))
+        assertEquals(listOf(0), player.parameters.overrides[text.mediaTrackGroup]?.trackIndices)
+        assertFalse(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+
+        prepareTrackSelection(player.instance, prefs, enabledByDefault = false)
+        player.mediaItem = version("HD")
+        assertFalse(applySubtitleEnabledState(player.instance, prefs, false))
+        assertFalse(applyRememberedSubtitle(player.instance, prefs))
+        assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+        assertTrue(player.parameters.overrides.isEmpty())
+    }
+
+    @Test
+    fun missingUnsupportedAndAmbiguousDetailSubtitlesFollowTheGlobalSetting() {
+        val first = subtitleFormats.first()
+        val second = first.buildUpon().setId("duplicate").build()
+        val ref = ItemPlaybackPrefsStore.TrackRef("English", "eng", first.label, sourceId = "4k")
+        val prefs = ItemPlaybackPrefsStore.ItemPrefs("episode", subtitleTrack = ref)
+        for (groups in listOf(
+            listOf(group("text", listOf(subtitleFormats.last()))),
+            listOf(group("text", listOf(first), supported = false)),
+            listOf(group("text", listOf(first, second))),
+            listOf(group("embedded", listOf(first)), group("external", listOf(second))),
+        )) {
+            val player = FakePlayer(Tracks(groups)).apply { mediaItem = version("4k") }
+            assertFalse(applySubtitleEnabledState(player.instance, prefs, false))
+            assertFalse(applyRememberedSubtitle(player.instance, prefs))
+            assertTrue(C.TRACK_TYPE_TEXT in player.parameters.disabledTrackTypes)
+            assertTrue(applySubtitleEnabledState(player.instance, prefs, true))
+            assertFalse(applyRememberedSubtitle(player.instance, prefs))
+            assertTrue(player.parameters.overrides.isEmpty())
+        }
     }
 
     @Test

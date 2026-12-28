@@ -64,7 +64,9 @@ import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.state.UiState
 import com.novum.tv.model.Episode
+import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
+import com.novum.tv.model.preferredVersion
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.defaultPlaybackEpisode
 import com.novum.tv.ui.component.NovumImage
@@ -146,6 +148,8 @@ fun DetailScreen(
                         onSelectSeason = viewModel::selectSeason,
                         onRetryEpisodes = viewModel::retryEpisodes,
                         onRememberVersion = viewModel::rememberVersion,
+                        onRememberTrack = viewModel::rememberTrack,
+                        onAwaitVersions = viewModel::awaitEpisodeVersions,
                         listState = listState,
                         castListState = castListState,
                         playbackCard = playbackCard,
@@ -177,7 +181,9 @@ private fun DetailBody(
     onMarkSeasonPlayed: (Boolean) -> Unit,
     onSelectSeason: (String) -> Unit,
     onRetryEpisodes: () -> Unit,
-    onRememberVersion: (targetId: String, sourceId: String) -> Unit,
+    onRememberVersion: (targetId: String, sourceId: String?) -> Unit,
+    onRememberTrack: (String, String, Boolean, MediaTrackOption?, Boolean) -> Unit,
+    onAwaitVersions: suspend (String) -> List<MediaVersionOption>?,
     listState: androidx.compose.foundation.lazy.LazyListState,
     castListState: androidx.compose.foundation.lazy.LazyListState,
     playbackCard: MutableState<String?>,
@@ -349,50 +355,47 @@ private fun DetailBody(
     var overviewOpen by remember(data.id, data.overview) { mutableStateOf(false) }
     var overviewOverflows by remember(data.id, data.overview) { mutableStateOf(false) }
 
-    // 版本选择浮层：优先视频质量为「每次询问」时点击播放先弹出；长按播放或从头播放可手动选版本。
-    // 携带待起播位置（null 续播规则 / 0 从头），选中即按该版本起播。
-    // 长按进入时吞掉松手事件，避免直接选择首项。
-    var versionPickAtMs by remember { mutableStateOf<Long?>(null) }
-    var versionPickOpen by remember { mutableStateOf(false) }
-    var versionPickByLongPress by remember { mutableStateOf(false) }
-    var versionPickTargetId by remember { mutableStateOf(data.id) }
-    var versionPickOptions by remember { mutableStateOf<List<MediaVersionOption>>(emptyList()) }
-    var versionPickTitlePrefix by remember { mutableStateOf(data.title) }
-    val openVersionPick: (Episode?, Boolean, Long?) -> Unit = { episode, byLongPress, startMs ->
-        versionPickAtMs = startMs
-        versionPickByLongPress = byLongPress
-        versionPickTargetId = episode?.id ?: data.id
-        versionPickOptions = episode?.versions ?: data.versions
-        versionPickTitlePrefix = episode?.let { ep ->
+    val scope = rememberCoroutineScope()
+    val targetId = currentEpisode?.id ?: data.id
+    val version = state.currentVersion
+    var versionPick by remember(data.id) { mutableStateOf<VersionPick?>(null) }
+    var trackPickIsSubtitle by remember(targetId, version?.sourceId) { mutableStateOf<Boolean?>(null) }
+    var waitingForVersions by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(targetId, lifecycleState) {
+        onDispose { waitingForVersions?.cancel() }
+    }
+    fun openVersionPick(episode: Episode?, byLongPress: Boolean, startMs: Long?, preselect: Boolean = false) {
+        val prefix = episode?.let { ep ->
             "${data.title} · S%02dE%02d".format(ep.seasonIndex, ep.index)
         } ?: data.title
-        versionPickOpen = true
+        versionPick = VersionPick(
+            targetId = episode?.id ?: data.id, options = episode?.versions ?: data.versions,
+            titlePrefix = prefix, startMs = startMs, byLongPress = byLongPress, preselect = preselect,
+        )
     }
-    // 播放点击：多版本 +「每次询问」→ 先弹版本层；否则按设置档/服务端默认直接播。
-    // 目标集显式传入，分集卡一次确认即可起播，且不会在焦点状态异步更新时误播旧集。
-    val requestPlay: (Episode?, Long?, Boolean) -> Unit = { episode, startMs, byLongPress ->
-        val targetId = episode?.id ?: data.id
+    // 普通播放无需等待元数据。「每次询问」遇到仍在加载的分集时复用该请求。
+    fun requestPlay(episode: Episode?, startMs: Long?, byLongPress: Boolean) {
+        waitingForVersions?.cancel()
+        val ask = byLongPress || state.versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
         val candidates = episode?.versions ?: data.versions
-        if (
-            candidates.size > 1 &&
-            (byLongPress || state.versionStrategy.equals(ASK_STRATEGY, ignoreCase = true))
-        ) {
-            openVersionPick(episode, byLongPress, startMs)
-        } else {
-            onPlay(targetId, startMs, null)
+        when {
+            ask && candidates.size > 1 -> openVersionPick(episode, byLongPress, startMs)
+            ask && episode != null && candidates.isEmpty() -> waitingForVersions = scope.launch {
+                val loaded = onAwaitVersions(episode.id) ?: return@launch
+                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+                if (loaded.size > 1) openVersionPick(episode.copy(versions = loaded), false, startMs)
+                else onPlay(episode.id, startMs, null)
+            }
+            else -> onPlay(episode?.id ?: data.id, startMs, null)
         }
     }
     val actionRequestPlay: (Long?) -> Unit = { startMs -> requestPlay(currentEpisode, startMs, false) }
-    // 长按时为多版本播放提供一次性选择入口。
-    val longPressPick: ((Long?) -> Unit)? = if ((currentEpisode?.versions ?: data.versions).size > 1) {
+    val longPressPick: ((Long?) -> Unit)? = if (state.currentVersions.size > 1) {
         { startMs -> requestPlay(currentEpisode, startMs, true) }
-    } else {
-        null
-    }
+    } else null
 
     // 电影页翻页前的焦点探测
     val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
     var navigationDirection by remember { mutableStateOf<Key?>(null) }
     fun navigate(direction: Key, action: suspend () -> Unit) {
@@ -588,11 +591,15 @@ private fun DetailBody(
                             overviewText = expandedOverview
                             overviewOpen = true
                         }) else null,
-                        onChooseVersion = if ((currentEpisode?.versions ?: data.versions).size > 1) {
-                            { openVersionPick(currentEpisode, false, null) }
-                        } else {
-                            null
-                        },
+                        onChooseVersion = if (state.currentVersions.size > 1) {
+                            { openVersionPick(currentEpisode, false, null, preselect = true) }
+                        } else null,
+                        onChooseAudio = if (version != null && version.audioTracks.size > 1) {
+                            { trackPickIsSubtitle = false }
+                        } else null,
+                        onChooseSubtitle = if (version != null && version.subtitleTracks.isNotEmpty()) {
+                            { trackPickIsSubtitle = true }
+                        } else null,
                         onMarkSeasonMenuOpen = { byLongPress ->
                             seasonMarkByLongPress = byLongPress
                             seasonMarkMenuOpen = true
@@ -751,29 +758,53 @@ private fun DetailBody(
             )
         }
 
-        // 版本选择浮层由「每次询问」策略或长按播放/从头播放呼出。
-        // 选中后按该版本起播，并写入条目级记忆：下次直接播放会沿用该版本。
-        if (versionPickOpen && versionPickOptions.size > 1) {
+        // 图标仅预选，以便继续选轨。「每次询问」和长按确认后直接起播。
+        versionPick?.let { pick ->
+            val selected = pick.options.preferredVersion(state.versionStrategy, state.rememberedMediaSourceId)
             VersionDialog(
-                versions = versionPickOptions,
-                titlePrefix = versionPickTitlePrefix,
-                // 高亮上一次记忆的版本；没有记忆时 VersionDialog 回落首项
-                selectedId = state.rememberedMediaSourceId,
+                versions = pick.options,
+                titlePrefix = pick.titlePrefix,
+                selectedId = selected?.sourceId,
                 onSelect = { sourceId ->
-                    versionPickOpen = false
-                    onRememberVersion(versionPickTargetId, sourceId)
-                    onPlay(versionPickTargetId, versionPickAtMs, sourceId)
+                    versionPick = null
+                    onRememberVersion(pick.targetId, sourceId)
+                    if (!pick.preselect) onPlay(pick.targetId, pick.startMs, sourceId)
                 },
                 onDismiss = {
-                    versionPickOpen = false
+                    versionPick = null
                     playbackCardId = null
                 },
-                // 长按进入：吞掉「松手」那一下 OK（直接选中播放）
-                awaitKeyRelease = versionPickByLongPress,
+                awaitKeyRelease = pick.byLongPress,
+                onFollowSettings = if (pick.preselect) ({
+                    versionPick = null
+                    onRememberVersion(pick.targetId, null)
+                }) else null,
+            )
+        }
+        if (version != null) trackPickIsSubtitle?.let { subtitle ->
+            val tracks = if (subtitle) version.subtitleTracks else version.audioTracks
+            DetailTrackDialog(
+                isSubtitle = subtitle,
+                tracks = tracks,
+                selectedIndex = state.selectedTrackIndex(subtitle),
+                onSelect = { index ->
+                    trackPickIsSubtitle = null
+                    onRememberTrack(targetId, version.sourceId, subtitle, tracks.getOrNull(index), index == SUBTITLES_OFF)
+                },
+                onDismiss = { trackPickIsSubtitle = null },
             )
         }
     }
 }
+
+private data class VersionPick(
+    val targetId: String,
+    val options: List<MediaVersionOption>,
+    val titlePrefix: String,
+    val startMs: Long?,
+    val byLongPress: Boolean,
+    val preselect: Boolean,
+)
 
 /**
  * EpisodeStrip reveals its heading, artwork and card text as one measured rectangle.

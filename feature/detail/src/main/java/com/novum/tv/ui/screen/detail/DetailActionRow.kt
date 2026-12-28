@@ -1,15 +1,18 @@
 package com.novum.tv.ui.screen.detail
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -39,13 +42,15 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumFavoriteButton
+import com.novum.tv.ui.component.NovumFocusScrollScope
 import com.novum.tv.ui.component.NovumIconButton
 import com.novum.tv.ui.icon.NovumIcons
+import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumType
 
 /**
  * 操作行：立即播放/继续播放 + 从头播放 +
- * 收藏 + 标为已看/未看 + 版本选择入口。
+ * 收藏 + 标为已看/未看 + 版本、字幕和音轨选择入口。
  *
  * 剧集播放按钮显示当前目标集号；电影使用「立即播放 / 继续播放」。
  * 多版本时若优先视频质量策略为「每次询问」，播放点击先弹版本层；长按播放/从头播放可手动选版本。
@@ -68,8 +73,9 @@ import com.novum.tv.ui.theme.NovumType
  * @param onMarkSeasonMenuOpen 呼出整季标记浮层（已看图标的菜单键/长按；电影无季不挂）
  *   参数 = 是否长按进入（长按的浮层要吞掉「松手」那一下 OK）。
  * @param onChooseVersion 多版本时打开版本选择页；单版本传 null。
+ * @param onChooseAudio 当前版本有可选音轨时打开音轨选择页。
+ * @param onChooseSubtitle 当前版本有可选字幕时打开字幕选择页。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ActionRow(
     data: MediaDetail,
@@ -83,6 +89,8 @@ internal fun ActionRow(
     onOpenOverview: (() -> Unit)? = null,
     onMarkSeasonMenuOpen: (byLongPress: Boolean) -> Unit,
     onChooseVersion: (() -> Unit)? = null,
+    onChooseAudio: (() -> Unit)? = null,
+    onChooseSubtitle: (() -> Unit)? = null,
 ) {
     // 剧集分集尚未加载/加载失败时无可播目标：主按钮禁用占位（防误播剧集 id），
     // 已看按钮同理禁用——否则会退化成「整条剧集标记已看」这种批量语义
@@ -138,7 +146,7 @@ internal fun ActionRow(
         // 用户放大界面后，父级可能比档位上限还窄；缩字预算必须使用实际可用宽度。
         val fixedWidth = actionIconSize + ACTION_ICON_GAP + ACTION_HORIZONTAL_PADDING
         val availableTextWidth = measuredTextWidth.coerceAtMost(maxTextWidth)
-            .coerceAtMost((maxWidth - fixedWidth).coerceAtLeast(1.dp))
+            .coerceAtMost((maxWidth - fixedWidth - NovumDimens.FocusBleed * 2).coerceAtLeast(1.dp))
         val playButtonWidth = availableTextWidth + fixedWidth
         val textBudgetPx = with(density) { availableTextWidth.roundToPx() }
         val playTextStyle = remember(playLabel, textBudgetPx, textMeasurer, density) {
@@ -162,11 +170,10 @@ internal fun ActionRow(
                 scaledStyle(fits)
             }
         }
-        FlowRow(
-            itemVerticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
-            verticalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
-        ) {
+        val iconCount = (if (resume) 3 else 2) +
+            listOfNotNull(onOpenOverview, onChooseVersion, onChooseSubtitle, onChooseAudio).size
+        val totalWidth = playButtonWidth + (actionHeight + ACTION_ROW_GAP) * iconCount
+        DetailActionStrip(scrollable = totalWidth > maxWidth) {
         key("play") {
             NovumButton(
                 onClick = { onPlay(null) },
@@ -261,7 +268,42 @@ internal fun ActionRow(
                 )
             }
         }
+        if (onChooseSubtitle != null) {
+            key("subtitle") {
+                NovumIconButton(
+                    icon = NovumIcons.Subtitle,
+                    contentDescription = stringResource(R.string.detail_select_subtitle),
+                    onClick = onChooseSubtitle,
+                    size = actionHeight,
+                )
+            }
+        }
+        if (onChooseAudio != null) {
+            key("audio") {
+                NovumIconButton(
+                    icon = NovumIcons.Audio,
+                    contentDescription = stringResource(R.string.detail_select_audio),
+                    onClick = onChooseAudio,
+                    size = actionHeight,
+                )
+            }
+        }
     }
+    }
+}
+
+/** 详情页的向下键直接前往选季或演员区。放大界面时仍需用左右键到达全部操作。 */
+@Composable
+private fun DetailActionStrip(scrollable: Boolean, content: @Composable RowScope.() -> Unit) {
+    NovumFocusScrollScope(deadZone = 0.dp) {
+        Row(
+            modifier = if (scrollable) {
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = NovumDimens.FocusBleed)
+            } else Modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(ACTION_ROW_GAP),
+            content = content,
+        )
     }
 }
 

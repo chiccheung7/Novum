@@ -46,6 +46,8 @@ class ItemPlaybackPrefsStore(
         val channels: Int? = null,
         /** Media3 format id distinguishes equal-language, unlabelled tracks in the same media source. */
         val formatId: String? = null,
+        /** 详情页预选只适用于对应版本，播放器手动选择及旧记录保持条目级记忆。 */
+        val sourceId: String? = null,
     )
 
     @Serializable

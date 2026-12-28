@@ -4,6 +4,9 @@ import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.MediaStreamDto
 import com.novum.tv.data.remote.emby.MediaSourceDto
 import com.novum.tv.data.remote.emby.UserDataDto
+import com.novum.tv.model.MediaTrackOption
+import com.novum.tv.model.MediaVersionOption
+import com.novum.tv.model.preferredVersion
 import com.novum.tv.testing.FakeMediaStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -40,6 +43,76 @@ class MediaMappersFormatTest {
         assertEquals(listOf("English DTS-HD MA 5.1"), version.audioDetails)
         assertEquals(listOf("zh · subrip"), version.subtitleDetails)
         assertEquals(listOf("4K", "HDR10", "24.0 Mbps"), version.specs)
+    }
+
+    @Test
+    fun episodeAndDetailKeepTrackChoicesOnTheirOwnSource() {
+        val sourceA = MediaSourceDto(Id = "sd", MediaStreams = listOf(
+            MediaStreamDto(Type = "Audio", DisplayTitle = "English", Language = "eng", Channels = 2),
+        ))
+        val sourceB = MediaSourceDto(Id = "4k", MediaStreams = listOf(
+            MediaStreamDto(Type = "Audio", DisplayTitle = "原声 5.1", Title = "Original", Language = "eng",
+                Channels = 6, IsDefault = true),
+            MediaStreamDto(Type = "Audio", Language = "chi", Channels = 0),
+            MediaStreamDto(Type = "Subtitle", DisplayTitle = "中文字幕", Title = "简体", Language = "zh"),
+            MediaStreamDto(Type = "Subtitle", IsExternal = true, Language = "en", DisplayTitle = "English (SRT)",
+                Title = "Sidecar", Codec = "srt", DeliveryUrl = "/external/subtitle.srt"),
+        ))
+        val item = ItemDto(Id = "episode", Type = "Episode", MediaSources = listOf(sourceA, sourceB),
+            MediaStreams = listOf(MediaStreamDto(Type = "Audio", Title = "Other source")))
+        val versions = item.toDetail("https://server.example", "episode", FakeMediaStrings).versions
+        assertEquals(versions, item.toEpisode("https://server.example", 0, FakeMediaStrings)?.versions)
+        assertEquals(listOf(MediaTrackOption("English", "eng", rawLabel = "", channels = 2)), versions[0].audioTracks)
+        assertEquals(emptyList<MediaTrackOption>(), versions[0].subtitleTracks)
+        assertEquals(listOf(
+            MediaTrackOption("原声 5.1", "eng", default = true, rawLabel = "Original", channels = 6),
+            MediaTrackOption("chi", "chi", rawLabel = ""),
+        ), versions[1].audioTracks)
+        assertEquals(listOf(
+            MediaTrackOption("中文字幕", "zh", rawLabel = "简体"),
+            MediaTrackOption("English (SRT)", "en", rawLabel = "English (SRT)"),
+        ), versions[1].subtitleTracks)
+    }
+
+    @Test
+    fun onlyPlayableSidecarsAreOfferedAlongsideEmbeddedSubtitles() {
+        val tracks = listOf(
+            MediaStreamDto(Type = "Subtitle", IsExternal = true, Codec = "vobsub", Title = "Skipped"),
+            MediaStreamDto(Type = "Subtitle", IsExternal = true, Title = "Missing codec"),
+            MediaStreamDto(Type = "Subtitle", Codec = "dvbsub", DeliveryUrl = "/sub/2.dvb"),
+            MediaStreamDto(Type = "Subtitle", Codec = "dvbsub", DisplayTitle = "Embedded", Title = "Original",
+                DeliveryUrl = "ftp://server.example/sub.dvb"),
+            MediaStreamDto(Type = "Subtitle", Codec = "SRT", DeliveryUrl = "/sub/4.srt", DisplayTitle = "Delivered"),
+            MediaStreamDto(Type = "Subtitle", Codec = "ass", IsExternal = true, DisplayTitle = "Constructed"),
+        )
+        val item = ItemDto(Id = "episode", Type = "Episode", MediaStreams = tracks,
+            MediaSources = listOf(MediaSourceDto(Id = "source", MediaStreams = tracks)))
+        val detail = item.toDetail("https://server.example", "episode", FakeMediaStrings)
+        val expected = listOf(
+            MediaTrackOption("Embedded", null, rawLabel = "Original"),
+            MediaTrackOption("Delivered", null, rawLabel = "Delivered"),
+            MediaTrackOption("Constructed", null, rawLabel = "Constructed"),
+        )
+        assertEquals(expected, detail.subtitleTracks)
+        assertEquals(expected, detail.versions.single().subtitleTracks)
+        assertEquals(expected, item.toEpisode("https://server.example", 0, FakeMediaStrings)?.versions?.single()?.subtitleTracks)
+    }
+
+    @Test
+    fun preselectionHonorsRememberedIdsAndSupportsDisplayOnlyVersions() {
+        val hd = MediaVersionOption("hd", dynamicRange = "SDR", bitrate = "900 kbps")
+        val hdr = MediaVersionOption("hdr", dynamicRange = "HDR10", bitrate = "8.3 Mbps")
+        val dv = MediaVersionOption("dv", dynamicRange = "Dolby Vision", bitrate = "8 Mbps")
+        val versions = listOf(hd, hdr, dv)
+        assertNull(emptyList<MediaVersionOption>().preferredVersion("hdr", null))
+        assertEquals(hd, versions.preferredVersion("", null))
+        assertEquals(hd, versions.preferredVersion("ask", "gone"))
+        assertEquals(dv, versions.preferredVersion("dolby", "gone"))
+        assertEquals(hdr, versions.preferredVersion("hdr", null))
+        assertEquals(hd, versions.reversed().preferredVersion("sdr", null))
+        assertEquals(hdr, versions.preferredVersion("bitrate", null))
+        assertEquals(dv, versions.preferredVersion("ask", "dv"))
+        assertEquals(hd, versions.preferredVersion("dolby", "hd"))
     }
 
     @Test

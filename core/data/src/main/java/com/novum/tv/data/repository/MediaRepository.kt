@@ -9,6 +9,7 @@ import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
+import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 
 /** 每次加载可在主线程回调一次非空首屏，包含已合并的续播行。返回值仍为完整首页或最终错误。 */
@@ -95,6 +96,10 @@ interface MediaRepository {
      * @param seasonId 季 id；为空表示全部季。
      */
     suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>>
+
+    /** 分集列表缺少版本时，仅补取当前集的媒体资源。 */
+    suspend fun episodeVersions(episodeId: String): NovumResult<List<MediaVersionOption>> =
+        NovumResult.Success(emptyList())
 
     /**
      * 读取指定剧集的「下一集」（Emby NextUp 语义，详情页默认定位）。

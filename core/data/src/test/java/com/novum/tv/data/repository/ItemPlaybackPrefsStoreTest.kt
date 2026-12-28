@@ -42,6 +42,18 @@ class ItemPlaybackPrefsStoreTest {
     )
 
     @Test
+    fun trackSourceSurvivesVersionChangesAndOlderRecordsStayItemScoped() = runTest {
+        val store = newStore()
+        val scoped = ItemPlaybackPrefsStore.TrackRef("English", "eng", "", 6, sourceId = "4k")
+        store.update("movie", mediaSourceId = "4k", audioTrack = scoped, subtitleTrack = ItemPlaybackPrefsStore.TrackRef("中文"))
+        store.update("movie", mediaSourceId = "HD")
+        val loaded = checkNotNull(newStore().get("movie"))
+        assertEquals("HD", loaded.mediaSourceId)
+        assertEquals(scoped, loaded.audioTrack)
+        assertEquals(ItemPlaybackPrefsStore.TrackRef("中文"), loaded.subtitleTrack)
+    }
+
+    @Test
     fun seriesMarkersAreSharedAcrossEpisodesAndSurviveReopeningWithoutSharingTracks() = runTest {
         val store = newStore()
         store.update("episode-a", mediaSourceId = "version-a", audioTrack = ItemPlaybackPrefsStore.TrackRef("English"))

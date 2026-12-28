@@ -78,10 +78,9 @@ data class MediaDetail(
 }
 
 /**
- * 详情侧的轨道选项（音轨/字幕的展示名 + 语言码）。
+ * 详情侧的轨道选项。播放前可选定目标，起播后再按播放器实际支持的轨道匹配。
  *
- * 与播放器的 [TrackOption]（ExoPlayer 轨序号口径）区分：这里是**服务端
- * MediaStreams 口径**，用于跨会话的语言偏好，不含播放期轨序号。
+ * 服务端的轨序号与播放时的分组、索引可能不同，这里仅保留用于匹配的属性。
  *
  * @param label 展示名（DisplayTitle 优先，缺语言码时回退「轨道 N」）。
  * @param language 语言码（Emby MediaStreams.Language，如 `chi`/`eng`）；可能为空——
@@ -92,6 +91,10 @@ data class MediaTrackOption(
     val language: String?,
     /** 服务端默认轨（IsDefault）；偏好未设置时偏好浮层高亮它。 */
     val default: Boolean = false,
+    /** 对应播放器的原始轨道标题。空串表示无标题，null 表示未提供该字段。 */
+    val rawLabel: String? = null,
+    /** 音轨的实际声道数，字幕或未知声道数时为空。 */
+    val channels: Int? = null,
 )
 
 /**

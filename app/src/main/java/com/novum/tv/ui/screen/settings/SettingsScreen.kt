@@ -243,15 +243,23 @@ private val SUBTITLE_LANG_OPTIONS = listOf(
     PrefOption("kor", R.string.settings_option_korean),
 )
 
-/** 首选音频语言选项（无双语项——音频不存在「中英双语」轨型）。 */
+/** 音轨按语言选择，简繁和中英双语仅用于字幕。 */
 private val AUDIO_LANG_OPTIONS = listOf(
     PrefOption("", R.string.settings_option_default),
-    PrefOption("chi", R.string.settings_option_zh_cn),
-    PrefOption("zht", R.string.settings_option_zh_tw),
+    PrefOption("zh", R.string.settings_option_zh),
     PrefOption("eng", R.string.settings_option_english),
     PrefOption("jpn", R.string.settings_option_japanese),
     PrefOption("kor", R.string.settings_option_korean),
 )
+
+/** 兼容旧版音频选项，只映射显示值，打开设置不会改写用户偏好。 */
+private fun audioLanguageOption(language: String): String = when (val code = language.trim().lowercase()) {
+    "chi", "zho", "zht" -> "zh"
+    "en" -> "eng"
+    "ja" -> "jpn"
+    "ko" -> "kor"
+    else -> code
+}
 
 /**
  * 优先视频质量选项，值写入 AppSettings.versionStrategy。
@@ -406,6 +414,10 @@ private fun SectionContent(
                             stringResource(R.string.settings_pref_quality), QUALITY_OPTIONS,
                             settings.versionStrategy, viewModel::setVersionStrategy,
                         )
+                        PreferenceRow(
+                            stringResource(R.string.settings_pref_audio), AUDIO_LANG_OPTIONS,
+                            audioLanguageOption(settings.audioLanguage), viewModel::setAudioLanguage,
+                        )
                         SettingsChoiceRow(
                             label = stringResource(R.string.settings_seek_back_step),
                             options = SEEK_STEP_STEPS.map { stringResource(R.string.settings_seconds, it) },
@@ -439,10 +451,6 @@ private fun SectionContent(
                         PreferenceRow(
                             stringResource(R.string.settings_pref_subtitle), SUBTITLE_LANG_OPTIONS,
                             settings.subtitleLanguage, viewModel::setSubtitleLanguage,
-                        )
-                        PreferenceRow(
-                            stringResource(R.string.settings_pref_audio), AUDIO_LANG_OPTIONS,
-                            settings.audioLanguage, viewModel::setAudioLanguage,
                         )
                         SettingsChoiceRow(
                             label = stringResource(R.string.settings_subtitle_size),

@@ -1,17 +1,21 @@
 package com.novum.tv.ui.screen.detail
 
 import androidx.compose.runtime.Composable
-import com.novum.tv.ui.component.NovumOptionListDialog
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
-import com.novum.tv.model.displayLine
 import com.novum.tv.model.Season
+import com.novum.tv.model.displayLine
+import com.novum.tv.ui.component.NovumOptionListDialog
+
+internal const val FOLLOW_SETTINGS = -1
+internal const val SUBTITLES_OFF = -2
 
 /**
  * 详情页浮层集合：
- * 版本选择 / 选季 / 整季标记，共用的 Dialog 独立窗口模式与行组件。
+ * 版本选择 / 选轨 / 选季 / 整季标记，共用的 Dialog 独立窗口模式与行组件。
  */
 
 /**
@@ -38,8 +42,10 @@ internal fun VersionDialog(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
     awaitKeyRelease: Boolean = false,
+    onFollowSettings: (() -> Unit)? = null,
 ) {
-    val lines = versions.map { it.displayLine(titlePrefix = titlePrefix) }
+    val lines = versions.map { it.displayLine(titlePrefix = titlePrefix) } +
+        listOfNotNull(if (onFollowSettings != null) stringResource(R.string.detail_track_follow_settings) else null)
     val selectedIndex = versions.indexOfFirst { it.sourceId == selectedId }
         .takeIf { it >= 0 }
         ?: 0
@@ -48,9 +54,34 @@ internal fun VersionDialog(
         options = lines,
         optionDetails = versions.map { it.detailsText() },
         selectedIndex = selectedIndex,
-        onSelect = { index -> versions.getOrNull(index)?.let { onSelect(it.sourceId) } },
+        onSelect = { index ->
+            if (index == versions.size) onFollowSettings?.invoke() else onSelect(versions[index].sourceId)
+        },
         onDismiss = onDismiss,
         awaitKeyRelease = awaitKeyRelease,
+    )
+}
+
+/** 轨道使用当前版本列表的下标，-1 跟随设置，-2 关闭字幕。音轨不提供关闭项。 */
+@Composable
+internal fun DetailTrackDialog(
+    isSubtitle: Boolean,
+    tracks: List<MediaTrackOption>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val actions = listOfNotNull(
+        FOLLOW_SETTINGS to stringResource(R.string.detail_track_follow_settings),
+        if (isSubtitle) SUBTITLES_OFF to stringResource(R.string.player_drawer_subtitle_off) else null,
+    )
+    val rows = actions + tracks.mapIndexed { index, track -> index to track.label }
+    NovumOptionListDialog(
+        title = stringResource(if (isSubtitle) R.string.player_drawer_subtitle else R.string.player_drawer_audio),
+        options = rows.map { it.second },
+        selectedIndex = rows.indexOfFirst { it.first == selectedIndex }.coerceAtLeast(0),
+        onSelect = { index -> onSelect(rows[index].first) },
+        onDismiss = onDismiss,
     )
 }
 

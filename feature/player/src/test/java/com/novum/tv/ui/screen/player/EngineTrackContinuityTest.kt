@@ -27,11 +27,13 @@ import org.robolectric.annotation.Config
 class EngineTrackContinuityTest {
     @Test
     fun semanticMatchNormalizesLanguagesAndFindsReorderedTracksBeforeOrdinal() {
+        val commentary = audio("Commentary", "eng", 6).buildUpon().setId("2").build()
+        val renamedMain = audio("Main", "eng", 2).buildUpon().setId("2").build()
         val old = FakePlayer(Tracks(listOf(
-            group("old", listOf(audio("Main", "en", 2), audio("Commentary", "eng", 6)), 1),
+            group("old", listOf(audio("Main", "en", 2), commentary), 1),
             group("text", listOf(text("简体中文", "zh"), text("中英双语", "zh")), 1),
         )))
-        val replacement = group("native", listOf(audio("  COMMENTARY  ", "en", 6), audio("Main", "eng", 2)), 1)
+        val replacement = group("native", listOf(audio("  COMMENTARY  ", "en", 6), renamedMain), 1)
         val subtitles = group("new-text", listOf(text("中英双语", "zh"), text("简体中文", "zh")), 1)
         val next = FakePlayer(Tracks(listOf(replacement, subtitles)))
         val continuity = EngineTrackContinuity()
@@ -41,6 +43,47 @@ class EngineTrackContinuityTest {
 
         assertEquals(listOf(0), next.parameters.overrides[replacement.mediaTrackGroup]?.trackIndices)
         assertEquals(listOf(0), next.parameters.overrides[subtitles.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun manualChoicesSurviveReorderingOfOtherwiseIdenticalAudioAndSubtitleTracks() {
+        val aac = audio("", "en", 6).buildUpon().setId("aac").build()
+        val ac3 = aac.buildUpon().setId("ac3").setSampleMimeType(MimeTypes.AUDIO_AC3).build()
+        val first = text("Chinese", "zh").buildUpon().setId("traditional").build()
+        val second = first.buildUpon().setId("simplified").build()
+        val old = FakePlayer(Tracks(listOf(
+            group("audio", listOf(aac, ac3), 0),
+            group("subtitles", listOf(first, second), 0),
+        )))
+        val continuity = EngineTrackContinuity()
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+            val option = buildTrackOptions(old.tracks, type, "Audio", "Subtitle", "%d channels")[1]
+            val isText = type == C.TRACK_TYPE_TEXT
+            assertTrue(selectManualTrack(old.player, option, isText) { continuity.onManualSelection(old.player, isText) })
+        }
+        // The UI has switched both tracks, while the engine still reports the original selection.
+        continuity.capture(old.player)
+        val replacementAudio = group("new-audio", listOf(ac3, aac), 1)
+        val replacementText = group("new-text", listOf(second, first), 1)
+        val next = FakePlayer(Tracks(listOf(replacementAudio, replacementText)))
+        assertTrue(continuity.restore(next.player))
+        assertEquals(listOf(0), next.parameters.overrides[replacementAudio.mediaTrackGroup]?.trackIndices)
+        assertEquals(listOf(0), next.parameters.overrides[replacementText.mediaTrackGroup]?.trackIndices)
+    }
+
+    @Test
+    fun duplicateOrBlankFormatIdsKeepTheOrdinalFallback() {
+        for (id in listOf("same", " ")) {
+            val chosen = text("Chinese", "zh").buildUpon().setId(id).build()
+            val other = chosen.buildUpon().setId("other").build()
+            val old = FakePlayer(Tracks(listOf(group("old", listOf(other, chosen), 1))))
+            val replacement = group("new", listOf(chosen, if (id.isBlank()) other else chosen), 0)
+            val next = FakePlayer(Tracks(listOf(replacement)))
+            val continuity = EngineTrackContinuity()
+            continuity.capture(old.player)
+            assertTrue(continuity.restore(next.player))
+            assertEquals(listOf(1), next.parameters.overrides[replacement.mediaTrackGroup]?.trackIndices)
+        }
     }
 
     @Test
@@ -148,8 +191,10 @@ class EngineTrackContinuityTest {
 
     @Test
     fun knownConflictingLanguageNeverRestoresByOrdinalAndLaterMatchingTrackCanRestore() {
-        val old = FakePlayer(Tracks(listOf(group("old", listOf(audio("Original", "ja", 6)), 0))))
-        val next = FakePlayer(Tracks(listOf(group("wrong-language", listOf(audio("Original", "eng", 6)), 0))))
+        val original = audio("Original", "ja", 6).buildUpon().setId("1").build()
+        val reusedId = original.buildUpon().setLanguage("eng").build()
+        val old = FakePlayer(Tracks(listOf(group("old", listOf(original), 0))))
+        val next = FakePlayer(Tracks(listOf(group("wrong-language", listOf(reusedId), 0))))
         val continuity = EngineTrackContinuity()
         continuity.capture(old.player)
 
@@ -209,6 +254,30 @@ class EngineTrackContinuityTest {
         assertTrue(next.parameters.overrides.containsKey(audio.mediaTrackGroup))
         languages.apply(next.player, "ja", "zh-Hans")
         assertTrue(next.parameters.overrides.isEmpty())
+    }
+
+    @Test
+    fun audioLanguageAliasesShareOnePreferenceWithoutErasingManualSelections() {
+        val main = group("audio", listOf(audio("English", "en", 2)), 0)
+        val next = FakePlayer(Tracks(listOf(main)))
+        next.parameters = next.parameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(main.mediaTrackGroup, 0)).build()
+        val languages = EngineLanguagePreferences()
+        for (code in listOf("chi", "zht", "zh", "zho", " ZHT ")) {
+            languages.apply(next.player, code, "zht")
+            assertEquals(listOf("zh"), next.parameters.preferredAudioLanguages)
+            assertTrue(next.parameters.overrides.containsKey(main.mediaTrackGroup))
+        }
+        assertEquals(1, next.writes)
+        val subtitleTags = next.parameters.preferredTextLanguages
+        for ((code, expected) in listOf("eng" to "en", "jpn" to "ja", "kor" to "ko")) {
+            languages.apply(next.player, code, "zht")
+            assertEquals(listOf(expected), next.parameters.preferredAudioLanguages)
+            assertEquals(subtitleTags, next.parameters.preferredTextLanguages)
+            assertTrue(next.parameters.overrides.isEmpty())
+        }
+        languages.apply(next.player, "", "zht")
+        assertTrue(next.parameters.preferredAudioLanguages.isEmpty())
     }
 
     @Test

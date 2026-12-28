@@ -3,8 +3,11 @@ package com.novum.tv.ui.screen.player
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -27,24 +30,91 @@ import org.robolectric.annotation.Config
 class PlayerDrawerLazyListTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun aThousandEpisodesComposeOnlyVisibleRowsAndDpadTraversesPastTheViewport() {
-        val episodes = (1..1_000).map { index ->
-            Episode("ep-$index", "Bulk $index", 1, index, false, 0L, 24, null, overview = null)
-        }
+    @Test fun downFromEpisodesTargetsThePlayingFinaleAndUpStillReachesItsNeighbour() {
+        val episodes = season(1, 1_000)
+        compose.setContent { EpisodeDrawer(episodes, episodes.last().id) }
+        press("选集", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText(label(1_000)).assertIsDisplayed().assertIsFocused().assertIsSelected()
+        press(label(1_000), NativeKeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText(label(999)).assertIsFocused()
+    }
+
+    @Test fun quickReopenAfterBrowsingResetsTheListToThePlayingEpisode() {
+        val visible = mutableStateOf(true)
+        val episodes = season(1, 1_000)
+        compose.mainClock.autoAdvance = false
         compose.setContent {
-            NovumTheme {
-                Box(Modifier.fillMaxSize()) {
-                    PlayerSettingsDrawer(
-                        visible = true, initialTab = DrawerTab.Episodes, onTabsFocusChanged = {},
-                        audioTracks = emptyList(), textTracks = emptyList(), passthrough = false,
-                        plan = PlaybackPlan("https://example.test/video", PlayMethod.DirectPlay,
-                            emptyList(), emptyList(), emptyList(), null, 0L),
-                        subtitle = "", audioLabel = "", subtitleLabel = "", onSelectAudio = {},
-                        onSelectText = {}, onTogglePassthrough = {}, episodes = episodes, currentEpisodeId = "ep-900",
-                    )
-                }
+            EpisodeDrawer(episodes, "ep-900", visible.value, onClose = { visible.value = false })
+        }
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithTag("player-drawer-list").performScrollToKey("ep-50")
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithText(label(50)).assertIsDisplayed()
+        compose.onNodeWithText(label(900)).assertDoesNotExist()
+        press("选集", NativeKeyEvent.KEYCODE_BACK)
+        compose.mainClock.advanceTimeBy(64)
+        compose.onNodeWithTag("closing").assertExists()
+        compose.onNodeWithTag("player-drawer-list").assertExists()
+        compose.runOnIdle { visible.value = true }
+        compose.mainClock.advanceTimeBy(400)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText(label(900)).assertIsDisplayed()
+        press("选集", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText(label(900)).assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test fun lateSeasonRowsResolveThePlayingEpisodeWithoutStealingFocusFromTheTab() {
+        val rows = mutableStateOf(season(1, 50))
+        val playing = mutableStateOf("ep-40")
+        compose.setContent { EpisodeDrawer(rows.value, playing.value) }
+        compose.onNodeWithText(label(40)).assertIsDisplayed()
+        compose.runOnIdle {
+            rows.value = emptyList()
+            playing.value = "season-2-ep-98"
+        }
+        compose.onNodeWithText("选集").assertIsFocused()
+        compose.runOnIdle { rows.value = season(2, 100) }
+        press("选集", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        compose.onNodeWithText(drawerEpisodeLabel(2, 98, "Bulk 98")).assertIsDisplayed().assertIsFocused()
+    }
+
+    private fun press(label: String, key: Int) {
+        compose.onNodeWithText(label).assertIsFocused().performKeyPress(
+            KeyEvent(NativeKeyEvent(0L, 0L, NativeKeyEvent.ACTION_DOWN, key, 0)),
+        )
+        compose.waitForIdle()
+    }
+
+    private fun season(number: Int, size: Int) = (1..size).map { index ->
+        val id = if (number == 1) "ep-$index" else "season-$number-ep-$index"
+        Episode(id, "Bulk $index", number, index, false, 0L, 24, null, overview = null)
+    }
+
+    @Composable
+    private fun EpisodeDrawer(
+        episodes: List<Episode>,
+        playing: String,
+        visible: Boolean = true,
+        onClose: () -> Unit = {},
+    ) {
+        NovumTheme {
+            Box(Modifier.fillMaxSize().testTag(if (visible) "open" else "closing")) {
+                PlayerSettingsDrawer(
+                    visible = visible, initialTab = DrawerTab.Episodes, onTabsFocusChanged = {},
+                    onClose = onClose,
+                    audioTracks = emptyList(), textTracks = emptyList(), passthrough = false,
+                    plan = PlaybackPlan("https://example.test/video", PlayMethod.DirectPlay,
+                        emptyList(), emptyList(), emptyList(), null, 0L),
+                    subtitle = "", audioLabel = "", subtitleLabel = "", onSelectAudio = {},
+                    onSelectText = {}, onTogglePassthrough = {}, episodes = episodes, currentEpisodeId = playing,
+                )
             }
         }
+    }
+
+    @Test fun aThousandEpisodesComposeOnlyVisibleRowsAndDpadTraversesPastTheViewport() {
+        val episodes = season(1, 1_000)
+        compose.setContent { EpisodeDrawer(episodes, "ep-900") }
         compose.waitForIdle()
         compose.onNodeWithText(label(900)).assertExists().performSemanticsAction(SemanticsActions.RequestFocus)
         for (index in 900 until 915) {

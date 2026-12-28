@@ -18,10 +18,12 @@ import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.CastMember
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
+import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.model.defaultPlaybackEpisode
 import com.novum.tv.model.defaultPlaybackSeason
+import com.novum.tv.model.preferredVersion
 import com.novum.tv.navigation.DetailRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -29,6 +31,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -72,7 +75,7 @@ data class DetailUiState(
      * 记忆键必须与播放层一致：播放器按**分集 id** 读取条目级偏好，详情页若
      * 写剧集 id，选过的版本在起播时永远不会生效。
      */
-    val rememberedMediaSourceId: String? = null,
+    val rememberedPrefs: ItemPlaybackPrefsStore.ItemPrefs? = null,
     /**
      * 优先视频质量策略（设置页 `AppSettings.versionStrategy`，加
      * 「每次询问」档）：`ask` = 播放按钮 OK 时先弹版本选择；其余档由播放层按
@@ -194,8 +197,33 @@ data class DetailUiState(
     val currentVersions: List<MediaVersionOption>
         get() {
             val item = data ?: return emptyList()
-            return currentEpisode?.versions ?: item.versions
+            return if (item.isSeries) currentEpisode?.versions.orEmpty() else item.versions
         }
+
+    private val currentPrefs: ItemPlaybackPrefsStore.ItemPrefs?
+        get() = rememberedPrefs?.takeIf { it.itemId == (currentEpisode?.id ?: data?.id) }
+
+    val rememberedMediaSourceId: String?
+        get() = currentPrefs?.mediaSourceId
+
+    val currentVersion: MediaVersionOption?
+        get() = currentVersions.preferredVersion(versionStrategy, rememberedMediaSourceId)
+
+    /** 不以轨道在列表中的位置记忆，避免切换版本或服务器调整顺序后选错轨。 */
+    internal fun selectedTrackIndex(subtitle: Boolean): Int {
+        val version = currentVersion ?: return FOLLOW_SETTINGS
+        val prefs = currentPrefs ?: return FOLLOW_SETTINGS
+        if (subtitle && prefs.subtitleDisabled) return SUBTITLES_OFF
+        val ref = (if (subtitle) prefs.subtitleTrack else prefs.audioTrack) ?: return FOLLOW_SETTINGS
+        if (ref.sourceId != null && ref.sourceId != version.sourceId) return FOLLOW_SETTINGS
+        val tracks = if (subtitle) version.subtitleTracks else version.audioTracks
+        return tracks.indices.singleOrNull { i ->
+            val option = tracks[i]
+            val titleMatches = if (ref.rawLabel == null) option.label == ref.label else option.rawLabel == ref.rawLabel
+            titleMatches && (ref.channels == null || ref.channels == option.channels) &&
+                (ref.language == null || ref.language.equals(option.language, ignoreCase = true))
+        } ?: FOLLOW_SETTINGS
+    }
 }
 
 /**
@@ -252,6 +280,8 @@ class DetailViewModel @Inject constructor(
 
     /** 版本记忆读取任务：播放目标变化时只保留最后一次结果。 */
     private var versionJob: Job? = null
+    private var episodeVersionsJob: Job? = null
+    private var episodeVersionsId: String? = null
 
     /**
      * 版本记忆读取代次：用户刚选过版本后，更早发出的读取不能把它覆盖回旧值。
@@ -279,16 +309,45 @@ class DetailViewModel @Inject constructor(
      * 个 id；电影则回落到条目 id。读取失败保持 null（走服务端默认）。
      */
     private fun refreshRememberedVersion() {
+        refreshEpisodeVersions()
         val targetId = _state.value.currentEpisode?.id ?: itemId
         val epoch = versionEpoch
         versionJob?.cancel()
+        if (_state.value.rememberedPrefs?.itemId != targetId) _state.update { it.copy(rememberedPrefs = null) }
         versionJob = viewModelScope.launch {
-            val id = runCatchingSuspend { playbackPrefs.get(targetId)?.mediaSourceId }.getOrNull()
+            val prefs = runCatchingSuspend { playbackPrefs.get(targetId) }.getOrNull()
             // 读取期间用户可能已经选了新版本：代次变化就不回写旧值
             if (isActive && epoch == versionEpoch) {
-                _state.update { it.copy(rememberedMediaSourceId = id) }
+                _state.update { it.copy(rememberedPrefs = prefs) }
             }
         }
+    }
+
+    /** 部分服务端的分集列表不带资源。只补查停留的那一集，切集时丢弃旧请求。 */
+    private fun refreshEpisodeVersions() {
+        val episode = _state.value.currentEpisode?.takeIf { it.versions.isEmpty() }
+        if (episode?.id == episodeVersionsId && episodeVersionsJob?.isActive == true) return
+        episodeVersionsJob?.cancel()
+        episodeVersionsId = episode?.id
+        if (episode == null) return
+        episodeVersionsJob = viewModelScope.launch {
+            delay(160)
+            val options = runCatchingSuspend { repository.episodeVersions(episode.id).valueOrNull() }
+                .onFailure { logger.w(TAG, "分集版本读取失败", it) }.getOrNull().orEmpty()
+            if (!isActive || options.isEmpty()) return@launch
+            _state.update { state ->
+                if (state.currentEpisode?.id != episode.id || state.currentVersions.isNotEmpty()) state
+                else state.copy(episodes = state.episodes.map {
+                    if (it.id == episode.id) it.copy(versions = options) else it
+                })
+            }
+        }
+    }
+
+    /** 「每次询问」复用正在进行的分集请求。null 表示焦点已变，这次点击作废。 */
+    suspend fun awaitEpisodeVersions(episodeId: String): List<MediaVersionOption>? {
+        if (episodeVersionsId == episodeId) episodeVersionsJob?.join()
+        return _state.value.currentEpisode?.takeIf { it.id == episodeId }?.versions
     }
 
     /**
@@ -297,15 +356,51 @@ class DetailViewModel @Inject constructor(
      * 写入键与播放层读取键必须一致，否则「选过的版本」只影响本次带路由参数的
      * 起播，下次直接点播放又回到默认版本。
      */
-    fun rememberVersion(targetId: String, sourceId: String) {
+    fun rememberVersion(targetId: String, sourceId: String?) {
         if (targetId == (_state.value.currentEpisode?.id ?: itemId)) {
-            versionEpoch++
-            versionJob?.cancel()
-            _state.update { it.copy(rememberedMediaSourceId = sourceId) }
+            changePrefs(targetId) { it.copy(mediaSourceId = sourceId) }
         }
         viewModelScope.launch {
-            runCatchingSuspend { playbackPrefs.update(itemId = targetId, mediaSourceId = sourceId) }
+            runCatchingSuspend {
+                playbackPrefs.update(itemId = targetId, mediaSourceId = sourceId, clearMediaSourceId = sourceId == null)
+            }
                 .onFailure { logger.w(TAG, "版本记忆写入失败", it) }
+        }
+    }
+
+    private fun changePrefs(targetId: String, change: (ItemPlaybackPrefsStore.ItemPrefs) -> ItemPlaybackPrefsStore.ItemPrefs) {
+        versionEpoch++
+        versionJob?.cancel()
+        _state.update { state ->
+            val prefs = state.rememberedPrefs?.takeIf { it.itemId == targetId } ?: ItemPlaybackPrefsStore.ItemPrefs(targetId)
+            state.copy(rememberedPrefs = change(prefs))
+        }
+    }
+
+    /** 只更新本次选择的字段，保留版本、另一条轨及弹幕等偏好。 */
+    fun rememberTrack(targetId: String, sourceId: String, subtitle: Boolean, option: MediaTrackOption?, disabled: Boolean) {
+        val state = _state.value
+        if (targetId != (state.currentEpisode?.id ?: itemId)) return
+        val version = state.currentVersion?.takeIf { it.sourceId == sourceId } ?: return
+        val tracks = if (subtitle) version.subtitleTracks else version.audioTracks
+        if ((option != null && option !in tracks) || (disabled && (!subtitle || option != null))) return
+        val ref = option?.let {
+            ItemPlaybackPrefsStore.TrackRef(it.label, it.language, it.rawLabel, it.channels, sourceId = sourceId)
+        }
+        changePrefs(targetId) { prefs ->
+            if (subtitle) prefs.copy(subtitleTrack = ref, subtitleDisabled = disabled) else prefs.copy(audioTrack = ref)
+        }
+        viewModelScope.launch {
+            runCatchingSuspend {
+                playbackPrefs.update(
+                    itemId = targetId,
+                    audioTrack = ref.takeUnless { subtitle },
+                    subtitleTrack = ref.takeIf { subtitle },
+                    subtitleDisabled = disabled.takeIf { subtitle },
+                    clearAudioTrack = !subtitle && ref == null,
+                    clearSubtitleTrack = subtitle && ref == null,
+                )
+            }.onFailure { logger.w(TAG, "轨道记忆写入失败", it) }
         }
     }
 
@@ -317,6 +412,7 @@ class DetailViewModel @Inject constructor(
         episodesJob?.cancel()
         seasonCastJob?.cancel()
         versionJob?.cancel()
+        episodeVersionsJob?.cancel()
         versionEpoch++
         loadJob = viewModelScope.launch {
             _state.update {
@@ -328,7 +424,7 @@ class DetailViewModel @Inject constructor(
                     currentEpisodeId = null,
                     seasonCast = null,
                     seasonCastLoading = false,
-                    rememberedMediaSourceId = null,
+                    rememberedPrefs = null,
                     episodesFailed = false,
                     episodesLoading = false,
                     // 整页重载回剧级态：集级语境指向的分集随重载失效
@@ -411,13 +507,17 @@ class DetailViewModel @Inject constructor(
                             current.detail
                         },
                         seasons = freshSeasons?.valueOrNull() ?: current.seasons,
-                        episodes = refreshedEpisodes ?: current.episodes,
+                        episodes = refreshedEpisodes?.map { episode ->
+                            val cached = current.episodes.firstOrNull { it.id == episode.id }?.versions
+                            if (episode.versions.isEmpty() && !cached.isNullOrEmpty()) episode.copy(versions = cached)
+                            else episode
+                        } ?: current.episodes,
                         episodesFailed = if (refreshedEpisodes != null) false else current.episodesFailed,
                         episodesLoading = if (refreshedEpisodes != null) false else current.episodesLoading,
                     )
                 }
             }
-            if (rememberedVersionEpoch == versionEpoch) refreshRememberedVersion()
+            if (rememberedVersionEpoch == versionEpoch) refreshRememberedVersion() else refreshEpisodeVersions()
         }
     }
 
@@ -462,12 +562,15 @@ class DetailViewModel @Inject constructor(
      */
     fun selectSeason(seasonId: String) {
         if (_state.value.selectedSeasonId == seasonId) return
+        versionJob?.cancel()
+        episodeVersionsJob?.cancel()
         savedStateHandle[SELECTED_SEASON_KEY] = seasonId
         // 手动切季清空当前集定位——它只服务进场，换季后由切季首焦
         // （第一未看集）接管，旧季的集 id 留着会让信息块指向已不存在的卡
         _state.update {
             it.copy(
                 selectedSeasonId = seasonId,
+                rememberedPrefs = null,
                 episodes = emptyList(),
                 // 先回落剧集级演职员，季级数据到达后再替换，避免出现空行
                 seasonCast = null,

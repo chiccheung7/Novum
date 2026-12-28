@@ -10,6 +10,9 @@ import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
+import com.novum.tv.model.SubtitleSource
+import com.novum.tv.model.VersionSelection
+import com.novum.tv.model.hasDolbyVisionMarker
 import java.util.Locale
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
@@ -126,8 +129,54 @@ internal fun JsonObject.videosFor(ref: UhdMediaId.Ref): List<JsonObject> = rows(
 internal fun JsonObject.bitrateBps(): Long? = long("bit_rate")?.takeIf { it > 0 }
     ?: long("video_bit_rate")?.takeIf { it > 0 }
 
-internal fun JsonObject.version(): MediaVersionOption {
+internal fun JsonObject.versionSelection(): VersionSelection {
+    val range = text("video_range").orEmpty()
+    return VersionSelection(
+        dolby = hasDolbyVisionMarker(range, text("encoding")),
+        hdr = range.contains("hdr", true),
+        sdr = range.equals("sdr", true),
+        bitrateBps = bitrateBps()?.toDouble(),
+    )
+}
+
+/** The assets endpoint lists sidecars separately from each video's embedded tracks. */
+internal fun JsonObject.externalSubtitles(ref: UhdMediaId.Ref, server: String): List<SubtitleSource> =
+    rows("subtitles").mapNotNull { subtitle ->
+        val episodeId = subtitle.text("episode_id")
+        if (episodeId != null && (ref.kind != "episode" || episodeId != ref.rawId)) return@mapNotNull null
+        val mediaId = subtitle.text("media_id")
+        if (ref.kind == "movie" && mediaId != null && mediaId != ref.rawId) return@mapNotNull null
+        val id = subtitle.text("asset_id") ?: return@mapNotNull null
+        val mime = when (subtitle.text("format")?.lowercase()) {
+            "srt", "subrip" -> "application/x-subrip"
+            "ass", "ssa" -> "text/x-ssa"
+            "vtt", "webvtt" -> "text/vtt"
+            "ttml", "xml" -> "application/ttml+xml"
+            else -> return@mapNotNull null
+        }
+        val resolved = subtitle.resource(server, "play_url") ?: return@mapNotNull null
+        val language = ((subtitle["languages"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)
+            ?.contentOrNull?.takeIf { it.isNotBlank() }
+        val label = subtitle.text("display_name") ?: subtitle.text("name")
+            ?.substringBefore('?')?.substringBefore('#')?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.takeIf { it.isNotBlank() }
+        SubtitleSource(id, resolved, language, label, mime)
+    }
+
+/** Keep the same language and label that Media3 receives, without exposing a delivery URL. */
+internal fun JsonObject.externalSubtitleTracks(ref: UhdMediaId.Ref, server: String): List<MediaTrackOption> =
+    externalSubtitles(ref, server).map { subtitle ->
+        MediaTrackOption(
+            label = subtitle.label ?: subtitle.language ?: subtitle.mimeType.substringAfterLast('/').removePrefix("x-"),
+            language = subtitle.language,
+            rawLabel = subtitle.label.orEmpty(),
+        )
+    }
+
+internal fun JsonObject.version(external: List<MediaTrackOption> = emptyList()): MediaVersionOption {
     val resolution = int("resolution") ?: int("height")
+    val audio = rows("audio_tracks").map { it.detailTrack(audio = true) }
+    val subtitles = rows("subtitle_tracks").map { it.detailTrack(audio = false) } + external
     return MediaVersionOption(
         sourceId = requiredText("asset_id"), label = text("display_name") ?: text("name"),
         resolution = resolution?.takeIf { it > 0 }?.let { if (it >= 2160) "4K" else "${it}p" },
@@ -137,14 +186,23 @@ internal fun JsonObject.version(): MediaVersionOption {
         codec = text("encoding"), container = text("container"), frameRate = frameRate(text("frame_rate")),
         sizeBytes = long("file_size")?.takeIf { it > 0 }, durationMs = long("duration")?.takeIf { it > 0 }?.times(1000),
         bitDepth = int("bit_depth"),
-        audioDetails = rows("audio_tracks").map { it.trackLabel() },
-        subtitleDetails = rows("subtitle_tracks").map { it.trackLabel() },
+        audioDetails = audio.map { it.label },
+        subtitleDetails = subtitles.map { it.label },
+        audioTracks = audio,
+        subtitleTracks = subtitles,
+        selection = versionSelection(),
     )
 }
 
 internal fun JsonObject.trackLabel(): String = listOfNotNull(text("title"), text("language"), text("codec_name"))
     .distinct().joinToString(" · ").ifBlank { "#${int("index") ?: 0}" }
-internal fun JsonObject.detailTrack(): MediaTrackOption = MediaTrackOption(trackLabel(), text("language"), flag("is_default"))
+internal fun JsonObject.detailTrack(audio: Boolean = false): MediaTrackOption = MediaTrackOption(
+    label = trackLabel(),
+    language = text("language"),
+    default = flag("is_default"),
+    rawLabel = text("title").orEmpty(),
+    channels = int("channels")?.takeIf { audio && it > 0 },
+)
 internal fun frameRate(raw: String?): Float? {
     val parts = raw?.split('/') ?: return null
     val number = if (parts.size == 2) {
