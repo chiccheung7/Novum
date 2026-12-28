@@ -36,6 +36,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -1343,14 +1344,7 @@ class PlayerViewModelPlanReloadTest {
         prefs.update("ep-3", mediaSourceId = "gone")
         val versions = listOf(MediaVersionOption("hd"), MediaVersionOption("uhd"))
         val rows = listOf(episode(ITEM_ID, 1), episode("ep-2", 2), episode("ep-3", 3)).map { it.copy(versions = versions) }
-        val media = object : MediaRepository by episodeMedia("series") {
-            override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
-                (episodeMedia("series").detail(itemId) as NovumResult.Success).let {
-                    NovumResult.Success(it.value.copy(seasonIndex = 1))
-                }
-            override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("season", "S1", 1, 3)))
-            override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(rows)
-        }
+        val media = seasonMedia(rows) { error("Versions already supplied by the season") }
         val settings = FakeSettingsRepository(AppSettings(versionStrategy = "ask"))
         val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "hd"))
         val vm = viewModel(playback, settings, playbackPrefs = prefs, media = media)
@@ -1368,6 +1362,167 @@ class PlayerViewModelPlanReloadTest {
         viewModel(playback, settings, playbackPrefs = prefs, media = media, routeItemId = "ep-2")
         advanceUntilIdle()
         assertEquals("hd", playback.calls.last().mediaSourceId)
+    }
+
+    /** UHDNOW 的分集列表与每集的资源是分开的，普通起播无需逐集请求资源。 */
+    private fun seasonMedia(
+        rows: List<Episode> = listOf(episode(ITEM_ID, 1), episode("ep-2", 2), episode("ep-3", 3)),
+        versions: suspend (String) -> NovumResult<List<MediaVersionOption>>,
+    ) = object : MediaRepository by episodeMedia("series") {
+        override suspend fun detail(itemId: String): NovumResult<MediaDetail> =
+            (episodeMedia("series").detail(itemId) as NovumResult.Success).let {
+                NovumResult.Success(it.value.copy(seasonIndex = 1))
+            }
+        override suspend fun seasons(seriesId: String) = NovumResult.Success(listOf(Season("season", "S1", 1, rows.size)))
+        override suspend fun episodes(seriesId: String, seasonId: String?) = NovumResult.Success(rows)
+        override suspend fun episodeVersions(episodeId: String) = versions(episodeId)
+    }
+
+    @Test
+    fun uhdEpisodeAssetsLoadOnlyOnDemandAndSurviveALineRetryAndRepeatClicks() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update("ep-2", mediaSourceId = "uhd", subtitleDisabled = true)
+        val calls = mutableListOf<String>()
+        val gate = CompletableDeferred<Unit>()
+        val versions = listOf(MediaVersionOption("hd"), MediaVersionOption("uhd"))
+        val media = seasonMedia { id -> calls += id; gate.await(); NovumResult.Success(versions) }
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "current"))
+        val vm = viewModel(playback, FakeSettingsRepository(AppSettings(versionStrategy = "ask")), playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        assertEquals("ep-2", vm.state.value.nextEpisodeId)
+        assertTrue(vm.state.value.episodes.all { it.versions.isEmpty() })
+        assertNull(vm.loadEpisodeVersionChoice(ITEM_ID))
+        assertNull(vm.loadEpisodeVersionChoice("unrelated"))
+        assertTrue(calls.isEmpty())
+        val first = async { vm.loadEpisodeVersionChoice("ep-2") }
+        val repeated = async { vm.loadEpisodeVersionChoice("ep-2") }
+        runCurrent()
+        assertEquals(listOf("ep-2"), calls)
+        first.cancel()
+        vm.retryNextLine(18_000L)
+        runCurrent()
+        assertEquals(18_000L, playback.calls.last().startPositionMs)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val choice = EpisodeVersionChoice(episode("ep-2", 2).copy(versions = versions), "uhd")
+        assertEquals(choice, repeated.await())
+        assertEquals(choice.episode, vm.state.value.episodes[1])
+        assertTrue(vm.state.value.episodes[2].versions.isEmpty())
+        assertEquals(mapOf("ep-2" to "uhd"), vm.state.value.rememberedEpisodeVersions)
+        assertEquals(choice, vm.loadEpisodeVersionChoice("ep-2"))
+        vm.rememberEpisodeVersion("ep-2", "hd")
+        advanceUntilIdle()
+        assertEquals("hd", vm.loadEpisodeVersionChoice("ep-2")?.rememberedSourceId)
+        assertEquals(listOf("ep-2"), calls)
+        assertEquals(ItemPlaybackPrefsStore.ItemPrefs("ep-2", mediaSourceId = "hd", subtitleDisabled = true), prefs.get("ep-2"))
+    }
+
+    @Test
+    fun emptyFailedAndSingleVersionLookupsAllowDirectPlaybackAndStalePreferencesAreIgnored() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update("ep-2", mediaSourceId = "gone")
+        var calls = 0
+        val media = seasonMedia { id ->
+            if (id == "ep-3") NovumResult.Success(listOf(MediaVersionOption("only")))
+            else when (++calls) {
+                1 -> NovumResult.Success(emptyList())
+                2 -> NovumResult.Failure(NovumError.Network())
+                3 -> throw java.io.IOException("offline")
+                else -> NovumResult.Success(listOf(MediaVersionOption("hd"), MediaVersionOption("uhd")))
+            }
+        }
+        val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(versionStrategy = "ask")),
+            playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        repeat(3) { assertEquals(EpisodeVersionChoice(episode("ep-2", 2), null), vm.loadEpisodeVersionChoice("ep-2")) }
+        val choice = requireNotNull(vm.loadEpisodeVersionChoice("ep-2"))
+        assertEquals(2, choice.episode.versions.size)
+        assertNull(choice.rememberedSourceId)
+        assertTrue(vm.state.value.rememberedEpisodeVersions.isEmpty())
+        assertEquals("gone", prefs.get("ep-2")?.mediaSourceId)
+        assertEquals("only", vm.loadEpisodeVersionChoice("ep-3")?.episode?.versions?.single()?.sourceId)
+        assertEquals("only", vm.state.value.episodes[2].versions.single().sourceId)
+    }
+
+    @Test
+    fun dismissingOrLeavingPlaybackCancelsThePendingEpisodeLookup() = runTest {
+        var cancelled = 0
+        val media = seasonMedia { try { awaitCancellation() } finally { cancelled++ } }
+        val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(versionStrategy = "ask")), media = media)
+        advanceUntilIdle()
+        val dismissed = async { vm.loadEpisodeVersionChoice("ep-2") }
+        runCurrent()
+        dismissed.cancel()
+        runCurrent()
+        assertEquals(1, cancelled)
+        val leaving = async { vm.loadEpisodeVersionChoice("ep-2") }
+        runCurrent()
+        vm.onStopped(17_000L)
+        advanceUntilIdle()
+        assertNull(leaving.await())
+        assertEquals(2, cancelled)
+        assertNull(vm.loadEpisodeVersionChoice("ep-2"))
+        assertTrue(vm.state.value.episodes[1].versions.isEmpty())
+    }
+
+    @Test
+    fun slowSeasonRefreshKeepsVersionsLoadedByHandWhileTheNewListWasPending() = runTest {
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        prefs.update("ep-2", mediaSourceId = "uhd")
+        val versions = listOf(MediaVersionOption("hd"), MediaVersionOption("uhd"))
+        val gate = CompletableDeferred<Unit>()
+        val base = seasonMedia { NovumResult.Success(versions) }
+        val media = object : MediaRepository by base {
+            var initial = true
+            override suspend fun episodes(seriesId: String, seasonId: String?): NovumResult<List<Episode>> {
+                if (initial) {
+                    initial = false
+                    return base.episodes(seriesId, seasonId)
+                }
+                gate.await()
+                return NovumResult.Success(listOf(episode(ITEM_ID, 1), episode("ep-2", 2).copy(progressMs = 8_000L)))
+            }
+        }
+        val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(versionStrategy = "ask")),
+            playbackPrefs = prefs, media = media)
+        advanceUntilIdle()
+        vm.load()
+        runCurrent()
+        assertEquals("uhd", vm.loadEpisodeVersionChoice("ep-2")?.rememberedSourceId)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(episode(ITEM_ID, 1), episode("ep-2", 2).copy(progressMs = 8_000L, versions = versions)),
+            vm.state.value.episodes)
+        assertEquals(mapOf("ep-2" to "uhd"), vm.state.value.rememberedEpisodeVersions)
+    }
+
+    @Test
+    fun aLateEpisodeResponseCannotReplaceANewerChoiceAfterChangingTargetOrReloading() = runTest {
+        for (reload in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            var calls = 0
+            val media = seasonMedia { id ->
+                if (id == "ep-2" && ++calls == 1) {
+                    withContext(NonCancellable) { gate.await() }
+                    NovumResult.Success(listOf(MediaVersionOption("old")))
+                } else NovumResult.Success(listOf(MediaVersionOption("new")))
+            }
+            val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(versionStrategy = "ask")), media = media)
+            advanceUntilIdle()
+            val pending = async { vm.loadEpisodeVersionChoice("ep-2") }
+            runCurrent()
+            if (reload) {
+                vm.load()
+                advanceUntilIdle()
+            } else {
+                assertEquals("ep-3", vm.loadEpisodeVersionChoice("ep-3")?.episode?.id)
+            }
+            assertEquals("new", vm.loadEpisodeVersionChoice("ep-2")?.episode?.versions?.single()?.sourceId)
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertNull(pending.await())
+            assertEquals("new", vm.state.value.episodes[1].versions.single().sourceId)
+        }
     }
 
     @Test

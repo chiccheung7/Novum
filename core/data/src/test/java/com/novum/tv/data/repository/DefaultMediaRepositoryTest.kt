@@ -57,6 +57,22 @@ class DefaultMediaRepositoryTest {
     }
 
     @Test
+    fun favoritesCapRawRowsBeforeFilteringWhenServerIgnoresLimit() = runTest(dispatcher) {
+        val rows = List(300) { index ->
+            if (index == 119) ItemDto(Name = "Missing ID") else ItemDto(Id = "movie-$index")
+        }
+        val repository = repository(FakeMediaApi(rows))
+
+        val page = (repository.items(null, 100, 20, filters = "IsFavorite") as NovumResult.Success).value
+        assertEquals(300, page.total)
+        assertEquals(20, page.receivedCount)
+        assertEquals((100..118).map { "movie-$it" }, page.items.map { it.id })
+
+        val retry = repository.items(null, 100 + page.receivedCount, 60, filters = "IsFavorite")
+        assertEquals((120..179).map { "movie-$it" }, (retry as NovumResult.Success).value.items.map { it.id })
+    }
+
+    @Test
     fun returnsUnauthorizedWhenNoSession() = runTest(dispatcher) {
         val clients = FixedMediaProvider(FakeMediaApi())
         val holder = SessionHolder()
@@ -73,7 +89,7 @@ class DefaultMediaRepositoryTest {
         assertTrue(result is NovumResult.Failure)
     }
 
-    private fun repository(): DefaultMediaRepository {
+    private fun repository(api: EmbyApi = FakeMediaApi()): DefaultMediaRepository {
         val holder = SessionHolder().apply {
             update(
                 Session(
@@ -86,7 +102,7 @@ class DefaultMediaRepositoryTest {
                 ),
             )
         }
-        val clients = FixedMediaProvider(FakeMediaApi())
+        val clients = FixedMediaProvider(api)
         return DefaultMediaRepository(
             clients = clients,
             sessionHolder = holder,
@@ -102,8 +118,19 @@ private class FixedMediaProvider(private val api: EmbyApi) : EmbyApiProvider {
     override fun api(baseUrl: String): EmbyApi = api
 }
 
-/** 返回一条媒体库与一条电影的假 API。 */
-private class FakeMediaApi : EmbyApiStub() {
+/** 模拟尊重 StartIndex、固定每页最多返回 60 条的兼容服务。 */
+private class FakeMediaApi(
+    private val rows: List<ItemDto> = listOf(
+        ItemDto(
+            Id = "movie-1",
+            Name = "顺流逆流",
+            Type = "Movie",
+            ProductionYear = 2000,
+            ImageTags = mapOf("Primary" to "tag-1"),
+        ),
+        ItemDto(Name = "Missing ID"),
+    ),
+) : EmbyApiStub() {
 
     override suspend fun publicInfo(): PublicInfoDto = PublicInfoDto(ServerName = "UHD")
 
@@ -141,17 +168,8 @@ private class FakeMediaApi : EmbyApiStub() {
         minDateCreated: String?,
         fields: String,
     ): QueryResultDto<ItemDto> = QueryResultDto(
-        Items = listOf(
-            ItemDto(
-                Id = "movie-1",
-                Name = "顺流逆流",
-                Type = "Movie",
-                ProductionYear = 2000,
-                ImageTags = mapOf("Primary" to "tag-1"),
-            ),
-            ItemDto(Name = "Missing ID"),
-        ),
-        TotalRecordCount = 2,
+        Items = rows.drop(startIndex).take(60),
+        TotalRecordCount = rows.size,
     )
 
     override suspend fun resume(uid: String, limit: Int, parentId: String?, mediaTypes: String, fields: String) =

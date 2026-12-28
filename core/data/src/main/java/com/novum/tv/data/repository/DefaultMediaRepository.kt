@@ -114,10 +114,12 @@ class DefaultMediaRepository @Inject constructor(
                 includeItemTypes = includeItemTypes,
                 fields = GRID_FIELDS,
             )
+            // 兼容服务可能忽略 Limit。先截断原始行，再过滤无效条目，避免越过收藏待重试的位置。
+            val rows = if (response.Items.size > limit) response.Items.take(limit) else response.Items
             MediaPage(
-                items = response.Items.mapNotNull { dto -> dto.toMediaItem(server, strings) },
+                items = rows.mapNotNull { dto -> dto.toMediaItem(server, strings) },
                 total = response.TotalRecordCount,
-                receivedCount = response.Items.size,
+                receivedCount = rows.size,
             )
         }
     }

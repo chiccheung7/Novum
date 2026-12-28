@@ -3,6 +3,8 @@ package com.novum.tv.ui.screen.player
 import android.content.Context
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.activity.ComponentDialog
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,6 +28,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackException
@@ -38,6 +45,9 @@ import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -62,6 +72,7 @@ class PlayerModalCompletionTest {
         )),
         Episode("manual", "远航", 1, 3, false, 0L, 1, null, overview = null),
     )
+    private val seasonWithoutVersions = season.map { it.copy(versions = emptyList()) }
 
     @Test fun onlyTheCurrentItemMayRequestOneOutputReplacementBeforeShowingRetry() {
         val error = PlaybackException("audio", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)
@@ -728,6 +739,250 @@ class PlayerModalCompletionTest {
         }
     }
 
+    @Test fun nextEpisodeWaitsForMissingVersionsEvenWhenTheCurrentEpisodeEnds() {
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        val choices = mutableListOf<Pair<String, String>>()
+        val opened = mutableListOf<Pair<String?, Boolean>>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id -> requests += id; response.await() },
+            onRememberEpisodeVersion = { id, source -> choices += id to source },
+            onOpenEpisode = { _, source, finished -> opened += source to finished },
+        ) { player, completed, advanced ->
+            showFloatingNextButton(player)
+            compose.onNodeWithText("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            // The player can report ENDED before the first frame showing the pending request.
+            compose.runOnIdle { player.finish() }
+            settle()
+            assertEquals(listOf("next"), requests)
+            assertTrue(advanced.isEmpty())
+            assertEquals(0, completed())
+
+            compose.runOnIdle { response.complete(EpisodeVersionChoice(season[1], "uhd")) }
+            settle()
+            val remembered = compose.onNodeWithText("Modal completion · 4K").assertIsFocused().assertIsSelected()
+            assertTrue(choices.isEmpty())
+            assertTrue(advanced.isEmpty())
+            remembered.performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next" to "uhd"), choices)
+            assertEquals(listOf("next"), advanced)
+            assertEquals(listOf("uhd" to true), opened)
+            assertEquals(0, completed())
+        }
+    }
+
+    @Test fun episodeMenuUsesFetchedVersionsAndOnlyOpensTheConfirmedReplacement() {
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        val choices = mutableListOf<Pair<String, String>>()
+        val opened = mutableListOf<Pair<String?, Boolean>>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id -> requests += id; response.await() },
+            onRememberEpisodeVersion = { id, source -> choices += id to source },
+            onOpenEpisode = { _, source, finished -> opened += source to finished },
+        ) { _, _, advanced ->
+            openOsdEpisodes()
+            compose.onNodeWithText("远航", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("manual"), requests)
+            compose.onNodeWithText("正在加载版本", substring = true).assertIsDisplayed()
+            assertTrue(advanced.isEmpty())
+            // The season list still has no versions when the targeted response arrives.
+            val episode = season.last().copy(versions = season[1].versions)
+            compose.runOnIdle { response.complete(EpisodeVersionChoice(episode, "uhd")) }
+            settle()
+            val inPopup = hasAnyAncestor(hasTestTag("player-osd-list"))
+            compose.onNode(hasText("Modal completion · 4K") and inPopup).assertIsFocused().assertIsSelected()
+                .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP)))
+            settle()
+            assertTrue(choices.isEmpty())
+            assertTrue(advanced.isEmpty())
+            compose.onNode(hasText("Modal completion · 1080p") and inPopup).assertIsFocused()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("manual" to "hd"), choices)
+            assertEquals(listOf("manual"), advanced)
+            assertEquals(listOf("hd" to false), opened)
+        }
+    }
+
+    @Test fun moreCannotOpenAnotherPopupWhileNextEpisodeVersionsAreLoading() {
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id -> requests += id; response.await() },
+        ) { _, _, advanced ->
+            compose.onNodeWithContentDescription("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            // Accessibility clicks bypass the remote's preview-key handler.
+            compose.onNodeWithContentDescription("更多").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.onNodeWithTag("player-osd-list").assertDoesNotExist()
+            compose.runOnIdle { response.complete(EpisodeVersionChoice(season[1], "uhd")) }
+            settle()
+            assertEquals(listOf("next"), requests)
+            compose.onNodeWithText("Modal completion · 4K").assertIsFocused().assertIsSelected()
+            assertTrue(advanced.isEmpty())
+        }
+    }
+
+    @Test fun backInTheSameFrameAsNextKeepsTheOriginalControlFocused() = withStage(
+        nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+        onLoadEpisodeVersionChoice = { EpisodeVersionChoice(seasonWithoutVersions[1], null) },
+    ) { _, _, advanced ->
+        val next = compose.onNodeWithContentDescription("下一集")
+        next.performSemanticsAction(SemanticsActions.RequestFocus)
+        settle()
+        next.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+        pressRemote(NativeKeyEvent.KEYCODE_BACK)
+        settle()
+        next.assertIsDisplayed().assertIsFocused()
+        assertTrue(advanced.isEmpty())
+    }
+
+    @Test fun cancellingAndRetryingTheSameEpisodeBetweenFramesStartsANewLookup() {
+        val first = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id ->
+                requests += id
+                if (requests.size == 1) withContext(NonCancellable) { first.await() }
+                else EpisodeVersionChoice(season[1], "uhd")
+            },
+        ) { _, _, advanced ->
+            val next = compose.onNodeWithContentDescription("下一集")
+            next.performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            pressRemote(NativeKeyEvent.KEYCODE_BACK)
+            next.performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.runOnIdle { first.complete(EpisodeVersionChoice(seasonWithoutVersions[1], null)) }
+            settle()
+            assertEquals(listOf("next", "next"), requests)
+            compose.onNodeWithText("Modal completion · 4K").assertIsFocused().assertIsSelected()
+            assertTrue(advanced.isEmpty())
+        }
+    }
+
+    @Test fun pausingAndResumingBetweenFramesInvalidatesThePendingEpisodeLookup() {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
+        }
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            lifecycleOwner = owner,
+            onLoadEpisodeVersionChoice = { id ->
+                requests += id
+                withContext(NonCancellable) { response.await() }
+            },
+        ) { _, _, advanced ->
+            compose.onNodeWithContentDescription("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            compose.runOnIdle {
+                owner.lifecycle.currentState = Lifecycle.State.CREATED
+                owner.lifecycle.currentState = Lifecycle.State.RESUMED
+                response.complete(EpisodeVersionChoice(seasonWithoutVersions[1], null))
+            }
+            settle()
+            assertEquals(listOf("next"), requests)
+            compose.onNodeWithText("正在加载版本", substring = true).assertDoesNotExist()
+            assertTrue(advanced.isEmpty())
+        }
+    }
+
+    @Test fun backCancelsTheLookupAndALateSingleVersionCannotAdvancePlayback() {
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id ->
+                requests += id
+                // Simulate a server response already in flight when the remote Back key is pressed.
+                withContext(NonCancellable) { response.await() }
+            },
+            onRememberEpisodeVersion = { _, _ -> error("Cancelled lookup must not save a version") },
+        ) { _, completed, advanced ->
+            val next = compose.onNodeWithContentDescription("下一集")
+            next.performSemanticsAction(SemanticsActions.RequestFocus)
+            settle()
+            next.assertIsFocused().performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next"), requests)
+            pressRemote(NativeKeyEvent.KEYCODE_BACK)
+            settle()
+            val single = season[1].copy(versions = season[1].versions.take(1))
+            compose.runOnIdle { response.complete(EpisodeVersionChoice(single, null)) }
+            settle()
+            next.assertIsDisplayed().assertIsFocused()
+            compose.onNodeWithText("Modal completion · 1080p").assertDoesNotExist()
+            assertTrue(advanced.isEmpty())
+            assertEquals(0, completed())
+        }
+    }
+
+    @Test fun backFromLoadingVersionsReturnsToTheInvokingEpisodeAndIgnoresALateMenu() {
+        val response = CompletableDeferred<EpisodeVersionChoice>()
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id ->
+                requests += id
+                withContext(NonCancellable) { response.await() }
+            },
+        ) { _, _, advanced ->
+            openOsdEpisodes()
+            val next = compose.onNodeWithText("重逢", substring = true)
+            next.performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next"), requests)
+            compose.onNodeWithText("正在加载版本", substring = true).assertIsDisplayed()
+            compose.onNodeWithTag("player-osd-list").performKeyPress(KeyEvent(NativeKeyEvent(
+                NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)))
+            settle()
+            next.assertIsFocused()
+            compose.runOnIdle { response.complete(EpisodeVersionChoice(season[1], "uhd")) }
+            settle()
+            next.assertIsDisplayed().assertIsFocused()
+            compose.onNodeWithText("Modal completion · 4K").assertDoesNotExist()
+            assertTrue(advanced.isEmpty())
+        }
+    }
+
+    @Test fun aSingleFetchedVersionOpensDirectlyWithoutCreatingAManualPreference() =
+        verifyDirectEpisodeOpen(EpisodeVersionChoice(season[1].copy(versions = season[1].versions.take(1)), null))
+
+    @Test fun anEmptyVersionListDoesNotBlockManualNext() =
+        verifyDirectEpisodeOpen(EpisodeVersionChoice(seasonWithoutVersions[1], null))
+
+    @Test fun invalidatedVersionLookupCannotOpenTheNextEpisode() {
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id -> requests += id; null },
+            onRememberEpisodeVersion = { _, _ -> error("An invalidated request must not save a version") },
+        ) { _, completed, advanced ->
+            compose.onNodeWithContentDescription("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next"), requests)
+            assertTrue(advanced.isEmpty())
+            assertEquals(0, completed())
+            compose.onNodeWithText("Modal completion · 1080p").assertDoesNotExist()
+        }
+    }
+
+    private fun verifyDirectEpisodeOpen(result: EpisodeVersionChoice) {
+        val requests = mutableListOf<String>()
+        withStage(nextEpisodeId = "next", episodes = seasonWithoutVersions, versionStrategy = "ask",
+            onLoadEpisodeVersionChoice = { id -> requests += id; result },
+            onRememberEpisodeVersion = { _, _ -> error("No version was manually selected") },
+        ) { _, _, advanced ->
+            compose.onNodeWithContentDescription("下一集").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(listOf("next"), requests)
+            assertEquals(listOf("next"), advanced)
+            compose.onNodeWithText("Modal completion · 1080p").assertDoesNotExist()
+        }
+    }
+
     @Test fun everyToolRegainsRemoteFocusAfterItsPopupOutlivesTheAutoHideTimeout() = withStage { _, _, _ ->
         for (label in listOf("字幕", "音轨", "弹幕", "版本", "更多")) {
             val tool = compose.onNodeWithContentDescription(label)
@@ -879,6 +1134,9 @@ class PlayerModalCompletionTest {
         episodes: List<Episode> = emptyList(),
         rememberedEpisodeVersions: Map<String, String> = emptyMap(),
         onRememberEpisodeVersion: (String, String) -> Unit = { _, _ -> },
+        onLoadEpisodeVersionChoice: suspend (String) -> EpisodeVersionChoice? = { null },
+        onOpenEpisode: (String, String?, Boolean) -> Unit = { _, _, _ -> },
+        lifecycleOwner: LifecycleOwner? = null,
         versions: List<MediaVersionOption> = emptyList(),
         versionStrategy: String = "",
         versionSwitching: () -> Boolean = { false },
@@ -903,7 +1161,7 @@ class PlayerModalCompletionTest {
         val advances = mutableListOf<String>()
         compose.mainClock.autoAdvance = false
         try {
-            compose.setContent {
+            val content: @Composable () -> Unit = {
                 NovumTheme {
                     if (mounted.value) PlayerStage(
                         player = player,
@@ -914,16 +1172,25 @@ class PlayerModalCompletionTest {
                         outroStartMs = outroStartMs, nextEpisodeId = nextEpisodeId,
                         episodes = episodes, currentEpisodeId = episodes.firstOrNull()?.id, versions = versions,
                         rememberedEpisodeVersions = rememberedEpisodeVersions, onRememberEpisodeVersion = onRememberEpisodeVersion,
+                        onLoadEpisodeVersionChoice = onLoadEpisodeVersionChoice,
                         versionStrategy = versionStrategy,
                         versionSwitching = versionSwitching(), playbackAttempt = playbackAttempt(),
                         lineRetryPositionMs = lineRetryPositionMs(), onLineRetrySeek = onLineRetrySeek,
                         onRetryPlayback = onRetryPlayback,
-                        onOpenEpisode = { id, _, _ -> advances += id }, onExit = onExit, checkpoints = checkpoints,
+                        onOpenEpisode = { id, source, finished ->
+                            advances += id
+                            onOpenEpisode(id, source, finished)
+                        },
+                        onExit = onExit, checkpoints = checkpoints,
                         onPlaybackCompleted = { completions++ },
                         onTryLocalFallback = onTryLocalFallback,
                         audioPassthrough = false, onSetPassthrough = {},
                     )
                 }
+            }
+            compose.setContent {
+                if (lifecycleOwner == null) content()
+                else CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner, content = content)
             }
             settle()
             test(player, { completions }, advances)

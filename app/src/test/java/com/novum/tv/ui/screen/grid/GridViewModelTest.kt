@@ -538,6 +538,95 @@ class GridViewModelTest {
     }
 
     @Test
+    fun favoritesResumeStopsAtTheFailedThirdPageEvenAfterAShallowRefresh() = runTest {
+        for (focus in listOf(109, 70, 4)) {
+            val repository = FakeGridRepository(total = 300, pageSize = 100)
+            val model = GridViewModel(repository)
+            model.start(GridSource.Favorites())
+            model.onFavoritesResume()
+            advanceUntilIdle()
+            model.loadMore()
+            advanceUntilIdle()
+            val original = successItems(model)
+            repository.response = { NovumResult.Failure(NovumError.Network()) }
+            model.loadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 120), repository.calls.map { it.startIndex })
+            assertTrue(model.loadMoreFailed.value)
+
+            repository.response = null
+            model.onFavoriteTarget(focus)
+            model.onFavoritesResume()
+            advanceUntilIdle()
+            val refresh = when (focus) {
+                109 -> listOf(0 to 100, 100 to 20)
+                70 -> listOf(0 to 100)
+                else -> listOf(0 to 60)
+            }
+            assertEquals(refresh, repository.calls.drop(3).map { it.startIndex to it.limit })
+            assertEquals(original.take(refresh.sumOf { it.second }), successItems(model))
+            assertEquals(focus == 109, model.loadMoreFailed.value)
+
+            // 较浅位置只补到失败页前一项。滚回底部后，自动翻页不应越过原失败位置。
+            repeat(2) {
+                model.loadMore()
+                advanceUntilIdle()
+            }
+            val beforeRetry = if (focus == 4) listOf(0 to 60, 60 to 60) else listOf(0 to 100, 100 to 20)
+            assertEquals(beforeRetry, repository.calls.drop(3).map { it.startIndex to it.limit })
+            assertTrue(model.loadMoreFailed.value)
+            assertEquals(original, successItems(model))
+
+            model.retryLoadMore()
+            model.retryLoadMore()
+            advanceUntilIdle()
+            model.loadMore()
+            advanceUntilIdle()
+            val afterRetry = beforeRetry + listOf(120 to 60, 180 to 60)
+            assertEquals(afterRetry, repository.calls.drop(3).map { it.startIndex to it.limit })
+            assertEquals(false, model.loadMoreFailed.value)
+            assertEquals((0 until 240).map { "item-$it" }, successItems(model).map { it.id })
+        }
+    }
+
+    @Test
+    fun retryingAnEarlierFavoritesPageDoesNotSilentlyRetryTheLaterFailure() = runTest {
+        val repository = FakeGridRepository(total = 300, pageSize = 100)
+        val model = GridViewModel(repository)
+        model.start(GridSource.Favorites())
+        advanceUntilIdle()
+        model.loadMore()
+        advanceUntilIdle()
+        val original = successItems(model)
+        repository.response = { NovumResult.Failure(NovumError.Network()) }
+        model.loadMore()
+        advanceUntilIdle()
+        repository.response = null
+        model.refreshFavorites("item-70")
+        advanceUntilIdle()
+        repository.response = { NovumResult.Failure(NovumError.Network()) }
+        model.loadMore()
+        advanceUntilIdle()
+        assertTrue(model.loadMoreFailed.value)
+
+        repository.response = null
+        model.retryLoadMore()
+        advanceUntilIdle()
+        model.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(0, 60, 120, 0, 100, 100), repository.calls.map { it.startIndex })
+        assertEquals(20, repository.calls.last().limit)
+        assertEquals(original, successItems(model))
+        assertTrue(model.loadMoreFailed.value)
+
+        model.retryLoadMore()
+        advanceUntilIdle()
+        assertEquals(120, repository.calls.last().startIndex)
+        assertEquals(180, successItems(model).size)
+        assertEquals(false, model.loadMoreFailed.value)
+    }
+
+    @Test
     fun filteredFavoritesRefreshKeepsTheFailedCursorAvailableForManualRetry() = runTest {
         for (validCount in listOf(59, 0)) {
             val repository = FakeGridRepository(total = 120)
@@ -684,6 +773,33 @@ class GridViewModelTest {
     }
 
     @Test
+    fun retryStartsAtTheFailureAfterSkippingADuplicatePage() = runTest {
+        for (source in listOf(GridSource.Library("lib"), GridSource.Favorites(), GridSource.Search("电影"))) {
+            val repository = FakeGridRepository(total = 180)
+            val model = GridViewModel(repository)
+            model.start(source)
+            advanceUntilIdle()
+            val first = successItems(model)
+            repository.response = {
+                if (calls.last().startIndex == 60) NovumResult.Success(MediaPage(first, 180))
+                else NovumResult.Failure(NovumError.Network())
+            }
+            model.loadMore()
+            advanceUntilIdle()
+            assertEquals(first, successItems(model))
+            assertTrue(model.loadMoreFailed.value)
+
+            repository.response = null
+            model.retryLoadMore()
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 120, 120), repository.calls.map { it.startIndex })
+            assertEquals("item-120", successItems(model)[60].id)
+            assertEquals(120, successItems(model).size)
+            assertEquals(false, model.loadMoreFailed.value)
+        }
+    }
+
+    @Test
     fun changingSourcesClearsThePreviousCountEvenWhenTheNewRequestFails() = runTest {
         val repository = FakeGridRepository(total = 90)
         val viewModel = GridViewModel(repository)
@@ -738,7 +854,7 @@ private class FakeGridRepository(
         calls += ItemCall(parentId, startIndex, limit, sortBy, ascending, filters, searchTerm, includeItemTypes)
         response?.let { return it() }
         // 末页不足一页时只返回剩余条数（真实服务端行为）
-        val count = if (startIndex >= total) 0 else minOf(pageSize, total - startIndex)
+        val count = if (startIndex >= total) 0 else minOf(limit, pageSize, total - startIndex)
         val pageItems = List(count) { index ->
             MediaItem(
                 id = "item-${startIndex + index}",

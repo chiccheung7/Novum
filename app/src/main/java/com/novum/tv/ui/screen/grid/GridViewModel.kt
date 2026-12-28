@@ -82,6 +82,8 @@ class GridViewModel @Inject constructor(
 
     private val _loadMoreFailed = MutableStateFlow(false)
     val loadMoreFailed: StateFlow<Boolean> = _loadMoreFailed.asStateFlow()
+    // 收藏静默刷新可能只取回前几页。补页再次失败时，仍需保留后面尚未重试的偏移。
+    private val failedFavoriteOffsets = sortedSetOf<Int>()
 
     // 即使刷新结果与原列表相同，也要让网格按当前可见范围重新判断是否需要翻页。
     private val _favoritesRefreshVersion = MutableStateFlow(0)
@@ -212,6 +214,7 @@ class GridViewModel @Inject constructor(
     fun retryLoadMore() {
         if (loading || !_loadMoreFailed.value) return
         _loadMoreFailed.value = false
+        failedFavoriteOffsets.remove(startIndex)
         load(reset = false)
     }
 
@@ -222,6 +225,7 @@ class GridViewModel @Inject constructor(
 
     private fun clearResults() {
         lastFavoriteTargetId = null
+        failedFavoriteOffsets.clear()
         startIndex = 0
         total = 0
         more = null
@@ -253,11 +257,14 @@ class GridViewModel @Inject constructor(
             val existing = if (reset) emptyList() else currentItems()
             val ids = if (reset) hashSetOf() else displayedIds
             val additions = mutableListOf<MediaItem>()
+            val retryOffset = failedFavoriteOffsets.firstOrNull()
             try {
                 while (true) {
                     // UHD caps requests at 100. Only catch up to the user's navigation target.
                     val remaining = (favoriteRefreshSize ?: 0) - additions.size
-                    val limit = if (remaining > PAGE_SIZE) MAX_REFRESH_SIZE else PAGE_SIZE
+                    val batch = if (remaining > PAGE_SIZE) MAX_REFRESH_SIZE else PAGE_SIZE
+                    // 刷新可取 100 项，普通翻页取 60 项，两种批次都不能跨过待重试的页首。
+                    val limit = retryOffset?.let { minOf(batch, it - cursor) } ?: batch
                     when (val result = fetch(current, cursor, limit)) {
                         is NovumResult.Success -> {
                             if (seq != requestSeq) return@launch
@@ -270,9 +277,9 @@ class GridViewModel @Inject constructor(
                             // so skipping a duplicate page cannot leak state if the next fetch fails.
                             page.items.filterTo(additions) { ids.add(it.id) }
                             val required = favoriteRefreshSize ?: 0
-                            val failedCursor = silent && hasMore && _loadMoreFailed.value && next == startIndex
+                            val failedCursor = hasMore && next == retryOffset
                             // 过滤或去重后可能不足一页。不能自动重试失败的游标，也不能清空重试入口。
-                            if (failedCursor && additions.isEmpty()) return@launch
+                            if (silent && failedCursor && additions.isEmpty()) return@launch
                             if (hasMore && !failedCursor && (additions.isEmpty() || additions.size < required)) {
                                 cursor = next
                                 continue
@@ -293,6 +300,7 @@ class GridViewModel @Inject constructor(
                             displayedIds = ids
                             total = page.total
                             more = hasMore
+                            if (!hasMore) failedFavoriteOffsets.clear()
                             _loadMoreFailed.value = failedCursor
                             startIndex = next
                             _totalCount.value = if (page.totalIsExact) page.total else 0
@@ -303,7 +311,12 @@ class GridViewModel @Inject constructor(
                             if (seq != requestSeq) return@launch
                             when {
                                 reset && !silent -> _state.value = UiState.Error(result.error)
-                                !reset -> _loadMoreFailed.value = true
+                                !reset -> {
+                                    // 已跳过的整页可能只有重复项或无效项，重试应从实际失败处开始。
+                                    startIndex = cursor
+                                    if (current is GridSource.Favorites) failedFavoriteOffsets.add(cursor)
+                                    _loadMoreFailed.value = true
+                                }
                                 else -> Unit
                             }
                         }

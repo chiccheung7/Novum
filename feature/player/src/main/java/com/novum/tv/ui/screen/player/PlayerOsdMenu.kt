@@ -70,7 +70,7 @@ internal data class PlayerOsdMenuState(
     val page: PlayerOsdMenuPage,
     val parent: PlayerOsdMenuState? = null,
     val restoreIndex: Int? = null,
-    val episodeId: String? = null,
+    val episodeChoice: EpisodeVersionChoice? = null,
     val versionId: String? = null,
     val restoreKey: String? = null,
     /** Incremented whenever Back returns to this page so its focus target is retried. */

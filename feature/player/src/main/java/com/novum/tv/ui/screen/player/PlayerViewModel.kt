@@ -39,8 +39,10 @@ import com.novum.tv.navigation.PlayerRoute
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -54,6 +56,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+/** 换集弹窗需要同时拿到版本和记忆，不能等待下一帧重组后才设置首焦。 */
+internal data class EpisodeVersionChoice(val episode: Episode, val rememberedSourceId: String?)
 
 /**
  * 播放页 UI 状态。
@@ -233,6 +238,10 @@ class PlayerViewModel @Inject constructor(
     // These item-level reads must survive a URL/version/renderer plan replacement.
     private var episodeListJob: Job? = null
     private var seriesDecorationJob: Job? = null
+    private class EpisodeVersionRequest(val id: String, val result: Deferred<EpisodeVersionChoice>) {
+        var waiters = 0
+    }
+    private var episodeVersionRequest: EpisodeVersionRequest? = null
 
     /**
      * 弹幕任务锁：加载/重试/换匹配共用，换集或重开时取消旧任务
@@ -741,6 +750,7 @@ class PlayerViewModel @Inject constructor(
      * 优先级：重载显式指定 > 路由「从头播放」 > 默认规则。
      */
     fun load(startOverrideMs: Long? = null) {
+        cancelEpisodeVersionRequest()
         if (isExternalCast) {
             val source = castSource ?: return
             playbackRequestRevision++
@@ -925,6 +935,7 @@ class PlayerViewModel @Inject constructor(
         val seriesId = detail?.seriesId
         val seasonIndex = detail?.seasonIndex
         if (detail?.type != "Episode" || seriesId == null || seasonIndex == null) return
+        val previousRows = _state.value.episodes
         val seasons = (media.seasons(seriesId) as? NovumResult.Success)?.value ?: return
         currentCoroutineContext().ensureActive()
         val season = seasons.firstOrNull { it.index == seasonIndex } ?: return
@@ -939,18 +950,86 @@ class PlayerViewModel @Inject constructor(
             if (!observedSettings.filterNotNull().first().versionStrategy.equals(ASK_STRATEGY, true)) return@buildMap
             for (episode in episodes) {
                 if (episode.id == itemId || episode.versions.size < 2) continue
-                val saved = runCatchingSuspend { playbackPrefs.get(episode.id) }.getOrNull()?.mediaSourceId ?: continue
-                if (episode.versions.any { it.sourceId == saved }) put(episode.id, saved)
+                rememberedEpisodeVersion(episode)?.let { put(episode.id, it) }
             }
         }
         currentCoroutineContext().ensureActive()
-        _state.update {
-            it.copy(
+        _state.update { current ->
+            // 整页重载期间旧列表仍可操作。保留请求发出后手动补齐的版本与首焦，
+            // 分集标题、进度和顺序仍采用新列表，已不在这一季的条目不会被补回。
+            val updated = if (current.episodes === previousRows) emptyMap() else current.episodes.associateBy { it.id }
+            val merged = if (updated.isEmpty()) episodes else episodes.map { row ->
+                val versions = updated[row.id]?.versions.orEmpty()
+                if (row.versions.isEmpty() && versions.isNotEmpty()) row.copy(versions = versions) else row
+            }
+            current.copy(
                 nextEpisodeId = episodes.getOrNull(position + 1)?.id,
-                episodes = episodes,
-                rememberedEpisodeVersions = rememberedVersions,
+                episodes = merged,
+                rememberedEpisodeVersions = if (updated.isEmpty()) rememberedVersions else buildMap {
+                    putAll(rememberedVersions)
+                    for (row in merged) {
+                        val saved = current.rememberedEpisodeVersions[row.id] ?: continue
+                        if (row.versions.any { it.sourceId == saved }) put(row.id, saved)
+                    }
+                },
                 currentEpisodeId = detail.id,
             )
+        }
+    }
+
+    private suspend fun rememberedEpisodeVersion(episode: Episode): String? {
+        val saved = runCatchingSuspend { playbackPrefs.get(episode.id) }.getOrNull()?.mediaSourceId ?: return null
+        return saved.takeIf { id -> episode.versions.any { it.sourceId == id } }
+    }
+
+    private fun cancelEpisodeVersionRequest() {
+        val old = episodeVersionRequest
+        episodeVersionRequest = null
+        old?.result?.cancel()
+    }
+
+    /** UHDNOW 分集列表不带版本，仅在手动换集时补取目标集。查询失败仍允许正常换集。 */
+    @androidx.annotation.MainThread
+    internal suspend fun loadEpisodeVersionChoice(episodeId: String): EpisodeVersionChoice? {
+        currentCoroutineContext().ensureActive()
+        val state = _state.value
+        if (stopped || isExternalCast || episodeId == itemId || state.currentEpisodeId != itemId) return null
+        val episode = state.episodes.firstOrNull { it.id == episodeId } ?: return null
+        if (episodeVersionRequest?.id != episodeId) cancelEpisodeVersionRequest()
+        if (episode.versions.isNotEmpty()) return EpisodeVersionChoice(episode, state.rememberedEpisodeVersions[episodeId])
+
+        val request = episodeVersionRequest ?: EpisodeVersionRequest(episodeId, viewModelScope.async {
+            val versions = runCatchingSuspend { media.episodeVersions(episodeId).valueOrNull() }
+                .onFailure { logger.w(TAG, "分集版本读取失败", it) }.getOrNull().orEmpty()
+            ensureActive()
+            val loaded = episode.copy(versions = versions)
+            EpisodeVersionChoice(loaded, if (versions.size > 1) rememberedEpisodeVersion(loaded) else null)
+        }).also { episodeVersionRequest = it }
+        request.waiters++
+        try {
+            val choice = request.result.await()
+            currentCoroutineContext().ensureActive()
+            if (stopped || episodeVersionRequest !== request) return null
+            val latest = _state.value
+            val row = latest.episodes.firstOrNull { it.id == episodeId } ?: return null
+            if (row.versions.isNotEmpty()) return EpisodeVersionChoice(row, latest.rememberedEpisodeVersions[episodeId])
+            if (choice.episode.versions.isEmpty()) return EpisodeVersionChoice(row, null)
+            val loaded = row.copy(versions = choice.episode.versions)
+            _state.update {
+                val saved = choice.rememberedSourceId
+                it.copy(
+                    episodes = it.episodes.map { entry -> if (entry.id == episodeId) loaded else entry },
+                    rememberedEpisodeVersions = if (saved == null) it.rememberedEpisodeVersions - episodeId
+                        else it.rememberedEpisodeVersions + (episodeId to saved),
+                )
+            }
+            return EpisodeVersionChoice(loaded, choice.rememberedSourceId)
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive() // 调用页面被取消时继续传播取消信号。
+            return null
+        } finally {
+            request.waiters--
+            if (request.waiters == 0 && episodeVersionRequest === request) cancelEpisodeVersionRequest()
         }
     }
 
@@ -959,6 +1038,7 @@ class PlayerViewModel @Inject constructor(
         if (isExternalCast || episodeId == itemId || sourceId.isBlank()) return
         val episode = _state.value.episodes.firstOrNull { it.id == episodeId } ?: return
         if (episode.versions.none { it.sourceId == sourceId }) return
+        _state.update { it.copy(rememberedEpisodeVersions = it.rememberedEpisodeVersions + (episodeId to sourceId)) }
         persistManualSelection { playbackPrefs.update(itemId = episodeId, mediaSourceId = sourceId) }
     }
 
@@ -1189,6 +1269,7 @@ class PlayerViewModel @Inject constructor(
         stopped = true
         planJob?.cancel()
         episodeListJob?.cancel()
+        cancelEpisodeVersionRequest()
         seriesDecorationJob?.cancel()
         clearDanmu()
         _state.update { it.copy(lineRetryPositionMs = null, versionSwitching = false) }

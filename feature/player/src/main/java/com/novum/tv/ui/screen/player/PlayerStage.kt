@@ -52,6 +52,9 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -83,6 +86,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import com.novum.tv.ui.component.NovumButton
 import com.novum.tv.ui.component.NovumOptionListDialog
+import com.novum.tv.ui.component.NovumOptionRow
 import com.novum.tv.ui.icon.NovumIcons
 import com.novum.tv.ui.component.NovumNoScrollDeadZone
 import com.novum.tv.ui.theme.NovumDimens
@@ -173,6 +177,7 @@ internal fun PlayerStage(
     episodes: List<Episode> = emptyList(),
     rememberedEpisodeVersions: Map<String, String> = emptyMap(),
     onRememberEpisodeVersion: (episodeId: String, sourceId: String) -> Unit = { _, _ -> },
+    onLoadEpisodeVersionChoice: suspend (episodeId: String) -> EpisodeVersionChoice? = { null },
     /** 当前播放分集 id（抽屉选集页高亮）；电影为 null。 */
     currentEpisodeId: String? = null,
     /** 当前播放条目的版本（剧集按当前分集）；抽屉「版本」页使用。 */
@@ -274,12 +279,16 @@ internal fun PlayerStage(
     val seekUnavailableText = stringResource(R.string.error_playback_seek_unavailable)
     val channelsTemplate = stringResource(R.string.player_track_channels)
     var drawerVisible by remember { mutableStateOf(false) }
-    // 抽屉换集待选版本的集（多版本 + 每次询问）
-    var versionPickEpisode by remember { mutableStateOf<Episode?>(null) }
+    // 选集菜单和下一集弹窗分别保留本次选择的快照。空版本表示正在按需补查。
+    var versionPickEpisode by remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) {
+        mutableStateOf<EpisodeVersionChoice?>(null)
+    }
+    val loadingEpisode = (osdMenuState?.episodeChoice ?: versionPickEpisode)?.takeIf { it.episode.versions.isEmpty() }
+    val loadingFromControls = versionPickEpisode?.episode?.versions?.isEmpty() == true
+    var versionLookupSequence by remember { mutableIntStateOf(0) }
     var versionPickFinished by remember { mutableStateOf(false) }
-    val modalPlaybackBlockedLive by rememberUpdatedState(
-        confirmExit || osdMenuState != null || versionPickEpisode != null,
-    )
+    // 结束事件可能在本次按键引起重组前到达，直接读取弹层状态。
+    fun modalPlaybackBlocked() = confirmExit || osdMenuState != null || versionPickEpisode != null
     // 仅吞掉抽屉内容区未被开关和调节行处理的左右键，标签行仍可横向移焦。
     var drawerTabsFocused by remember { mutableStateOf(false) }
     // 抽屉调节行（延迟/字号/高度）是否获焦：获焦时根节点放行左右键给无级调节
@@ -620,7 +629,7 @@ internal fun PlayerStage(
                 ) }
             }
             if (player.playbackState == Player.STATE_READY && player.playWhenReady &&
-                scrubTarget == null && !autoNextFired && !drawerVisible && !modalPlaybackBlockedLive && !transitionPending
+                scrubTarget == null && !autoNextFired && !drawerVisible && !modalPlaybackBlocked() && !transitionPending
             ) {
                 val action = markerAutoSkip.nextAction(
                     position.longValue, duration.longValue, introEndMsLive, outroStartMsLive,
@@ -651,7 +660,7 @@ internal fun PlayerStage(
                 durationMs = duration.longValue,
                 canAdvance = scrubTarget == null && playWhenReady && !buffering && !watchPartyActiveLive &&
                     (playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED) &&
-                    !drawerVisible && !modalPlaybackBlockedLive && !transitionPending,
+                    !drawerVisible && !modalPlaybackBlocked() && !transitionPending,
                 ended = playbackState == Player.STATE_ENDED,
                 enabled = autoNextEnabledLive,
                 cancelled = autoNextFired || autoNextCancelled && playbackState != Player.STATE_ENDED,
@@ -742,7 +751,7 @@ internal fun PlayerStage(
         runCatching { requester.requestFocus() }
     }
 
-    val dialogVisible = playbackFailed || confirmExit || versionPickEpisode != null
+    val dialogVisible = playbackFailed || confirmExit || (versionPickEpisode != null && !loadingFromControls)
     LaunchedEffect(player, controlsVisible, focusedItem, dialogVisible, drawerVisible, osdMenuState,
         nextEpisodeFocusWindow, peeked, windowInfo.isWindowFocused) {
         if (drawerVisible || osdMenuState != null || dialogVisible) return@LaunchedEffect
@@ -880,29 +889,69 @@ internal fun PlayerStage(
         interactionTick++
     }
 
-    fun Episode.versionPickIndex(): Int {
-        val savedId = rememberedEpisodeVersions[id]
-        return this.versions.indexOfFirst { it.sourceId == savedId }.coerceAtLeast(0)
+    fun Episode.shouldAskVersion() = id != currentEpisodeId && versions.size != 1 &&
+        versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
+
+    fun Episode.versionChoice(): EpisodeVersionChoice {
+        // 同一帧内取消再点同一集也应重启查询，不能只按分集内容区分请求。
+        if (versions.isEmpty()) versionLookupSequence++
+        return EpisodeVersionChoice(this, rememberedEpisodeVersions[id])
     }
+
+    fun EpisodeVersionChoice.versionPickIndex(): Int =
+        episode.versions.indexOfFirst { it.sourceId == rememberedSourceId }.coerceAtLeast(0)
 
     fun openManualEpisode(id: String, sourceId: String?, finished: Boolean) {
         // 关掉选集浮层时旧页面仍在退出动画中，不能再让其片尾逻辑覆盖手动选择。
         if (autoNextFired) return
         if (!watchPartyActiveLive) autoNextFired = true
         if (sourceId != null) onRememberEpisodeVersion(id, sourceId)
-        onOpenEpisode(id, sourceId, finished)
+        openEpisodeLive(id, sourceId, finished)
+    }
+
+    // 只在用户确认目标集后补查。退出菜单、返回或离开播放页会取消当前查询。
+    if (loadingEpisode != null) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val fromMenu = osdMenuState != null
+        fun isCurrentLookup() = (if (fromMenu) osdMenuState?.episodeChoice else versionPickEpisode) === loadingEpisode
+        fun dismissLookup() {
+            if (fromMenu) backOsdMenu() else versionPickEpisode = null
+        }
+        // 暂停与恢复可能发生在两帧之间，在暂停事件到达时就撤销换集意图。
+        LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+            if (isCurrentLookup()) dismissLookup()
+        }
+        LaunchedEffect(versionLookupSequence, fromMenu, timelineLocked, lifecycle) {
+            val id = loadingEpisode.episode.id
+            val choice = if (timelineLockedLive || lifecycle.currentState != Lifecycle.State.RESUMED) null
+                else onLoadEpisodeVersionChoice(id)
+            if (!isActive || !isCurrentLookup()) return@LaunchedEffect
+            when {
+                choice == null || choice.episode.id != id || timelineLockedLive ||
+                    lifecycle.currentState != Lifecycle.State.RESUMED -> {
+                    dismissLookup()
+                    if (timelineLockedLive) notice = partyControlLocked
+                }
+                choice.episode.versions.size < 2 -> {
+                    if (fromMenu) closeMenu() else versionPickEpisode = null
+                    openManualEpisode(id, null, finished = !fromMenu && versionPickFinished)
+                }
+                fromMenu -> osdMenuState = osdMenuState?.copy(episodeChoice = choice)
+                else -> versionPickEpisode = choice
+            }
+        }
     }
 
     fun chooseEpisode(id: String, finished: Boolean = false) {
-        if (id == currentEpisodeId) return
+        if (id == currentEpisodeId || versionPickEpisode != null) return
         if (timelineLockedLive) {
             notice = partyControlLocked
             return
         }
         val target = episodes.firstOrNull { it.id == id }
-        if (target != null && target.versions.size > 1 && versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)) {
+        if (target != null && target.shouldAskVersion()) {
             versionPickFinished = finished
-            versionPickEpisode = target
+            versionPickEpisode = target.versionChoice()
         } else {
             openManualEpisode(id, null, finished)
         }
@@ -1081,11 +1130,19 @@ internal fun PlayerStage(
                 }
             }
             PlayerOsdMenuPage.Versions, PlayerOsdMenuPage.EpisodeVersions -> {
-                val target = episodes.firstOrNull { it.id == state.episodeId }
-                val choices = if (state.episodeId == null) versions else target?.versions.orEmpty()
+                val target = state.episodeChoice?.episode
+                if (loadingEpisode != null) {
+                    return@let PlayerOsdMenuContent(state.page, stringResource(R.string.player_episode_versions_loading)) { focus ->
+                        NovumOptionRow(
+                            text = stringResource(R.string.action_cancel), selected = false,
+                            focusRequester = focus, onClick = ::backOsdMenu, modifier = Modifier.padding(8.dp),
+                        )
+                    }
+                }
+                val choices = target?.versions ?: versions
                 val enabled = if (target == null) !transitionPending else !versionSwitching
                 val prefix = if (target == null) versionTitlePrefix.ifBlank { title } else title.ifBlank { target.title }
-                val pickedIndex = target?.versionPickIndex()
+                val pickedIndex = state.episodeChoice?.versionPickIndex()
                 menu(stringResource(R.string.player_drawer_versions), choices.mapIndexed { index, version ->
                     val selected = if (pickedIndex != null) index == pickedIndex
                         else version.sourceId == (activePlan.mediaSourceId ?: selectedVersionId)
@@ -1106,7 +1163,7 @@ internal fun PlayerStage(
                 state.page, stringResource(R.string.version_details_title),
                 focusEpoch = state.focusEpoch,
             ) { focus ->
-                val choices = if (state.episodeId == null) versions else episodes.firstOrNull { it.id == state.episodeId }?.versions.orEmpty()
+                val choices = state.episodeChoice?.episode?.versions ?: versions
                 PlayerOsdSettingsList(readingFocus = focus) {
                     Text(
                         text = choices.firstOrNull { it.sourceId == state.versionId }?.detailsText()
@@ -1116,8 +1173,7 @@ internal fun PlayerStage(
                 }
             }
             PlayerOsdMenuPage.Episodes -> menu(stringResource(R.string.detail_episodes), episodes.mapIndexed { index, episode ->
-                val askVersion = episode.id != currentEpisodeId && episode.versions.size > 1 &&
-                    versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
+                val askVersion = episode.shouldAskVersion()
                 PlayerOsdMenuOption(
                     drawerEpisodeLabel(episode.seasonIndex, episode.index, episode.title),
                     value = episode.runtimeMinutes?.let { stringResource(R.string.detail_minutes, it) },
@@ -1126,7 +1182,8 @@ internal fun PlayerStage(
                     key = episode.id,
                 ) {
                     if (askVersion && !timelineLockedLive) {
-                        osdMenuState = state.push(PlayerOsdMenuPage.EpisodeVersions, index, episode.id).copy(episodeId = episode.id)
+                        osdMenuState = state.push(PlayerOsdMenuPage.EpisodeVersions, index, episode.id)
+                            .copy(episodeChoice = episode.versionChoice())
                     } else {
                         closeMenu()
                         chooseEpisode(episode.id)
@@ -1138,6 +1195,8 @@ internal fun PlayerStage(
 
     /** 激活控制条上的某个控件（按钮行扩展）。 */
     fun activate(item: ControlItem) {
+        // 保留原按钮焦点，阻止鼠标和无障碍点击在查询期间打开另一组菜单。
+        if (versionPickEpisode != null) return
         when (item) {
             ControlItem.PlayPause -> {
                 if (timelineLockedLive) notice = partyControlLocked
@@ -1162,6 +1221,10 @@ internal fun PlayerStage(
     // 避免一次返回先收起控制条又被系统处理为退出。
     // 关闭弹层后由焦点副作用把焦点交还原来的入口。
     fun handleBackKey(): Boolean {
+        if (versionPickEpisode?.episode?.versions?.isEmpty() == true) {
+            versionPickEpisode = null
+            return true
+        }
         if (osdMenuState != null) {
             backOsdMenu()
             return true
@@ -1388,7 +1451,7 @@ internal fun PlayerStage(
             episodeTitle = episodeTitle,
             isPlaying = playWhenReady,
             interactive = controlsVisible && !dialogVisible,
-            allowHiddenTransport = !drawerVisible && !dialogVisible && osdMenuState == null,
+            allowHiddenTransport = !drawerVisible && !dialogVisible && !loadingFromControls && osdMenuState == null,
             focusedItem = focusedItem,
             seekForwardStepSeconds = seekForwardStepSeconds,
             seekBackStepSeconds = seekBackStepSeconds,
@@ -1453,7 +1516,7 @@ internal fun PlayerStage(
         }
 
         NoticeBanner(
-            notice = notice,
+            notice = if (loadingFromControls) stringResource(R.string.player_episode_versions_loading) else notice,
             modifier = Modifier.align(Alignment.TopCenter),
         )
 
@@ -1532,13 +1595,14 @@ internal fun PlayerStage(
         }
 
         // 抽屉选集换版本的浮层（多版本 + 每次询问）：选完按该版本换集起播
-        versionPickEpisode?.let { episode ->
+        versionPickEpisode?.takeIf { it.episode.versions.isNotEmpty() }?.let { choice ->
+            val episode = choice.episode
             val prefix = title.ifBlank { episode.title }
             NovumOptionListDialog(
                 title = stringResource(R.string.detail_pref_dialog_version),
                 options = episode.versions.map { it.displayLine(titlePrefix = prefix) },
                 optionDetails = episode.versions.map { it.detailsText() },
-                selectedIndex = episode.versionPickIndex(),
+                selectedIndex = choice.versionPickIndex(),
                 onSelect = { index ->
                     val version = episode.versions.getOrNull(index)
                     versionPickEpisode = null

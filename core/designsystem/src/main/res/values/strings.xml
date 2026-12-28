@@ -205,6 +205,7 @@
     <string name="player_drawer_subtitle_switch">字幕开关</string>
     <string name="player_drawer_no_subtitle">此片源不支持字幕操作</string>
     <string name="player_drawer_no_audio_operations">此片源不支持音轨操作</string>
+    <string name="player_episode_versions_loading">正在加载版本…</string>
     <string name="player_drawer_reloading">正在按新音频设置重新加载…</string>
 
     <!-- 弹幕（UHDNOW 原生能力；播放抽屉 + 设置页共用） -->

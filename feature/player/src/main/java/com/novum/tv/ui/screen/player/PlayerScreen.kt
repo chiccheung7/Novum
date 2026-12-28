@@ -554,6 +554,7 @@ fun PlayerScreen(
                     episodes = state.episodes,
                     rememberedEpisodeVersions = state.rememberedEpisodeVersions,
                     onRememberEpisodeVersion = viewModel::rememberEpisodeVersion,
+                    onLoadEpisodeVersionChoice = viewModel::loadEpisodeVersionChoice,
                     currentEpisodeId = state.currentEpisodeId,
                     versions = state.versions,
                     versionTitlePrefix = buildString {
