@@ -20,7 +20,7 @@ import android.util.Log
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.decode.DataSource
-import coil3.request.ImageRequest
+import coil3.size.Precision
 import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.core.log.LogRedaction
 import com.novum.tv.core.result.runCatchingSuspend
@@ -71,12 +71,7 @@ fun NovumImage(
     key(context, url, requestSize) {
         val alpha = remember { mutableFloatStateOf(0f) }
         val scope = rememberCoroutineScope()
-        val model = remember {
-            if (requestSize == null) url else ImageRequest.Builder(context)
-                .data(url)
-                .size(requestSize.width, requestSize.height)
-                .build()
-        }
+        val model = remember(contentScale) { artworkImageRequest(context, url, requestSize, contentScale) }
         Box(modifier = modifier) {
             AsyncImage(
                 model = model,
@@ -111,14 +106,18 @@ fun NovumImage(
 }
 
 /** 行、网格和推荐背景共用预取预算。快滚结束后才为仍在窗口内的图片构造请求。 */
-suspend fun Flow<List<String>>.prefetchImages(context: Context, size: IntSize?) {
+suspend fun Flow<List<String>>.prefetchImages(
+    context: Context,
+    size: IntSize?,
+    contentScale: ContentScale = ContentScale.Crop,
+    precision: Precision = Precision.INEXACT,
+) {
     val loader = SingletonImageLoader.get(context)
-    distinctUntilChanged().collectPrefetchWindow(loader to size) { url ->
+    val group = listOf(loader, size, contentScale, precision)
+    distinctUntilChanged().collectPrefetchWindow(group) { url ->
         NovumFastNav.awaitIdle()
         runCatchingSuspend {
-            loader.execute(ImageRequest.Builder(context).data(url).apply {
-                if (size != null) size(size.width, size.height)
-            }.build())
+            loader.execute(artworkImageRequest(context, url, size, contentScale, precision))
         }
     }
 }

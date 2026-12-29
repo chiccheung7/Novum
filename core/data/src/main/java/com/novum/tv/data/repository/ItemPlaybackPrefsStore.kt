@@ -214,9 +214,11 @@ class ItemPlaybackPrefsStore(
         outroStartMs: Long? = null,
         clearIntroEndMs: Boolean = false,
         clearOutroStartMs: Boolean = false,
+        owner: MarkerOwner? = markerOwner(),
     ) {
         // 挂起等待锁或 IO 前固定账号，切会话不能把旧操作写进新账号。
-        val key = storageKey(itemId) ?: return
+        owner ?: return
+        val key = owner.namespace?.let { "v2:$it:$itemId" } ?: itemId
         mutex.withLock {
             // 读盘失败就放弃本次写入：拿空表落盘会把文件里**其它条目**的记忆整片抹掉，
             // 用户下次播放会发现所有手动轨/版本记忆都没了。宁可这次不记。

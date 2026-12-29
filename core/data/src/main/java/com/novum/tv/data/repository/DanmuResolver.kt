@@ -14,9 +14,11 @@ suspend fun DanmuRepository.resolveDanmu(
     sameSession: () -> Boolean,
 ): NovumResult<DanmuEpisode?> {
     val unmatched = NovumResult.Success(null)
+    if (!sameSession()) return unmatched
     if (target != null && savedSource != null) {
         val rows = episodes(savedSource)
         currentCoroutineContext().ensureActive()
+        if (!sameSession()) return unmatched
         if (rows is NovumResult.Failure) return rows
         val list = rows.valueOrNull().orEmpty()
         val index = target.episodeIndex(list)
@@ -25,6 +27,7 @@ suspend fun DanmuRepository.resolveDanmu(
     if (!fileName.isNullOrBlank() && sameSession()) {
         val result = match(fileName)
         currentCoroutineContext().ensureActive()
+        if (!sameSession()) return unmatched
         if (result is NovumResult.Failure) return result
         val matches = result.valueOrNull().orEmpty()
         val chosen = if (target == null) matches.firstOrNull() else target.fileMatch(matches)
@@ -34,10 +37,12 @@ suspend fun DanmuRepository.resolveDanmu(
     val series = target.series?.trim()?.takeIf { it.isNotEmpty() } ?: return unmatched
     val results = searchAnime(series)
     currentCoroutineContext().ensureActive()
+    if (!sameSession()) return unmatched
     if (results is NovumResult.Failure) return results
     val anime = target.searchResult(results.valueOrNull().orEmpty()) ?: return unmatched
     if (anime.bangumiId == savedSource || !sameSession()) return unmatched
     val rows = episodes(anime.bangumiId)
     currentCoroutineContext().ensureActive()
+    if (!sameSession()) return unmatched
     return rows.map { list -> target.episodeIndex(list, target.needsSeasonOnEpisode(anime))?.let(list::get) }
 }

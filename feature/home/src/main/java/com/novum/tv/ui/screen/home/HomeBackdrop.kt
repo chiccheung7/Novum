@@ -36,6 +36,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.asPainter
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
+import coil3.size.Precision
 import com.novum.tv.ui.component.prefetchImages
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.component.backdropRequestSize
@@ -106,7 +107,8 @@ internal fun PrefetchHeroBackdrops(pages: List<HomeEntry>, index: Int) {
     val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
     val window by rememberUpdatedState(adjacentHeroImages(pages, index))
     LaunchedEffect(context, size) {
-        snapshotFlow { window }.prefetchImages(context, size)
+        // HeroArtwork executes a FIT/EXACT request before drawing the cropped painter.
+        snapshotFlow { window }.prefetchImages(context, size, ContentScale.Fit, Precision.EXACT)
     }
 }
 
