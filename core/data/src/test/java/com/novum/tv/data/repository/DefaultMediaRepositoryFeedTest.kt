@@ -109,15 +109,41 @@ class DefaultMediaRepositoryFeedTest {
             assertEquals(slow, 1, previews.size)
             val preview = previews.single()
             assertTrue(preview.hero.isEmpty())
+            assertTrue(preview.heroPending)
             assertEquals(listOf("ep-9", "next"), preview.resume!!.items.map { it.id })
             val full = (pending.await() as NovumResult.Success).value
             assertEquals(5_000L, testScheduler.currentTime - start)
             assertEquals(preview.resume, full.resume)
             assertTrue(full.hero.isNotEmpty())
+            assertFalse(full.heroPending)
             assertEquals(1, previews.size)
             assertEquals(1, api.itemsCalls.size)
             assertEquals(full.libraries.size, api.latestCalls.size)
         }
+    }
+
+    @Test
+    fun readyRecommendationReplacesTheEarlyPlaceholderBeforeOtherLibrariesFinish() = runTest(dispatcher) {
+        val api = FeedApi(beforeLatest = {
+            when (it) {
+                SOURCE_LIBRARY_ID -> delay(1_000)
+                MOVIE_LIBRARY_ID -> delay(5_000)
+            }
+        })
+        val previews = mutableListOf<HomeFeed>()
+        val pending = async { repository(api).feedWithPreview { previews += it } }
+        testScheduler.advanceTimeBy(500)
+        assertTrue(previews.single().heroPending)
+        testScheduler.advanceTimeBy(700)
+        assertFalse(pending.isCompleted)
+        assertEquals(2, previews.size)
+        assertTrue(previews.last().hero.isNotEmpty())
+        assertFalse(previews.last().heroPending)
+        assertEquals(previews.first().resume, previews.last().resume)
+        val complete = (pending.await() as NovumResult.Success).value
+        assertEquals(5_000L, testScheduler.currentTime)
+        assertEquals(previews.last().hero, complete.hero)
+        assertEquals(complete.libraries.size, api.latestCalls.size)
     }
 
     @Test

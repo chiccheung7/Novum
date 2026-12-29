@@ -1,7 +1,10 @@
+@file:Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+
 package com.novum.tv.ui.screen.home
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -16,11 +19,13 @@ import coil3.request.SuccessResult
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeFeed
 import com.novum.tv.ui.theme.NovumTheme
+import com.novum.tv.ui.component.NovumFastNav
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +36,12 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35], qualifiers = "w1280dp-h720dp-land-mdpi")
 class HomeHeroPrefetchTest {
     @get:Rule val composeRule = createComposeRule()
+
+    @Before
+    fun resetNavigationClock() {
+        // Robolectric resets uptime while this process-wide gate can retain a prior test's deadline.
+        NovumFastNav.resetForTests()
+    }
 
     @Test
     fun preloadFollowsBothDirectionsAndNeverRequestsTheVisibleImage() {
@@ -79,6 +90,7 @@ class HomeHeroPrefetchTest {
             }
             .build()
         SingletonImageLoader.setUnsafe(loader)
+        val listState = LazyListState()
         val feed = mutableStateOf(heroFeed(OLD_PREFETCH_URL))
         val visible = mutableStateOf(true)
         val mounted = mutableStateOf(true)
@@ -88,6 +100,7 @@ class HomeHeroPrefetchTest {
                     if (mounted.value) {
                         HomeContent(
                             feed = feed.value,
+                            listState = listState,
                             onOpenDetail = {},
                             onPlay = {},
                             onOpenLibrary = { _, _ -> },
@@ -145,7 +158,11 @@ class HomeHeroPrefetchTest {
             composeRule.waitForIdle()
             composeRule.waitUntil(timeoutMillis = 5_000) { requests.all { it.cancelled.get() || it.completed.get() } }
         } catch (failure: Throwable) {
-            throw AssertionError("合成图片请求记录：${requests.joinToString()}", failure)
+            val layout = composeRule.runOnIdle {
+                "index=${listState.firstVisibleItemIndex}, offset=${listState.firstVisibleItemScrollOffset}, " +
+                    "items=${listState.layoutInfo.visibleItemsInfo.map { Triple(it.key, it.offset, it.size) }}, fastNav=${NovumFastNav.isActive()}"
+            }
+            throw AssertionError("合成图片请求记录：${requests.joinToString()}，布局 $layout", failure)
         } finally {
             SingletonImageLoader.setUnsafe(originalLoader)
             loader.shutdown()

@@ -6,7 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** 快速响应保持推荐首焦。目录、推荐源或补充资料慢时，允许已合并的续播行先接收按键。 */
+/** 推荐源较慢时先发布带推荐占位的续播首屏，推荐就绪后再次发布，无需等待全部分库。 */
 internal class HomePreview(
     scope: CoroutineScope,
     private val publish: suspend (HomeFeed) -> Unit,
@@ -18,14 +18,15 @@ internal class HomePreview(
         if (withTimeoutOrNull(HERO_GRACE_MS) { ready.await() } != null) return@async false
         val feed = resume()
         if (ready.isCompleted || feed.isEmpty) return@async false
-        publish(feed)
+        publish(feed.copy(heroPending = true))
         true
     }
 
-    /** 与提前显示共用一次回调，即使两条路径同时就绪也不会重复移焦。 */
+    /** 发布推荐就绪的首屏，较慢的其他分库不应继续阻挡推荐。 */
     suspend fun show(preview: () -> HomeFeed?) {
         ready.complete(Unit)
-        if (!shownEarly.await()) preview()?.takeUnless { it.isEmpty }?.let { publish(it) }
+        shownEarly.await()
+        preview()?.takeUnless { it.isEmpty }?.let { publish(it) }
     }
 }
 

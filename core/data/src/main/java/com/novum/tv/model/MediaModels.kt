@@ -165,6 +165,8 @@ data class HomeFeed(
     val libraries: List<MediaLibrary> = emptyList(),
     val nextUp: HomeRow?,
     val latest: List<HomeLatestRow>,
+    /** The resume preview is ready while the recommendation source is still loading. */
+    val heroPending: Boolean = false,
 ) {
     /** 是否整页没有任何可展示内容，用于空态判断。 */
     val isEmpty: Boolean

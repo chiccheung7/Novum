@@ -13,7 +13,10 @@ import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
 import com.novum.tv.model.WatchState
 
-/** 每次加载可在主线程回调一次非空首屏，推荐较慢时可只包含已合并的续播行。返回值仍为完整首页或最终错误。 */
+/**
+ * 在主线程按就绪顺序发布非空首屏。推荐较慢时先发布带 heroPending 的续播预览，
+ * 推荐源就绪后可再次回调，接收方应保持用户已经选择的焦点。返回值为完整首页或最终错误。
+ */
 interface ProgressiveHomeFeed : MediaRepository {
     suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed>
 }

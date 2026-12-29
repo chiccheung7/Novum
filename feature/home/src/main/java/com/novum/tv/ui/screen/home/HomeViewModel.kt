@@ -240,10 +240,15 @@ class HomeViewModel @Inject constructor(
                         val current = (_feed.value as? UiState.Success)?.data ?: return@feedWithPreview
                         val resume = preview.withFavorites(favoritesDuringRefresh).resume ?: return@feedWithPreview
                         _feed.value = UiState.Success(current.copy(resume = resume.keepVisibleLogos(current.resume)))
-                    } else if (previewState == PreviewState.NONE) {
-                        previewState = PreviewState.VISIBLE
-                        _feed.value = UiState.Success(preview.withFavorites(favoritesDuringRefresh))
-                        _focusEpoch.value += 1
+                    } else {
+                        val firstPreview = previewState == PreviewState.NONE
+                        if (firstPreview) previewState = PreviewState.VISIBLE
+                        val previous = (_feed.value as? UiState.Success)?.data
+                        val updated = preview.withFavorites(favoritesDuringRefresh)
+                        _feed.value = UiState.Success(updated.copy(
+                            resume = updated.resume?.keepVisibleLogos(previous?.resume),
+                        ))
+                        if (firstPreview) _focusEpoch.value += 1
                     }
                 }
             } else {
@@ -266,6 +271,10 @@ class HomeViewModel @Inject constructor(
                     // A revoked token must expose recovery even on a quiet return-to-home refresh.
                     if ((!silent && preview == PreviewState.NONE) || result.error is NovumError.Unauthorized) {
                         _feed.update { UiState.Error(result.error) }
+                    } else {
+                        _feed.update { state ->
+                            if (state is UiState.Success) UiState.Success(state.data.copy(heroPending = false)) else state
+                        }
                     }
                 }
             }

@@ -49,6 +49,49 @@ class HomeViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
+    fun readyHeroUpdatesAnEarlyPreviewWithoutRefocusingOrWaitingForTheRemainingLibraries() = runTest {
+        val ready = CompletableDeferred<Unit>()
+        val finish = CompletableDeferred<NovumResult<HomeFeed>>()
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                onPreview(testFeed().copy(hero = emptyList(), latest = emptyList(), heroPending = true))
+                ready.await()
+                onPreview(testFeed().copy(latest = emptyList()))
+                return finish.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        assertTrue(successFeed(vm).heroPending)
+        ready.complete(Unit)
+        runCurrent()
+        assertEquals(testFeed().hero, successFeed(vm).hero)
+        assertTrue(!successFeed(vm).heroPending)
+        assertEquals(1, vm.focusEpoch.value)
+        assertTrue(successFeed(vm).latest.isEmpty())
+        finish.complete(NovumResult.Success(testFeed()))
+        advanceUntilIdle()
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
+    fun failedRecommendationFinishesTheLoadingStateOfAnAvailableResumePreview() = runTest {
+        val finish = CompletableDeferred<NovumResult<HomeFeed>>()
+        val vm = HomeViewModel(object : FakeMediaRepository(testFeed()), ProgressiveHomeFeed {
+            override suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed> {
+                onPreview(testFeed().copy(hero = emptyList(), latest = emptyList(), heroPending = true))
+                return finish.await()
+            }
+        }, NoopAuthRepository)
+        runCurrent()
+        assertTrue(successFeed(vm).heroPending)
+        finish.complete(NovumResult.Failure(NovumError.Network()))
+        advanceUntilIdle()
+        assertTrue(!successFeed(vm).heroPending)
+        assertTrue(successFeed(vm).hero.isEmpty())
+        assertEquals(1, vm.focusEpoch.value)
+    }
+
+    @Test
     fun previewIsInteractiveAndCompletionPreservesFavoritesAndFocus() = runTest {
         val complete = CompletableDeferred<NovumResult<HomeFeed>>()
         var previewReads = 0

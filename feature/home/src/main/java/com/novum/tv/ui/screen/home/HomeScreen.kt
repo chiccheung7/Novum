@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -22,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -31,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +64,7 @@ import com.novum.tv.ui.component.NovumBrowseScaffold
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -277,6 +282,9 @@ fun HomeContent(
     onRetry: () -> Unit = {},
 ) {
     val hostedNavigation = LocalNovumTabNavigation.current
+    val navigationScope = rememberCoroutineScope()
+    var heroNavigationJob by remember { mutableStateOf<Job?>(null) }
+    var resumeHasFocus by remember { mutableStateOf(false) }
 
     // 当前展示作品同时驱动背景和 Hero 信息块。
     // 状态不随 feed 实例重建：ON_RESUME 静默刷新返回新 HomeFeed 时，
@@ -288,7 +296,9 @@ fun HomeContent(
     var choosingHeroPage by remember { mutableStateOf(false) }
     // Read the title and page index from one snapshot. The lazy row can otherwise
     // recompose with the new title and the previous page captured by its parent.
-    val presented = displayEntry
+    val presented = displayEntry ?: feed.hero.firstOrNull()
+    val hasHeroArea = presented != null || feed.heroPending
+    val currentHasHeroArea by rememberUpdatedState(hasHeroArea)
     val currentBackdropUrl = presented?.heroImageUrl
     // A focused item removed by a refresh owns a temporary first slot until the next move.
     val pages = remember(feed.hero, presented) {
@@ -297,13 +307,25 @@ fun HomeContent(
     }
     val activePage = pages.indexOfFirst { it.id == presented?.id }.coerceAtLeast(0)
     SideEffect {
-        onHeroAvailabilityChanged?.invoke(displayEntry != null)
+        onHeroAvailabilityChanged?.invoke(hasHeroArea)
     }
     LaunchedEffect(isPageVisible) {
         // Leaving and returning to Home starts a fresh normal countdown. The
         // focus node can remain mounted while its page is hidden, so clear the
         // extended confirmation window on both visibility transitions.
         heroActionsHaveFocus = false
+    }
+
+    // A failed/empty recommendation can remove the focused loading action.
+    // Transfer that focus only. A user who already moved to a card or the header stays there.
+    LaunchedEffect(hasHeroArea) {
+        if (!hasHeroArea && heroActionsHaveFocus) {
+            heroActionsHaveFocus = false
+            repeat(FOCUS_REQUEST_FRAMES) {
+                withFrameNanos { }
+                if (runCatching { firstFocus.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
+            }
+        }
     }
 
     // 推荐插到续播行上方时，列表会保持续播卡的位置。按上后默认只露出按钮，
@@ -425,8 +447,8 @@ fun HomeContent(
     // 静默刷新不递增 focusEpoch，避免网络返回时抢走用户焦点。
     val resume = feed.resume?.takeIf { it.items.isNotEmpty() }
     val latest = remember(feed.latest) { feed.latest.filter { it.items.isNotEmpty() } }
-    val fallbackToResume = presented == null
-    val fallbackToLatest = presented == null && resume == null
+    val fallbackToResume = !hasHeroArea
+    val fallbackToLatest = !hasHeroArea && resume == null
 
     // Save the originating row as well as the card. The same title can occur in several rows,
     // and a resume card links to a series whose ID differs from the episode on the card.
@@ -434,6 +456,11 @@ fun HomeContent(
     var openedCard by rememberSaveable { mutableStateOf<String?>(null) }
     // Read the saved target on re-entry only. A click must not move the outgoing screen.
     var restoring by remember { mutableStateOf(openedRow != null) }
+    // Tab re-entry can restore a scrolled LazyListState while the Hero requester is detached.
+    // A detail return has an explicit card target and keeps its existing restoration path.
+    LaunchedEffect(listState) {
+        if (!restoring) listState.scrollToItem(0)
+    }
     val returnKey = openedRow.takeIf { restoring }
     val returnLibrary = if (returnKey == null) -1 else latest.indexOfFirst { "latest_${it.libraryId}" == returnKey }
     val returnItems = when {
@@ -454,7 +481,7 @@ fun HomeContent(
         )
     }
     if (restoring) {
-        val rowIndex = (if (presented != null) 1 else 0) +
+        val rowIndex = (if (hasHeroArea) 1 else 0) +
             if (returnLibrary >= 0) returnLibrary + (if (resume != null) 1 else 0) else 0
         LaunchedEffect(listState, rowIndex, returnItems != null) {
             withFrameNanos { }
@@ -473,10 +500,28 @@ fun HomeContent(
         modifier = Modifier
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
-                    interactionTick++
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                interactionTick++
+                if (event.key == Key.DirectionUp && resumeHasFocus && hasHeroArea) {
+                    // A restored resume row can leave the Hero outside lazy composition.
+                    // Scroll it into layout before requesting its action focus.
+                    if (heroNavigationJob?.isActive != true) {
+                        heroNavigationJob = navigationScope.launch {
+                            listState.scrollToItem(0)
+                            repeat(FOCUS_REQUEST_FRAMES) {
+                                withFrameNanos { }
+                                if (!currentHasHeroArea) return@launch
+                                if (runCatching { firstFocus.requestFocus() }.getOrDefault(false)) return@launch
+                            }
+                        }
+                    }
+                    true
+                } else {
+                    if (event.key == Key.DirectionDown || event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
+                        heroNavigationJob?.cancel()
+                    }
+                    false
                 }
-                false // 不消费：只做操作侦测
             },
     ) {
         // ---- 背景层：Hero 存在即常驻，自管理视差/变暗/溶解；滚深处整组
@@ -492,7 +537,7 @@ fun HomeContent(
             )
         }
 
-        if (presented == null && resume == null && latest.isEmpty()) {
+        if (!hasHeroArea && resume == null && latest.isEmpty()) {
             HomeStateView(
                 state = UiState.Empty(), onRetry = onRetry, onReauthenticate = {}, onReturn = {},
                 modifier = Modifier.align(Alignment.Center),
@@ -501,7 +546,7 @@ fun HomeContent(
         }
         NovumBrowseScaffold(
             listState = listState,
-            topInset = if (displayEntry != null) 0.dp else novumTabContentInset(),
+            topInset = if (hasHeroArea) 0.dp else novumTabContentInset(),
             rowGap = HOME_ROW_GAP,
             focusTopMargin = NovumDimens.FocusBleed,
             includeTabInsetInFocusMargin = hostedNavigation != null,
@@ -513,7 +558,7 @@ fun HomeContent(
             enter = true,
             backgroundColor = Color.Transparent,
         ) {
-            if (presented != null) {
+            if (hasHeroArea) {
                 row(key = HERO_ROW_KEY) {
                     // Hero 是首屏内容；顶部安全线由宿主固定导航层统一保留。
                     Box {
@@ -523,7 +568,9 @@ fun HomeContent(
                             onDetail = onOpenDetail,
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
-                            onActionFocusChanged = { heroActionsHaveFocus = it },
+                            onActionFocusChanged = { focused ->
+                                if (focused || currentHasHeroArea) heroActionsHaveFocus = focused
+                            },
                             onIndicatorFocusChanged = { choosingHeroPage = it },
                             onFavorite = { selected ->
                                 onFavorite(selected) { confirmed ->
@@ -547,27 +594,29 @@ fun HomeContent(
             }
             resume?.let { resumeRow ->
                 row(key = resumeRow.id) {
-                    HomeSectionRow(
-                        row = resumeRow,
-                        showProgress = true,
-                        showRating = false,
-                        firstFocus = firstFocus.takeIf { fallbackToResume },
-                        upFocus = firstFocus.takeIf { presented != null },
-                        resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
-                        returnTarget = returnTarget.takeIf { returnKey == resumeRow.id },
-                        // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
-                        // 电影条目照旧走普通详情
-                        onEntryClick = { entry ->
-                            openedRow = resumeRow.id
-                            openedCard = entry.id
-                            val seriesId = entry.seriesId
-                            if (seriesId != null && onOpenSeriesResume != null) {
-                                onOpenSeriesResume(seriesId)
-                            } else {
-                                onOpenDetail(seriesId ?: entry.id)
-                            }
-                        },
-                    )
+                    Box(Modifier.onFocusChanged { resumeHasFocus = it.hasFocus }.focusGroup()) {
+                        HomeSectionRow(
+                            row = resumeRow,
+                            showProgress = true,
+                            showRating = false,
+                            firstFocus = firstFocus.takeIf { fallbackToResume },
+                            upFocus = firstFocus.takeIf { hasHeroArea },
+                            resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
+                            returnTarget = returnTarget.takeIf { returnKey == resumeRow.id },
+                            // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
+                            // 电影条目照旧走普通详情
+                            onEntryClick = { entry ->
+                                openedRow = resumeRow.id
+                                openedCard = entry.id
+                                val seriesId = entry.seriesId
+                                if (seriesId != null && onOpenSeriesResume != null) {
+                                    onOpenSeriesResume(seriesId)
+                                } else {
+                                    onOpenDetail(seriesId ?: entry.id)
+                                }
+                            },
+                        )
+                    }
                 }
             }
             rows(

@@ -39,6 +39,7 @@ import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.ui.component.NovumFavoriteButton
 import com.novum.tv.ui.component.NovumImage
+import com.novum.tv.ui.component.NovumSkeletonBlock
 import com.novum.tv.ui.component.novumButtonBorder
 import com.novum.tv.ui.component.novumButtonColors
 import com.novum.tv.ui.component.novumTabContentInset
@@ -69,89 +70,112 @@ internal fun HeroSection(
     pageCount: Int = 1,
     onPageChange: (Int) -> Unit = {},
 ) {
+    val loading = entry == null
+    val item = entry ?: HomeEntry("pending-hero", "")
+    var suppressConfirmation by remember { mutableStateOf(false) }
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val contentTopInset = novumTabContentInset() + 4.dp
     Box(
         modifier = Modifier.fillMaxWidth().heightIn(min = adaptiveHeroInfoZoneHeight(windowHeight)),
         contentAlignment = Alignment.BottomStart,
     ) {
-        if (entry != null) {
-            Column(
-                modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal)
-                    .padding(top = contentTopInset, bottom = HOME_HERO_BOTTOM),
+        Column(
+            modifier = Modifier.padding(horizontal = NovumDimens.SafeHorizontal)
+                .padding(top = contentTopInset, bottom = HOME_HERO_BOTTOM),
+        ) {
+            val metadata = buildList {
+                item.year?.let { add(it.toString()) }
+                addAll(item.genres.take(2))
+                item.officialRating?.takeIf { it.isNotBlank() }?.let(::add)
+                item.runtimeMinutes?.let { add(formatRuntime(it)) }
+            }
+            var logoFailed by remember(item.id, item.logoUrl) { mutableStateOf(false) }
+            val showLogo = !item.logoUrl.isNullOrBlank() && !logoFailed
+            Box(Modifier.width(HOME_HERO_CONTENT_WIDTH).heightIn(min = 56.dp)) {
+                if (loading) {
+                    NovumSkeletonBlock(width = 220.dp, height = 48.dp)
+                } else if (!showLogo) {
+                    Text(item.title, style = NovumType.Display, color = NovumPalette.Paper,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (showLogo) {
+                    NovumImage(
+                        item.logoUrl, item.title, Modifier.width(320.dp).height(56.dp),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        alignment = Alignment.CenterStart,
+                        onLoadState = { if (!it) logoFailed = true },
+                    )
+                }
+            }
+            val formats = (listOfNotNull(item.resolution) + item.videoFormats).filter(String::isNotBlank).distinct().take(2)
+            if (loading) {
+                Spacer(Modifier.height(8.dp))
+                NovumSkeletonBlock(width = 256.dp, height = 18.dp)
+            }
+            if (metadata.isNotEmpty() || formats.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.widthIn(max = HOME_HERO_CONTENT_WIDTH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (metadata.isNotEmpty()) {
+                        Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
+                            modifier = Modifier.weight(1f, fill = false), color = NovumPalette.PaperMuted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    formats.forEach { label ->
+                        Text(label, style = NovumType.Label, color = NovumPalette.Paper,
+                            modifier = Modifier.widthIn(max = 104.dp)
+                                .background(NovumPalette.GlassDeep, NovumShapes.Badge)
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (loading) {
+                NovumSkeletonBlock(width = HOME_HERO_CONTENT_WIDTH, height = 40.dp)
+                Spacer(Modifier.height(18.dp))
+            }
+            item.overview?.takeIf { it.isNotBlank() }?.let { overview ->
+                Text(overview, modifier = Modifier.widthIn(max = HOME_HERO_CONTENT_WIDTH), style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
+                    minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(18.dp))
+            }
+            val play = firstFocus ?: remember { FocusRequester() }
+            val detail = remember { FocusRequester() }
+            val favorite = remember { FocusRequester() }
+            val indicator = remember { FocusRequester() }
+            var choosingPage by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) }.focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                val metadata = buildList {
-                    entry.year?.let { add(it.toString()) }
-                    addAll(entry.genres.take(2))
-                    entry.officialRating?.takeIf { it.isNotBlank() }?.let(::add)
-                    entry.runtimeMinutes?.let { add(formatRuntime(it)) }
-                }
-                var logoFailed by remember(entry.id, entry.logoUrl) { mutableStateOf(false) }
-                val showLogo = !entry.logoUrl.isNullOrBlank() && !logoFailed
-                Box(Modifier.width(HOME_HERO_CONTENT_WIDTH).heightIn(min = 56.dp)) {
-                    if (!showLogo) {
-                        Text(entry.title, style = NovumType.Display, color = NovumPalette.Paper,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (showLogo) {
-                        NovumImage(
-                            entry.logoUrl, entry.title, Modifier.width(320.dp).height(56.dp),
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                            alignment = Alignment.CenterStart,
-                            onLoadState = { if (!it) logoFailed = true },
-                        )
-                    }
-                }
-                val formats = (listOfNotNull(entry.resolution) + entry.videoFormats).filter(String::isNotBlank).distinct().take(2)
-                if (metadata.isNotEmpty() || formats.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.widthIn(max = HOME_HERO_CONTENT_WIDTH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (metadata.isNotEmpty()) {
-                            Text(metadata.joinToString("  ·  "), style = NovumType.Caption,
-                                modifier = Modifier.weight(1f, fill = false), color = NovumPalette.PaperMuted,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        formats.forEach { label ->
-                            Text(label, style = NovumType.Label, color = NovumPalette.Paper,
-                                modifier = Modifier.widthIn(max = 104.dp)
-                                    .background(NovumPalette.GlassDeep, NovumShapes.Badge)
-                                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                entry.overview?.takeIf { it.isNotBlank() }?.let { overview ->
-                    Text(overview, modifier = Modifier.widthIn(max = HOME_HERO_CONTENT_WIDTH), style = NovumType.Synopsis, color = NovumPalette.PaperMuted,
-                        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(18.dp))
-                }
-                val play = firstFocus ?: remember { FocusRequester() }
-                val detail = remember { FocusRequester() }
-                val favorite = remember { FocusRequester() }
-                val indicator = remember { FocusRequester() }
-                var choosingPage by remember { mutableStateOf(false) }
-                Row(
-                    Modifier.fillMaxWidth().onFocusChanged { onActionFocusChanged?.invoke(it.hasFocus) }.focusGroup(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    FlowRow(
-                        modifier = Modifier.weight(1f),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    HeroAction(onClick = { if (!loading) onPlay(item) }, primary = true,
+                        modifier = Modifier.focusRequester(play)
+                            .onPreviewKeyEvent { event ->
+                                val confirm = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                                if (!confirm) return@onPreviewKeyEvent false
+                                if (event.type == KeyEventType.KeyDown && loading) suppressConfirmation = true
+                                if (!suppressConfirmation) return@onPreviewKeyEvent false
+                                if (event.type == KeyEventType.KeyUp) suppressConfirmation = false
+                                true
+                            }
+                            .focusProperties { left = FocusRequester.Cancel; right = if (loading) FocusRequester.Cancel else detail }
+                            .onFocusChanged { onPlayFocused?.invoke(it.isFocused) },
                     ) {
-                        HeroAction(onClick = { onPlay(entry) }, primary = true,
-                            modifier = Modifier.focusRequester(play)
-                                .focusProperties { left = FocusRequester.Cancel; right = detail }
-                                .onFocusChanged { onPlayFocused?.invoke(it.isFocused) },
-                        ) {
+                        if (!loading) {
                             Icon(NovumIcons.Play, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(R.string.home_hero_play), style = NovumType.ButtonLg, maxLines = 1)
                         }
-                        HeroAction(onClick = { onDetail(entry.seriesId ?: entry.id) },
+                        Text(stringResource(if (loading) R.string.home_hero_loading else R.string.home_hero_play), style = NovumType.ButtonLg, maxLines = 1)
+                    }
+                    if (!loading) {
+                        HeroAction(onClick = { onDetail(item.seriesId ?: item.id) },
                             modifier = Modifier.focusRequester(detail).focusProperties { left = play; right = favorite },
                         ) {
                             Icon(NovumIcons.Info, null, Modifier.size(18.dp))
@@ -160,10 +184,10 @@ internal fun HeroSection(
                         }
                         NovumFavoriteButton(
                             contentDescription = stringResource(
-                                if (entry.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite,
+                                if (item.isFavorite) R.string.home_hero_remove_favorite else R.string.home_hero_add_favorite,
                             ),
-                            onClick = { onFavorite(entry) },
-                            selected = entry.isFavorite,
+                            onClick = { onFavorite(item) },
+                            selected = item.isFavorite,
                             size = 40.dp,
                             modifier = Modifier.focusRequester(favorite).focusProperties {
                                 left = detail
@@ -171,17 +195,17 @@ internal fun HeroSection(
                             },
                         )
                     }
-                    // Keep the target attached through a refresh until focus has returned to Play.
-                    if (pageCount > 1 || choosingPage) {
-                        LaunchedEffect(pageCount) { if (pageCount <= 1) play.requestFocus() }
-                        HeroIndicator(
-                            pageIndex, pageCount, onPageChange, focused = choosingPage, onConfirm = { play.requestFocus() },
-                            modifier = Modifier.focusRequester(indicator).onFocusChanged {
-                                choosingPage = it.isFocused
-                                onIndicatorFocusChanged(it.isFocused)
-                            },
-                        )
-                    }
+                }
+                // Keep the target attached through a refresh until focus has returned to Play.
+                if (!loading && (pageCount > 1 || choosingPage)) {
+                    LaunchedEffect(pageCount) { if (pageCount <= 1) play.requestFocus() }
+                    HeroIndicator(
+                        pageIndex, pageCount, onPageChange, focused = choosingPage, onConfirm = { play.requestFocus() },
+                        modifier = Modifier.focusRequester(indicator).onFocusChanged {
+                            choosingPage = it.isFocused
+                            onIndicatorFocusChanged(it.isFocused)
+                        },
+                    )
                 }
             }
         }

@@ -59,6 +59,47 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
+    fun selectedCollectionPublishesReadyHeroWhileAnotherCollectionIsStillLoading() = runBlocking {
+        val sourceRelease = CountDownLatch(1)
+        val otherRelease = CountDownLatch(1)
+        val early = CompletableDeferred<HomeFeed>()
+        val ready = CompletableDeferred<HomeFeed>()
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/library/collections") ->
+                """{"items":[{"id":"collection","name":"Selected"},{"id":"slow","name":"Slow"}]}"""
+            request.url.encodedPath.endsWith("/collection/items") -> {
+                check(sourceRelease.await(10, TimeUnit.SECONDS))
+                homeResponse(request)
+            }
+            request.url.encodedPath.endsWith("/slow/items") -> {
+                check(otherRelease.await(10, TimeUnit.SECONDS))
+                """{"items":[]}"""
+            }
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"watching","item_type":"movie","title":"Watching"}],"next_up":[]}"""
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val pending = async(Dispatchers.Default) { fixture.repository().feedWithPreview {
+            if (it.heroPending) early.complete(it) else ready.complete(it)
+        } }
+        try {
+            assertTrue(withTimeout(3_000) { early.await() }.hero.isEmpty())
+            sourceRelease.countDown()
+            val preview = withTimeout(3_000) { ready.await() }
+            assertFalse(pending.isCompleted)
+            assertTrue(preview.hero.isNotEmpty())
+            assertFalse(preview.heroPending)
+            assertEquals(early.await().resume, preview.resume)
+        } finally {
+            sourceRelease.countDown()
+            otherRelease.countDown()
+        }
+        assertTrue(pending.await() is NovumResult.Success)
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/collection/items") })
+    }
+
+    @Test
     fun homeLoadsPlaybackAndFourLibrariesConcurrentlyAndPreservesCollectionOrder() = runBlocking {
         val firstLibraries = CountDownLatch(4)
         val playbackStarted = CountDownLatch(1)
@@ -110,15 +151,19 @@ class UhdHeroOverviewsTest {
             else -> homeResponse(request)
         } }
         val first = CompletableDeferred<HomeFeed>()
+        val previews = CopyOnWriteArrayList<HomeFeed>()
         val pending = async(Dispatchers.Default) {
-            fixture.repository().feedWithPreview { check(first.complete(it)) }
+            fixture.repository().feedWithPreview { previews += it; first.complete(it) }
         }
         val preview = try { withTimeout(3_000) { first.await() } } finally { release.countDown() }
         assertTrue(preview.hero.isEmpty())
+        assertTrue(preview.heroPending)
         assertEquals("Watching", preview.resume!!.items.single().title)
         val full = (pending.await() as NovumResult.Success).value
         assertEquals(preview.resume, full.resume)
         assertEquals(2, full.hero.size)
+        assertEquals(listOf(true, false), previews.map { it.heroPending })
+        assertEquals(full.hero.map { it.id }, previews.last().hero.map { it.id })
         assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/collection/items") })
         assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/playback-states") })
     }
