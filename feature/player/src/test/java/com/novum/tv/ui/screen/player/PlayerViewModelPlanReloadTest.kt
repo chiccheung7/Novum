@@ -18,6 +18,7 @@ import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackReporter
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.session.Session
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.model.HomeFeed
@@ -54,6 +55,7 @@ import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
@@ -1685,6 +1687,191 @@ class PlayerViewModelPlanReloadTest {
             ReportCall("stopped", 5_000L, PlayMethod.DirectPlay, "session-b"),
         ), playback.reports)
     }
+    @Test
+    fun localPlaybackPreferencesFinishSavingAfterThePlayerIsClosed() = runTest {
+        val saved = FakeSettingsRepository()
+        val gate = CompletableDeferred<Unit>()
+        val settings = object : SettingsRepository by saved {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                gate.await()
+                saved.update(transform)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, settings)
+        advanceUntilIdle()
+        vm.setPlaybackSpeed(1.5f)
+        vm.setSubtitleSize(4)
+        vm.setSubtitleWeight(0)
+        vm.setSubtitleOffsetLevel(3)
+        vm.setSeekBackStepSeconds(30)
+        vm.setSeekForwardStepSeconds(60)
+        runCurrent()
+        vm.onStopped(23_000L)
+        vm.viewModelScope.cancel()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val value = saved.settings.first()
+        assertEquals(1.5f, value.playbackSpeed)
+        assertEquals(4, value.subtitleSize)
+        assertEquals(0, value.subtitleWeight)
+        assertEquals(3, value.subtitleOffsetLevel)
+        assertEquals(30, value.seekBackStepSeconds)
+        assertEquals(60, value.seekForwardStepSeconds)
+        assertEquals(1, playback.calls.size)
+    }
+
+    @Test
+    fun audioOutputSaveFinishesAfterExitWithoutRequestingANewPlan() = runTest {
+        val saved = FakeSettingsRepository()
+        val gate = CompletableDeferred<Unit>()
+        val settings = object : SettingsRepository by saved {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                gate.await()
+                saved.update(transform)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, settings)
+        advanceUntilIdle()
+        vm.setAudioPassthrough(false, 23_000L)
+        runCurrent()
+        vm.onStopped(24_000L)
+        vm.viewModelScope.cancel()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(saved.settings.first().audioPassthrough)
+        assertEquals(1, playback.calls.size)
+        assertEquals(24_000L, playback.reports.single().positionMs)
+    }
+
+    @Test
+    fun bufferingPreferenceSaveFinishesAfterExitWithoutRequestingANewPlan() = runTest {
+        val saved = FakeSettingsRepository()
+        val gate = CompletableDeferred<Unit>()
+        val settings = object : SettingsRepository by saved {
+            override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                gate.await()
+                saved.update(transform)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        val vm = viewModel(playback, settings)
+        advanceUntilIdle()
+        val before = vm.state.value.playbackSettings
+        vm.setPlaybackSettings(before.copy(parallelBuffering = !before.parallelBuffering,
+            autoSkipMarkers = !before.autoSkipMarkers), 23_000L, vm.state.value.data)
+        runCurrent()
+        vm.onStopped(24_000L)
+        vm.viewModelScope.cancel()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        val after = saved.settings.first()
+        assertEquals(!before.parallelBuffering, after.parallelBuffering)
+        assertEquals(!before.autoSkipMarkers, after.autoSkipMarkers)
+        assertEquals(1, playback.calls.size)
+    }
+
+    @Test
+    fun anOldEpisodeLookupCannotUseTheReplacementAccountsChoicesOrSaveTracks() = runTest {
+        val holder = SessionHolder().apply { update(testSession("first")) }
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined,
+            namespaceProvider = holder::playbackPrefsNamespace)
+        val gate = CompletableDeferred<Unit>()
+        var lookups = 0
+        val media = seasonMedia {
+            lookups++
+            gate.await()
+            NovumResult.Success(listOf(MediaVersionOption("hd"), MediaVersionOption("uhd")))
+        }
+        val vm = viewModel(RecordingPlaybackRepository(), FakeSettingsRepository(AppSettings(versionStrategy = "ask")),
+            media = media, playbackPrefs = prefs, sessionHolder = holder)
+        advanceUntilIdle()
+        val pending = async { vm.loadEpisodeVersionChoice("ep-2") }
+        runCurrent()
+        holder.update(testSession("second"))
+        prefs.update("ep-2", mediaSourceId = "uhd")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(pending.await())
+        assertTrue(vm.state.value.episodes[1].versions.isEmpty())
+        assertNull(vm.loadEpisodeVersionChoice("ep-3"))
+        assertEquals(1, lookups)
+        vm.rememberManualTrack(false, "Old audio", "en")
+        vm.rememberEpisodeVersion("ep-2", "hd")
+        advanceUntilIdle()
+        assertNull(prefs.get(ITEM_ID))
+        assertEquals("uhd", prefs.get("ep-2")?.mediaSourceId)
+    }
+
+    @Test
+    fun aVersionResponseAfterAnAccountSwitchCannotSaveIntoTheReplacementAccount() = runTest {
+        val holder = SessionHolder().apply { update(testSession("first")) }
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined,
+            namespaceProvider = holder::playbackPrefsNamespace)
+        val playback = RecordingPlaybackRepository(plan().copy(mediaSourceId = "current"))
+        val vm = viewModel(playback, FakeSettingsRepository(), playbackPrefs = prefs, sessionHolder = holder)
+        advanceUntilIdle()
+        val original = vm.state.value.data
+        val gate = CompletableDeferred<Unit>()
+        playback.planGate = gate
+        vm.selectMediaVersion("new", 23_000L)
+        runCurrent()
+        holder.update(testSession("second"))
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertSame(original, vm.state.value.data)
+        assertNull(prefs.get(ITEM_ID))
+        assertTrue(playback.reports.isEmpty())
+        vm.selectMediaVersion("other", 24_000L)
+        vm.retryNextLine(25_000L)
+        advanceUntilIdle()
+        assertEquals(2, playback.calls.size)
+    }
+
+    @Test
+    fun aQueuedInitialLoadCannotStartRequestsWithAReplacementSession() = runTest {
+        val holder = SessionHolder().apply { update(testSession("first")) }
+        var details = 0
+        val media = object : MediaRepository by EmptyMediaRepository {
+            override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
+                details++
+                return resumedMedia(0L).detail(itemId)
+            }
+        }
+        val playback = RecordingPlaybackRepository()
+        viewModel(playback, FakeSettingsRepository(), media = media, sessionHolder = holder)
+        holder.update(testSession("second"))
+        advanceUntilIdle()
+        assertEquals(0, details)
+        assertTrue(playback.calls.isEmpty())
+    }
+
+    @Test
+    fun lateReloadAndLineRetryResponsesCannotReplaceTheOriginalSessionsPlan() = runTest {
+        for (retry in listOf(false, true)) {
+            val holder = SessionHolder().apply { update(testSession("first")) }
+            val playback = RecordingPlaybackRepository(plan())
+            val vm = viewModel(playback, FakeSettingsRepository(), sessionHolder = holder)
+            advanceUntilIdle()
+            val original = vm.state.value.data
+            val gate = CompletableDeferred<Unit>()
+            playback.planGate = gate
+            if (retry) vm.retryNextLine(23_000L) else vm.load(23_000L)
+            runCurrent()
+            holder.update(testSession("second"))
+            gate.complete(Unit)
+            advanceUntilIdle()
+            if (retry) assertSame(original, vm.state.value.data)
+            else assertTrue(vm.state.value.plan is UiState.Loading)
+            assertTrue(playback.reports.isEmpty())
+            assertEquals(2, playback.calls.size)
+        }
+    }
+
+    private fun testSession(user: String) = Session("https://fixture.test", "token-$user", user,
+        user, "Fixture", "fixture-device")
+
     private fun episodeMedia(seriesId: String): MediaRepository = object : MediaRepository by EmptyMediaRepository {
         override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
             val detail = (resumedMedia(0L).detail(itemId) as NovumResult.Success).value
@@ -1716,6 +1903,7 @@ class PlayerViewModelPlanReloadTest {
         danmuRepository: DanmuRepository = NoopDanmuRepository,
         routeItemId: String = ITEM_ID,
         externalSessionId: String? = null,
+        sessionHolder: SessionHolder = SessionHolder(),
     ) = PlayerViewModel(
         dispatchers = object : DispatcherProvider by DefaultDispatcherProvider() { override val default = dispatchers.dispatcher },
         playback = playback,
@@ -1729,7 +1917,7 @@ class PlayerViewModelPlanReloadTest {
             // 偶红根因）：注入 Unconfined 让文件 IO 内联在测试协程上执行
             ioDispatcher = Dispatchers.Unconfined,
         ),
-        sessionHolder = SessionHolder(),
+        sessionHolder = sessionHolder,
         appContext = ApplicationProvider.getApplicationContext(),
         logger = NoopNovumLogger,
         // 收尾上报用的是进程级作用域：测试里用 Unconfined 让它内联执行，避免用例

@@ -34,4 +34,25 @@ class ItemPlaybackPrefsOwnerTest {
         store.update("episode", danmuOffsetMs = 700L, owner = absent)
         assertNull(store.get("episode"))
     }
+
+    @Test fun anOwnedReadKeepsUsingTheOriginalAccountAfterSwitching() = runTest {
+        var namespace: String? = "first"
+        val store = ItemPlaybackPrefsStore(temporary.newFile(), Dispatchers.Unconfined, namespaceProvider = { namespace })
+        store.update("episode", mediaSourceId = "original")
+        val original = store.markerOwner()
+        namespace = "second"
+        store.update("episode", mediaSourceId = "replacement")
+        assertEquals("original", store.get("episode", owner = original)?.mediaSourceId)
+        assertEquals("replacement", store.get("episode")?.mediaSourceId)
+    }
+
+    @Test fun aReadWithoutAnOwnerCannotUseASubsequentLogin() = runTest {
+        var namespace: String? = null
+        val store = ItemPlaybackPrefsStore(temporary.newFile(), Dispatchers.Unconfined, namespaceProvider = { namespace })
+        val absent = store.markerOwner()
+        namespace = "signed-in"
+        store.update("episode", mediaSourceId = "replacement")
+        assertNull(store.get("episode", owner = absent))
+        assertEquals("replacement", store.get("episode")?.mediaSourceId)
+    }
 }

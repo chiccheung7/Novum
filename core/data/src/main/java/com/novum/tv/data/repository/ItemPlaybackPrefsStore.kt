@@ -174,9 +174,10 @@ class ItemPlaybackPrefsStore(
         }
     }
 
-    /** 读取某条目的记忆偏好；无记录（或读盘失败）返回 null。 */
-    suspend fun get(itemId: String): ItemPrefs? {
-        val key = storageKey(itemId) ?: return null
+    /** 读取指定账号的条目偏好。调用方可绑定原账号，无记录或读盘失败返回 null。 */
+    suspend fun get(itemId: String, owner: MarkerOwner? = markerOwner()): ItemPrefs? {
+        owner ?: return null
+        val key = owner.namespace?.let { "v2:$it:$itemId" } ?: itemId
         return mutex.withLock { loadLocked()?.get(key) }
     }
 
