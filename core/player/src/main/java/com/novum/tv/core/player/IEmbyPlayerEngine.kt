@@ -13,19 +13,35 @@ interface IEmbyPlayerEngine {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object PlayerEngineFactory {
-    fun create(createMedia3: () -> ExoPlayer): IEmbyPlayerEngine = Media3PlayerEngine(createMedia3())
+    fun create(
+        mediaHttp: PlaybackHttpClient? = null,
+        createMedia3: () -> ExoPlayer,
+    ): IEmbyPlayerEngine = try {
+        Media3PlayerEngine(createMedia3(), mediaHttp)
+    } catch (error: Throwable) {
+        mediaHttp?.close()
+        throw error
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class Media3PlayerEngine(override val player: ExoPlayer) : IEmbyPlayerEngine {
+private class Media3PlayerEngine(
+    override val player: ExoPlayer,
+    private val mediaHttp: PlaybackHttpClient?,
+) : IEmbyPlayerEngine {
     private var released = false
     private val diagnostics = Media3RuntimeStats(player)
     override fun runtimeStats(): EngineRuntimeStats = if (released) EngineRuntimeStats.EMPTY else diagnostics.snapshot()
     override fun release() {
         if (released) return
         released = true
-        diagnostics.release()
-        val subtitles = LibassSession.forPlayer(player)
-        try { player.release() } finally { subtitles?.release(player) }
+        mediaHttp?.cancelRequests()
+        try {
+            diagnostics.release()
+            val subtitles = LibassSession.forPlayer(player)
+            try { player.release() } finally { subtitles?.release(player) }
+        } finally {
+            mediaHttp?.close()
+        }
     }
 }

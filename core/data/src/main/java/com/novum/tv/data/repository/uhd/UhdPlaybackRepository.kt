@@ -3,6 +3,7 @@ package com.novum.tv.data.repository.uhd
 import com.novum.tv.core.dispatcher.DispatcherProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
+import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.data.line.LineProbe
 import com.novum.tv.data.line.UhdAccessDomain
 import com.novum.tv.data.line.UhdDomainDirectory
@@ -28,10 +29,13 @@ import com.novum.tv.model.selectVersion
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -77,18 +81,17 @@ class UhdPlaybackRepository @Inject constructor(
                 var line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
                     ?: return@withContext unavailable()
                 var identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
-                val delivery = try {
-                    client.resolveDomain(line.id, identity)
-                } catch (error: UhdHttpException) {
-                    if (error.status != 404) throw error
+                val endpoint = if (ref.kind == "movie") "movies" else "episodes"
+                val assetPath = nativePath(endpoint, ref.rawId, "assets")
+                var source = loadPlaybackSource(line, identity, assetPath)
+                if (source.isFailure) {
                     line = chooseLine(owner, lineProbe.discoverUhdDomains(owner), pinned, excluded)
                         ?: return@withContext unavailable()
                     identity = client.identity(line.line.baseUrl, owner.token).copy(owner = owner)
-                    client.resolveDomain(line.id, identity)
+                    source = loadPlaybackSource(line, identity, assetPath)
                 }
+                val (delivery, assets) = source.getOrThrow()
                 ensureOwner(owner)
-                val endpoint = if (ref.kind == "movie") "movies" else "episodes"
-                val assets = client.get(nativePath(endpoint, ref.rawId, "assets"), identity = identity).asObject()
                 val videos = assets.videosFor(ref)
                 val chosen = if (mediaSourceId != null) videos.firstOrNull { it.text("asset_id") == mediaSourceId }
                     else videos.selectVersion(preferences.versionStrategy) { it.versionSelection() }
@@ -129,6 +132,25 @@ class UhdPlaybackRepository @Inject constructor(
                 NovumResult.Failure(error.toUhdError())
             }
         }
+    }
+
+    /** A failed Result is reserved for a missing domain, the only case that rediscovers lines. */
+    private suspend fun loadPlaybackSource(
+        line: UhdAccessDomain,
+        identity: UhdIdentity,
+        assetPath: String,
+    ): Result<Pair<String, JsonObject>> = coroutineScope {
+        // Both reads use the exact chosen access origin and account. Keep asset errors
+        // until resolution finishes so an asset 404 cannot trigger domain rediscovery.
+        val assets = async { runCatchingSuspend { client.get(assetPath, identity = identity).asObject() } }
+        val delivery = try {
+            client.resolveDomain(line.id, identity)
+        } catch (error: UhdHttpException) {
+            if (error.status != 404) throw error
+            assets.cancel()
+            return@coroutineScope Result.failure(error)
+        }
+        Result.success(delivery to assets.await().getOrThrow())
     }
 
     private suspend fun chooseLine(

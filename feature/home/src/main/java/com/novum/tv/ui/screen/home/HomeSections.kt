@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.home
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +84,12 @@ internal fun HomeSectionRow(
     val density = LocalDensity.current
     val contentWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } - NovumDimens.SafeHorizontal * 2
     val cardWidth = homeResumeCardWidth(contentWidth)
+    // Prepare two cards during idle frames before DPAD moves them into view.
+    // Keep one behind for reversal. Bound composition independently of image prefetch.
+    val cacheWindow = remember(cardWidth) {
+        val stride = cardWidth + HOME_RESUME_CARD_GAP
+        LazyLayoutCacheWindow(ahead = stride * 2, behind = stride)
+    }
     val prefetchSize = remember(density, cardWidth) {
         cardRequestSize(cardWidth, LANDSCAPE_ASPECT, density)
     }
@@ -90,6 +97,7 @@ internal fun HomeSectionRow(
     NovumRow(
         elements = row.items,
         listState = rememberHomeRowState(returnTarget),
+        cacheWindow = cacheWindow,
         key = { it.id },
         title = rowTitle(),
         // 卡片可见边缘统一落在 [NovumDimens.SafeHorizontal] 对齐线上（出血留在 padding 内）

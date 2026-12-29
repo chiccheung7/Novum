@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListDefaults
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -73,6 +75,7 @@ import kotlinx.coroutines.launch
  *   显示尺寸——与显示同键，预取直接命中内存缓存（尺寸配对）。null =
  *   按原图解码（仅暖磁盘，内存缓存打不中）。
  * @param listState 横向滚动状态，供页面在恢复焦点时定位刷新后移出视口的卡片。
+ * @param cacheWindow 额外准备和保留的卡片范围，null 沿用列表默认策略。
  * @param itemContent 单个条目的内容；`index` 可用于把首焦点定位到第一张卡。
  */
 @Composable
@@ -90,6 +93,7 @@ fun <T> NovumRow(
     prefetchUrl: ((T) -> String?)? = null,
     prefetchSize: IntSize? = null,
     listState: LazyListState = rememberLazyListState(),
+    cacheWindow: LazyLayoutCacheWindow? = null,
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
     var focusedKey by remember { mutableStateOf<Any?>(null) }
@@ -173,6 +177,7 @@ fun <T> NovumRow(
         ) {
             LazyRow(
                 state = listState,
+                cacheWindow = cacheWindow ?: LazyListDefaults.cacheWindow(listState),
                 contentPadding = effectiveContentPadding,
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
                 modifier = Modifier

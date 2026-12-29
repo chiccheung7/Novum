@@ -8,7 +8,9 @@ plugins {
 // 后接入（android.baselineprofile 插件 + generateReleaseBaselineProfile 任务）。
 android {
     namespace = "com.novum.tv.benchmark"
-    compileSdk = 36
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         minSdk = 24

@@ -38,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.novum.tv.core.player.PlayerEngineFactory
+import com.novum.tv.core.player.PlaybackHttpClient
 import com.novum.tv.core.player.Http2RecoveryDataSource
 import com.novum.tv.core.player.ParallelRangeDataSource
 import com.novum.tv.core.player.memoryAwareLoadControl
@@ -58,7 +59,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import okhttp3.OkHttpClient
 
 /**
  * 播放页入口：准备播放器实例、拉取播放计划、渲染播放舞台。
@@ -131,8 +131,8 @@ fun PlayerScreen(
     val playback = remember(state.offloadCapable, usePassthrough, bandwidthMeter, mediaRoute,
         preferSoftwareVideo, state.playbackSettings.parallelBuffering,
         failureRetryGeneration) {
-        val okHttp = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
+        val mediaHttp = PlaybackHttpClient {
+            connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
@@ -151,9 +151,9 @@ fun PlayerScreen(
                 skipAuthentication = { viewModel.isExternalCast })
             .addCleartextOriginGuard(viewModel.sessionHolder, allowExternalMedia = { viewModel.isExternalCast })
             .addPlanMediaUrlReuse(mediaRoute)
-            .build()
+        }
         val httpFactory = ParallelRangeDataSource.Factory(
-            upstreamFactory = Http2RecoveryDataSource.Factory(okHttp),
+            upstreamFactory = Http2RecoveryDataSource.Factory(mediaHttp.client),
             enabled = state.playbackSettings.parallelBuffering,
             shouldParallelize = { uri ->
                 val active = activeBufferPlan.get()
@@ -182,6 +182,7 @@ fun PlayerScreen(
             if (previous.activePlaybackPlan() != null) trackContinuity.capture(previous)
         }
         val engine = PlayerEngineFactory.create(
+            mediaHttp = mediaHttp,
             createMedia3 = {
                 (subtitles?.buildPlayer(builder, dataSourceFactory, renderers)
                     ?: builder.setRenderersFactory(renderers)

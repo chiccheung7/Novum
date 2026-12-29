@@ -94,6 +94,38 @@ class HomeHostedNavigationTest {
     }
 
     @Test
+    fun resumeWindowKeepsTheFocusedCardThroughRefreshAndReversal() {
+        val entries = List(24) { HomeEntry("entry-$it", "续播 $it", seriesId = "series-$it") }
+        val feed = mutableStateOf(HomeFeed(hero = emptyList(),
+            resume = HomeRow(HOME_ROW_RESUME, entries), nextUp = null, latest = emptyList()))
+        var opened: String? = null
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
+                    onOpenSeriesResume = { opened = it })
+            }
+        }
+        fun card(index: Int) = composeRule.onNodeWithContentDescription("续播 $index")
+        card(0).assertIsFocused()
+        repeat(8) { index ->
+            card(index).performKeyInput { pressKey(Key.DirectionRight) }
+            card(index + 1).assertIsFocused().assertIsDisplayed()
+        }
+        composeRule.runOnIdle {
+            feed.value = feed.value.copy(resume = HomeRow(HOME_ROW_RESUME,
+                entries.map { it.copy(progress = 0.4f, remainingMinutes = 40) }))
+        }
+        card(8).assertIsFocused()
+        repeat(8) { step ->
+            card(8 - step).performKeyInput { pressKey(Key.DirectionLeft) }
+            card(7 - step).assertIsFocused().assertIsDisplayed()
+        }
+        card(0).performKeyInput { pressKey(Key.DirectionLeft) }
+        card(0).assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals("series-0", opened) }
+    }
+
+    @Test
     fun twoLineTitleLeavesTheHeaderAccessible() =
         verifyHomeNavigation("一部具有很长标题的推荐作品与一段足够换行的电影名称")
 
