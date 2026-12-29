@@ -15,7 +15,7 @@ import com.novum.tv.model.DanmuMatch
  */
 object NoopDanmuRepository : DanmuRepository {
 
-    override suspend fun match(fileName: String): NovumResult<DanmuMatch?> = NovumResult.Success(null)
+    override suspend fun match(fileName: String): NovumResult<List<DanmuMatch>> = NovumResult.Success(emptyList())
 
     override suspend fun searchAnime(keyword: String): NovumResult<List<DanmuAnime>> =
         NovumResult.Success(emptyList())

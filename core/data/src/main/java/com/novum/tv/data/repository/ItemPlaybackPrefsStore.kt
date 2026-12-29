@@ -69,6 +69,8 @@ class ItemPlaybackPrefsStore(
         val introEndMs: Long? = null,
         /** 本条目的片尾开始位置（毫秒）；null = 未标记。 */
         val outroStartMs: Long? = null,
+        /** 仅按季存储用户选定的弹幕来源。不保存分集列表或弹幕内容。 */
+        val danmuBangumiId: String? = null,
     )
 
     private val mutex = Mutex()
@@ -137,6 +139,36 @@ class ItemPlaybackPrefsStore(
             val next = if (intro) old.copy(introEndMs = value) else old.copy(outroStartMs = value)
             if (map[scope.key] == next && cacheIsAuthoritative && !cacheNeedsPersistence) return@withLock
             map[scope.key] = next
+            cacheNeedsPersistence = true
+            persistLocked(map)
+        }
+    }
+
+    class DanmuSeason internal constructor(internal val key: String, internal val seriesId: String)
+
+    fun danmuSeason(seriesId: String?, season: Int?, owner: MarkerOwner?): DanmuSeason? {
+        if (owner == null || seriesId.isNullOrBlank() || season == null || season <= 0) return null
+        val account = owner.namespace?.let { "${it.length}:$it" } ?: "local"
+        return DanmuSeason("v3:danmu:$account:${seriesId.length}:$seriesId:$season", seriesId)
+    }
+
+    suspend fun danmuSource(season: DanmuSeason): String? = mutex.withLock {
+        loadLocked()?.get(season.key)?.danmuBangumiId
+    }
+
+    /** 同一笔写入同时记住本集选择和可复用的同季来源。恢复自动匹配时一并清除。 */
+    suspend fun saveDanmuSelection(
+        itemId: String, episodeId: String?, season: DanmuSeason?, bangumiId: String?, owner: MarkerOwner?,
+    ) {
+        owner ?: return
+        val key = owner.namespace?.let { "v2:$it:$itemId" } ?: itemId
+        mutex.withLock {
+            val map = loadLocked() ?: return@withLock
+            map[key] = (map[key] ?: ItemPrefs(itemId)).copy(danmuEpisodeId = episodeId)
+            if (season != null) {
+                if (bangumiId == null) map.remove(season.key)
+                else map[season.key] = ItemPrefs(season.seriesId, danmuBangumiId = bangumiId)
+            }
             cacheNeedsPersistence = true
             persistLocked(map)
         }

@@ -36,7 +36,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.asPainter
 import coil3.request.ImageRequest
 import coil3.request.SuccessResult
-import com.novum.tv.core.image.collectPrefetchWindow
+import com.novum.tv.ui.component.prefetchImages
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumPalette
@@ -106,12 +106,7 @@ internal fun PrefetchHeroBackdrops(pages: List<HomeEntry>, index: Int) {
     val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
     val window by rememberUpdatedState(adjacentHeroImages(pages, index))
     LaunchedEffect(context, size) {
-        val loader = SingletonImageLoader.get(context)
-        snapshotFlow { window }.collectPrefetchWindow { url ->
-            runCatchingSuspend {
-                loader.execute(ImageRequest.Builder(context).data(url).size(size.width, size.height).build())
-            }
-        }
+        snapshotFlow { window }.prefetchImages(context, size)
     }
 }
 

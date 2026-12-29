@@ -15,11 +15,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import android.content.Context
 import android.util.Log
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.decode.DataSource
 import coil3.request.ImageRequest
+import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.core.log.LogRedaction
+import com.novum.tv.core.result.runCatchingSuspend
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -100,6 +106,19 @@ fun NovumImage(
                     onSettled?.invoke(false)
                 },
             )
+        }
+    }
+}
+
+/** 行、网格和推荐背景共用预取预算。快滚结束后才为仍在窗口内的图片构造请求。 */
+suspend fun Flow<List<String>>.prefetchImages(context: Context, size: IntSize?) {
+    val loader = SingletonImageLoader.get(context)
+    distinctUntilChanged().collectPrefetchWindow(loader to size) { url ->
+        NovumFastNav.awaitIdle()
+        runCatchingSuspend {
+            loader.execute(ImageRequest.Builder(context).data(url).apply {
+                if (size != null) size(size.width, size.height)
+            }.build())
         }
     }
 }

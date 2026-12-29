@@ -510,60 +510,48 @@ class DetailViewModel @Inject constructor(
         if (snapshot.playedBusy) return
         val seasonId = snapshot.selectedSeasonId
         val episodeRequest = episodesEpoch
-        val originalTarget = snapshot.currentEpisode?.id
         val favoriteRevision = confirmedFavoriteRevision
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            coroutineScope {
-                val detail = async { repository.detail(itemId) }
-                val seasons = if (data.isSeries) async { repository.seasons(itemId) } else null
-                val episodes = if (data.isSeries && seasonId != null) {
-                    async { repository.episodes(itemId, seasonId) }
-                } else {
-                    null
+            // 三个响应独立合并。分集进度不必等剧集或季统计，慢响应也不能写回已切走的季。
+            if (data.isSeries) {
+                launch summary@{
+                    val seasons = repository.seasons(itemId).valueOrNull() ?: return@summary
+                    ensureActive()
+                    _state.update { it.copy(seasons = seasons) }
                 }
-                val freshDetail = detail.await()
-                val freshSeasons = seasons?.await()
-                val freshEpisodes = episodes?.await()
-                ensureActive()
-                val refreshedEpisodes = freshEpisodes
-                    ?.takeIf { _state.value.selectedSeasonId == seasonId && episodesEpoch == episodeRequest }
-                    ?.valueOrNull()
-                if (refreshedEpisodes != null) episodesRefreshEpoch++
-                _state.update { current ->
-                    val currentData = current.data ?: return@update current
-                    current.copy(
-                        // 收藏可能在刷新期间完成，不能整份回写服务端旧快照。
-                        detail = if (freshDetail is NovumResult.Success) {
-                            UiState.Success(
-                                currentData.copy(
-                                    isFavorite = if (!syncFavorite || current.favoriteBusy || favoriteRevision != confirmedFavoriteRevision) {
-                                        currentData.isFavorite
-                                    } else {
-                                        freshDetail.value.isFavorite ?: currentData.isFavorite
-                                    },
-                                    played = freshDetail.value.played,
-                                    resumePositionMs = freshDetail.value.resumePositionMs,
-                                    unplayedCount = freshDetail.value.unplayedCount,
-                                    childCount = freshDetail.value.childCount,
-                                ),
-                            )
-                        } else {
-                            current.detail
-                        },
-                        seasons = freshSeasons?.valueOrNull() ?: current.seasons,
-                        episodes = refreshedEpisodes?.map { episode ->
-                            val cached = current.episodes.firstOrNull { it.id == episode.id }?.versions
-                            if (episode.versions.isEmpty() && !cached.isNullOrEmpty()) episode.copy(versions = cached)
-                            else episode
-                        } ?: current.episodes,
-                        episodesFailed = if (refreshedEpisodes != null) false else current.episodesFailed,
-                        episodesLoading = if (refreshedEpisodes != null) false else current.episodesLoading,
-                    )
-                }
+                if (seasonId != null) launch { refreshEpisodes(seasonId, episodeRequest) }
             }
-            if (originalTarget != _state.value.currentEpisode?.id) refreshPlaybackPrefs() else refreshEpisodeVersions()
+            val watch = repository.watchState(itemId).valueOrNull() ?: return@launch
+            ensureActive()
+            _state.update { current ->
+                val currentData = current.data ?: return@update current
+                val keepFavorite = !syncFavorite || current.favoriteBusy || favoriteRevision != confirmedFavoriteRevision
+                current.copy(detail = UiState.Success(currentData.copy(
+                    isFavorite = if (keepFavorite) currentData.isFavorite else watch.isFavorite ?: currentData.isFavorite,
+                    played = watch.played,
+                    resumePositionMs = watch.resumePositionMs,
+                    unplayedCount = watch.unplayedCount,
+                    childCount = watch.childCount,
+                )))
+            }
         }
+    }
+
+    private suspend fun refreshEpisodes(seasonId: String, episodeRequest: Int) {
+        val episodes = repository.episodes(itemId, seasonId).valueOrNull() ?: return
+        currentCoroutineContext().ensureActive()
+        val before = _state.value
+        if (before.selectedSeasonId != seasonId || episodesEpoch != episodeRequest) return
+        episodesRefreshEpoch++
+        // 长季只索引一次已补查的版本，避免每集逐一遍历旧列表。
+        val cached = before.episodes.associateBy { it.id }
+        val merged = episodes.map { episode ->
+            val versions = cached[episode.id]?.versions
+            if (episode.versions.isEmpty() && !versions.isNullOrEmpty()) episode.copy(versions = versions) else episode
+        }
+        _state.update { it.copy(episodes = merged, episodesFailed = false, episodesLoading = false) }
+        if (before.currentEpisode?.id != _state.value.currentEpisode?.id) refreshPlaybackPrefs() else refreshEpisodeVersions()
     }
 
     private fun launchSeasons() {
@@ -761,8 +749,8 @@ class DetailViewModel @Inject constructor(
                     detail = detail,
                 )
             }
-            // 剧集级态不本地猜（只标了本季）：重拉详情拿服务端聚合结果
-            when (val fresh = repository.detail(itemId)) {
+            // 剧集级态不本地猜（只标了本季）：获取服务端聚合的观看状态
+            when (val fresh = repository.watchState(itemId)) {
                 is NovumResult.Success -> _state.update { current ->
                     val data = current.data
                     if (data == null) {
@@ -930,13 +918,13 @@ class DetailViewModel @Inject constructor(
     }
 
     /**
-     * 重拉详情，仅把服务端聚合的剧集级观看状态写回当前详情。
+     * 把服务端聚合的剧集级观看状态写回当前详情。
      *
      * 单集标记后 series.Played 由服务端按全部季聚合（本季全看完不一定翻
      * true，要看所有季），客户端不本地猜；拉取失败则保持现状，下次进页刷新。
      */
     private suspend fun refreshSeriesWatchState() {
-        when (val fresh = repository.detail(itemId)) {
+        when (val fresh = repository.watchState(itemId)) {
             is NovumResult.Success -> _state.update { current ->
                 val data = current.data
                 if (data == null) {

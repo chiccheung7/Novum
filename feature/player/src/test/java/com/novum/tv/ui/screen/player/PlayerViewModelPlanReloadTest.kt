@@ -5,6 +5,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.core.cast.CastSession
+import com.novum.tv.core.dispatcher.DefaultDispatcherProvider
+import com.novum.tv.core.dispatcher.DispatcherProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.state.UiState
@@ -580,6 +582,43 @@ class PlayerViewModelPlanReloadTest {
     }
 
     @Test
+    fun delayedOutputChangesUseTheLivePositionAfterSavingAndAgainAfterReplanning() = runTest {
+        for (audio in listOf(false, true)) for (latest in listOf(31_000L, 0L, null)) {
+            val saved = FakeSettingsRepository(AppSettings(audioPassthrough = true, parallelBuffering = true))
+            val save = CompletableDeferred<Unit>()
+            val store = object : SettingsRepository by saved {
+                override suspend fun update(transform: (AppSettings) -> AppSettings) {
+                    save.await()
+                    saved.update(transform)
+                }
+            }
+            val original = plan().copy(playSessionId = "old", mediaSourceId = "hd")
+            val playback = RecordingPlaybackRepository(original)
+            val vm = viewModel(playback, store)
+            advanceUntilIdle()
+            val response = CompletableDeferred<Unit>()
+            playback.planGate = response
+            playback.nextPlan = original.copy(playSessionId = "new", startPositionMs = 21_000L)
+            var position: Long? = 17_000L
+            if (audio) vm.setAudioPassthrough(false, 17_000L) { position }
+            else vm.setPlaybackSettings(vm.state.value.playbackSettings.copy(parallelBuffering = false),
+                17_000L, original) { position }
+            runCurrent()
+            position = 21_000L
+            save.complete(Unit)
+            runCurrent()
+            assertEquals(PlanCall(ITEM_ID, 21_000L, null, "hd"), playback.calls.last())
+            position = latest
+            response.complete(Unit)
+            advanceUntilIdle()
+            val expected = latest ?: 21_000L
+            assertEquals(expected, vm.state.value.data?.startPositionMs)
+            assertEquals(2, playback.calls.size)
+            assertEquals(listOf(ReportCall("stopped", expected, PlayMethod.DirectPlay, "old")), playback.reports)
+        }
+    }
+
+    @Test
     fun aFailedPassthroughSaveStillReloadsAtTheRequestedPositionDuringInitialLoad() = runTest {
         val settings = object : SettingsRepository {
             override val settings = flowOf(AppSettings())
@@ -936,6 +975,27 @@ class PlayerViewModelPlanReloadTest {
             ReportCall("started", 22_000L, PlayMethod.DirectPlay, "new"),
             ReportCall("stopped", 22_000L, PlayMethod.DirectPlay, "new"),
         ), playback.reports)
+    }
+
+    @Test
+    fun aRetryWithANewlyKnownDurationBoundsTheStartAndTheOutgoingReport() = runTest {
+        for (seek in listOf(false, true)) {
+            val original = plan().copy(durationMs = null, playSessionId = "old")
+            val playback = RecordingPlaybackRepository(original)
+            val vm = viewModel(playback, FakeSettingsRepository())
+            advanceUntilIdle()
+            val start = if (seek) 51_000L else 61_000L
+            playback.nextPlan = original.copy(durationMs = 60_000L, startPositionMs = start, playSessionId = "new")
+            val gate = CompletableDeferred<Unit>()
+            playback.planGate = gate
+            vm.retryNextLine(start)
+            runCurrent()
+            if (seek) assertTrue(vm.seekDuringLineRetry(61_000L))
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(60_000L, vm.state.value.data?.startPositionMs)
+            assertEquals(listOf(ReportCall("stopped", 60_000L, PlayMethod.DirectPlay, "old")), playback.reports)
+        }
     }
 
     @Test
@@ -1657,6 +1717,7 @@ class PlayerViewModelPlanReloadTest {
         routeItemId: String = ITEM_ID,
         externalSessionId: String? = null,
     ) = PlayerViewModel(
+        dispatchers = object : DispatcherProvider by DefaultDispatcherProvider() { override val default = dispatchers.dispatcher },
         playback = playback,
         media = media,
         settings = settings,

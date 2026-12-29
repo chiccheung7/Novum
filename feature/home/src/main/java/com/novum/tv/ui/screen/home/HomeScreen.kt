@@ -306,6 +306,16 @@ fun HomeContent(
         heroActionsHaveFocus = false
     }
 
+    // 推荐插到续播行上方时，列表会保持续播卡的位置。按上后默认只露出按钮，
+    // 等焦点进入推荐区再带回片名和简介。小视口放不下整行时优先保证按钮可见。
+    LaunchedEffect(listState, heroActionsHaveFocus) {
+        if (!heroActionsHaveFocus || !listState.canScrollBackward) return@LaunchedEffect
+        withFrameNanos { }
+        val layout = listState.layoutInfo
+        val hero = layout.visibleItemsInfo.firstOrNull { it.key == HERO_ROW_KEY } ?: return@LaunchedEffect
+        if (hero.size <= layout.viewportSize.height) listState.animateScrollToItem(0)
+    }
+
     LaunchedEffect(feed.hero, heroActionsHaveFocus) {
         val heroes = feed.hero
         val current = displayEntry

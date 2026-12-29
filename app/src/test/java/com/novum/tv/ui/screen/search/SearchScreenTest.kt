@@ -141,6 +141,38 @@ class SearchScreenTest {
     }
 
     @Test
+    fun choosingHistorySearchesImmediatelyInTheCurrentCategoryAndStartsAtPageOne() {
+        val repository = SearchScreenRepository()
+        val grid = GridViewModel(repository)
+        val history = historyViewModel()
+        var saved: Pair<String, SearchCategory>? = null
+        composeRule.setContent {
+            NovumTheme {
+                SearchScreen(onOpenDetail = {}, onBack = {}, viewModel = grid, historyViewModel = history,
+                    initialCategory = SearchCategory.Movie,
+                    onSearchStateChanged = { query, category -> saved = query to category })
+            }
+        }
+        composeRule.onNode(hasSetTextAction()).performTextInput("测试")
+        composeRule.onNode(hasSetTextAction()).performImeAction()
+        composeRule.runOnIdle { grid.loadMore() }
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.onNodeWithText("测试").assertIsDisplayed()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithText("测试").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals("测试" to SearchCategory.Movie, saved)
+            assertEquals(listOf(0, 60, 0), repository.starts)
+            assertEquals("测试" to "Movie", repository.searches.last())
+        }
+        composeRule.mainClock.autoAdvance = true
+        awaitDebouncedSearch()
+        composeRule.onNodeWithContentDescription("搜索范围：电影").assertIsDisplayed()
+        composeRule.onNode(hasSetTextAction()).assertIsFocused().assertTextEquals("测试")
+        composeRule.runOnIdle { assertEquals(3, repository.itemCalls) }
+    }
+
+    @Test
     fun clearingAndRefillingTheSameQueryInOneFrameCancelsPagingAndRestartsAtPageOne() {
         var cancelled = false
         val repository = SearchScreenRepository { start ->

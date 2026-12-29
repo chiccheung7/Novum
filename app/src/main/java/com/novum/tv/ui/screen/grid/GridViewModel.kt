@@ -84,6 +84,7 @@ class GridViewModel @Inject constructor(
     val loadMoreFailed: StateFlow<Boolean> = _loadMoreFailed.asStateFlow()
     // 收藏静默刷新可能只取回前几页。补页再次失败时，仍需保留后面尚未重试的偏移。
     private val failedFavoriteOffsets = sortedSetOf<Int>()
+    private var pendingFavoriteRetry: Int? = null
 
     // 即使刷新结果与原列表相同，也要让网格按当前可见范围重新判断是否需要翻页。
     private val _favoritesRefreshVersion = MutableStateFlow(0)
@@ -212,7 +213,12 @@ class GridViewModel @Inject constructor(
 
     // The footer changes the visible range. Only an explicit retry may resume paging after a failure.
     fun retryLoadMore() {
-        if (loading || !_loadMoreFailed.value) return
+        if (!_loadMoreFailed.value) return
+        if (loading) {
+            // 静默刷新时重试按钮仍可操作。连按只记一次，刷新后只重试同一页。
+            if (favoriteRefreshSize != null) pendingFavoriteRetry = startIndex
+            return
+        }
         _loadMoreFailed.value = false
         failedFavoriteOffsets.remove(startIndex)
         load(reset = false)
@@ -225,6 +231,7 @@ class GridViewModel @Inject constructor(
 
     private fun clearResults() {
         lastFavoriteTargetId = null
+        pendingFavoriteRetry = null
         failedFavoriteOffsets.clear()
         startIndex = 0
         total = 0
@@ -327,7 +334,15 @@ class GridViewModel @Inject constructor(
                 if (seq == requestSeq) {
                     loading = false
                     favoriteRefreshSize = null
-                    if (silent) _favoritesRefreshVersion.value = seq
+                    if (silent) {
+                        _favoritesRefreshVersion.value = seq
+                        val retry = pendingFavoriteRetry
+                        pendingFavoriteRetry = null
+                        if (retry == startIndex && _loadMoreFailed.value) {
+                            loadJob = null
+                            retryLoadMore()
+                        }
+                    }
                 }
             }
         }

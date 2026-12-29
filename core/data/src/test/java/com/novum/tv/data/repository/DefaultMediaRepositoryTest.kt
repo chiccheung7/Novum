@@ -10,6 +10,7 @@ import com.novum.tv.data.remote.emby.ItemDto
 import com.novum.tv.data.remote.emby.PublicInfoDto
 import com.novum.tv.data.remote.emby.QueryResultDto
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.remote.emby.UserDataDto
 import com.novum.tv.data.session.Session
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -34,6 +35,29 @@ class DefaultMediaRepositoryTest {
         override val default = dispatcher
         override val io = dispatcher
         override val main = dispatcher
+    }
+
+    @Test
+    fun watchRefreshOnlyRequestsProgressFavoriteAndEpisodeCounts() = runTest(dispatcher) {
+        val requests = mutableListOf<String>()
+        val repo = repository(object : EmbyApiStub() {
+            override suspend fun detail(uid: String, itemId: String, fields: String): ItemDto {
+                requests += fields
+                return ItemDto(Id = itemId, RecursiveItemCount = 20, UserData = UserDataDto(
+                    IsFavorite = true, UnplayedItemCount = 4, PlaybackPositionTicks = 70_000_000,
+                    PlayedPercentage = if (itemId == "finished") 100.0 else 50.0,
+                ))
+            }
+        })
+        val state = (repo.watchState("watching") as NovumResult.Success).value
+        assertEquals(7_000L, state.resumePositionMs)
+        assertEquals(true, state.isFavorite)
+        assertEquals(20, state.childCount)
+        assertEquals(4, state.unplayedCount)
+        val finished = (repo.watchState("finished") as NovumResult.Success).value
+        assertTrue(finished.played)
+        assertEquals(0L, finished.resumePositionMs)
+        assertEquals(List(2) { "UserData,ChildCount,RecursiveItemCount" }, requests)
     }
 
     @Test

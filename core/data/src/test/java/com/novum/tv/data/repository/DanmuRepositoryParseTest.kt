@@ -228,10 +228,10 @@ class DanmuRepositoryParseTest {
                 )
             }
         }
-        val match = parseMatch(response)
-        assertEquals("98765", match?.episodeId)
-        assertEquals("第1话 开始", match?.title)
-        assertEquals("某动画", match?.animeTitle)
+        val match = parseMatches(response).single()
+        assertEquals("98765", match.episodeId)
+        assertEquals("第1话 开始", match.title)
+        assertEquals("某动画", match.animeTitle)
     }
 
     @Test
@@ -242,19 +242,24 @@ class DanmuRepositoryParseTest {
                 add(buildJsonObject { put("episodeId", 42) })
             }
         }
-        assertEquals("42", parseMatch(response)?.episodeId)
+        assertEquals("42", parseMatches(response).single().episodeId)
     }
 
     @Test
-    fun unmatchedReturnsNull() {
-        assertNull(
-            parseMatch(
-                buildJsonObject {
-                    put("isMatched", false)
-                    putJsonArray("matches") { }
-                },
-            ),
-        )
+    fun onlyConfirmedMatchesRetainMultipleDistinctCandidatesAndExplicitNumbers() {
+        fun response(matched: Boolean) = buildJsonObject {
+            put("isMatched", matched)
+            putJsonArray("matches") {
+                add(buildJsonObject { put("episodeTitle", "缺少 id") })
+                add(buildJsonObject { put("episodeId", 42) })
+                add(buildJsonObject { put("episodeId", "42") })
+                add(buildJsonObject { put("episodeId", "43"); put("episodeNumber", 68) })
+            }
+        }
+        assertTrue(parseMatches(response(false)).isEmpty())
+        val matches = parseMatches(response(true))
+        assertEquals(listOf("42", "43"), matches.map { it.episodeId })
+        assertEquals("68", matches.last().episodeNumber)
     }
 
     // ---- parseAnimes / parseEpisodes ----
@@ -280,13 +285,15 @@ class DanmuRepositoryParseTest {
             putJsonObject("bangumi") {
                 putJsonArray("episodes") {
                     add(buildJsonObject { put("episodeId", "1"); put("episodeTitle", "第1话") })
-                    add(buildJsonObject { put("episodeId", "2"); put("episodeTitle", "第2话") })
+                    add(buildJsonObject { put("episodeId", "2"); put("episodeTitle", "第2话"); put("episodeNumber", "02") })
+                    add(buildJsonObject { put("episodeId", 2) })
                 }
             }
         }
         val episodes = parseEpisodes(response)
         assertEquals(listOf("1", "2"), episodes.map { it.episodeId })
         assertEquals("第1话", episodes[0].title)
+        assertEquals("02", episodes[1].episodeNumber)
     }
 
     @Test

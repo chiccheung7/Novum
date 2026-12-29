@@ -113,6 +113,108 @@ class PosterGridRepeatNavigationTest {
     }
 
     @Test
+    fun releasingAndTappingTheOppositeDirectionBeforeLayoutKeepsTheQueuedSteps() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme { PosterGrid(items = mediaItems(90), onOpenDetail = {}, onLoadMore = {}) }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnUiThread {
+            dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_DOWN, 5)
+            view.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_UP))
+            view.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_UP, NativeKeyEvent.KEYCODE_DPAD_UP))
+        }
+        composeRule.onNodeWithContentDescription("条目 24").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    fun aBurstCanReachTheRetryButtonAndReturnToTheLastRow() {
+        lateinit var view: View
+        var retries = 0
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                PosterGrid(items = mediaItems(60), onOpenDetail = {}, onLoadMore = {}, onRetryLoadMore = { retries++ })
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnUiThread { dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_DOWN, 10) }
+        composeRule.onNodeWithText("下一页加载失败，按确定重试").assertIsFocused().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithContentDescription("条目 54").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test
+    fun reversingBeforeTheRetryButtonIsMountedReturnsToTheEdgeCard() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                PosterGrid(items = mediaItems(60), onOpenDetail = {}, onLoadMore = {},
+                    onRetryLoadMore = { error("移焦不能自动重试") })
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnUiThread {
+            dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_DOWN, 12)
+            dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_UP, 1)
+        }
+        composeRule.onNodeWithContentDescription("条目 54").assertIsFocused().assertIsDisplayed()
+    }
+
+    @Test
+    fun aBurstCanReachTheHeaderFromSeveralRowsAway() {
+        lateinit var view: View
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                PosterGrid(items = mediaItems(60), onOpenDetail = {}, onLoadMore = {},
+                    header = { NovumChip("年份", selected = false, onClick = {}) })
+            }
+        }
+        composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        composeRule.runOnUiThread { dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_DOWN, 5) }
+        composeRule.onNodeWithContentDescription("条目 30").assertIsFocused()
+        composeRule.runOnUiThread { dispatchBurst(view, NativeKeyEvent.KEYCODE_DPAD_UP, 6) }
+        composeRule.onNodeWithText("年份").assertIsFocused().assertIsDisplayed()
+    }
+
+    private fun dispatchBurst(view: View, key: Int, count: Int) {
+        repeat(count) { index ->
+            view.dispatchKeyEvent(NativeKeyEvent(0L, 100L + index, NativeKeyEvent.ACTION_DOWN, key, index + 1))
+        }
+        view.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_UP, key))
+    }
+
+    @Test
+    fun reversingBeforeTheNextFrameDoesNotScrollThroughIntermediateRows() {
+        lateinit var view: View
+        val targets = mutableListOf<Int>()
+        composeRule.setContent {
+            view = LocalView.current
+            NovumTheme {
+                PosterGrid(items = mediaItems(90), onOpenDetail = {}, onLoadMore = {},
+                    onCardTargeted = { targets += it }, header = { androidx.tv.material3.Text("网格标题") })
+            }
+        }
+        val first = composeRule.onNodeWithContentDescription("条目 0").assertIsFocused()
+        val top = first.fetchSemanticsNode().boundsInRoot.top
+        composeRule.runOnUiThread {
+            targets.clear()
+            repeat(10) { index ->
+                val key = if (index < 5) NativeKeyEvent.KEYCODE_DPAD_DOWN else NativeKeyEvent.KEYCODE_DPAD_UP
+                view.dispatchKeyEvent(NativeKeyEvent(0L, 100L + index, NativeKeyEvent.ACTION_DOWN, key, index + 1))
+            }
+            view.dispatchKeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_UP, NativeKeyEvent.KEYCODE_DPAD_UP))
+        }
+        first.assertIsFocused().assertIsDisplayed()
+        assertEquals(top, first.fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        assertEquals(listOf(6, 12, 18, 24, 30, 24, 18, 12, 6, 0), targets.take(10))
+    }
+
+    @Test
     fun nativeVerticalRepeatsMoveFocusByRowsAndKeepTheTargetVisible() {
         composeRule.setContent {
             NovumTheme {

@@ -141,7 +141,7 @@ class PlayerDrawerLazyListTest {
     @Test fun aThousandDanmuMatchesStayLazyAndTheLastMatchRemainsReachable() {
         val danmu = DanmuSession(config = DanmuConfig(enabled = true),
             search = DanmuSearch.Episodes(DanmuAnime("anime", "Anime"),
-                (1..1_000).map { DanmuEpisode("match-$it", "Match $it") }))
+                (1..1_000).map { DanmuEpisode("match-$it", "Match $it") }, initialIndex = 987))
         compose.setContent {
             NovumTheme {
                 Box(Modifier.fillMaxSize()) {
@@ -158,6 +158,12 @@ class PlayerDrawerLazyListTest {
         }
         compose.onNodeWithContentDescription("手动搜索").performScrollTo()
             .performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNodeWithText("Match 988").assertIsDisplayed().assertIsFocused()
+        press("Match 988", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        press("Match 998", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        press("Match 1000", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        press("Match 990", NativeKeyEvent.KEYCODE_DPAD_UP)
+        compose.onNodeWithText("Match 989").assertIsDisplayed().assertIsFocused()
         compose.onNodeWithTag("player-drawer-list").performScrollToKey("danmu:match-1000")
         compose.onNodeWithText("Match 1000").assertExists()
         assertTrue(compose.onAllNodes(hasText("Match", substring = true)).fetchSemanticsNodes().size < 40)

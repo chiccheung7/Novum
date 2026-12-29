@@ -83,6 +83,7 @@ data class DanmuMatch(
     val episodeId: String,
     val title: String?,
     val animeTitle: String?,
+    val episodeNumber: String? = null,
 )
 
 /** 手动搜索的动画条目。 */
@@ -95,4 +96,6 @@ data class DanmuAnime(
 data class DanmuEpisode(
     val episodeId: String,
     val title: String?,
+    /** 可选的原始集号。保留小数和 SP 等标记，避免误当作正片。 */
+    val episodeNumber: String? = null,
 )

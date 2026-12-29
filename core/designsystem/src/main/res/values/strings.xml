@@ -233,7 +233,7 @@
     <string name="danmu_offset">时间偏移</string>
     <string name="danmu_offset_reset">重置偏移</string>
     <string name="danmu_match_section">弹幕匹配</string>
-    <string name="danmu_status_matching">正在按文件名匹配弹幕…</string>
+    <string name="danmu_status_matching">正在匹配弹幕…</string>
     <string name="danmu_status_loading">正在加载弹幕…</string>
     <string name="danmu_status_unmatched">未匹配到弹幕，可尝试手动搜索</string>
     <string name="danmu_status_count">%1$d 条弹幕</string>
@@ -241,10 +241,13 @@
     <string name="danmu_retry">重试</string>
     <string name="danmu_auto_match">重新自动匹配</string>
     <string name="danmu_search_section">手动搜索</string>
+    <string name="danmu_search_title">搜索「%1$s」</string>
     <string name="danmu_search_label">搜索片名</string>
     <string name="danmu_search_action">搜索</string>
     <string name="danmu_search_running">正在搜索…</string>
     <string name="danmu_search_empty">没有搜索结果</string>
+    <string name="danmu_search_back">返回搜索结果</string>
+    <string name="danmu_jump_hint">← %1$d →</string>
     <string name="danmu_search_close">关闭搜索</string>
     <string name="danmu_episodes_empty">该动画没有分集</string>
 

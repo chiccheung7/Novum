@@ -42,6 +42,31 @@ class ItemPlaybackPrefsStoreTest {
     )
 
     @Test
+    fun danmuSourceIsScopedToTheCapturedAccountSeriesAndSeasonAndClearsWithTheItem() = runTest {
+        var account = "a"
+        val file = folder.newFile()
+        fun store() = ItemPlaybackPrefsStore(file, Dispatchers.Unconfined, namespaceProvider = { account })
+        val prefs = store()
+        val owner = prefs.markerOwner()
+        val season = requireNotNull(prefs.danmuSeason("tv:123", 2, owner))
+        prefs.update("item", mediaSourceId = "4k", danmuOffsetMs = 500L)
+        account = "b"
+        prefs.saveDanmuSelection("item", "ep-68", season, "anime", owner)
+        val restored = store()
+        assertNull(restored.get("item"))
+        assertNull(restored.danmuSource(restored.danmuSeason("tv:123", 2, restored.markerOwner())!!))
+        account = "a"
+        assertEquals("ep-68", restored.get("item")?.danmuEpisodeId)
+        assertEquals("anime", restored.danmuSource(season))
+        assertNull(restored.danmuSource(restored.danmuSeason("tv:123", 1, owner)!!))
+        assertNull(restored.danmuSource(restored.danmuSeason("tv:12", 2, owner)!!))
+        assertNull(restored.danmuSeason("tv:123", 0, owner))
+        restored.saveDanmuSelection("item", null, season, null, owner)
+        assertNull(store().danmuSource(season))
+        assertEquals(ItemPlaybackPrefsStore.ItemPrefs("item", mediaSourceId = "4k", danmuOffsetMs = 500L), store().get("item"))
+    }
+
+    @Test
     fun trackSourceSurvivesVersionChangesAndOlderRecordsStayItemScoped() = runTest {
         val store = newStore()
         val scoped = ItemPlaybackPrefsStore.TrackRef("English", "eng", "", 6, sourceId = "4k")

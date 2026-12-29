@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -39,7 +40,9 @@ internal fun NovumDialog(
                 .padding(horizontal = 24.dp, vertical = NovumDimens.SafeVertical),
             contentAlignment = Alignment.Center,
         ) {
-            content()
+            // 弹窗有独立窗口和焦点树。不要让页面的顶栏焦点或生命周期拦截选中行，
+            // 也不要把弹窗的选项注册为顶栏向下进入页面的目标。
+            CompositionLocalProvider(LocalNovumTabNavigation provides null) { content() }
         }
     }
 }

@@ -93,6 +93,72 @@ class DefaultMediaRepositoryFeedTest {
     }
 
     @Test
+    fun slowDirectorySourceOrMetadataCannotBlockAnAlreadyMergedResumeRow() = runTest(dispatcher) {
+        for (slow in listOf("views", "source", "enrichment")) {
+            val api = FeedApi(
+                nextUpItems = listOf(episode("duplicate", "series-9", 10), episode("next", "other", 1)),
+                beforeHomeRequest = { if (it == slow) delay(5_000) },
+                beforeLatest = { if (slow == "source" && it == SOURCE_LIBRARY_ID) delay(5_000) },
+                beforeEnrichment = { if (slow == "enrichment") delay(5_000) },
+            )
+            val start = testScheduler.currentTime
+            val previews = mutableListOf<HomeFeed>()
+            val pending = async { repository(api).feedWithPreview { previews += it } }
+            testScheduler.advanceTimeBy(500)
+            assertFalse(pending.isCompleted)
+            assertEquals(slow, 1, previews.size)
+            val preview = previews.single()
+            assertTrue(preview.hero.isEmpty())
+            assertEquals(listOf("ep-9", "next"), preview.resume!!.items.map { it.id })
+            val full = (pending.await() as NovumResult.Success).value
+            assertEquals(5_000L, testScheduler.currentTime - start)
+            assertEquals(preview.resume, full.resume)
+            assertTrue(full.hero.isNotEmpty())
+            assertEquals(1, previews.size)
+            assertEquals(1, api.itemsCalls.size)
+            assertEquals(full.libraries.size, api.latestCalls.size)
+        }
+    }
+
+    @Test
+    fun aFastSourceKeepsHeroFirstAndDoesNotWaitForThePreviewTimer() = runTest(dispatcher) {
+        val api = FeedApi(beforeLatest = { if (it == SOURCE_LIBRARY_ID) delay(100) })
+        val previews = mutableListOf<HomeFeed>()
+        val feed = (repository(api).feedWithPreview { previews += it } as NovumResult.Success).value
+        assertEquals(100L, testScheduler.currentTime)
+        assertTrue(previews.isEmpty())
+        assertTrue(feed.hero.isNotEmpty())
+    }
+
+    @Test
+    fun switchingAccountsWhileTheDirectoryIsSlowCancelsTheEarlyPreview() = runTest(dispatcher) {
+        val holder = activeHolder()
+        val api = FeedApi(beforeHomeRequest = { if (it == "views") delay(1_000) })
+        val repo = repository(api, holder)
+        val previews = mutableListOf<HomeFeed>()
+        val pending = async { repo.feedWithPreview { previews += it } }
+        testScheduler.runCurrent()
+        holder.update(fixtureSession().copy(userId = "another"))
+        testScheduler.advanceTimeBy(500)
+        assertTrue(previews.isEmpty())
+        assertTrue(pending.await().errorOrNull() is NovumError.Unauthorized)
+        assertTrue(previews.isEmpty())
+    }
+
+    @Test
+    fun emptyResumeNeverReplacesTheSkeletonOrDelaysACancelledRequest() = runTest(dispatcher) {
+        val previews = mutableListOf<HomeFeed>()
+        val api = FeedApi(resumeItems = emptyList(), beforeLatest = { delay(5_000) })
+        val pending = async { repository(api).feedWithPreview { previews += it } }
+        testScheduler.advanceTimeBy(500)
+        assertTrue(previews.isEmpty())
+        pending.cancel()
+        pending.join()
+        assertTrue(pending.isCancelled)
+        assertTrue(api.itemsCalls.isEmpty())
+    }
+
+    @Test
     fun repeatedViewsDoNotIssueDuplicateRequestsOrProduceRepeatedRowKeys() = runTest(dispatcher) {
         val api = FeedApi(libraryItems = defaultLibraries() + defaultLibraries())
         val repository = repository(api)
@@ -745,6 +811,7 @@ private class FeedApi(
     private val failEnrichment: Boolean = false,
     private val beforeHomeRequest: suspend (String) -> Unit = {},
     private val beforeLatest: suspend (String) -> Unit = {},
+    private val beforeEnrichment: suspend () -> Unit = {},
 ) : EmbyApiStub() {
     data class LatestCall(val parentId: String, val limit: Int)
     data class ItemsCall(
@@ -806,6 +873,7 @@ private class FeedApi(
         fields: String,
     ): QueryResultDto<ItemDto> {
         itemsCalls += ItemsCall(ids, limit, includeItemTypes, minPremiereDate, minDateCreated, fields)
+        beforeEnrichment()
         if (failEnrichment) error("Fixture enrichment failed")
         return QueryResultDto(Items = enrichedItems, TotalRecordCount = enrichedItems.size)
     }

@@ -10,6 +10,7 @@ import com.novum.tv.data.remote.uhd.UhdHttpException
 import com.novum.tv.data.remote.uhd.UhdIdentity
 import com.novum.tv.data.remote.uhd.UhdMediaId
 import com.novum.tv.data.remote.uhd.UhdNowClient
+import com.novum.tv.data.repository.HomePreview
 import com.novum.tv.data.repository.PlaybackProgressSync
 import com.novum.tv.data.repository.ProgressiveHomeFeed
 import com.novum.tv.data.repository.UhdLibraryModeStore
@@ -29,6 +30,7 @@ import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
+import com.novum.tv.model.WatchState
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -125,6 +127,14 @@ class UhdMediaRepository @Inject constructor(
         cursorPage(sources, startIndex, limit, identity)
     }
 
+    override suspend fun watchState(itemId: String): NovumResult<WatchState> = operation { identity ->
+        val ref = uhdRef(itemId, "movie", "tv", "episode")
+        val data = client.get(nativePath(endpoint(ref.kind), ref.rawId), identity = identity).asObject()
+        val media = if (ref.kind == "episode") data.obj("episode") else data
+        val state = media.obj("user_state")
+        WatchState(state.flagOrNull("favorite"), state.flag("played"), state.resumePositionMs())
+    }
+
     override suspend fun detail(itemId: String): NovumResult<MediaDetail> = operation { identity ->
         val ref = uhdRef(itemId, "movie", "tv", "episode")
         val data = client.get(nativePath(endpoint(ref.kind), ref.rawId), identity = identity).asObject()
@@ -165,7 +175,7 @@ class UhdMediaRepository @Inject constructor(
                 credit.resource(identity.server, "image_url"), UhdMediaId.encode("person", credit.requiredText("person_id"))) },
             studios = emptyList(), seriesId = series?.let { UhdMediaId.encode("tv", it.requiredText("id")) },
             seasonIndex = if (ref.kind == "episode") data.obj("season").int("season_number") else null,
-            index = media.int("episode_number"), versions = versions,
+            index = media.int("episode_number"), versions = versions, seriesTitle = series?.text("title"),
             audioTracks = versions.firstOrNull()?.audioTracks.orEmpty(),
             subtitleTracks = versions.firstOrNull()?.subtitleTracks.orEmpty(),
         )
@@ -271,6 +281,14 @@ class UhdMediaRepository @Inject constructor(
                     optionalHomeBlock { row.playbackEntry(identity.server, nextUp = true) }
                 }
             }
+            val preview = onPreview?.let { show ->
+                HomePreview(this, publish = { feed ->
+                    withContext(dispatchers.main) {
+                        if (sessions.capture() !== identity.owner) throw UhdHttpException(401)
+                        show(feed)
+                    }
+                }) { homeFeed(emptyList(), playback.await(), emptyList(), emptyList()) }
+            }
             val preferences = async { settings.settings.first() }
             val rawLibraries = collections(identity, libraryModes.mode(identity))
             val libraries = rawLibraries.map { it.library(identity.server) }
@@ -292,17 +310,11 @@ class UhdMediaRepository @Inject constructor(
             val source = if (sourceIndex >= 0) rows.first().await() else null
             val hero = source?.items.orEmpty().filter { it.backdropUrl != null }.take(12)
             val candidates = playback.await()
-            if (onPreview != null) {
-                val preview = homeFeed(libraries, candidates, listOfNotNull(source), hero)
-                if (!preview.isEmpty) {
-                    withContext(dispatchers.main) {
-                        if (sessions.capture() !== identity.owner) throw UhdHttpException(401)
-                        onPreview(preview)
-                    }
-                }
-            }
+            preview?.show { homeFeed(libraries, candidates, listOfNotNull(source), hero) }
+            // 已选库就绪后即可补简介，与其余分库并行。
+            val enriched = async { heroOverviews.enrich(hero, identity) }
             val latest = rows.awaitAll().filterNotNull()
-            homeFeed(libraries, candidates, latest, heroOverviews.enrich(hero, identity))
+            homeFeed(libraries, candidates, latest, enriched.await())
         }
     }
 

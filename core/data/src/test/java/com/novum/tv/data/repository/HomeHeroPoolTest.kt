@@ -1,6 +1,10 @@
 package com.novum.tv.data.repository
 
 import com.novum.tv.data.remote.emby.ItemDto
+import com.novum.tv.data.remote.emby.MediaSourceDto
+import com.novum.tv.data.remote.emby.MediaStreamDto
+import com.novum.tv.data.remote.emby.PersonDto
+import com.novum.tv.testing.FakeMediaStrings
 import com.novum.tv.data.remote.emby.SessionHolder
 import com.novum.tv.data.remote.emby.SessionSnapshot
 import com.novum.tv.data.remote.emby.UserDataDto
@@ -33,6 +37,24 @@ class HomeHeroPoolTest {
         assertEquals(HERO_LIMIT, result.size)
         assertEquals(HERO_LIMIT, result.map { it.Id }.distinct().size)
         assertTrue(result.any { it.UserData?.Played == true })
+    }
+
+    @Test fun outageCacheKeepsTheSameBadgesWithoutRetainingUnusedTracksSourcesOrCast() = runTest {
+        val streams = listOf(
+            MediaStreamDto(Type = "Audio", Codec = "eac3", Profile = "Atmos"),
+            MediaStreamDto(Type = "Video", Codec = "hevc", Height = 2160, VideoRange = "HDR"),
+            MediaStreamDto(Type = "Audio", Codec = "aac"),
+        ) + List(50) { MediaStreamDto(Type = "Subtitle", Index = it) }
+        val full = candidate("movie").copy(
+            MediaStreams = streams, MediaSources = listOf(MediaSourceDto(MediaStreams = streams)),
+            People = listOf(PersonDto(Name = "Cast")),
+        )
+        select(listOf(candidate("movie")), enrich = { listOf(full) })
+        val cached = select(null, enrich = { null }).single()
+        assertEquals(2, cached.MediaStreams.size)
+        assertTrue(cached.People.isEmpty() && cached.MediaSources.isEmpty())
+        assertEquals(full.toHomeEntry("https://fixture.example", FakeMediaStrings),
+            cached.toHomeEntry("https://fixture.example", FakeMediaStrings))
     }
 
     @Test fun blankEnrichedSynopsisKeepsTheUsefulListSynopsis() = runTest {

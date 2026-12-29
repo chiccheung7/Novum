@@ -96,6 +96,34 @@ class UhdHeroOverviewsTest {
     }
 
     @Test
+    fun slowSelectedCollectionDoesNotHoldBackTheMergedResumeRow() = runBlocking {
+        val release = CountDownLatch(1)
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/collection/items") -> {
+                check(release.await(10, TimeUnit.SECONDS))
+                homeResponse(request)
+            }
+            request.url.encodedPath.endsWith("/me/playback-states") ->
+                """{"resume":[{"item_id":"ep","item_type":"episode","media_id":"show","title":"Watching"}],
+                    "next_up":[{"item_id":"next","item_type":"episode","media_id":"show","title":"Duplicate"}]}"""
+            request.url.encodedPath.endsWith("/movies/movie") || request.url.encodedPath.endsWith("/tv/series") -> "{}"
+            else -> homeResponse(request)
+        } }
+        val first = CompletableDeferred<HomeFeed>()
+        val pending = async(Dispatchers.Default) {
+            fixture.repository().feedWithPreview { check(first.complete(it)) }
+        }
+        val preview = try { withTimeout(3_000) { first.await() } } finally { release.countDown() }
+        assertTrue(preview.hero.isEmpty())
+        assertEquals("Watching", preview.resume!!.items.single().title)
+        val full = (pending.await() as NovumResult.Success).value
+        assertEquals(preview.resume, full.resume)
+        assertEquals(2, full.hero.size)
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/collection/items") })
+        assertEquals(1, fixture.requests.count { it.url.encodedPath.endsWith("/me/playback-states") })
+    }
+
+    @Test
     fun selectedSourceAndResumeAreUsableBeforeSlowRowsAndSynopsisWithoutRefetching() = runBlocking {
         val release = CountDownLatch(1)
         val source = UhdMediaId.encode("collection", "library-5")

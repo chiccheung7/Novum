@@ -26,9 +26,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.core.error.NovumError
+import com.novum.tv.data.repository.displayTitle
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SEEK_STEP_STEPS
 import com.novum.tv.model.DanmuArea
@@ -287,7 +290,13 @@ internal fun PlayerSettingsDrawer(
         } else rememberLazyListState()
         val lazyContent = currentTab == DrawerTab.Episodes || currentTab == DrawerTab.Danmaku
         var manualDanmuSearch by remember { mutableStateOf(false) }
-        BackHandler(enabled = visible, onBack = onClose)
+        val showingSearch = visible && currentTab == DrawerTab.Danmaku && manualDanmuSearch && danmu.config.enabled
+        val searchFocus = rememberDanmuSearchUiState(danmu.search.takeIf { showingSearch }, contentList)
+        fun backFromDrawer() {
+            if (showingSearch && danmu.search != DanmuSearch.Idle && danmuActions != null) danmuActions.closeSearch()
+            else onClose()
+        }
+        BackHandler(enabled = visible, onBack = ::backFromDrawer)
         val focusManager = LocalFocusManager.current
         val drawerScope = rememberCoroutineScope()
         // AnimatedVisibility can finish its enter transition after the first frame. Keep
@@ -351,7 +360,7 @@ internal fun PlayerSettingsDrawer(
                 .onPreviewKeyEvent { event ->
                     if (event.key == Key.Back) {
                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                            onClose()
+                            backFromDrawer()
                         }
                         return@onPreviewKeyEvent true
                     }
@@ -433,7 +442,8 @@ internal fun PlayerSettingsDrawer(
                             }
                         } else {
                             danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualDanmuSearch,
-                                onManualSearchChanged = { manualDanmuSearch = it }, onAdjustFocus = ::onAdjustFocus)
+                                onManualSearchChanged = { manualDanmuSearch = it }, searchFocus = searchFocus,
+                                onAdjustFocus = ::onAdjustFocus)
                         }
                     }
                 } else {
@@ -911,12 +921,58 @@ internal fun SubtitleSettings(
     }
 }
 
+// 前两项是弹幕和手动搜索开关，第三项是返回行，之后才是服务端返回的列表。
+private const val SEARCH_TOGGLE_INDEX = 1
+private const val SEARCH_BACK_INDEX = 2
+private const val SEARCH_ROWS_INDEX = 3
+private const val DANMU_PAGE_STEP = 10
+
+internal class DanmuSearchUiState(initial: Int, draft: MutableState<String?>) {
+    var keyword by draft
+    var target by mutableIntStateOf(initial)
+        private set
+    var requester by mutableStateOf(FocusRequester())
+        private set
+
+    fun jumpTo(index: Int) {
+        target = SEARCH_ROWS_INDEX + index
+        // 上下键可能已离开上次的跳转目标，即使跳回相同位置也要重新请求焦点。
+        requester = FocusRequester()
+    }
+}
+
+/** 先将目标行放入 LazyColumn 的可见区，再交给遥控器。配置和播放进度变化不重置浏览。 */
+@Composable
+internal fun rememberDanmuSearchUiState(search: DanmuSearch?, list: LazyListState): DanmuSearchUiState? {
+    if (search == null) return null
+    // 结果页和分集页会移除输入框，返回表单时仍保留刚才编辑的关键词。
+    val draft = remember(list) { mutableStateOf<String?>(null) }
+    val focus = remember(search, list) {
+        val index = when (search) {
+            is DanmuSearch.Results -> search.initialIndex.takeIf { it in search.animes.indices }
+            is DanmuSearch.Episodes -> search.initialIndex.takeIf { it in search.episodes.indices }
+            else -> null
+        }
+        DanmuSearchUiState(when {
+            index != null -> SEARCH_ROWS_INDEX + index
+            search == DanmuSearch.Idle || search == DanmuSearch.Searching -> SEARCH_TOGGLE_INDEX
+            else -> SEARCH_BACK_INDEX
+        }, draft)
+    }
+    LaunchedEffect(focus.requester) {
+        list.scrollToItem(if (focus.target < SEARCH_ROWS_INDEX) 0 else focus.target)
+    }
+    NovumInitialFocus(focus.requester)
+    return focus
+}
+
 internal fun LazyListScope.danmakuItems(
     danmu: DanmuSession,
     actions: DanmuActions?,
     prefill: String,
     manualSearch: Boolean,
     onManualSearchChanged: (Boolean) -> Unit,
+    searchFocus: DanmuSearchUiState?,
     onAdjustFocus: (Boolean) -> Unit = {},
     initialFocus: FocusRequester? = null,
 ) {
@@ -934,11 +990,15 @@ internal fun LazyListScope.danmakuItems(
         NovumSwitchRow(
             text = stringResource(R.string.danmu_search_section),
             checked = manualSearch,
-            onCheckedChange = onManualSearchChanged,
+            onCheckedChange = { enabled ->
+                if (!enabled) actions?.dismissSearch()
+                onManualSearchChanged(enabled)
+            },
+            focusRequester = searchFocus?.requester?.takeIf { searchFocus.target == SEARCH_TOGGLE_INDEX },
             consumeAtBoundary = true,
         )
     }
-    if (manualSearch) danmuSearchItems(danmu, actions, prefill)
+    if (manualSearch && searchFocus != null) danmuSearchItems(danmu, actions, prefill, searchFocus)
     item("danmu-controls") {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             DanmakuSettings(danmu, actions, onAdjustFocus)
@@ -1078,14 +1138,6 @@ private fun DanmakuSettings(
                 stringResource(R.string.danmu_status_count, load.count) +
                     (load.episodeTitle?.let { " · $it" } ?: "") + suffix,
             )
-            if (load.manual) {
-                DrawerRow(
-                    label = stringResource(R.string.danmu_auto_match),
-                    value = null,
-                    selected = false,
-                    onClick = { actions?.useAutoMatch() },
-                )
-            }
         }
 
         DanmuLoad.Matching -> HintRow(stringResource(R.string.danmu_status_matching))
@@ -1103,9 +1155,27 @@ private fun DanmakuSettings(
 
         DanmuLoad.Idle -> Unit
     }
+    if (danmu.canResetMatch || (danmu.load as? DanmuLoad.Loaded)?.manual == true) {
+        DrawerRow(
+            label = stringResource(R.string.danmu_auto_match), value = null, selected = false,
+            onClick = { actions?.useAutoMatch() },
+        )
+    }
 }
 
-private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuActions?, prefill: String) {
+private fun LazyListScope.danmuSearchItems(
+    danmu: DanmuSession, actions: DanmuActions?, prefill: String, focus: DanmuSearchUiState,
+) {
+    if (danmu.search is DanmuSearch.Results || danmu.search is DanmuSearch.Episodes) {
+        item("search-close") {
+            DrawerRow(
+                label = stringResource(if (danmu.search is DanmuSearch.Episodes) R.string.danmu_search_back else R.string.danmu_search_close),
+                value = null, selected = false,
+                focusRequester = focus.requester.takeIf { focus.target == SEARCH_BACK_INDEX },
+                onClick = { actions?.closeSearch() },
+            )
+        }
+    }
     when (val search = danmu.search) {
         DanmuSearch.Searching -> item("search-running") { HintRow(stringResource(R.string.danmu_search_running)) }
 
@@ -1113,33 +1183,46 @@ private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuAc
             if (search.animes.isEmpty()) {
                 item("search-empty") { HintRow(stringResource(R.string.danmu_search_empty)) }
             }
-            items(search.animes, key = { "anime:${it.bangumiId}" }, contentType = { "anime" }) { anime ->
+            itemsIndexed(search.animes, key = { _, row -> "anime:${row.bangumiId}" }, contentType = { _, _ -> "anime" }) { index, anime ->
                 DrawerRow(
                     label = anime.title ?: anime.bangumiId,
                     value = null,
                     selected = false,
+                    focusRequester = focus.requester.takeIf { focus.target == SEARCH_ROWS_INDEX + index },
                     onClick = { actions?.openAnime(anime) },
                 )
             }
         }
 
         is DanmuSearch.Episodes -> {
-            item("search-close") { DrawerRow(
-                label = stringResource(R.string.danmu_search_close),
-                value = null,
-                selected = false,
-                onClick = { actions?.closeSearch() },
-            ) }
             if (search.episodes.isEmpty()) {
                 item("search-empty") { HintRow(stringResource(R.string.danmu_episodes_empty)) }
             }
-            items(search.episodes, key = { "danmu:${it.episodeId}" }, contentType = { "danmu-episode" }) { episode ->
-                val active = (danmu.load as? DanmuLoad.Loaded)?.episodeId == episode.episodeId
-                DrawerRow(
-                    label = episode.title ?: episode.episodeId,
-                    value = null,
-                    selected = active,
+            itemsIndexed(search.episodes, key = { _, row -> "danmu:${row.episodeId}" },
+                contentType = { _, _ -> "danmu-episode" }) { index, episode ->
+                val canJump = search.episodes.size > DANMU_PAGE_STEP
+                var focused by remember { mutableStateOf(false) }
+                NovumOptionRow(
+                    text = episode.displayTitle(),
+                    textMaxLines = 2,
+                    value = if (canJump && focused) stringResource(R.string.danmu_jump_hint, DANMU_PAGE_STEP) else null,
+                    selected = (danmu.load as? DanmuLoad.Loaded)?.episodeId == episode.episodeId,
+                    focusRequester = focus.requester.takeIf { focus.target == SEARCH_ROWS_INDEX + index },
+                    onFocused = { focused = it },
                     onClick = { actions?.selectEpisode(episode) },
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        if (!canJump) return@onPreviewKeyEvent false
+                        val step = when (event.key) {
+                            Key.DirectionLeft -> -DANMU_PAGE_STEP
+                            Key.DirectionRight -> DANMU_PAGE_STEP
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        if (event.type == KeyEventType.KeyDown) {
+                            val next = (index + step).coerceIn(search.episodes.indices)
+                            if (next != index) focus.jumpTo(next)
+                        }
+                        true
+                    },
                 )
             }
         }
@@ -1150,6 +1233,7 @@ private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuAc
                 // 搜索失败时只能退回（重试需要重新输入关键词），文案不能写「重试」
                 DrawerRow(
                     label = stringResource(R.string.danmu_search_close),
+                    focusRequester = focus.requester.takeIf { focus.target == SEARCH_BACK_INDEX },
                     value = null,
                     selected = false,
                     onClick = { actions?.closeSearch() },
@@ -1159,20 +1243,35 @@ private fun LazyListScope.danmuSearchItems(danmu: DanmuSession, actions: DanmuAc
 
         DanmuSearch.Idle -> item("search-form") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                var keyword by remember(prefill) { mutableStateOf(prefill) }
+                // 部分电视一聚焦输入框就会弹出软键盘，让沿用剧名的用户先到搜索按钮。
+                val title = prefill.trim()
+                // 输入法可能在最后一次编辑重组之前提交，提交时直接读取最新值。
+                fun submitKeyword() { actions?.searchAnime(focus.keyword ?: title) }
+                val keyword = focus.keyword ?: title
+                if (title.isNotEmpty()) {
+                    NovumOptionRow(
+                        text = stringResource(R.string.danmu_search_title, title),
+                        textMaxLines = 2,
+                        selected = false,
+                        onClick = { actions?.searchAnime(title) },
+                    )
+                }
                 NovumTextField(
                     value = keyword,
-                    onValueChange = { keyword = it },
+                    onValueChange = { focus.keyword = it },
                     label = stringResource(R.string.danmu_search_label),
                     imeAction = ImeAction.Search,
-                    keyboardActions = KeyboardActions(onSearch = { actions?.searchAnime(keyword) }),
+                    keyboardActions = KeyboardActions(onSearch = { submitKeyword() }),
                 )
-                DrawerRow(
-                    label = stringResource(R.string.danmu_search_action),
-                    value = null,
-                    selected = false,
-                    onClick = { actions?.searchAnime(keyword) },
-                )
+                if (title.isEmpty() || keyword.trim() != title) {
+                    DrawerRow(
+                        label = stringResource(R.string.danmu_search_action),
+                        value = null,
+                        selected = false,
+                        enabled = keyword.isNotBlank(),
+                        onClick = ::submitKeyword,
+                    )
+                }
             }
         }
     }

@@ -40,9 +40,9 @@ interface DanmuRepository {
      * 按资源文件名自动匹配弹幕分集。
      *
      * @param fileName 资源文件名（PlaybackInfo 里 MediaSource 的 Path/Name）。
-     * @return 匹配到的分集；`isMatched=false` 或无可用匹配时为 null（Success 包 null）。
+     * @return 服务端确认的候选分集，按返回顺序排列。
      */
-    suspend fun match(fileName: String): NovumResult<DanmuMatch?>
+    suspend fun match(fileName: String): NovumResult<List<DanmuMatch>>
 
     /** 按片名搜索动画（手动匹配入口）。 */
     suspend fun searchAnime(keyword: String): NovumResult<List<DanmuAnime>>
@@ -68,13 +68,13 @@ class DefaultDanmuRepository @Inject constructor(
     private val dispatchers: DispatcherProvider,
 ) : DanmuRepository {
 
-    override suspend fun match(fileName: String): NovumResult<DanmuMatch?> =
+    override suspend fun match(fileName: String): NovumResult<List<DanmuMatch>> =
         danmuResult(mediaStrings, logger, TAG) {
             val response = client.api().match(
                 url = requireUrl("match").build().toString(),
                 body = buildJsonObject { put("fileName", fileName) },
             )
-            withContext(dispatchers.default) { parseMatch(response) }
+            withContext(dispatchers.default) { parseMatches(response) }
         }
 
     override suspend fun searchAnime(keyword: String): NovumResult<List<DanmuAnime>> =
@@ -156,21 +156,17 @@ private suspend fun <T> danmuResult(
 
 // ---- 协议解析（纯函数，单测直接覆盖）----
 
-/**
- * 解析 match 响应：`{isMatched, matches: [{episodeId, episodeTitle, animeTitle}]}`
- *
- * 未匹配返回 null；结构异常抛 [IllegalStateException]（由调用方映射为 Parse 错误）。
- */
-internal fun parseMatch(response: JsonObject): DanmuMatch? {
-    val matched = response.parsedBoolean("isMatched") ?: false
-    if (!matched) return null
-    val row = response.objList("matches").firstOrNull() ?: return null
-    val episodeId = row.idValue("episodeId") ?: return null
-    return DanmuMatch(
-        episodeId = episodeId,
-        title = row.textValue("episodeTitle"),
-        animeTitle = row.textValue("animeTitle"),
-    )
+/** 只有服务端确认匹配时才使用候选。播放器根据当前剧名和季集信息消歧。 */
+internal fun parseMatches(response: JsonObject): List<DanmuMatch> {
+    if (response.parsedBoolean("isMatched") != true) return emptyList()
+    return response.objList("matches").take(200).mapNotNull { row ->
+        DanmuMatch(
+            episodeId = row.idValue("episodeId") ?: return@mapNotNull null,
+            title = row.textValue("episodeTitle"),
+            animeTitle = row.textValue("animeTitle"),
+            episodeNumber = row.textValue("episodeNumber"),
+        )
+    }.distinctBy { it.episodeId }
 }
 
 /** 解析 search/anime 响应：`{animes: [{bangumiId, animeTitle}]}`（上限 200 条）。 */
@@ -178,15 +174,15 @@ internal fun parseAnimes(response: JsonObject): List<DanmuAnime> =
     response.objList("animes").take(200).mapNotNull { row ->
         val bangumiId = row.idValue("bangumiId") ?: return@mapNotNull null
         DanmuAnime(bangumiId, row.textValue("animeTitle"))
-    }
+    }.distinctBy { it.bangumiId }
 
 /** 解析 bangumi 响应：`{bangumi: {episodes: [{episodeId, episodeTitle}]}}`（上限 2000 条）。 */
 internal fun parseEpisodes(response: JsonObject): List<DanmuEpisode> {
     val bangumi = response["bangumi"] as? JsonObject ?: return emptyList()
     return bangumi.objList("episodes").take(2000).mapNotNull { row ->
         val episodeId = row.idValue("episodeId") ?: return@mapNotNull null
-        DanmuEpisode(episodeId, row.textValue("episodeTitle"))
-    }
+        DanmuEpisode(episodeId, row.textValue("episodeTitle"), row.textValue("episodeNumber"))
+    }.distinctBy { it.episodeId }
 }
 
 /**

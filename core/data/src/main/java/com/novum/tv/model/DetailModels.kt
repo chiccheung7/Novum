@@ -72,10 +72,21 @@ data class MediaDetail(
     val audioTracks: List<MediaTrackOption> = emptyList(),
     /** 字幕选项（详情页默认偏好选择用）；不含「关闭」——关闭由播放器字幕开关承担。 */
     val subtitleTracks: List<MediaTrackOption> = emptyList(),
+    /** 分集详情自带的剧名，不依赖播放器稍后加载的剧集装饰信息。 */
+    val seriesTitle: String? = null,
 ) {
     /** 是否剧集（需要加载季与分集）。 */
     val isSeries: Boolean get() = type == "Series"
 }
+
+/** 返回详情页时只同步用户状态和集数，避免为相同内容重复加载媒体资源和演职员。 */
+data class WatchState(
+    val isFavorite: Boolean?,
+    val played: Boolean,
+    val resumePositionMs: Long,
+    val childCount: Int? = null,
+    val unplayedCount: Int? = null,
+)
 
 /**
  * 详情侧的轨道选项。播放前可选定目标，起播后再按播放器实际支持的轨道匹配。

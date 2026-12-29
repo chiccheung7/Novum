@@ -559,6 +559,72 @@ class PlayerModalCompletionTest {
         }
     }
 
+    @Test fun lineRecoveryKeepsTheLastKnownDurationWhenTheFailedPlayerLosesItsClock() {
+        val retryPosition = mutableStateOf<Long?>(null)
+        val attempt = mutableStateOf(0)
+        withStage(planDurationMs = null, reportedDurationMs = 60_000L,
+            playbackAttempt = { attempt.value },
+            lineRetryPositionMs = { retryPosition.value },
+            onRetryPlayback = { position, _ -> retryPosition.value = position },
+            onLineRetrySeek = { target -> retryPosition.value = target; true },
+        ) { player, _, _ ->
+            compose.runOnIdle {
+                player.positionMs = 51_000L
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+                player.positionMs = 0L
+                player.reportedDurationMs = C.TIME_UNSET
+            }
+            settle()
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            settle()
+            assertEquals(55_000L, retryPosition.value)
+            assertProgressAt(55)
+            assertTrue(player.seeks.isEmpty())
+            // 新尝试没有上报片长，不能沿用旧时间轴限制快进。
+            compose.runOnIdle {
+                retryPosition.value = null
+                player.positionMs = 55_000L
+                player.state = Player.STATE_BUFFERING
+                attempt.value++
+            }
+            settle()
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            compose.onNodeWithText(formatTime(65_000L)).assertExists()
+        }
+    }
+
+    @Test fun lateDurationBoundsTheLineRetryBeforeAnotherKeyIsPressed() {
+        val retryPosition = mutableStateOf<Long?>(null)
+        val targets = mutableListOf<Long>()
+        withStage(planDurationMs = null,
+            lineRetryPositionMs = { retryPosition.value },
+            onRetryPlayback = { position, _ -> retryPosition.value = position },
+            onLineRetrySeek = { target -> targets += target; retryPosition.value = target; true },
+        ) { player, _, _ ->
+            compose.runOnIdle {
+                player.positionMs = 51_000L
+                player.fail(PlaybackException("timeout", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT))
+                player.positionMs = 0L
+            }
+            settle()
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            settle()
+            assertEquals(61_000L, retryPosition.value)
+            compose.runOnIdle { player.reportedDurationMs = 60_000L }
+            settle()
+            settle()
+            assertEquals(60_000L, retryPosition.value)
+            assertProgressAt(60)
+            pressRemote(NativeKeyEvent.KEYCODE_MEDIA_REWIND)
+            settle()
+            assertEquals(listOf(61_000L, 60_000L, 55_000L), targets)
+            assertProgressAt(55)
+            assertTrue(player.seeks.isEmpty())
+        }
+    }
+
     @Test fun openVersionMenuWaitsForLineRecoveryEvenWhenThePlanDoesNotChange() {
         val attempt = mutableStateOf(0)
         withStage(versions = season[1].versions, playbackAttempt = { attempt.value }) { player, _, _ ->

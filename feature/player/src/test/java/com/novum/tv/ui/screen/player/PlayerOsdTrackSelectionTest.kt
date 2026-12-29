@@ -18,7 +18,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -31,6 +33,8 @@ import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
 import com.novum.tv.data.settings.AppSettings
+import com.novum.tv.model.DanmuAnime
+import com.novum.tv.model.DanmuEpisode
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.PlayMethod
 import com.novum.tv.model.PlaybackPlan
@@ -55,6 +59,7 @@ class PlayerOsdTrackSelectionTest {
     private val remembered = mutableListOf<Pair<String, Boolean>>()
     private val versions = mutableListOf<String>()
     private val danmuChanges = mutableListOf<Boolean>()
+    private val danmuSearches = mutableListOf<String>()
 
     @Test fun pickingTracksAndTurningSubtitlesOffOnlyChangesTheRequestedTrackType() = withStage { player ->
         openTool("字幕")
@@ -166,6 +171,68 @@ class PlayerOsdTrackSelectionTest {
         settle()
         toggle.assertIsEnabled()
         delay.assertIsFocused()
+    }
+
+    private fun openDanmuSearch() {
+        openTool("弹幕")
+        compose.onNodeWithText("弹幕设置").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithContentDescription("弹幕开关").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        compose.onNodeWithContentDescription("手动搜索").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    @Test fun currentTitleCanBeSearchedWithoutFocusingTheKeyboard() = withStage {
+        openDanmuSearch()
+        compose.onNodeWithContentDescription("手动搜索").assertIsFocused().performKeyPress(
+            KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_DPAD_DOWN)),
+        )
+        settle()
+        compose.onNodeWithText("搜索「测试作品」").assertIsFocused().assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf("测试作品"), danmuSearches)
+        compose.onNodeWithText("剧集61").assertIsFocused()
+    }
+
+    @Test fun editedTitleSurvivesReturningFromResultsAndCanBeSubmittedAgain() = withStage {
+        openDanmuSearch()
+        val field = compose.onNodeWithContentDescription("搜索片名")
+        field.performSemanticsAction(SemanticsActions.RequestFocus)
+        field.performTextReplacement("另一译名")
+        settle()
+        field.performImeAction()
+        settle()
+        compose.onNodeWithText("剧集61").assertIsFocused().performKeyPress(
+            KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.KEYCODE_BACK)),
+        )
+        settle()
+        compose.onNodeWithText("另一译名").assertExists()
+        compose.onNodeWithText("搜索").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf("另一译名", "另一译名"), danmuSearches)
+    }
+
+    @Test fun danmuPopupFocusJumpsInBothDirectionsAndBackRestoresTheChosenSeries() = withStage {
+        openDanmuSearch()
+        val episodes = (1_000 downTo 1).map { DanmuEpisode("row-$it", "第${it}集") }
+        compose.runOnIdle {
+            danmu.value = danmu.value.copy(search = DanmuSearch.Episodes(results.animes[60], episodes, 932))
+        }
+        settle()
+        fun press(label: String, code: Int) {
+            compose.onNodeWithText(label).assertIsDisplayed().assertIsFocused()
+                .performKeyPress(KeyEvent(NativeKeyEvent(NativeKeyEvent.ACTION_DOWN, code)))
+            settle()
+        }
+        press("第68集", NativeKeyEvent.KEYCODE_DPAD_LEFT)
+        press("第78集", NativeKeyEvent.KEYCODE_DPAD_RIGHT)
+        press("第68集", NativeKeyEvent.KEYCODE_DPAD_DOWN)
+        press("第67集", NativeKeyEvent.KEYCODE_BACK)
+        assertEquals(results, danmu.value.search)
+        press("剧集61", NativeKeyEvent.KEYCODE_BACK)
+        compose.onNodeWithContentDescription("手动搜索").assertIsFocused()
     }
 
     @Test fun advancedToolPagesStayInTheAnchoredListAndRestoreEachParent() = withStage {
@@ -292,19 +359,28 @@ class PlayerOsdTrackSelectionTest {
     private val streamUrl = mutableStateOf("https://fixture.invalid/video")
     private val lineRetryPosition = mutableStateOf<Long?>(null)
 
+    private val danmu = mutableStateOf(DanmuSession())
+    private val results = DanmuSearch.Results("剧集", (1..100).map { DanmuAnime("id-$it", "剧集$it") }, 60)
+
     private fun withStage(test: (TrackPlayer) -> Unit) {
         val player = TrackPlayer(ExoPlayer.Builder(ApplicationProvider.getApplicationContext<Context>()).build())
         val mounted = mutableStateOf(true)
         val audioDelay = mutableStateOf(0L)
         val subtitleDelay = mutableStateOf(0L)
-        val danmu = mutableStateOf(DanmuSession())
         val actions = DanmuActions(
             setEnabled = { enabled ->
                 danmuChanges += enabled
                 danmu.value = danmu.value.copy(config = danmu.value.config.copy(enabled = enabled))
             },
-            updateConfig = {}, adjustOffset = {}, resetOffset = {}, retry = {}, searchAnime = {},
-            openAnime = {}, selectEpisode = {}, closeSearch = {}, useAutoMatch = {},
+            updateConfig = {}, adjustOffset = {}, resetOffset = {}, retry = {},
+            searchAnime = { keyword ->
+                danmuSearches += keyword
+                danmu.value = danmu.value.copy(search = results.copy(keyword = keyword))
+            },
+            openAnime = {}, selectEpisode = {}, useAutoMatch = {},
+            closeSearch = {
+                danmu.value = danmu.value.copy(search = if (danmu.value.search is DanmuSearch.Episodes) results else DanmuSearch.Idle)
+            },
         )
         compose.mainClock.autoAdvance = false
         try {
@@ -326,6 +402,7 @@ class PlayerOsdTrackSelectionTest {
                         versions = listOf(MediaVersionOption("hd", resolution = "1080p"),
                             MediaVersionOption("uhd", resolution = "4K")),
                         onSelectVersion = { versions += it }, danmu = danmu.value, danmuActions = actions,
+                        danmuSearchPrefill = "测试作品",
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package com.novum.tv.core.image
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -13,6 +14,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrefetchWindowTest {
+    @Test
+    fun prefetchTracksTheLeadingEdgeAndKeepsItsDirectionOnPageChanges() {
+        val direction = PrefetchDirection()
+        assertTrue(direction.indices(IntRange.EMPTY).isEmpty())
+        assertEquals((18..23).toList(), direction.indices(0..17).toList())
+        assertEquals((36..41).toList(), direction.indices(18..35).toList())
+        repeat(2) { assertEquals((11 downTo 6).toList(), direction.indices(12..29).toList()) }
+        assertEquals(listOf(1, 0), direction.indices(2..19).toList())
+        assertTrue(direction.indices(0..17).isEmpty())
+        assertEquals((24..29).toList(), direction.indices(6..23).toList())
+    }
+
     @Test
     fun movingWindowCancelsObsoleteRequestsAndRetainsTheOverlap() = runTest {
         val windows = MutableStateFlow(listOf("a", "b"))
@@ -48,6 +61,51 @@ class PrefetchWindowTest {
         runCurrent()
         assertEquals(listOf("a", "b", "c"), started)
         collector.cancelAndJoin()
+    }
+
+    @Test
+    fun duplicateRowsShareWorkButDifferentSizesAndLaterVisitsRemainIndependent() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val started = mutableListOf<Int>()
+        val loader = Any()
+        val window = MutableStateFlow(listOf("shared"))
+        val collectors = listOf(100, 100, 200).map { size ->
+            backgroundScope.launch {
+                window.collectPrefetchWindow(loader to size) {
+                    started += size
+                    release.await()
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(listOf(100, 200), started)
+        release.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(100, 200), started)
+        collectors.forEach { it.cancelAndJoin() }
+        kotlinx.coroutines.flow.flowOf(listOf("shared")).collectPrefetchWindow(loader to 100) { started += 100 }
+        assertEquals(listOf(100, 200, 100), started)
+    }
+
+    @Test
+    fun cancellingTheOriginalWindowLetsTheRemainingRowFetchTheSameImage() = runTest {
+        val group = Any()
+        val started = mutableListOf<Int>()
+        val collectors = List(3) { row ->
+            backgroundScope.launch {
+                MutableStateFlow(listOf("shared")).collectPrefetchWindow(group) {
+                    started += row
+                    awaitCancellation()
+                }
+            }
+        }
+        runCurrent()
+        assertEquals(listOf(0), started)
+        collectors.last().cancelAndJoin()
+        collectors.first().cancelAndJoin()
+        runCurrent()
+        assertEquals(listOf(0, 1), started)
+        collectors[1].cancelAndJoin()
     }
 
     @Test

@@ -538,6 +538,70 @@ class GridViewModelTest {
     }
 
     @Test
+    fun pressingRetryDuringASilentRefreshRetriesTheFailedFavoritesPageOnce() = runTest {
+        for (refreshFails in listOf(false, true)) {
+            val repository = FakeGridRepository(total = 150)
+            val model = GridViewModel(repository)
+            model.start(GridSource.Favorites())
+            advanceUntilIdle()
+            val firstPage = successItems(model)
+            repository.response = { NovumResult.Failure(NovumError.Network()) }
+            model.loadMore()
+            advanceUntilIdle()
+            val refresh = CompletableDeferred<NovumResult<MediaPage>>()
+            repository.response = { refresh.await() }
+            model.refreshFavorites("item-59")
+            runCurrent()
+            assertTrue(model.loadMoreFailed.value)
+            repeat(2) { model.retryLoadMore() }
+            assertEquals(listOf(0, 60, 0), repository.calls.map { it.startIndex })
+            repository.response = null
+            refresh.complete(if (refreshFails) NovumResult.Failure(NovumError.Network())
+                else NovumResult.Success(MediaPage(firstPage, total = 150)))
+            advanceUntilIdle()
+            assertEquals(listOf(0, 60, 0, 60), repository.calls.map { it.startIndex })
+            assertEquals((0 until 120).map { "item-$it" }, successItems(model).map { it.id })
+            assertEquals(false, model.loadMoreFailed.value)
+        }
+    }
+
+    @Test
+    fun aQueuedFavoritesRetryIsDiscardedWhenThePageDisappearsOrSortingChanges() = runTest {
+        for (sort in listOf(false, true)) {
+            val repository = FakeGridRepository(total = 150)
+            val model = GridViewModel(repository)
+            model.start(GridSource.Favorites())
+            advanceUntilIdle()
+            val first = successItems(model)
+            repository.response = { NovumResult.Failure(NovumError.Network()) }
+            model.loadMore()
+            advanceUntilIdle()
+            val refresh = CompletableDeferred<NovumResult<MediaPage>>()
+            repository.response = { refresh.await() }
+            model.refreshFavorites()
+            runCurrent()
+            model.retryLoadMore()
+            repository.response = null
+            if (sort) model.setSortOption(SortOption.Name)
+            refresh.complete(NovumResult.Success(MediaPage(first.take(45), total = 45)))
+            advanceUntilIdle()
+            assertEquals(if (sort) 60 else 45, successItems(model).size)
+            assertEquals(false, model.loadMoreFailed.value)
+            // 后续同一偏移再次失败仍须等待用户确认。
+            model.refreshFavorites()
+            advanceUntilIdle()
+            repository.response = { NovumResult.Failure(NovumError.Network()) }
+            model.loadMore()
+            advanceUntilIdle()
+            repository.response = null
+            model.refreshFavorites()
+            advanceUntilIdle()
+            assertTrue(model.loadMoreFailed.value)
+            assertEquals(2, repository.calls.count { it.startIndex == 60 })
+        }
+    }
+
+    @Test
     fun favoritesResumeStopsAtTheFailedThirdPageEvenAfterAShallowRefresh() = runTest {
         for (focus in listOf(109, 70, 4)) {
             val repository = FakeGridRepository(total = 300, pageSize = 100)

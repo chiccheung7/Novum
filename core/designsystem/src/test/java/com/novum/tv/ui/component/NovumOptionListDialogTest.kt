@@ -1,5 +1,6 @@
 package com.novum.tv.ui.component
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.InputMode
@@ -38,6 +39,41 @@ import org.robolectric.annotation.GraphicsMode
 class NovumOptionListDialogTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun subtitleDialogFocusIsIndependentOfThePageNavigationOwner() {
+        val navigation = NovumTabNavigationState().apply { scrollOwner = Any() }
+        composeRule.setContent {
+            NovumTheme {
+                CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                    NovumOptionListDialog(
+                        title = "字幕", options = listOf("关闭字幕", "粤语", "繁体", "简体"),
+                        selectedIndex = 3, onSelect = {}, onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("简体").assertIsFocused().assertIsDisplayed()
+            .performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("繁体").assertIsFocused()
+    }
+
+    @Test
+    fun openDialogIsNotRegisteredAsTheHeaderContentTarget() {
+        val navigation = NovumTabNavigationState().apply { active = true }
+        composeRule.setContent {
+            NovumTheme {
+                CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                    NovumOptionListDialog(
+                        title = "版本", options = listOf("1080p", "4K"),
+                        selectedIndex = 1, onSelect = {}, onDismiss = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("4K").assertIsFocused()
+        composeRule.runOnIdle { assertTrue(!navigation.hasCurrentContentTarget()) }
+    }
 
     @Test
     fun selectedRowBeyondFirstScreenScrollsIntoViewAndReceivesFocus() {

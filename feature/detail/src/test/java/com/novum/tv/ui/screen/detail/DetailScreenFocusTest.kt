@@ -79,6 +79,7 @@ import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaTrackOption
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
+import com.novum.tv.model.WatchState
 import com.novum.tv.testing.FakeSettingsRepository
 import com.novum.tv.testing.NoopMediaRepository
 import com.novum.tv.testing.NoopNovumLogger
@@ -728,14 +729,21 @@ class DetailScreenFocusTest {
             override val lifecycle: Lifecycle get() = registry
         }
         var detailCalls = 0
+        var watchCalls = 0
         var positionMs = 0L
         val repository = object : MediaRepository by NoopMediaRepository {
             override suspend fun detail(itemId: String): NovumResult<MediaDetail> {
                 detailCalls++
-                // A progress-only response omits the favorite field. An explicit false on
-                // a later resume means it was removed through another entry point.
-                return NovumResult.Success(series().copy(type = "Movie", resumePositionMs = positionMs,
-                    isFavorite = if (detailCalls == 2) null else false))
+                return NovumResult.Success(series().copy(type = "Movie", resumePositionMs = 0L, isFavorite = false))
+            }
+            override suspend fun watchState(itemId: String): NovumResult<WatchState> {
+                watchCalls++
+                // 首次返回只带进度。再次返回时服务端明确表示已从其他入口取消收藏。
+                return NovumResult.Success(WatchState(
+                    isFavorite = if (watchCalls == 1) null else false,
+                    played = false,
+                    resumePositionMs = positionMs,
+                ))
             }
             override suspend fun setFavorite(itemId: String, favorite: Boolean) = NovumResult.Success(favorite)
         }
@@ -762,7 +770,10 @@ class DetailScreenFocusTest {
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("已收藏").assertIsFocused()
-        composeRule.runOnIdle { assertEquals("首次进入和普通重组均不重复请求", 1, detailCalls) }
+        composeRule.runOnIdle {
+            assertEquals("首次进入和普通重组均不重复请求", 1, detailCalls)
+            assertEquals(0, watchCalls)
+        }
 
         composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
         composeRule.runOnIdle {
@@ -773,11 +784,17 @@ class DetailScreenFocusTest {
 
         composeRule.onNodeWithText("继续播放").assertExists()
         composeRule.onNodeWithContentDescription("已收藏").assertIsFocused()
-        composeRule.runOnIdle { assertEquals(2, detailCalls) }
+        composeRule.runOnIdle {
+            assertEquals(1, detailCalls)
+            assertEquals(1, watchCalls)
+        }
         composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
         composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
         composeRule.onNodeWithContentDescription("收藏").assertIsFocused()
-        composeRule.runOnIdle { assertEquals(3, detailCalls) }
+        composeRule.runOnIdle {
+            assertEquals(1, detailCalls)
+            assertEquals(2, watchCalls)
+        }
     }
 
     @Test

@@ -29,6 +29,7 @@ class ProviderMediaRepository @Inject constructor(
         ascending: Boolean, filters: String?, searchTerm: String?, includeItemTypes: String?) =
         item(parentId) { it.items(parentId, startIndex, limit, sortBy, ascending, filters, searchTerm, includeItemTypes) }
     override suspend fun detail(itemId: String) = item(itemId) { it.detail(itemId) }
+    override suspend fun watchState(itemId: String) = item(itemId) { it.watchState(itemId) }
     override suspend fun personWorks(personId: String) = item(personId) { it.personWorks(personId) }
     override suspend fun resumeLogo(item: HomeEntry) = target.resumeLogo(item)
     override suspend fun searchPersons(query: String, limit: Int) = target.searchPersons(query, limit)

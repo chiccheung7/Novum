@@ -263,6 +263,7 @@ class UhdRepositoriesTest {
         } }
         val repository = fixture.media()
         val detail = (repository.detail(UhdMediaId.encode("episode", "episode-raw")) as NovumResult.Success).value
+        assertEquals("Title", detail.seriesTitle)
         assertEquals("Series", detail.seriesId?.let { if (UhdMediaId.decode(it)?.kind == "tv") "Series" else null })
         assertEquals("series-raw", UhdMediaId.decode(detail.seriesId!!)?.rawId)
         assertEquals(0, detail.seasonIndex)
@@ -423,6 +424,29 @@ class UhdRepositoriesTest {
         assertFalse(paths.any { it.endsWith("/playback/stopped") })
     }
 
+    @Test fun returningToNativeDetailSkipsAssetsAndCreditsForEveryMediaKind() = runBlocking {
+        val fixture = Fixture { request -> when {
+            request.url.encodedPath.endsWith("/episodes/ep") ->
+                """{"episode":{"user_state":{"played":false,"position_ms":12000,"favorite":true}}}"""
+            request.url.encodedPath.endsWith("/movies/movie") ->
+                """{"user_state":{"played":true,"position_ms":12000}}"""
+            request.url.encodedPath.endsWith("/tv/series") -> """{"user_state":{"favorite":false}}"""
+            else -> error("Unexpected refresh request")
+        } }
+        val repo = fixture.provider()
+        val episode = (repo.watchState(UhdMediaId.encode("episode", "ep")) as NovumResult.Success).value
+        assertEquals(12_000L, episode.resumePositionMs)
+        assertEquals(true, episode.isFavorite)
+        val movie = (repo.watchState(UhdMediaId.encode("movie", "movie")) as NovumResult.Success).value
+        assertTrue(movie.played)
+        assertEquals(0L, movie.resumePositionMs)
+        assertNull(movie.isFavorite)
+        val series = (repo.watchState(UhdMediaId.encode("tv", "series")) as NovumResult.Success).value
+        assertEquals(false, series.isFavorite)
+        assertTrue(repo.watchState("emby-id") is NovumResult.Failure)
+        assertEquals(3, fixture.requests.size)
+    }
+
     @Test fun nativeWatchReadsWaitForQueuedStopAndFinishReports() = runBlocking {
         for (finished in listOf(false, true)) {
             val position = AtomicLong(1_000L)
@@ -446,6 +470,7 @@ class UhdRepositoriesTest {
                 else reporter.reportStopped(item, 7_000L, plan.method, plan.playSessionId)
             }
             val read = async(start = CoroutineStart.UNDISPATCHED) { media.detail(item) }
+            val watch = async(start = CoroutineStart.UNDISPATCHED) { media.watchState(item) }
             val home = async(start = CoroutineStart.UNDISPATCHED) { media.feed() }
             try {
                 withTimeout(5_000L) {
@@ -454,6 +479,7 @@ class UhdRepositoriesTest {
                 }
                 assertFalse(report.isCompleted)
                 assertFalse("A queued native report owns the read barrier before IO starts", read.isCompleted)
+                assertFalse(watch.isCompleted)
                 assertFalse("Home's native watch-state read shares the same report barrier", home.isCompleted)
                 assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/movies/movie-raw") })
                 assertFalse(fixture.requests.any { it.url.encodedPath.endsWith("/me/playback-states") })
@@ -463,6 +489,9 @@ class UhdRepositoriesTest {
             report.await()
             val detail = (read.await() as NovumResult.Success).value
             assertTrue(home.await() is NovumResult.Success)
+            val refreshed = (watch.await() as NovumResult.Success).value
+            assertEquals(detail.played, refreshed.played)
+            assertEquals(detail.resumePositionMs, refreshed.resumePositionMs)
             assertEquals(finished, detail.played)
             assertEquals(if (finished) 0L else 7_000L, detail.resumePositionMs)
             val paths = fixture.requests.map { it.url.encodedPath }

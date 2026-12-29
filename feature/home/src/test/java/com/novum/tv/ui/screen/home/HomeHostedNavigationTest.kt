@@ -15,6 +15,7 @@ import coil3.request.SuccessResult
 import androidx.compose.foundation.lazy.LazyListState
 import kotlinx.coroutines.runBlocking
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
@@ -63,6 +64,34 @@ class HomeHostedNavigationTest {
 
     @Test
     fun initialFocusCanMoveBetweenHeaderHeroAndContent() = verifyHomeNavigation("首页推荐作品")
+
+    @Test
+    fun movingUpFromEarlyResumeRevealsTheWholeLateHero() {
+        val full = fixture("迟到的推荐")
+        val feed = mutableStateOf(full.copy(hero = emptyList(), latest = emptyList()))
+        val listState = LazyListState()
+        composeRule.setContent {
+            NovumTheme {
+                HomeNavigationFixture {
+                    HomeContent(
+                        feed = feed.value, onOpenDetail = {}, onPlay = {},
+                        onOpenLibrary = { _, _ -> }, listState = listState,
+                    )
+                }
+            }
+        }
+        val resume = composeRule.onNodeWithContentDescription("继续观看作品")
+        resume.assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { feed.value = full }
+        resume.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("立即播放").assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+        composeRule.onNodeWithText("迟到的推荐").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("首页").assertIsDisplayed()
+    }
 
     @Test
     fun twoLineTitleLeavesTheHeaderAccessible() =

@@ -8,13 +8,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,24 +42,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
 import com.novum.tv.R
 import com.novum.tv.model.MediaItem
-import com.novum.tv.core.image.collectPrefetchWindow
+import com.novum.tv.core.image.PrefetchDirection
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
-import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -107,9 +101,10 @@ fun PosterGrid(
     // Only mounted cells own requesters. Scrolling through a large library must not
     // retain one for every poster ever visited. Resolve repeat targets after layout.
     val itemFocus = remember { LazyItemFocus() }
+    val focusManager = LocalFocusManager.current
     val navigationScope = rememberCoroutineScope()
     var navigationJob by remember { mutableStateOf<Job?>(null) }
-    var pendingNavigationIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingNavigation by remember { mutableStateOf<GridFocusTarget?>(null) }
     // NavHost saves the viewport, but a search field's initial-focus request can
     // replace the grid's restored focus. Keep the clicked card and viewport until
     // this destination resumes, after the incoming page's initial composition.
@@ -150,7 +145,7 @@ fun PosterGrid(
             // the requested exit even if that focus reveal changed the offset.
             returnedToTopAfterBack = true
             navigationJob?.cancel()
-            pendingNavigationIndex = null
+            pendingNavigation = null
             navigationScope.launch {
                 gridState.animateScrollToItem(0)
                 withFrameNanos { }
@@ -239,46 +234,34 @@ fun PosterGrid(
             }
     }
 
-    // 向可见区后方预取图片，将网络与解码移出滚动关键路径。
-    // 预取使用与显示一致的 cardRequestSize，确保 Coil 内存缓存键匹配。
-    // 仅保留当前预取窗口，避免已完成的 Deferred<ImageResult> 长期持有解码图片。
     val context = LocalContext.current
     val density = LocalDensity.current
-    // 预取尺寸必须与显示解码键一致；列数和显示端一样按可用宽度计算。
-    val viewportWidthPx by remember(gridState) { derivedStateOf { gridState.layoutInfo.viewportSize.width } }
-    val gridWidthPx = viewportWidthPx.takeIf { it > 0 }
-        ?: LocalWindowInfo.current.containerSize.width
-    val safePx = with(density) { contentHorizontalPadding.toPx() }
-    val gapPx = with(density) { COLUMN_GAP.toPx() }
-    val minCardPx = with(density) { MIN_POSTER_WIDTH.toPx() }
-    val prefetchSize = remember(density, gridWidthPx, safePx, gapPx, minCardPx) {
-        val contentPx = gridWidthPx - safePx * 2
-        val columns = posterColumnCount(contentPx, minCardPx, gapPx)
-        val cardPx = ((contentPx - gapPx * (columns - 1)) / columns)
-            .roundToInt().coerceAtLeast(1)
-        IntSize(cardPx, (cardPx / POSTER_ASPECT).roundToInt())
-    }
-    LaunchedEffect(prefetchSize, headerOffset, context) {
-        val loader = SingletonImageLoader.get(context)
-        snapshotFlow {
-            // Only a row boundary or a new page changes the lookup window, not each scroll pixel.
-            ((gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) - headerOffset) to latestItems
-        }.map { (last, entries) ->
-            if (last < 0) emptyList() else ((last + 1)..(last + PREFETCH_AHEAD))
-                .mapNotNull { entries.getOrNull(it)?.imageUrl?.takeIf(String::isNotBlank) }
-                .distinct()
-        }.distinctUntilChanged().collectPrefetchWindow { url ->
-            loader.execute(ImageRequest.Builder(context)
-                .data(url).size(prefetchSize.width, prefetchSize.height).build())
-        }
-    }
-
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         // 内容区宽决定列数；卡宽、间距与首页和骨架网格共用尺寸令牌。
         val contentWidth = maxWidth - contentHorizontalPadding * 2
         val columns = posterColumnCount(contentWidth.value)
         // 卡宽按内容区宽减去列间距后均分，保证网格左右边缘与页头对齐。
         val cardWidth = mediaCardWidth(contentWidth)
+        // 直接使用实际卡宽，避免首帧按窗口宽度预取后又以网格宽度重新解码。
+        val prefetchSize = cardRequestSize(cardWidth, POSTER_ASPECT, density)
+        LaunchedEffect(prefetchSize, headerOffset, context) {
+            val direction = PrefetchDirection()
+            snapshotFlow {
+                val cells = gridState.layoutInfo.visibleItemsInfo
+                val entries = latestItems
+                val visible = if (cells.isEmpty()) IntRange.EMPTY else {
+                    val first = (cells.first().index - headerOffset).coerceAtLeast(0)
+                    val last = (cells.last().index - headerOffset).coerceAtMost(entries.lastIndex)
+                    first..last
+                }
+                visible to entries
+            }.map { (visible, entries) ->
+                direction.indices(visible).mapNotNull { index ->
+                    entries.getOrNull(index)?.imageUrl?.takeIf(String::isNotBlank)
+                }.distinct()
+            }.prefetchImages(context, prefetchSize)
+        }
+
         // 卡高 = 2:3 海报高 + 文字区（标题/元数据）；出血按实际卡尺寸反推
         val captionHeight = density.mediaCardCaptionHeight()
         val cardHeight = cardWidth / POSTER_ASPECT + captionHeight
@@ -320,78 +303,44 @@ fun PosterGrid(
                     // 点按交给系统，长按按逻辑行列移动，防止焦点追不上滚动。
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key in directionKeys) {
-                            if (event.nativeKeyEvent.repeatCount > 0) {
+                            // 松开后立即反向点按时，上一批长按的目标可能还没布局。
+                            val queued = pendingNavigation?.takeIf { navigationJob?.isActive == true }
+                            if (event.nativeKeyEvent.repeatCount > 0 || queued != null) {
                                 NovumFastNav.poke()
-                                // Once a key is repeating, do not leave focus movement to
-                                // LazyGrid's animated bring-into-view. Its animation can lag
-                                // behind the native repeat stream, leaving the focused card
-                                // outside the viewport (and, after a reversal, no focused node
-                                // at all). Advance one logical grid cell and restore focus
-                                // after composing the target.
-                                // Native repeats can arrive before the next layout/frame.
-                                // Advance from the queued destination so none of those steps
-                                // are lost while focus is still on the previous card.
-                                val currentLayoutIndex = if (navigationJob?.isActive == true) {
-                                    pendingNavigationIndex ?: focusedIndex
-                                } else focusedIndex
+                                // 连按可能快于 LazyGrid 自动滚动，从待显示的目标继续算下一步。
+                                val currentLayoutIndex = queued?.layoutIndex ?: focusedIndex
                                 val currentContentIndex = currentLayoutIndex - headerOffset
-                                if (currentContentIndex < 0 ||
-                                    event.key == Key.DirectionUp && header != null && currentContentIndex < columns ||
-                                    event.key == Key.DirectionDown && onRetryLoadMore != null &&
+                                if (currentContentIndex < 0) return@onPreviewKeyEvent false
+                                val vertical = when (event.key) {
+                                    Key.DirectionUp -> FocusDirection.Up
+                                    Key.DirectionDown -> FocusDirection.Down
+                                    else -> null
+                                }
+                                if (queued?.exit != null && vertical != null) {
+                                    // 跨到整行控件后反向，第一步回到刚离开的海报。
+                                    if (vertical != queued.exit) pendingNavigation = queued.copy(exit = null)
+                                    return@onPreviewKeyEvent true
+                                }
+                                val leavingPosters = when (vertical) {
+                                    FocusDirection.Up -> header != null && currentContentIndex < columns
+                                    FocusDirection.Down -> onRetryLoadMore != null &&
                                         currentContentIndex / columns == items.lastIndex / columns
-                                ) {
-                                    // Header and retry controls occupy separate full-width rows.
-                                    navigationJob?.cancel()
-                                    pendingNavigationIndex = null
-                                    return@onPreviewKeyEvent false
+                                    else -> false
                                 }
-                                val targetContentIndex = when (event.key) {
-                                    Key.DirectionUp -> currentContentIndex - columns
-                                    Key.DirectionDown -> {
-                                        // A short final row still has a reachable nearest column. At its
-                                        // bottom edge, holding Down must not walk sideways to the last item.
-                                        if (currentContentIndex / columns < items.lastIndex / columns) {
-                                            minOf(currentContentIndex + columns, items.lastIndex)
-                                        } else currentContentIndex
-                                    }
-                                    Key.DirectionLeft ->
-                                        if (currentContentIndex >= 0 && currentContentIndex % columns > 0) {
-                                            currentContentIndex - 1
-                                        } else {
-                                            currentContentIndex
-                                        }
-                                    else -> // DirectionRight
-                                        if (currentContentIndex >= 0 && currentContentIndex % columns < columns - 1) {
-                                            currentContentIndex + 1
-                                        } else {
-                                            currentContentIndex
-                                        }
+                                if (leavingPosters) {
+                                    // 已停在边缘时交由系统移焦。否则等目标卡片挂载，再从该卡移到控件。
+                                    if (queued == null) return@onPreviewKeyEvent false
+                                    pendingNavigation = queued.copy(exit = vertical)
+                                    return@onPreviewKeyEvent true
                                 }
-                                if (currentContentIndex >= 0 &&
-                                    targetContentIndex in items.indices &&
-                                    targetContentIndex != currentContentIndex
-                                ) {
-                                    val targetLayoutIndex = targetContentIndex + headerOffset
-                                    val targetId = items[targetContentIndex].id
-                                    navigationJob?.cancel()
-                                    pendingNavigationIndex = targetLayoutIndex
+                                val targetContentIndex = nextPosterIndex(currentContentIndex, event.key, columns, items.lastIndex)
+                                if (targetContentIndex in items.indices && targetContentIndex != currentContentIndex) {
+                                    pendingNavigation = GridFocusTarget(targetContentIndex + headerOffset, items[targetContentIndex].id)
                                     onCardTargeted?.invoke(targetContentIndex)
-                                    navigationJob = navigationScope.launch {
-                                        // Keep a fully visible row in place. Unconditionally
-                                        // scrolling to it snaps the header away on a horizontal
-                                        // repeat, even though no viewport movement was needed.
-                                        val layout = gridState.layoutInfo
-                                        val target = layout.visibleItemsInfo.firstOrNull {
-                                            it.index == targetLayoutIndex
-                                        }
-                                        if (target == null || target.offset.y < layout.viewportStartOffset ||
-                                            target.offset.y + target.size.height > layout.viewportEndOffset
-                                        ) {
-                                            gridState.scrollToItem(targetLayoutIndex)
-                                        }
-                                        repeat(5) {
-                                            withFrameNanos { }
-                                            if (itemFocus.requestFocus(targetId)) return@launch
+                                    if (navigationJob?.isActive != true) {
+                                        navigationJob = navigationScope.launch {
+                                            gridState.focusQueuedPoster(itemFocus) { pendingNavigation }
+                                                ?.let { focusManager.moveFocus(it) }
                                         }
                                     }
                                 }
@@ -401,7 +350,7 @@ fun PosterGrid(
                                 return@onPreviewKeyEvent true
                             } else {
                                 navigationJob?.cancel()
-                                pendingNavigationIndex = null
+                                pendingNavigation = null
                                 NovumFastNav.onNavKeyDown()
                             }
                         }
@@ -440,7 +389,7 @@ fun PosterGrid(
                         imageUrl = item.imageUrl,
                         onClick = {
                             navigationJob?.cancel()
-                            pendingNavigationIndex = null
+                            pendingNavigation = null
                             returnItemId = item.id
                             returnContentIndex = index
                             returnFirstVisibleIndex = gridState.firstVisibleItemIndex
@@ -471,7 +420,6 @@ fun PosterGrid(
                 }
                 if (onRetryLoadMore != null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        val focusManager = LocalFocusManager.current
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             NovumButton(onClick = {
                                 // Return focus before the retry removes its own button.
@@ -488,8 +436,41 @@ fun PosterGrid(
     }
 }
 
-/** 2:3 海报的目标宽度。 */
-private val MIN_POSTER_WIDTH = NovumDimens.PosterCardWidth
+private data class GridFocusTarget(val layoutIndex: Int, val id: String, val exit: FocusDirection? = null)
+
+/** 进入不足一行的末行时取最近列，到底后再按下键不横移。 */
+private fun nextPosterIndex(current: Int, key: Key, columns: Int, last: Int): Int = when (key) {
+    Key.DirectionUp -> current - columns
+    Key.DirectionDown -> if (current / columns < last / columns) minOf(current + columns, last) else current
+    Key.DirectionLeft -> if (current % columns > 0) current - 1 else current
+    Key.DirectionRight -> if (current % columns < columns - 1) current + 1 else current
+    else -> current
+}
+
+/** 每个按键都更新逻辑目标。同一帧只滚动到最后一个目标，避免反复触发布局。 */
+private suspend fun LazyGridState.focusQueuedPoster(focus: LazyItemFocus, pending: () -> GridFocusTarget?): FocusDirection? {
+    var requested: GridFocusTarget? = null
+    var attempts = 0
+    while (true) {
+        withFrameNanos { }
+        val target = pending() ?: return null
+        if (requested != target) {
+            requested = target
+            attempts = 0
+            val layout = layoutInfo
+            val cell = layout.visibleItemsInfo.firstOrNull { it.index == target.layoutIndex }
+            // 已完整显示的横向目标不需要滚动，保留上方标题的位置。
+            if (cell == null || cell.offset.y < layout.viewportStartOffset ||
+                cell.offset.y + cell.size.height > layout.viewportEndOffset
+            ) {
+                scrollToItem(target.layoutIndex)
+                if (pending() != target) continue
+            }
+        }
+        if (focus.requestFocus(target.id)) return target.exit
+        if (++attempts == 5) return null
+    }
+}
 
 /** 按内容宽和海报目标宽度计算列数，接受相同单位（dp 或 px）。 */
 internal fun posterColumnCount(
@@ -508,7 +489,3 @@ private val ROW_GAP = NovumDimens.CardGap
 
 /** 距离末尾多少项时开始预加载。 */
 private const val PRELOAD_DISTANCE = 12
-
-/** 方向性预取张数：可见区间向后多取 6 张（与 NovumRow 同口径）。 */
-private const val PREFETCH_AHEAD = 6
-

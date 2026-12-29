@@ -11,8 +11,9 @@ import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.MediaPage
 import com.novum.tv.model.MediaVersionOption
 import com.novum.tv.model.Season
+import com.novum.tv.model.WatchState
 
-/** 每次加载可在主线程回调一次非空首屏，包含已合并的续播行。返回值仍为完整首页或最终错误。 */
+/** 每次加载可在主线程回调一次非空首屏，推荐较慢时可只包含已合并的续播行。返回值仍为完整首页或最终错误。 */
 interface ProgressiveHomeFeed : MediaRepository {
     suspend fun feedWithPreview(onPreview: suspend (HomeFeed) -> Unit): NovumResult<HomeFeed>
 }
@@ -65,6 +66,11 @@ interface MediaRepository {
      * @param itemId 条目 id。
      */
     suspend fun detail(itemId: String): NovumResult<MediaDetail>
+
+    /** 与详情读取使用相同的播放上报顺序。支持单独读取观看状态的服务可省去关联请求。 */
+    suspend fun watchState(itemId: String): NovumResult<WatchState> = detail(itemId).map {
+        WatchState(it.isFavorite, it.played, it.resumePositionMs, it.childCount, it.unplayedCount)
+    }
 
     /**
      * 读取人物的全部作品（详情页演职员头像点击 → 人物作品页）。

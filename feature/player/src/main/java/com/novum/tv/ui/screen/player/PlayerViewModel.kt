@@ -9,16 +9,21 @@ import com.novum.tv.core.capability.CapabilityProvider
 import com.novum.tv.core.cast.CastSession
 import com.novum.tv.core.data.di.ApplicationScope
 import com.novum.tv.core.designsystem.R
+import com.novum.tv.core.dispatcher.DispatcherProvider
 import com.novum.tv.core.error.NovumError
 import com.novum.tv.core.log.NovumLogger
 import com.novum.tv.core.result.NovumResult
 import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.core.state.UiState
 import com.novum.tv.data.repository.DanmuRepository
+import com.novum.tv.data.repository.DanmuTarget
+import com.novum.tv.data.repository.displayTitle
+import com.novum.tv.data.repository.resolveDanmu
 import com.novum.tv.data.repository.ItemPlaybackPrefsStore
 import com.novum.tv.data.repository.MediaRepository
 import com.novum.tv.data.repository.PlaybackRepository
 import com.novum.tv.data.remote.emby.SessionHolder
+import com.novum.tv.data.session.ServiceKind
 import com.novum.tv.data.settings.AppSettings
 import com.novum.tv.data.settings.SettingsRepository
 import com.novum.tv.data.settings.DEFAULT_SEEK_BACK_STEP_SECONDS
@@ -56,6 +61,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** 换集弹窗需要同时拿到版本和记忆，不能等待下一帧重组后才设置首焦。 */
 internal data class EpisodeVersionChoice(val episode: Episode, val rememberedSourceId: String?)
@@ -165,6 +171,7 @@ class PlayerViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
     @ApplicationScope private val appScope: CoroutineScope,
     savedStateHandle: SavedStateHandle,
+    private val dispatchers: DispatcherProvider,
 ) : ViewModel() {
 
     /** 当前播放条目 id（剧集为具体分集）。 */
@@ -221,6 +228,12 @@ class PlayerViewModel @Inject constructor(
     /** 手动选定/记忆的弹幕分集（null = 自动匹配）。 */
     private var danmuEpisodeId: String? = null
     private var danmuSelectionAdopted = false
+    private val danmuOwner = sessionHolder.capture()
+    private var danmuTarget: DanmuTarget? = null
+    private var danmuSeason: ItemPlaybackPrefsStore.DanmuSeason? = null
+    private var danmuSource: String? = null
+    private var danmuSourceAdopted = false
+    private var danmuResults: DanmuSearch.Results? = null
 
     /** 手动搜索任务（与弹幕加载任务分开取消，互不干扰）。 */
     private var danmuSearchJob: Job? = null
@@ -441,43 +454,51 @@ class PlayerViewModel @Inject constructor(
 
     // ---- 弹幕（UHDNOW 原生能力；非 UHD 服务器在鉴权处失败并静默降级）----
 
-    /**
-     * 启动弹幕加载：手动记忆的分集 > 资源文件名自动匹配 > 提示手动搜索。
-     *
-     * @param fileName 当前版本的资源文件名（可能为 null：服务端未下发 Path/Name）。
-     * @param manualEpisodeId 手动选定过的分集 id。
-     */
+    /** 本集手选优先，随后检查同季来源、文件名候选和按剧名搜索的分集。 */
     private fun startDanmu(fileName: String?, manualEpisodeId: String?) {
         danmuJob?.cancel()
-        if (!_state.value.danmu.config.enabled) return
-        _state.update { it.copy(danmu = it.danmu.copy(comments = emptyList())) }
-        when {
-            manualEpisodeId != null -> danmuJob = viewModelScope.launch {
+        if (!_state.value.danmu.config.enabled || isExternalCast) return
+        _state.update { it.copy(danmu = it.danmu.copy(comments = emptyList(),
+            canResetMatch = manualEpisodeId != null || danmuSource != null)) }
+        danmuJob = viewModelScope.launch {
+            if (manualEpisodeId != null) {
                 loadDanmuComments(manualEpisodeId, manual = true)
+                return@launch
             }
-
-            fileName != null -> danmuJob = viewModelScope.launch {
-                _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Matching)) }
-                val matched = danmuRepository.match(fileName)
+            _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Matching)) }
+            val season = danmuSeason
+            if (!danmuSourceAdopted && season != null) {
+                val saved = runCatchingSuspend { playbackPrefs.danmuSource(season) }.getOrNull()
                 currentCoroutineContext().ensureActive()
-                when (matched) {
-                    is NovumResult.Success -> {
-                        val match = matched.value
-                        if (match == null) {
-                            _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Unmatched)) }
-                        } else {
-                            loadDanmuComments(match.episodeId, manual = false, match.title)
-                        }
-                    }
-
-                    is NovumResult.Failure -> _state.update {
-                        it.copy(danmu = it.danmu.copy(load = DanmuLoad.Failed(matched.error)))
-                    }
+                danmuSource = saved
+                danmuSourceAdopted = true
+                _state.update { it.copy(danmu = it.danmu.copy(canResetMatch = saved != null)) }
+            }
+            // 个别分集详情没有剧名，复用已经发出的剧集请求，不影响播放计划或手动选择。
+            if (danmuTarget != null && danmuTarget?.series.isNullOrBlank() && danmuOwner.serviceKind == ServiceKind.UhdNow) {
+                seriesDecorationJob?.join()
+            }
+            if (sessionHolder.capture() !== danmuOwner) return@launch
+            val target = danmuTarget
+            val source = danmuSource
+            val result = withContext(dispatchers.default) {
+                danmuRepository.resolveDanmu(fileName, target, source, danmuOwner.serviceKind == ServiceKind.UhdNow) {
+                    sessionHolder.capture() === danmuOwner
                 }
             }
-
-            // 没有文件名锚点：自动匹配无从下手，直接提示手动搜索
-            else -> _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Unmatched)) }
+            currentCoroutineContext().ensureActive()
+            if (sessionHolder.capture() !== danmuOwner) return@launch
+            when (result) {
+                is NovumResult.Failure -> _state.update {
+                    it.copy(danmu = it.danmu.copy(load = DanmuLoad.Failed(result.error)))
+                }
+                is NovumResult.Success -> {
+                    val episode = result.value
+                    if (episode == null) {
+                        _state.update { it.copy(danmu = it.danmu.copy(load = DanmuLoad.Unmatched)) }
+                    } else loadDanmuComments(episode.episodeId, manual = false, episode.displayTitle())
+                }
+            }
         }
     }
 
@@ -486,6 +507,7 @@ class PlayerViewModel @Inject constructor(
         danmuJob = null
         danmuSearchJob?.cancel()
         danmuSearchJob = null
+        danmuResults = null
         _state.update {
             it.copy(
                 danmu = it.danmu.copy(
@@ -607,6 +629,7 @@ class PlayerViewModel @Inject constructor(
         if (danmuSearchJob?.isActive == true && danmuSearchRequest == request) return
         danmuSearchJob?.cancel()
         danmuSearchRequest = request
+        danmuResults = null
         danmuSearchJob = viewModelScope.launch {
             _state.update { it.copy(danmu = it.danmu.copy(search = DanmuSearch.Searching)) }
             val result = danmuRepository.searchAnime(trimmed)
@@ -631,14 +654,23 @@ class PlayerViewModel @Inject constructor(
         val request = "episodes" to anime.bangumiId
         if (danmuSearchJob?.isActive == true && danmuSearchRequest == request) return
         danmuSearchJob?.cancel()
+        val results = _state.value.danmu.search as? DanmuSearch.Results
+        if (results != null) danmuResults = results.copy(initialIndex = results.animes.indexOf(anime).coerceAtLeast(0))
         danmuSearchRequest = request
         danmuSearchJob = viewModelScope.launch {
             _state.update { it.copy(danmu = it.danmu.copy(search = DanmuSearch.Searching)) }
             val result = danmuRepository.episodes(anime.bangumiId)
             currentCoroutineContext().ensureActive()
             when (result) {
-                is NovumResult.Success -> _state.update { state ->
-                    state.copy(danmu = state.danmu.copy(search = DanmuSearch.Episodes(anime, result.value)))
+                is NovumResult.Success -> {
+                    val rows = result.value
+                    val target = danmuTarget
+                    val numbered = withContext(dispatchers.default) { target?.episodeIndex(rows) }
+                    val active = danmuEpisodeId ?: (_state.value.danmu.load as? DanmuLoad.Loaded)?.episodeId
+                    val selected = rows.indexOfFirst { it.episodeId == active }.takeIf { it >= 0 }
+                    val page = DanmuSearch.Episodes(anime, rows, selected ?: numbered ?: 0,
+                        numbered?.takeIf { target?.sourceCompatible(anime) == true })
+                    _state.update { it.copy(danmu = it.danmu.copy(search = page)) }
                 }
 
                 is NovumResult.Failure -> _state.update { state ->
@@ -648,45 +680,46 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /**
-     * 选定手动匹配的分集：拉取弹幕并按条目记忆（下次播放同一集直接恢复）。
-     */
+    /** 本集始终尊重手选。只有编号与正片一一对应时，才在同季复用来源。 */
     fun selectDanmuEpisode(episode: DanmuEpisode) {
-        danmuSearchJob?.cancel()
-        danmuSearchJob = null
-        danmuEpisodeId = episode.episodeId
-        danmuSelectionAdopted = true
-        _state.update { it.copy(rememberedPrefs =
-            (it.rememberedPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId)).copy(danmuEpisodeId = episode.episodeId)) }
-        viewModelScope.launch {
-            runCatchingSuspend { playbackPrefs.update(itemId = itemId, danmuEpisodeId = episode.episodeId) }
-                .onFailure { logger.w(TAG, "弹幕分集记忆写入失败", it) }
-        }
-        _state.update { it.copy(danmu = it.danmu.copy(search = DanmuSearch.Idle)) }
+        val page = _state.value.danmu.search as? DanmuSearch.Episodes
+        val reusable = page?.reusableIndex?.let { page.episodes.getOrNull(it) } == episode
+        rememberDanmuSelection(episode.episodeId, if (reusable) page.anime.bangumiId else null)
         danmuJob?.cancel()
-        danmuJob = viewModelScope.launch { loadDanmuComments(episode.episodeId, manual = true, episode.title) }
+        danmuJob = viewModelScope.launch { loadDanmuComments(episode.episodeId, manual = true, episode.displayTitle()) }
     }
 
-    /** 退出手动搜索（不改变当前匹配）。 */
+    private fun rememberDanmuSelection(episodeId: String?, source: String?) {
+        dismissDanmuSearch()
+        danmuEpisodeId = episodeId
+        danmuSelectionAdopted = true
+        danmuSource = source
+        danmuSourceAdopted = true
+        _state.update { it.copy(
+            rememberedPrefs = (it.rememberedPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId)).copy(danmuEpisodeId = episodeId),
+            danmu = it.danmu.copy(canResetMatch = episodeId != null),
+        ) }
+        val season = danmuSeason
+        persistManualSelection { playbackPrefs.saveDanmuSelection(itemId, episodeId, season, source, markerOwner) }
+    }
+
+    fun dismissDanmuSearch() {
+        danmuResults = null
+        closeDanmuSearch()
+    }
+
+    /** 分集页退回已取得的搜索结果，再退回搜索表单。 */
     fun closeDanmuSearch() {
         danmuSearchJob?.cancel()
         danmuSearchJob = null
-        _state.update { it.copy(danmu = it.danmu.copy(search = DanmuSearch.Idle)) }
+        val previous = danmuResults ?: DanmuSearch.Idle
+        danmuResults = null
+        _state.update { it.copy(danmu = it.danmu.copy(search = previous)) }
     }
 
-    /** 恢复自动匹配：清除手动分集记忆并重新按文件名匹配。 */
+    /** 恢复自动匹配时清除本集手选和本季来源。 */
     fun useDanmuAutoMatch() {
-        danmuSearchJob?.cancel()
-        danmuSearchJob = null
-        danmuEpisodeId = null
-        danmuSelectionAdopted = true
-        _state.update { it.copy(rememberedPrefs =
-            (it.rememberedPrefs ?: ItemPlaybackPrefsStore.ItemPrefs(itemId)).copy(danmuEpisodeId = null)) }
-        viewModelScope.launch {
-            runCatchingSuspend { playbackPrefs.update(itemId = itemId, clearDanmuEpisodeId = true) }
-                .onFailure { logger.w(TAG, "弹幕分集记忆清除失败", it) }
-        }
-        _state.update { it.copy(danmu = it.danmu.copy(search = DanmuSearch.Idle)) }
+        rememberDanmuSelection(null, null)
         startDanmu(planFileName, null)
     }
 
@@ -888,7 +921,7 @@ class PlayerViewModel @Inject constructor(
                     danmuEnabledAdopted = true
                     danmuConfigAdopted = true
                     danmuOffsetAdopted = true
-                    // 弹幕跟随新计划启动：手动记忆的分集 > 文件名自动匹配
+                    // 在计划就绪后独立匹配弹幕，不阻塞视频起播。
                     startDanmu(result.value.fileName, remembered.danmuEpisodeId)
                 }
 
@@ -903,8 +936,11 @@ class PlayerViewModel @Inject constructor(
     private fun loadItemMetadata(detail: MediaDetail?) {
         episodeListJob?.cancel()
         seriesDecorationJob?.cancel()
+        val episode = detail?.takeIf { it.type == "Episode" }
+        danmuTarget = episode?.index?.takeIf { it > 0 }?.let { DanmuTarget(episode.seriesTitle, episode.seasonIndex, it) }
+        danmuSeason = playbackPrefs.danmuSeason(episode?.seriesId, episode?.seasonIndex, markerOwner)
         _state.update { it.copy(
-            title = detail?.title.orEmpty(), logoUrl = detail?.logoUrl,
+            title = episode?.seriesTitle ?: detail?.title.orEmpty(), logoUrl = detail?.logoUrl,
             artworkUrl = detail?.backdropUrl,
             episodeTitle = detail?.takeIf { it.type == "Episode" }?.let {
                 drawerEpisodeLabel(it.seasonIndex ?: 1, it.index ?: 1, it.title)
@@ -917,6 +953,7 @@ class PlayerViewModel @Inject constructor(
             val series = (runCatchingSuspend { media.detail(seriesId) }.getOrNull() as? NovumResult.Success)?.value
                 ?: return@launch
             currentCoroutineContext().ensureActive()
+            if (danmuTarget?.series.isNullOrBlank()) danmuTarget = danmuTarget?.copy(series = series.title)
             _state.update { it.copy(
                 title = series.title, logoUrl = series.logoUrl ?: detail.logoUrl,
                 artworkUrl = series.backdropUrl ?: detail.backdropUrl,
@@ -1051,7 +1088,7 @@ class PlayerViewModel @Inject constructor(
      * @param enabled 是否开启直通。
      * @param resumeAtMs 切换前的播放位置，重载后从此处继续。
      */
-    fun setAudioPassthrough(enabled: Boolean, resumeAtMs: Long) {
+    fun setAudioPassthrough(enabled: Boolean, resumeAtMs: Long, currentPositionMs: (() -> Long?)? = null) {
         if (_state.value.changingStream) return
         val request = ++playbackRequestRevision
         audioPassthroughAdopted = true
@@ -1066,7 +1103,7 @@ class PlayerViewModel @Inject constructor(
             if (request != playbackRequestRevision) return@launch
             val previous = _state.value.data
             if (previous == null) load(startOverrideMs = resumeAtMs)
-            else retryPlayback(resumeAtMs, previous)
+            else retryPlayback(resumeAtMs, previous, currentPositionMs = currentPositionMs)
         }
     }
 
@@ -1147,11 +1184,13 @@ class PlayerViewModel @Inject constructor(
         activePlan: PlaybackPlan? = null,
         showLoading: Boolean = false,
         excludeCurrentLine: Boolean = false,
+        currentPositionMs: (() -> Long?)? = null,
     ) {
         if (isExternalCast) return load(positionMs)
         val previous = activePlan ?: _state.value.data ?: return
         val sourceId = previous.mediaSourceId ?: requestedMediaSourceId
-        val position = positionMs.coerceAtLeast(0L)
+        // 切换输出设置时原片可以继续播放或跳转，保存设置和取计划都可能有延迟。
+        val position = (currentPositionMs?.invoke() ?: positionMs).coerceAtLeast(0L)
         replan(lineRetryPositionMs = position.takeIf { excludeCurrentLine }) {
             if (showLoading) _state.update { it.copy(plan = UiState.Loading) }
             val result = playback.plan(
@@ -1162,7 +1201,10 @@ class PlayerViewModel @Inject constructor(
             when (result) {
                 is NovumResult.Success -> {
                     requestedMediaSourceId = result.value.mediaSourceId ?: sourceId
-                    val resumeAt = _state.value.lineRetryPositionMs ?: position
+                    // 新线路可能首次提供总时长。对起播位置和旧会话上报使用同一上限。
+                    val target = _state.value.lineRetryPositionMs ?: currentPositionMs?.invoke()?.coerceAtLeast(0L) ?: position
+                    val duration = result.value.durationMs?.takeIf { it > 0L }
+                    val resumeAt = if (duration == null) target else minOf(target, duration)
                     val next = if (resumeAt == position) result.value else result.value.copy(startPositionMs = resumeAt)
                     method = next.method
                     playSessionId = next.playSessionId
@@ -1182,7 +1224,12 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Persist only playback settings exposed in the local playback drawer. */
-    fun setPlaybackSettings(next: AppSettings, positionMs: Long, activePlan: PlaybackPlan?) {
+    fun setPlaybackSettings(
+        next: AppSettings,
+        positionMs: Long,
+        activePlan: PlaybackPlan?,
+        currentPositionMs: (() -> Long?)? = null,
+    ) {
         // The settings observer may publish the saved value before update() resumes. Capture
         // the active stream's policy now so that observation cannot hide a required reload.
         val previous = _state.value.playbackSettings
@@ -1208,7 +1255,7 @@ class PlayerViewModel @Inject constructor(
             if (bufferChanged && previous.parallelBuffering != saved.parallelBuffering &&
                 request == playbackRequestRevision && !_state.value.changingStream &&
                 (activePlan == null || activePlan === _state.value.data)
-            ) retryPlayback(positionMs, activePlan)
+            ) retryPlayback(positionMs, activePlan, currentPositionMs = currentPositionMs)
         }
     }
 

@@ -19,10 +19,11 @@ data class DanmuSession(
     /** 时间偏移（毫秒，正=弹幕延后）：渲染时叠加到每条弹幕的时间上。 */
     val offsetMs: Long = 0L,
     val search: DanmuSearch = DanmuSearch.Idle,
+    val canResetMatch: Boolean = false,
 )
 
 /** 弹幕加载流程状态。 */
- sealed interface DanmuLoad {
+sealed interface DanmuLoad {
 
     /** 弹幕关（或尚未开始加载）。 */
     data object Idle : DanmuLoad
@@ -30,7 +31,7 @@ data class DanmuSession(
     /** 正在自动匹配。 */
     data object Matching : DanmuLoad
 
-    /** 自动匹配失败：资源文件名没匹配到分集，提示可手动搜索。 */
+    /** 没有能唯一确认的分集，提示可手动搜索。 */
     data object Unmatched : DanmuLoad
 
     /** 匹配成功，正在拉取弹幕。 */
@@ -41,7 +42,7 @@ data class DanmuSession(
      * @param episodeId 生效的弹幕分集 id（分集列表高亮当前项）。
      * @param count 生效弹幕条数（密度采样前）。
      * @param episodeTitle 匹配到的分集标题（展示用；手动选择时来自用户点选）。
-     * @param manual 是否手动选择（区别于文件名自动匹配）。
+     * @param manual 是否手动指定本集。
      */
     data class Loaded(
         val episodeId: String,
@@ -55,7 +56,7 @@ data class DanmuSession(
 }
 
 /** 手动搜索流程状态（搜索动画 → 选动画 → 选分集）。 */
- sealed interface DanmuSearch {
+sealed interface DanmuSearch {
 
     /** 未进入搜索。 */
     data object Idle : DanmuSearch
@@ -64,10 +65,16 @@ data class DanmuSession(
     data object Searching : DanmuSearch
 
     /** 搜索结果（动画列表）。 */
-    data class Results(val keyword: String, val animes: List<DanmuAnime>) : DanmuSearch
+    data class Results(val keyword: String, val animes: List<DanmuAnime>, val initialIndex: Int = 0) : DanmuSearch
 
     /** 选定动画，展示分集列表。 */
-    data class Episodes(val anime: DanmuAnime, val episodes: List<DanmuEpisode>) : DanmuSearch
+    data class Episodes(
+        val anime: DanmuAnime,
+        val episodes: List<DanmuEpisode>,
+        val initialIndex: Int = 0,
+        /** 只把唯一且编号一致的手动选择用于本季后续分集。 */
+        val reusableIndex: Int? = null,
+    ) : DanmuSearch
 
     /** 搜索/取分集失败。 */
     data class Failed(val error: NovumError) : DanmuSearch
@@ -88,4 +95,5 @@ data class DanmuActions(
     val selectEpisode: (DanmuEpisode) -> Unit,
     val closeSearch: () -> Unit,
     val useAutoMatch: () -> Unit,
+    val dismissSearch: () -> Unit = closeSearch,
 )

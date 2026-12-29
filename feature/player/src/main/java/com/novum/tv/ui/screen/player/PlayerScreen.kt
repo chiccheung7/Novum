@@ -481,7 +481,10 @@ fun PlayerScreen(
                     engine = engine,
                     playbackSettings = state.playbackSettings,
                     onPlaybackSettingsChanged = { settings ->
-                        viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), player.activePlaybackPlan())
+                        val outgoing = player.activePlaybackPlan() ?: plan
+                        viewModel.setPlaybackSettings(settings, player.mediaPositionMs(), outgoing) {
+                            checkpoints.positionFor(outgoing)
+                        }
                     },
                     passthroughRecovery = audioRecovery.takeIf { usePassthrough && !viewModel.isExternalCast },
                     onTryLocalFallback = { error, positionMs ->
@@ -614,7 +617,10 @@ fun PlayerScreen(
                         // preference is already on, and the current stream is still valid.
                         audioRecovery.reset()
                         if (enabled != state.audioPassthrough) {
-                            viewModel.setAudioPassthrough(enabled, player.mediaPositionMs())
+                            val outgoing = player.activePlaybackPlan() ?: plan
+                            viewModel.setAudioPassthrough(enabled, player.mediaPositionMs()) {
+                                checkpoints.positionFor(outgoing)
+                            }
                         }
                     },
                     initialSpeed = state.playbackSpeed,
@@ -652,6 +658,7 @@ private fun rememberDanmuActions(viewModel: PlayerViewModel): DanmuActions = rem
         openAnime = viewModel::openDanmuAnime,
         selectEpisode = viewModel::selectDanmuEpisode,
         closeSearch = viewModel::closeDanmuSearch,
+        dismissSearch = viewModel::dismissDanmuSearch,
         useAutoMatch = viewModel::useDanmuAutoMatch,
     )
 }

@@ -38,12 +38,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
-import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import com.novum.tv.core.image.collectPrefetchWindow
-import com.novum.tv.core.result.runCatchingSuspend
+import com.novum.tv.core.image.PrefetchDirection
 import com.novum.tv.ui.theme.NovumDimens
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -71,7 +67,7 @@ import kotlinx.coroutines.launch
  * @param focusScrollMargin 聚焦卡与行视口边缘的最小距离，默认与出血一致。
  * @param edgePadding 行标题与内容共用的水平边缘；用于对齐卡片和行标题。
  * @param prefetchUrl 方向性预取的图址提取器；
- *   null = 不预取。沿滚动方向预取 [PREFETCH_AHEAD] 张，图在焦点到达前就绪
+ *   null = 不预取。沿滚动方向预取六张，图在焦点到达前就绪
  *   （磁盘 + 内存缓存）。所有行与网格共用两个预取许可，避免多区块同时争抢解码。
  * @param prefetchSize 预取解码尺寸（像素）；传 [cardRequestSize] 算出的标准卡
  *   显示尺寸——与显示同键，预取直接命中内存缓存（尺寸配对）。null =
@@ -121,37 +117,18 @@ fun <T> NovumRow(
         val context = LocalContext.current
         val enqueueSize = prefetchSize
         LaunchedEffect(context, enqueueSize, listState) {
-            val loader = SingletonImageLoader.get(context)
-            var previous = IntRange.EMPTY
-            var step = 1
+            val direction = PrefetchDirection()
             snapshotFlow {
                 val items = listState.layoutInfo.visibleItemsInfo
                 val visible = if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
                 // 逐像素滚动会更新 layoutInfo，同一窗口仅在数据或取图规则变化时重算。
                 Triple(visible, currentElements, currentPrefetchUrl)
             }.map { (visible, entries, imageUrl) ->
-                if (visible.isEmpty()) return@map emptyList()
-                if (!previous.isEmpty() && visible != previous) {
-                    step = if (visible.first < previous.first || visible.last < previous.last) -1 else 1
-                }
-                previous = visible
-                val edge = if (step > 0) visible.last else visible.first
-                (1..PREFETCH_AHEAD).mapNotNull { distance ->
-                    entries.getOrNull(edge + step * distance)?.let { imageUrl?.invoke(it) }
+                direction.indices(visible).mapNotNull { index ->
+                    entries.getOrNull(index)?.let { imageUrl?.invoke(it) }
                         ?.takeIf(String::isNotBlank)
                 }.distinct()
-            }.distinctUntilChanged().collectPrefetchWindow { url ->
-                // Wait before allocating a speculative Coil request. Scrolling past this window
-                // cancels the wait, while visible cards can still use the memory cache immediately.
-                NovumFastNav.awaitIdle()
-                runCatchingSuspend {
-                    loader.execute(
-                        ImageRequest.Builder(context).data(url).apply {
-                            if (enqueueSize != null) size(enqueueSize.width, enqueueSize.height)
-                        }.build(),
-                    )
-                }
-            }
+            }.prefetchImages(context, enqueueSize)
         }
     }
 
@@ -286,6 +263,3 @@ fun <T> NovumRow(
         }
     }
 }
-
-/** 可见区间沿滚动方向多取 6 张。 */
-private const val PREFETCH_AHEAD = 6

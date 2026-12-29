@@ -11,6 +11,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -255,6 +256,10 @@ internal fun PlayerStage(
     var osdMenuState by remember(playbackItemId, plan.mediaSourceId, plan.accountNamespace) {
         mutableStateOf<PlayerOsdMenuState?>(null)
     }
+    var manualDanmuSearch by remember(osdMenuState?.page) { mutableStateOf(false) }
+    val activeSearch by rememberUpdatedState(danmuActions?.takeIf {
+        manualDanmuSearch && danmu.config.enabled && danmu.search != DanmuSearch.Idle
+    })
     var notice by remember { mutableStateOf<String?>(null) }
     val partyControlLocked = stringResource(R.string.party_control_locked)
     val timelineLockedLive by rememberUpdatedState(timelineLocked)
@@ -353,6 +358,8 @@ internal fun PlayerStage(
     val autoSkipMarkersLive by rememberUpdatedState(playbackSettings?.autoSkipMarkers != false && !watchPartyActive)
     val markerAutoSkip = markerSkipState ?: remember { PlayerMarkerAutoSkip() }
     // A previous timeline can still report READY or ENDED while its replacement is loading.
+    val lineRetryTarget by rememberUpdatedState(lineRetryPositionMs)
+    val updateLineRetry by rememberUpdatedState(onLineRetrySeek)
     val recoveryPositionMs by rememberUpdatedState(lineRetryPositionMs ?: recoveringFromMs ?: pendingFailure?.positionMs)
     val seekBlocked by rememberUpdatedState(recoveryPositionMs != null || playbackFailed)
     val transitionPending by rememberUpdatedState(versionSwitching || seekBlocked)
@@ -546,7 +553,10 @@ internal fun PlayerStage(
                 val eventItem = player.currentMediaItem
                 val eventAttempt = liveAttempt
                 // Save before the clock resets, even if navigation runs before the posted handler.
-                if (livePlayer === player) checkpoints?.holdFailedPosition(player, eventPositionMs)
+                if (livePlayer === player) {
+                    player.mediaDurationMs().takeIf { it > 0L }?.let { duration.longValue = it }
+                    checkpoints?.holdFailedPosition(player, eventPositionMs)
+                }
                 cueHandler.post {
                     // A same-plan/same-URL refresh still creates a new MediaItem.
                     // Do not replay a queued error from the replaced attempt.
@@ -595,11 +605,20 @@ internal fun PlayerStage(
 
     // 位置与时长轮询：Compose 不订阅播放器内部时钟，用 500ms 采样换来稳定的重组频率
     LaunchedEffect(player, pendingSeek, passthroughRecovery, playbackAttempt) {
+        // 同一次播放中，报错回调和异步恢复之间可能先采到空时间轴。仅在新尝试开始时清空片长。
+        duration.longValue = 0L
         while (isActive) {
             position.longValue = player.mediaPositionMs()
             val total = player.mediaDurationMs()
-            if (total > 0 && (scrubTarget ?: 0L) > total) scrubTarget = total
-            duration.longValue = total
+            if (total > 0) {
+                duration.longValue = total
+                if ((scrubTarget ?: 0L) > total) scrubTarget = total
+                // 换线时待跳转位置已交给新线路，片长晚到也要同步起播与退出位置。
+                val retry = lineRetryTarget
+                if (retry != null && (recoveringFromMs ?: retry) > total && updateLineRetry(total)) {
+                    recoveringFromMs = total
+                }
+            }
             buffered.longValue = player.mediaBufferedPositionMs()
             if (passthroughRecovery != null) {
                 when {
@@ -878,12 +897,17 @@ internal fun PlayerStage(
 
     fun closeMenu() {
         val state = osdMenuState ?: return
+        activeSearch?.dismissSearch()
         focusedItem = state.anchor
         osdMenuState = null
         interactionTick++
     }
 
     fun backOsdMenu() {
+        activeSearch?.let {
+            it.closeSearch()
+            return
+        }
         val parent = osdMenuState?.parentForBack() ?: return closeMenu()
         osdMenuState = parent
         interactionTick++
@@ -1123,10 +1147,21 @@ internal fun PlayerStage(
                 state.page, stringResource(R.string.player_osd_danmu_settings),
                 focusEpoch = state.focusEpoch,
             ) { focus ->
-                var manualSearch by remember { mutableStateOf(false) }
-                LazyColumn(contentPadding = PaddingValues(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualSearch,
-                        onManualSearchChanged = { manualSearch = it }, initialFocus = focus)
+                val list = rememberLazyListState()
+                val searchFocus = rememberDanmuSearchUiState(danmu.search.takeIf { manualDanmuSearch && danmu.config.enabled }, list)
+                LazyColumn(
+                    state = list,
+                    contentPadding = PaddingValues(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.onPreviewKeyEvent { event ->
+                        // 分集行先处理返回，避免列表或外层菜单直接关闭整个弹幕设置页。
+                        if (event.key != Key.Back || activeSearch == null) return@onPreviewKeyEvent false
+                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) backOsdMenu()
+                        true
+                    },
+                ) {
+                    danmakuItems(danmu, danmuActions, danmuSearchPrefill, manualDanmuSearch,
+                        onManualSearchChanged = { manualDanmuSearch = it }, searchFocus = searchFocus, initialFocus = focus)
                 }
             }
             PlayerOsdMenuPage.Versions, PlayerOsdMenuPage.EpisodeVersions -> {

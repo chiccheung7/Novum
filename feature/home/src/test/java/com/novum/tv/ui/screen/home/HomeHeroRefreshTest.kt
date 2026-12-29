@@ -28,6 +28,25 @@ class HomeHeroRefreshTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
+    fun lateHeroDoesNotStealFocusFromAnInteractiveResumeCard() {
+        val full = heroFeed("h1", "迟到的推荐").withContentFocusTarget()
+        val feed = mutableStateOf(full.copy(hero = emptyList()))
+        var opened: String? = null
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(feed.value, onOpenDetail = { opened = it }, onPlay = {}, onOpenLibrary = { _, _ -> })
+            }
+        }
+        val resume = composeRule.onNodeWithContentDescription(HOME_CONTENT_FOCUS_TARGET)
+        resume.assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { feed.value = full }
+        resume.assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals("content-focus-target", opened) }
+        resume.performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithText("立即播放").assertIsFocused()
+    }
+
+    @Test
     fun indicatorReturnsFocusToPlayWhenOnlyOnePageSurvivesRefresh() {
         val feed = mutableStateOf(heroFeed("h1", "原推荐"))
         composeRule.setContent {

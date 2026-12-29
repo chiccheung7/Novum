@@ -170,6 +170,39 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun returningEpisodeProgressDoesNotWaitForTheSeriesOrSeasonSummary() = runTest {
+        val detail = CompletableDeferred<NovumResult<MediaDetail>>()
+        val seasons = CompletableDeferred<NovumResult<List<Season>>>()
+        var refreshing = false
+        val repository = object : FakeDetailRepository(
+            detail = seriesDetail(),
+            seasons = listOf(season("s1", 1, 8)),
+            episodesFor = mapOf("s1" to listOf(episode("e1"))),
+        ) {
+            override suspend fun detail(itemId: String) = if (refreshing) detail.await() else super.detail(itemId)
+            override suspend fun seasons(seriesId: String) = if (refreshing) seasons.await() else super.seasons(seriesId)
+            override suspend fun episodes(seriesId: String, seasonId: String?) = if (refreshing) {
+                NovumResult.Success(listOf(episode("e1").copy(progressMs = 72_000L)))
+            } else super.episodes(seriesId, seasonId)
+        }
+        val (vm, _) = viewModel(repository, itemId = "se1")
+        advanceUntilIdle()
+        vm.selectEpisode("e1")
+        refreshing = true
+        vm.refreshWatchState()
+        advanceUntilIdle()
+        assertEquals(72_000L, vm.state.value.currentEpisode?.progressMs)
+        assertEquals("e1", vm.state.value.episodeContextId)
+        detail.complete(NovumResult.Success(seriesDetail().copy(unplayedCount = 7)))
+        advanceUntilIdle()
+        assertEquals(7, detailData(vm).unplayedCount)
+        seasons.complete(NovumResult.Success(listOf(season("s1", 1, 8).copy(unplayedCount = 7))))
+        advanceUntilIdle()
+        assertEquals(7, vm.state.value.seasons.single().unplayedCount)
+        assertEquals(72_000L, vm.state.value.currentEpisode?.progressMs)
+    }
+
+    @Test
     fun failedWatchRefreshKeepsExistingSeriesContentAndSelection() = runTest {
         var fail = false
         val failure = NovumResult.Failure(NovumError.NotFound())

@@ -16,6 +16,7 @@ import com.novum.tv.model.MediaDetail
 import com.novum.tv.model.MediaItem
 import com.novum.tv.model.MediaLibrary
 import com.novum.tv.model.Season
+import com.novum.tv.model.WatchState
 import java.util.Locale
 
 /**
@@ -27,6 +28,17 @@ import java.util.Locale
 
 /** 有些网关只更新百分比。缺少观看数据时保留该条目作为未看候选。 */
 internal fun ItemDto.isPlaybackComplete(): Boolean = UserData?.let { it.Played || it.PlayedPercentage >= 100.0 } == true
+
+internal fun ItemDto.toWatchState(): WatchState {
+    val played = isPlaybackComplete()
+    return WatchState(
+        isFavorite = UserData?.IsFavorite,
+        played = played,
+        resumePositionMs = if (played) 0L else (UserData?.PlaybackPositionTicks ?: 0L) / TICKS_PER_MS,
+        childCount = ChildCount ?: RecursiveItemCount,
+        unplayedCount = UserData?.UnplayedItemCount,
+    )
+}
 
 /** Emby View → 领域媒体库。 */
 internal fun ItemDto.toLibrary(server: String): MediaLibrary? {
@@ -334,9 +346,7 @@ private fun formatBitrate(bps: Long): String = when {
      */
     internal fun ItemDto.toDetail(server: String, fallbackId: String, strings: MediaStrings): MediaDetail {
     val itemId = Id ?: fallbackId
-    val userData = UserData
-    // 已看条目的续播位置归零，避免继续观看状态残留。
-    val played = isPlaybackComplete()
+    val watch = toWatchState()
     // 格式标志与首页 Hero 共用同一映射。
     val detailBadges = formatBadges()
     return MediaDetail(
@@ -361,15 +371,11 @@ private fun formatBitrate(bps: Long): String = when {
         resolution = detailBadges.resolution,
         audioProfile = detailBadges.audioProfile,
         audioFormat = detailBadges.audioFormat,
-        isFavorite = userData?.IsFavorite,
-        played = played,
-        resumePositionMs = if (played) {
-            0L
-        } else {
-            userData?.PlaybackPositionTicks?.let { it / TICKS_PER_MS } ?: 0L
-        },
-        childCount = ChildCount ?: RecursiveItemCount,
-        unplayedCount = userData?.UnplayedItemCount,
+        isFavorite = watch.isFavorite,
+        played = watch.played,
+        resumePositionMs = watch.resumePositionMs,
+        childCount = watch.childCount,
+        unplayedCount = watch.unplayedCount,
         premiereDate = PremiereDate?.take(10),
         status = Status,
         cast = toCastMembers(server, strings).take(MAX_CAST),
@@ -382,7 +388,7 @@ private fun formatBitrate(bps: Long): String = when {
         audioTracks = MediaStreams.detailTracks("Audio", server, strings).take(16),
         subtitleTracks = MediaStreams.detailTracks("Subtitle", server, strings).take(16),
         // 分集定位三件套：播放器的上一集/下一集按它们找同季邻居
-        seriesId = SeriesId,
+        seriesId = SeriesId, seriesTitle = SeriesName,
         seasonIndex = ParentIndexNumber,
         index = IndexNumber,
     )

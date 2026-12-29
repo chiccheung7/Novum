@@ -58,6 +58,7 @@ internal class HomeHeroPool(private val sessions: SessionHolder) {
         val full = if (ids.isEmpty()) null else enrich(ids)?.associateBy { it.Id }
         if (sessions.capture() !== owner) return@withLock emptyList()
         val enriched = heroCandidates(bounded.map { dto -> full?.get(dto.Id)?.let { mergeHeroMetadata(dto, it) } ?: dto })
+            .map { it.forHeroCache() }
         val ordered = if (stable) {
             val previousIds = previous.candidates.mapNotNull { it.Id }.toSet()
             enriched.filter { it.Id in previousIds } + weightedHeroOrder(enriched.filterNot { it.Id in previousIds }, now, exposures)
@@ -70,6 +71,18 @@ internal class HomeHeroPool(private val sessions: SessionHolder) {
         selected
     }
 }
+
+/** 推荐池可能保留 96 个条目。格式角标只读取首条视频和音频，不保留详情页的片源与字幕列表。 */
+private fun ItemDto.forHeroCache(): ItemDto = copy(
+    MediaStreams = listOfNotNull(
+        MediaStreams.firstOrNull { it.Type == "Video" },
+        MediaStreams.firstOrNull { it.Type == "Audio" },
+    ),
+    MediaSources = emptyList(),
+    People = emptyList(),
+    Studios = emptyList(),
+    Taglines = emptyList(),
+)
 
 /** Missing enrichment fields cannot erase useful source metadata or explicit exclusion labels. */
 private fun mergeHeroMetadata(source: ItemDto, full: ItemDto): ItemDto = full.copy(

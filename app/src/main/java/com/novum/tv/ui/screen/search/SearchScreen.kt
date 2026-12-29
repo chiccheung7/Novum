@@ -308,10 +308,11 @@ fun SearchScreen(
                     SearchHistory(
                         searches = recentSearches,
                         onSelect = { selectedQuery ->
-                            category = SearchCategory.All
                             query = selectedQuery
-                            onSearchStateChanged(selectedQuery, SearchCategory.All)
+                            onSearchStateChanged(selectedQuery, category)
                             runCatching { inputFocus.requestFocus() }.getOrNull()
+                            // 历史记录只保存关键词。沿用当前范围，和主动选分类一样立即查询。
+                            searchNow(selectedQuery, category, force = false, recordHistory = false)
                         },
                         onClear = {
                             // The clear control disappears with the history. Hand focus to

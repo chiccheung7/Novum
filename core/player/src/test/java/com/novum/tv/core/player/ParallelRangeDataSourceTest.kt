@@ -124,12 +124,21 @@ class ParallelRangeDataSourceTest {
     @Test fun outOfOrderParallelResponsesReconstructTheFileAndDoNotDoubleCountNetworkBytes() {
         val bytes = fixtureBytes(5 * CHUNK + 137)
         RangeServer(bytes).use { server ->
-            val laterStarted = CountDownLatch(1)
+            // Workers can reach the server in either order. Hold the third response until the
+            // second is in flight, then finish its body before releasing the second one.
+            val secondStarted = CountDownLatch(1)
+            val thirdWritten = CountDownLatch(1)
             server.beforeBody = { request ->
                 when (request.start) {
-                    PROBE.toLong() -> assertTrue("A third range should run while the second is waiting", laterStarted.await(4, TimeUnit.SECONDS))
-                    PROBE + CHUNK.toLong() -> laterStarted.countDown()
+                    PROBE.toLong() -> {
+                        secondStarted.countDown()
+                        assertTrue("Third range did not finish during the second", thirdWritten.await(4, TimeUnit.SECONDS))
+                    }
+                    PROBE + CHUNK.toLong() -> assertTrue("Second range did not start", secondStarted.await(4, TimeUnit.SECONDS))
                 }
+            }
+            server.afterBody = { request ->
+                if (request.start == PROBE + CHUNK.toLong()) thirdWritten.countDown()
             }
             val factory = factory(server)
             val listener = CountingTransfers()
@@ -713,6 +722,7 @@ class ParallelRangeDataSourceTest {
         val maxActive = AtomicInteger()
         @Volatile var beforeHeaders: (Request) -> Unit = {}
         @Volatile var beforeBody: (Request) -> Unit = {}
+        @Volatile var afterBody: (Request) -> Unit = {}
         @Volatile var respond: (Request) -> Reply = ::fileReply
 
         fun fileReply(request: Request): Reply {
@@ -738,6 +748,7 @@ class ParallelRangeDataSourceTest {
                 exchange.sendResponseHeaders(reply.status, if (reply.declaredLength == 0L) -1L else reply.declaredLength)
                 beforeBody(request)
                 if (reply.body.isNotEmpty()) exchange.responseBody.write(reply.body)
+                afterBody(request)
             } catch (_: IOException) {
                 // Closing/seeking intentionally disconnects in-flight HTTP responses.
             } catch (_: InterruptedException) {
