@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,6 +91,35 @@ class NovumCardTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("焦点测试").assertIsFocused()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun movingFocusDoesNotRemeasureCaptionedCards() {
+        val measures = IntArray(3)
+        composeRule.setContent {
+            NovumTheme {
+                Row(Modifier.padding(28.dp), horizontalArrangement = Arrangement.spacedBy(36.dp)) {
+                    repeat(3) { index ->
+                        NovumCard("卡片$index", subtitle = "分集资料", width = 160.dp,
+                            modifier = Modifier.layout { measurable, constraints ->
+                                measures[index]++
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                            })
+                    }
+                }
+            }
+        }
+        fun focus(index: Int) {
+            composeRule.onNodeWithContentDescription("卡片$index")
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+        }
+        focus(0)
+        val before = measures.toList()
+        listOf(1, 2, 0, 2, 1, 0).forEach(::focus)
+        assertEquals("Focus feedback should leave the card layout unchanged", before, measures.toList())
     }
 
     @Test

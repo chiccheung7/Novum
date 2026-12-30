@@ -9,7 +9,7 @@ import com.novum.tv.testing.RepoPaths
  * 焦点安全契约测试：防止 Lazy 行/网格缺少出血边距和共享焦点效果。
  *
  * 容器须声明 contentPadding；LazyRow 文件须接入 [NovumFocusScrollScope]；
- * 共享焦点效果须使用 graphicsLayer 与 zIndex，不允许在外部另写缩放动画。
+ * 不允许在共享效果外另写缩放动画。图层缩放与遮挡顺序由 [FocusScaleTest] 验证。
  */
 class FocusContractTest {
 
@@ -60,23 +60,6 @@ class FocusContractTest {
             "含 LazyRow 的页面必须接入 NovumFocusScrollScope（聚焦卡与视口边缘保持出血距离，PITFALLS F16）：\n" +
                 offenders.joinToString("\n"),
             offenders.isEmpty(),
-        )
-    }
-
-    @Test
-    fun focusEffectMustScaleInDrawPhaseAndRaiseZIndex() {
-        val focusEffect = projectRoot.resolve(
-            "core/designsystem/src/main/java/com/novum/tv/ui/component/FocusEffect.kt",
-        )
-        assertTrue("找不到共享焦点效果 FocusEffect.kt", focusEffect.exists())
-        val text = focusEffect.readText()
-        assertTrue(
-            "共享焦点效果必须用 graphicsLayer 做缩放（布局期缩放会触发重测量→抖动）",
-            text.contains("graphicsLayer"),
-        )
-        assertTrue(
-            "共享焦点效果必须给聚焦项抬 zIndex（否则放大的边缘会被后面的卡片盖住）",
-            text.contains("zIndex("),
         )
     }
 

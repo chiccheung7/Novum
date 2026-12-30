@@ -4,12 +4,14 @@ import android.content.Context
 import android.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -246,6 +250,41 @@ class NovumImageLoadingGateTest {
 
     @Test
     fun aPausedImageOnlyCardRetainsItsPlaceholderFocusAndClick() = verifyPausedCard(false)
+
+    @Test
+    fun movingFocusBetweenCaptionedCardsKeepsTheirPendingArtworkRequests() {
+        val urls = (0..2).flatMap { listOf("fixture://poster-$it", "fixture://green-logo-$it") }
+        urls.forEach { holds[it] = CompletableDeferred() }
+        var clicks = 0
+        composeRule.setContent {
+            NovumTheme {
+                Row(Modifier.padding(28.dp)) {
+                    repeat(3) { index ->
+                        NovumCard(title = "卡片$index", width = 160.dp,
+                            imageUrl = "fixture://poster-$index", logoUrl = "fixture://green-logo-$index",
+                            onClick = { clicks++ })
+                    }
+                }
+            }
+        }
+        awaitEvent("all card artwork requests") { fetches.size == urls.size }
+        listOf(0, 1, 2, 1, 0, 2).forEach { index ->
+            composeRule.onNodeWithContentDescription("卡片$index")
+                .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithContentDescription("卡片2").performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle {
+            assertEquals(1, clicks)
+            assertEquals(urls.sorted(), starts.sorted())
+            assertTrue("Focus changes must retain pending requests", cancellations.isEmpty())
+            holds.values.forEach { it.complete(Unit) }
+        }
+        awaitEvent("all pending artwork successes") { successes.size == urls.size }
+        composeRule.onNodeWithContentDescription("卡片2").assertIsFocused().assertIsDisplayed()
+        assertEquals(urls.sorted(), starts.sorted())
+        assertTrue(cancellations.isEmpty())
+    }
 
     private fun verifyPausedCard(showText: Boolean) {
         val enabled = mutableStateOf(false)
