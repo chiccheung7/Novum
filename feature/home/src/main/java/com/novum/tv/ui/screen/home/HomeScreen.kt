@@ -553,6 +553,7 @@ fun HomeContent(
                 progress = backdropProgressState,
                 driftPx = backdropDriftPx,
                 onBackdropSettled = { url -> settledBackdropUrl = url },
+                imageLoadEnabled = isPageVisible && !backdropGone,
             )
         }
 

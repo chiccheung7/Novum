@@ -2,31 +2,16 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+apply(from = rootProject.file("gradle/android-library.gradle"))
+
 android {
     namespace = "com.novum.tv.core.common"
-    compileSdk {
-        version = release(37) {
-            minorApiLevel = 1
-        }
-    }
 
-    defaultConfig {
-        minSdk = 24
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
         }
     }
-}
-
-kotlin {
-    jvmToolchain(17)
 }
 
 dependencies {

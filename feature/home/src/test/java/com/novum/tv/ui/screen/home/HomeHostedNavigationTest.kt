@@ -197,7 +197,7 @@ class HomeHostedNavigationTest {
                 NovumTheme {
                     HomeNavigationFixture {
                         HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
-                            isPageVisible = false, listState = listState,
+                            heroRotateIdleMs = 600_000L, listState = listState,
                             onFavorite = { entry, _ -> favoriteId = entry.id })
                     }
                 }

@@ -86,12 +86,14 @@ class DetailEpisodeNavigationTest {
             }
             assumeTrue("前八张继续观看卡中没有可验收的剧集，未操作播放控件", detailOpened &&
                 device.hasObject(By.pkg(PACKAGE).text("选集")))
-            repeat(4) {
-                if (focusedEpisode() == null) {
-                    assertDetail()
-                    device.pressDPadDown()
-                    device.waitForIdle()
-                }
+            for (attempt in 0 until 4) {
+                if (focusedEpisode() != null) break
+                assertDetail()
+                device.pressDPadDown()
+                device.waitForIdle()
+                // Wait for the asynchronous focus handoff and episode semantics
+                // before another Down could move past the episode row.
+                if (waitForEpisodeFocus() != null) break
             }
             val initial = requireEpisodeFocus()
             observations.put(observe("initial", initial))
@@ -221,6 +223,20 @@ class DetailEpisodeNavigationTest {
             ?: focus.findObject(By.desc(episodeTitle))?.contentDescription
             ?: focus.text?.takeIf { episodeTitle.matcher(it).matches() }
             ?: focus.findObject(By.text(episodeTitle))?.text
+    }
+
+    private fun waitForEpisodeFocus(): String? {
+        val deadline = SystemClock.uptimeMillis() + 2_000
+        do {
+            val episode = try {
+                focusedEpisode()
+            } catch (_: StaleObjectException) {
+                null
+            }
+            if (episode != null) return episode
+            SystemClock.sleep(50)
+        } while (SystemClock.uptimeMillis() < deadline)
+        return null
     }
 
     private fun requireEpisodeFocus(): String {

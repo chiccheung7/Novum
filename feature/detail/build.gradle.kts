@@ -6,22 +6,11 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+apply(from = rootProject.file("gradle/android-library.gradle"))
+apply(from = rootProject.file("gradle/compose-metrics.gradle"))
+
 android {
     namespace = "com.novum.tv.feature.detail"
-    compileSdk {
-        version = release(37) {
-            minorApiLevel = 1
-        }
-    }
-
-    defaultConfig {
-        minSdk = 24
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
 
     buildFeatures {
         compose = true
@@ -31,10 +20,6 @@ android {
             isIncludeAndroidResources = true
         }
     }
-}
-
-kotlin {
-    jvmToolchain(17)
 }
 
 dependencies {
@@ -56,13 +41,4 @@ dependencies {
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     ksp(libs.hilt.compiler)
-}
-
-// 显式传入 -PnovumComposeMetrics 时生成 Compose Compiler 指标与报告。
-// 报告可用于分析可组合函数重组情况，并配合 Perfetto 查看焦点移动期间的帧表现。
-composeCompiler {
-    if (project.hasProperty("novumComposeMetrics")) {
-        metricsDestination = layout.buildDirectory.dir("compose-metrics").get()
-        reportsDestination = layout.buildDirectory.dir("compose-reports").get()
-    }
 }

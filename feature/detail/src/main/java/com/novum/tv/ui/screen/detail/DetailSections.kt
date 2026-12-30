@@ -155,7 +155,9 @@ internal fun EpisodeStrip(
     val seasonFocusBleed = NovumFocusTokens.bleed(seasonSelectorHeight, NovumFocusTokens.ButtonScale)
         .coerceAtLeast(NovumDimens.FocusBleed)
     val episodeUpFocus = if (selectedSeason != null && seasonFocus != null) seasonFocus else upFocus
-    LaunchedEffect(focusedEpisodeId, seasonHasFocus, cardWidth, headingHeight) {
+    // Horizontal selection changes neither the fixed two-line cards nor the
+    // section's bounds. Reveal the section on entry and after geometry changes.
+    LaunchedEffect(focusedEpisodeId != null, seasonHasFocus, cardWidth, headingHeight) {
         if (focusedEpisodeId != null || seasonHasFocus) {
             // Wait for both the new preview and the height-constrained card to measure.
             withFrameNanos { }

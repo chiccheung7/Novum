@@ -1,0 +1,12 @@
+// Shared compile targets. Module-specific features and dependencies stay local.
+android {
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
+    defaultConfig { minSdk = 24 }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+kotlin { jvmToolchain(17) }

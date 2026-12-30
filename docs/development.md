@@ -4,21 +4,45 @@
 
 ## 日常按范围测试
 
-使用 Python 3.11 或更高版本在仓库根目录运行以下命令。先加 `--list` 可以只查看模块和测试类数量。
+使用 Python 3.11 或更高版本在仓库根目录运行。日常改动先用 `affected`，同一次 Gradle 调用完成受影响模块的全部单元测试，包含 Compose 测试。`changed` 是相同入口的别名。
 
 ```powershell
-python tools/test-scope.py quick
+python tools/test-scope.py affected --list
+python tools/test-scope.py affected
+python tools/test-scope.py affected --base v0.4.12 --json
+python tools/test-scope.py full
+```
+
+已有 `novum` Docker 包装命令的本机可以运行 `python3 tools/test-scope.py affected --runner novum gradle`。`--runner` 放在最后，工具测试仍由宿主 Python 执行，全部选中的 Gradle 任务交给同一个容器。
+
+默认读取相对 HEAD 的暂存、未暂存和未跟踪文件。`--base REF` 还包含该提交之后已提交的改动，适合连续开发或 CI。重命名同时检查旧、新路径。`--list` 和 `--json` 只输出计划，不执行检查，列出变更文件、选中模块、原因及命令。没有改动时成功结束，不启动 Gradle。
+
+| 改动范围 | 自动选择 |
+| --- | --- |
+| 模块生产源码或资源 | 本模块及反向依赖闭包内模块的全部单元测试 |
+| 模块 `src/test` | 本模块全部单元测试 |
+| `src/androidTest` 或 benchmark 源码 | 对应测试包编译，设备测试另行执行 |
+| 普通文档 | 跳过 Android 和工具测试 |
+| 工具源码 | 全部 Python 工具测试，跳过 Android |
+| 构建配置、Docker 构建工具、共享测试、原生或无法识别的输入 | 完整检查 |
+
+依赖从实际 `settings.gradle.kts` 和各模块 `build.gradle.kts` 的字面量 `project(...)` 声明读取，包含测试依赖。两个共享配置脚本 `gradle/android-library.gradle` 与 `gradle/compose-metrics.gradle` 仅在保持无依赖声明时参与静态分析，其他脚本或解析失败时回退完整检查。`core/testing` 为多个模块提供替身，并依赖 common、network 和 data，因此这些核心模块的生产改动可能影响全部单元测试。`docs/licenses/*.txt` 是打包输入，会纳入 libass-media 及其消费者检查。原生边界的完整检查覆盖主应用回归，原生库重编与设备兼容性仍按对应说明单独验收。
+
+一次功能改动完成后复核计划与结果，在准备发布或跨公共边界整体验收时运行 `full`。完整检查包含工具测试、全部 Android 单元测试、Debug Lint 和 Debug 打包。该命令不执行签名审计、Release 打包、设备操作或发布。局部结果仅代表列出的测试范围，历史报告不能充当本次全量结果。
+
+需要快速验证具体类时，原有 `quick` 和 `ui` 仍可使用。
+
+```powershell
 python tools/test-scope.py quick core/data core/network
-python tools/test-scope.py ui app
 python tools/test-scope.py ui feature/home feature/detail
 python tools/test-scope.py quick --tests GridViewModelTest PlayerNetworkRecoveryTest
 python tools/test-scope.py ui feature/detail --tests DetailActionRowTest --list
 ```
 
-- `quick` 默认根据 Git 暂存、未暂存和未跟踪的文件，运行直接改动模块的非 Compose 单元测试。改动公共构建配置、共享测试代码或无法确定范围时，检查所有模块。可以明确指定一个或多个模块。
-- 用 `--tests` 选择一个或多个测试类，可以写类名或带包名的完整类名。指定模块时只在这些模块内匹配，省略模块时查找所有模块。选错 `quick` 或 `ui` 分组、拼错任一类名都会在启动 Gradle 前报错。加 `--list` 可以核对选中的完整类名。
-- `ui` 运行使用 Compose 测试 API 的界面测试，覆盖遥控焦点、布局、交互和截图。省略模块时运行所有界面测试。只用于检查三种弹窗材质的预览随 `ui app` 生成，直接调用 Gradle 时可加 `-Pnovum.dialogPreviews=true`。
-- 脚本按模块 `src/test` 下的 `*Test.kt` 文件和 `androidx.compose.ui.test` 导入分组，测试类名应与文件名一致。改动公共组件时请同时指定受影响的页面模块。提交前仍应运行下方完整检查，Gradle 会独立发现测试，不依赖分组脚本。
+- `quick` 选择非 Compose 测试，`ui` 选择导入 Compose 测试 API 的测试。它们按 `*Test.kt` 文件分组，测试类名应与文件名一致，用于显式缩小调试范围。
+- `--tests` 可以使用类名或完整类名。指定模块时只在这些模块内匹配，省略模块时查找所有模块，拼错类名或选择了不匹配的分组会在启动 Gradle 前报错。
+- `quick` 不指定模块时沿用直接改动模块的选择方式。`ui` 不指定模块时运行全部界面测试。公共组件变更优先使用 `affected` 计算消费者范围。
+- 三种弹窗材质预览随 `ui app` 生成，也可以给 Gradle 显式传入 `-Pnovum.dialogPreviews=true`。它们不参与日常受影响回归。
 
 ## 本地构建与检查
 
@@ -31,7 +55,7 @@ python -m unittest discover -s tools -p 'test_*.py'
 python -m unittest discover -s tools/tcast -p 'test_*.py'
 ```
 
-两个 ARM 架构的 APK 在 `app/build/outputs/apk/debug/`。Release 签名使用本机未跟踪的 `keystore.properties`。不同签名的安装包不能互相覆盖。CI 运行工具测试、单元测试、Debug Lint 和打包，真机范围见[电视检查表](tv-playback-validation.md)。
+两个 ARM 架构的 APK 在 `app/build/outputs/apk/debug/`。Release 签名使用本机未跟踪的 `keystore.properties`。不同签名的安装包不能互相覆盖。CI 配置按同一计划选择检查，纯文档和工具改动跳过 JDK、Android SDK 与 Gradle。标签推送、手动触发或无法确定 Git 起点时使用完整检查。此配置修改不改变 GitHub 中手动停用的工作流状态。真机范围见[电视检查表](tv-playback-validation.md)。
 
 源码仓库不提交预编译 FFmpeg AAR。未安装扩展时仍可用平台解码。需要本地软解回退时，先按 [FFmpeg 说明](ffmpeg.md)构建 `app/libs/media3-ffmpeg-decoder.aar`，再打包应用。
 

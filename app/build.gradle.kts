@@ -9,6 +9,8 @@ plugins {
     // Baseline Profile 插件当前不用于此构建；AGP 内建打包 src/main/baseline-prof.txt。
 }
 
+apply(from = rootProject.file("gradle/compose-metrics.gradle"))
+
 // 签名信息放在本机未跟踪的 keystore.properties：不提交密钥，CI 缺失时降级为未签名包
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
@@ -29,7 +31,7 @@ android {
         // navigation-compose 2.10.x 的 AAR 声明 minSdk 24，故下限锁 24（Android TV 7.0）
         minSdk = 24
         targetSdk = 37
-        versionCode = 72
+        versionCode = 73
         // 与 :core:network 的 BuildConfig.VERSION_NAME 同源（gradle/libs.versions.toml 的 novum）
         versionName = libs.versions.novum.get()
 
@@ -222,14 +224,4 @@ dependencies {
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.espresso.core)
-}
-
-// Compose Compiler Metrics
-// 开关：`./gradlew assembleDebug -PnovumComposeMetrics`，仅显式启用时生成报告。
-// 输出位于 build/compose-metrics/*-composables.txt，可配合 Perfetto 分析重组与合成开销。
-composeCompiler {
-    if (project.hasProperty("novumComposeMetrics")) {
-        metricsDestination = layout.buildDirectory.dir("compose-metrics").get()
-        reportsDestination = layout.buildDirectory.dir("compose-reports").get()
-    }
 }

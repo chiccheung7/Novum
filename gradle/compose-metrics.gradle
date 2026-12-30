@@ -1,0 +1,7 @@
+// Reports remain opt-in and keep their module-local output directories.
+composeCompiler {
+    if (providers.gradleProperty("novumComposeMetrics").isPresent()) {
+        metricsDestination.set(layout.buildDirectory.dir("compose-metrics"))
+        reportsDestination.set(layout.buildDirectory.dir("compose-reports"))
+    }
+}

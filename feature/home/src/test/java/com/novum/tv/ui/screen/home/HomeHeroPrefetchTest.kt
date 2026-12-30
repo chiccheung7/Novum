@@ -169,6 +169,62 @@ class HomeHeroPrefetchTest {
         }
     }
 
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun aHiddenHomeDefersVisibleArtworkAndReusesItOnSubsequentReturns() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val original = SingletonImageLoader.get(context)
+        val starts = CopyOnWriteArrayList<String>()
+        val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImage()
+        val loader = ImageLoader.Builder(context).components {
+            add(object : Interceptor {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    starts += chain.request.data.toString()
+                    return SuccessResult(image, chain.request, DataSource.MEMORY)
+                }
+            })
+        }.build()
+        val visible = mutableStateOf(false)
+        val listState = LazyListState()
+        val feed = HomeFeed(listOf(HomeEntry("h1", "推荐", type = "Movie", backdropUrl = VISIBLE_URL)),
+            null, nextUp = null, latest = emptyList())
+        SingletonImageLoader.setUnsafe(loader)
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
+                        isPageVisible = visible.value, listState = listState)
+                }
+            }
+            composeRule.mainClock.advanceTimeBy(1_000)
+            composeRule.runOnIdle {
+                assertEquals("隐藏页面不加载背景", emptyList<String>(), starts.toList())
+                visible.value = true
+            }
+            composeRule.waitForIdle()
+            try {
+                composeRule.waitUntil(5_000) { starts.contains(VISIBLE_URL) }
+            } catch (failure: Throwable) {
+                val layout = composeRule.runOnIdle {
+                    "index=${listState.firstVisibleItemIndex}, offset=${listState.firstVisibleItemScrollOffset}, " +
+                        "items=${listState.layoutInfo.visibleItemsInfo.map { Triple(it.key, it.offset, it.size) }}, " +
+                        "viewport=${listState.layoutInfo.viewportSize}, visible=${visible.value}"
+                }
+                throw AssertionError("显示首页后尚未请求背景，requests=$starts，layout=$layout", failure)
+            }
+            composeRule.mainClock.advanceTimeBy(1_000)
+            val loaded = starts.size
+            composeRule.runOnIdle { visible.value = false }
+            composeRule.mainClock.advanceTimeBy(1_000)
+            composeRule.runOnIdle { visible.value = true }
+            composeRule.mainClock.advanceTimeBy(1_000)
+            composeRule.runOnIdle { assertEquals("返回页面复用已显示背景", loaded, starts.size) }
+        } finally {
+            SingletonImageLoader.setUnsafe(original)
+            loader.shutdown()
+        }
+    }
+
     private fun heroFeed(prefetchUrl: String) = HomeFeed(
         hero = listOf(
             // The interceptor controls the visible load separately from its neighbors.

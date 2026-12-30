@@ -1,8 +1,5 @@
 package com.novum.tv.ui.screen.home
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.Image
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,16 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -32,13 +26,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.novum.tv.model.HomeEntry
-import coil3.SingletonImageLoader
-import coil3.compose.asPainter
-import coil3.request.ImageRequest
-import coil3.request.SuccessResult
 import coil3.size.Precision
+import com.novum.tv.ui.component.NovumBackdropImage
 import com.novum.tv.ui.component.prefetchImages
-import com.novum.tv.core.result.runCatchingSuspend
 import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumPalette
 
@@ -65,6 +55,7 @@ internal fun FullScreenBackdrop(
     progress: State<Pair<Float, Float>>,
     driftPx: Float,
     onBackdropSettled: (String?) -> Unit,
+    imageLoadEnabled: Boolean = true,
 ) {
     val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink)) {
@@ -78,7 +69,8 @@ internal fun FullScreenBackdrop(
                 },
         ) {
             Box(Modifier.fillMaxSize().clipToBounds()) {
-                HeroArtwork(entry?.heroImageUrl, onBackdropSettled)
+                NovumBackdropImage(entry?.heroImageUrl, imageLoadEnabled = imageLoadEnabled,
+                    onSettled = onBackdropSettled)
             }
             Box(Modifier.fillMaxSize().background(BACKDROP_HORIZONTAL_MASK))
             Box(Modifier.fillMaxSize().background(BACKDROP_VERTICAL_MASK))
@@ -107,47 +99,8 @@ internal fun PrefetchHeroBackdrops(pages: List<HomeEntry>, index: Int) {
     val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
     val window by rememberUpdatedState(adjacentHeroImages(pages, index))
     LaunchedEffect(context, size) {
-        // HeroArtwork executes a FIT/EXACT request before drawing the cropped painter.
+        // NovumBackdropImage executes a FIT/EXACT request before drawing the cropped painter.
         snapshotFlow { window }.prefetchImages(context, size, ContentScale.Fit, Precision.EXACT)
-    }
-}
-
-/** Keep the last completed image until the next load succeeds. Rapid paging cancels pending work. */
-@Composable
-internal fun HeroArtwork(url: String?, onSettled: (String?) -> Unit) {
-    val context = LocalContext.current
-    val size = heroBackdropPixelSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
-    val notify by rememberUpdatedState(onSettled)
-    var previous by remember { mutableStateOf<Painter?>(null) }
-    var current by remember { mutableStateOf<Painter?>(null) }
-    val alpha = remember { Animatable(1f) }
-    LaunchedEffect(context, size, url) {
-        // An interrupted blend must not leave the newest frame half transparent during the next fetch.
-        if (current != null) {
-            previous = null
-            alpha.snapTo(1f)
-        }
-        notify(null)
-        val image = url?.let {
-            val request = ImageRequest.Builder(context).data(it).size(size.width, size.height).build()
-            val result = runCatchingSuspend { SingletonImageLoader.get(context).execute(request) }.getOrNull()
-            (result as? SuccessResult)?.image?.asPainter(context)
-        }
-        previous = current ?: previous
-        current = image
-        alpha.snapTo(0f)
-        if (image != null || previous != null) alpha.animateTo(1f, tween(HERO_BACKDROP_FADE_MS))
-        previous = null
-        notify(url)
-    }
-    previous?.let { painter ->
-        Image(painter, null, Modifier.fillMaxSize().graphicsLayer {
-            this.alpha = if (current == null) 1f - alpha.value else 1f
-        }, contentScale = ContentScale.Crop)
-    }
-    current?.let { painter ->
-        Image(painter, null, Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value },
-            contentScale = ContentScale.Crop)
     }
 }
 
@@ -273,9 +226,6 @@ private const val FIRST_CONTENT_ROW_INDEX = 1
 
 /** 背景视差死区（dp）：软斜坡起点，屏蔽横向移焦点引起的纵向微抖。 */
 internal val BACKDROP_DEAD_ZONE_DP = 16.dp
-
-/** Hero 背景随条目切换的 crossfade 时长。 */
-private const val HERO_BACKDROP_FADE_MS = 300
 
 /**
  * Hero 背景图的解码像素尺寸：预取与显示消费点共用——

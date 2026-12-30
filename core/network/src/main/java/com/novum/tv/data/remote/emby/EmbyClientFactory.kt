@@ -29,10 +29,11 @@ interface EmbyApiProvider {
 }
 
 /**
- * 按服务器地址构建并缓存 [EmbyApi]。
+ * 按服务器地址与请求会话身份构建并缓存 [EmbyApi]。
  *
  * 为什么按地址缓存：多线路场景下用户可能切换到另一台服务器，
- * 每个 baseUrl 需要独立 Retrofit 实例；缓存避免每次请求都重建 OkHttp 连接池。
+ * 每个 baseUrl 与会话组合需要独立 Retrofit 实例；缓存复用 Retrofit 的方法解析结果。
+ * 所有实例共用一个 OkHttpClient。绑定会话的实例始终使用其捕获的身份。
  *
  * @param json 全局 JSON 配置（忽略未知字段，兼容不同 Emby 版本）。
  * @param sessionHolder 提供 Token 与设备 id。
@@ -43,10 +44,19 @@ class EmbyClientFactory @Inject constructor(
     private val sessionHolder: SessionHolder,
 ) : EmbyApiProvider {
 
-    // 线路与登录地址数量不可控；只保留最近使用的 API，所有实例共用连接池。
-    private val cache = object : LinkedHashMap<String, EmbyApi>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, EmbyApi>?): Boolean =
-            size > MAX_CACHED_SERVERS
+    // SessionSnapshot is a data class, but equal credentials in a new login are
+    // a distinct request identity. Null represents the unbound login/discovery API.
+    private class ApiKey(val baseUrl: String, private val owner: SessionSnapshot?) {
+        override fun equals(other: Any?): Boolean =
+            other is ApiKey && baseUrl == other.baseUrl && owner === other.owner
+
+        override fun hashCode(): Int = 31 * baseUrl.hashCode() + System.identityHashCode(owner)
+    }
+
+    // Bound and unbound APIs share one budget, including callers retaining old sessions.
+    private val cache = object : LinkedHashMap<ApiKey, EmbyApi>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ApiKey, EmbyApi>?): Boolean =
+            size > MAX_CACHED_APIS
     }
 
     private val httpClient: OkHttpClient by lazy { createHttpClient() }
@@ -56,15 +66,15 @@ class EmbyClientFactory @Inject constructor(
      *
      * @param baseUrl 规范化后的地址（不含尾部斜杠）。
      */
-    override fun api(baseUrl: String): EmbyApi {
-        val canonicalUrl = ServerAddress.toBaseUrl(baseUrl)
-        return synchronized(cache) {
-            cache.getOrPut(canonicalUrl) { createApi(canonicalUrl, httpClient) }
-        }
-    }
+    override fun api(baseUrl: String): EmbyApi = cachedApi(baseUrl, owner = null)
 
-    override fun api(baseUrl: String, session: SessionSnapshot): EmbyApi {
-        return createApi(baseUrl, httpClient, session)
+    override fun api(baseUrl: String, session: SessionSnapshot): EmbyApi = cachedApi(baseUrl, session)
+
+    private fun cachedApi(baseUrl: String, owner: SessionSnapshot?): EmbyApi {
+        val key = ApiKey(ServerAddress.toBaseUrl(baseUrl), owner)
+        return synchronized(cache) {
+            cache.getOrPut(key) { createApi(key.baseUrl, httpClient, owner) }
+        }
     }
 
     private fun createHttpClient(): OkHttpClient =
@@ -102,7 +112,7 @@ class EmbyClientFactory @Inject constructor(
     }
 
     companion object {
-        internal const val MAX_CACHED_SERVERS = 8
+        internal const val MAX_CACHED_APIS = 8
 
         /**
          * 网关白名单 UA。

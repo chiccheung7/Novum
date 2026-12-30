@@ -45,6 +45,7 @@ import coil3.request.SuccessResult
 import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeRow
+import com.novum.tv.ui.component.NovumBackdropImage
 import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
@@ -131,7 +132,7 @@ class HomeHeroContentLayoutTest {
         val settled = mutableStateOf<String?>(null)
         composeRule.setContent {
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-                HeroArtwork(url.value) { settled.value = it }
+                NovumBackdropImage(url.value, onSettled = { settled.value = it })
             }
         }
         fun centerPixel(): Int {

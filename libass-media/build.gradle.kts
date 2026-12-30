@@ -4,25 +4,17 @@ plugins {
     alias(libs.plugins.android.library)
 }
 
+apply(from = rootProject.file("gradle/android-library.gradle"))
+
 android {
     namespace = "io.github.peerless2012.ass.media"
-    compileSdk {
-        version = release(37) { minorApiLevel = 1 }
-    }
     defaultConfig {
-        minSdk = 24
         consumerProguardFiles("consumer-rules.pro")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions.unitTests.isIncludeAndroidResources = true
     sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/license-assets").get().asFile)
 }
-
-kotlin { jvmToolchain(17) }
 
 dependencies {
     // The MIT Media3 adapter is built from local source against Novum's exact Media3 version.

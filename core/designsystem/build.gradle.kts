@@ -3,22 +3,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+apply(from = rootProject.file("gradle/android-library.gradle"))
+apply(from = rootProject.file("gradle/compose-metrics.gradle"))
+
 android {
     namespace = "com.novum.tv.core.designsystem"
-    compileSdk {
-        version = release(37) {
-            minorApiLevel = 1
-        }
-    }
-
-    defaultConfig {
-        minSdk = 24
-    }
-
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
 
     buildFeatures {
         compose = true
@@ -28,10 +17,6 @@ android {
             isIncludeAndroidResources = true
         }
     }
-}
-
-kotlin {
-    jvmToolchain(17)
 }
 
 dependencies {
@@ -49,12 +34,4 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.coil.compose)
-}
-
-// 仅显式传入 -PnovumComposeMetrics 时生成指标，可用于分析重组并配合 Perfetto 检查帧表现。
-composeCompiler {
-    if (project.hasProperty("novumComposeMetrics")) {
-        metricsDestination = layout.buildDirectory.dir("compose-metrics").get()
-        reportsDestination = layout.buildDirectory.dir("compose-reports").get()
-    }
 }

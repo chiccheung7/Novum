@@ -292,7 +292,9 @@ class DefaultMediaRepository @Inject constructor(
                         seasonId = seasonId,
                         // 长剧集不必整季拉取：前若干集已覆盖常驻主创与主要客串
                         limit = CAST_SAMPLE_EPISODES,
-                        fields = "${EmbyApi.EPISODE_FIELDS},People",
+                        // Cast aggregation only consumes People. Episode playback resources
+                        // and overviews are already loaded through the episode-list path.
+                        fields = "People",
                     )
                     .Items
                     .toSeasonCast(server, strings)

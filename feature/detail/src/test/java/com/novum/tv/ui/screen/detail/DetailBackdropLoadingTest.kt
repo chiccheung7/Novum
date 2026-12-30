@@ -2,7 +2,6 @@ package com.novum.tv.ui.screen.detail
 
 import android.content.Context
 import android.graphics.Color
-import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -34,7 +33,6 @@ import coil3.request.SuccessResult
 import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
 import java.util.concurrent.ConcurrentHashMap
-import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -48,11 +46,10 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Real Coil requests use controllable local images, without network or account state. */
+/** Detail-specific candidate fallback and failure integration. Shared loading contracts live in core/designsystem. */
 @OptIn(DelicateCoilApi::class, ExperimentalCoilApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
@@ -64,7 +61,6 @@ class DetailBackdropLoadingTest {
     private lateinit var loader: ImageLoader
     private val starts = CopyOnWriteArrayList<String>()
     private val fetches = CopyOnWriteArrayList<String>()
-    private val cancellations = CopyOnWriteArrayList<String>()
     private val returns = CopyOnWriteArrayList<String>()
     private val successes = CopyOnWriteArrayList<String>()
     private val failures = CopyOnWriteArrayList<String>()
@@ -101,7 +97,6 @@ class DetailBackdropLoadingTest {
             }
             .eventListener(object : EventListener() {
                 override fun onStart(request: ImageRequest) { starts += request.data.toString() }
-                override fun onCancel(request: ImageRequest) { cancellations += request.data.toString() }
                 override fun onSuccess(request: ImageRequest, result: SuccessResult) { successes += request.data.toString() }
                 override fun onError(request: ImageRequest, result: ErrorResult) {
                     failures += request.data.toString() + ": " + result.throwable.stackTraceToString()
@@ -119,97 +114,25 @@ class DetailBackdropLoadingTest {
     }
 
     @Test
-    fun movingEpisodesWhilePausedCreatesNoRequestAndOnlyTheFinalEpisodeLoadsWhenEnabled() {
-        val enabled = mutableStateOf(false)
-        val focused = mutableStateOf(episode(1, "fixture://first-red"))
-        show(focused, enabled)
-        composeRule.onNodeWithTag("detail-backdrop").assertDoesNotExist()
-        composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.runOnIdle {
-            assertTrue(starts.isEmpty())
-            assertTrue(fetches.isEmpty())
-            focused.value = episode(2, "fixture://second-blue")
-        }
-        composeRule.mainClock.advanceTimeBy(500)
-        composeRule.runOnIdle { focused.value = episode(3, "fixture://final-green") }
-        composeRule.mainClock.advanceTimeBy(500)
-        composeRule.runOnIdle {
-            assertTrue(starts.isEmpty())
-            assertTrue(fetches.isEmpty())
-            enabled.value = true
-        }
-        awaitArtwork("fixture://final-green", Color.GREEN)
-        assertEquals(listOf("fixture://final-green"), starts)
-        assertEquals(listOf("fixture://final-green"), fetches)
-    }
-
-    @Test
-    fun pausingAndResumingTheDisplayedUrlKeepsItsArtworkWithoutExecutingAnotherRequest() {
-        val enabled = mutableStateOf(true)
-        val focused = mutableStateOf(episode(1, "fixture://shared-red"))
-        show(focused, enabled)
-        awaitArtwork("fixture://shared-red", Color.RED)
-        val before = pixel()
-        composeRule.runOnIdle {
-            enabled.value = false
-            focused.value = episode(2, "fixture://shared-red")
-        }
-        composeRule.mainClock.advanceTimeBy(1_000)
-        assertEquals(before, pixel())
-        composeRule.runOnIdle { enabled.value = true }
-        composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.waitForIdle()
-        assertEquals(before, pixel())
-        assertEquals(listOf("fixture://shared-red"), starts)
-        assertEquals(listOf("fixture://shared-red"), fetches)
-    }
-
-    @Test
-    fun pausingAnUnfinishedRequestCancelsItAndRetainsTheLastDisplayedArtwork() {
-        val pending = "fixture://pending-green"
-        val gate = CompletableDeferred<Unit>().also { holds[pending] = it }
-        val enabled = mutableStateOf(true)
-        val focused = mutableStateOf(episode(1, "fixture://red"))
-        show(focused, enabled)
-        awaitArtwork("fixture://red", Color.RED)
-        val before = pixel()
-        composeRule.runOnIdle { focused.value = episode(2, pending) }
-        awaitEvent("pending request fetch") { pending in fetches }
-        assertEquals(before, pixel())
-        composeRule.runOnIdle { enabled.value = false }
-        awaitEvent("paused request cancellation") { pending in cancellations }
-        composeRule.runOnIdle { gate.complete(Unit) }
-        composeRule.mainClock.advanceTimeBy(1_000)
-        assertEquals(before, pixel())
-        assertEquals(listOf("fixture://red", pending), starts)
-        composeRule.runOnIdle { enabled.value = true }
-        awaitArtwork(pending, Color.GREEN)
-        assertEquals(listOf("fixture://red", pending, pending), starts)
-        assertEquals(2, fetches.count { it == pending })
-    }
-
-    @Test
-    fun aCancelledLateSuccessCannotReplaceTheFinalEpisodesArtwork() = verifyLateResult(false)
-
-    @Test
-    fun aCancelledLateFailureCannotReplaceTheFinalArtworkOrStartItsFallback() = verifyLateResult(true)
-
-    private fun verifyLateResult(failure: Boolean) {
-        val pending = if (failure) "fixture://late-failure-blue" else "fixture://late-blue"
+    fun aCancelledLateFailureCannotReplaceTheFinalArtworkOrStartItsFallback() {
+        val pending = "fixture://late-failure-blue"
         val gate = CompletableDeferred<Unit>().also { holds[pending] = it }
         nonCancellable += pending
         val enabled = mutableStateOf(true)
         val focused = mutableStateOf(episode(1, "fixture://red"))
         show(focused, enabled)
         awaitArtwork("fixture://red", Color.RED)
+        val previousPixel = pixel()
         composeRule.runOnIdle { focused.value = episode(2, pending, "fixture://obsolete-fallback-red") }
         awaitEvent("pending request fetch") { pending in fetches }
+        assertEquals("The pending replacement retains the displayed artwork", previousPixel, pixel())
         composeRule.runOnIdle {
             enabled.value = false
             focused.value = episode(3, "fixture://final-green")
         }
         composeRule.waitForIdle()
         assertEquals(listOf("fixture://red", pending), starts)
+        assertEquals("Pausing the replacement retains the displayed artwork", previousPixel, pixel())
         composeRule.runOnIdle { enabled.value = true }
         awaitArtwork("fixture://final-green", Color.GREEN)
         val finalPixel = pixel()
@@ -250,25 +173,6 @@ class DetailBackdropLoadingTest {
         assertEquals(listOf("fixture://red", "fixture://replacement-failure", fallback), starts)
     }
 
-    @Test
-    fun pausingNewRequestsDoesNotCancelAnAlreadyDisplayedCrossfade() {
-        val enabled = mutableStateOf(true)
-        val focused = mutableStateOf(episode(1, "fixture://red"))
-        show(focused, enabled)
-        awaitArtwork("fixture://red", Color.RED)
-        composeRule.mainClock.autoAdvance = false
-        composeRule.runOnIdle { focused.value = episode(2, "fixture://green") }
-        composeRule.mainClock.advanceTimeByFrame()
-        awaitEvent("green image fetch return") { "fixture://green" in returns }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { enabled.value = false }
-        composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.waitForIdle()
-        assertDominantColor(Color.GREEN)
-        assertEquals(listOf("fixture://red", "fixture://green"), starts)
-    }
-
     private fun show(
         focused: MutableState<Episode>,
         enabled: MutableState<Boolean>,
@@ -295,17 +199,11 @@ class DetailBackdropLoadingTest {
         composeRule.waitForIdle()
         try {
             composeRule.waitUntil(5_000) {
-                if (!composeRule.mainClock.autoAdvance) {
-                    // A paused Compose clock also needs Robolectric's main
-                    // queue to deliver a newly scheduled recomposition frame.
-                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
-                    composeRule.mainClock.advanceTimeByFrame()
-                }
                 condition()
             }
         } catch (error: Throwable) {
             throw AssertionError("Expected $description, starts=$starts, fetches=$fetches, " +
-                "returns=$returns, cancellations=$cancellations, successes=$successes, " +
+                "returns=$returns, successes=$successes, " +
                 "failures=$failures", error)
         }
         composeRule.waitForIdle()

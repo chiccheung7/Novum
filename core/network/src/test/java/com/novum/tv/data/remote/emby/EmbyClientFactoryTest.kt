@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -30,12 +31,121 @@ class EmbyClientFactoryTest {
         val first = factory.api("https://first.example/emby")
         assertSame(first, factory.api("https://first.example/emby/"))
         val second = factory.api("https://second.example")
-        repeat(EmbyClientFactory.MAX_CACHED_SERVERS - 2) { index ->
+        repeat(EmbyClientFactory.MAX_CACHED_APIS - 2) { index ->
             factory.api("https://line-$index.example")
         }
         assertSame(first, factory.api("https://first.example/emby"))
         factory.api("https://new.example")
         assertNotSame(second, factory.api("https://second.example"))
+    }
+
+    @Test
+    fun boundApiReusesOneInstanceForOneThousandCanonicalLookups() {
+        val holder = SessionHolder().apply { update(session("https://fixture.example", "fixture-token")) }
+        val owner = holder.capture()
+        val factory = EmbyClientFactory(Json, holder)
+        val first = factory.api("https://fixture.example/emby", owner)
+
+        repeat(1_000) { index ->
+            val url = if (index % 2 == 0) "https://fixture.example/emby/" else "https://fixture.example/emby"
+            assertSame(first, factory.api(url, owner))
+        }
+    }
+
+    @Test
+    fun equalCredentialsInANewSessionGenerationNeverReuseBoundApis() {
+        val credentials = session("https://fixture.example", "fixture-token")
+        val holder = SessionHolder().apply { update(credentials) }
+        val firstOwner = holder.capture()
+        val factory = EmbyClientFactory(Json, holder)
+        val first = factory.api(credentials.server, firstOwner)
+        holder.update(credentials)
+        val nextOwner = holder.capture()
+
+        assertEquals(firstOwner, nextOwner)
+        assertNotSame(firstOwner, nextOwner)
+        assertNotSame(first, factory.api(credentials.server, nextOwner))
+        assertSame(first, factory.api(credentials.server, firstOwner))
+    }
+
+    @Test
+    fun boundAndUnboundApisKeepSeparateRequestIdentities() {
+        val holder = SessionHolder().apply { update(session("https://fixture.example", "fixture-token")) }
+        val factory = EmbyClientFactory(Json, holder)
+        val bound = factory.api(holder.server, holder.capture())
+        val unbound = factory.api(holder.server)
+
+        assertNotSame(bound, unbound)
+        assertSame(bound, factory.api(holder.server, holder.capture()))
+        assertSame(unbound, factory.api(holder.server))
+    }
+
+    @Test
+    fun boundAndUnboundApisShareOneLeastRecentlyUsedBudget() {
+        val holder = SessionHolder()
+        val owner = holder.capture()
+        val factory = EmbyClientFactory(Json, holder)
+        val unbound = factory.api("https://unbound.example")
+        val oldestBound = factory.api("https://oldest.example", owner)
+        repeat(EmbyClientFactory.MAX_CACHED_APIS - 2) { index ->
+            factory.api("https://line-$index.example", owner)
+        }
+        assertSame(unbound, factory.api("https://unbound.example"))
+        factory.api("https://new.example", owner)
+
+        assertSame(unbound, factory.api("https://unbound.example"))
+        assertNotSame(oldestBound, factory.api("https://oldest.example", owner))
+    }
+
+    @Test
+    fun concurrentBoundLookupsShareOneInstanceAcrossOneThousandAndTwentyFourCalls() {
+        val holder = SessionHolder()
+        val owner = holder.capture()
+        val factory = EmbyClientFactory(Json, holder)
+        val executor = Executors.newFixedThreadPool(8)
+        val ready = CountDownLatch(8)
+        val start = CountDownLatch(1)
+        try {
+            val tasks = List(8) { worker -> executor.submit<List<EmbyApi>> {
+                ready.countDown()
+                check(start.await(10, TimeUnit.SECONDS))
+                List(128) {
+                    factory.api(if (worker % 2 == 0) "https://fixture.example/emby" else "https://fixture.example/emby/", owner)
+                }
+            } }
+            assertTrue(ready.await(10, TimeUnit.SECONDS))
+            start.countDown()
+            val instances = tasks.flatMap { it.get(10, TimeUnit.SECONDS) }
+
+            assertEquals(1_024, instances.size)
+            instances.forEach { assertSame(instances.first(), it) }
+        } finally {
+            start.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun evictedBoundApiStillUsesItsOriginalSessionAfterAnAccountSwitch() = runBlocking {
+        RecordingServer().use { server ->
+            val holder = SessionHolder().apply { update(session(server.url, "first-fixture-token")) }
+            val firstOwner = holder.capture()
+            val factory = EmbyClientFactory(Json { ignoreUnknownKeys = true }, holder)
+            val first = factory.api(server.url, firstOwner)
+            repeat(EmbyClientFactory.MAX_CACHED_APIS) { index ->
+                factory.api("https://line-$index.example", firstOwner)
+            }
+            holder.update(session(server.url, "second-fixture-token"))
+
+            first.publicInfo()
+            factory.api(server.url, holder.capture()).publicInfo()
+            val recreated = factory.api(server.url, firstOwner)
+            assertNotSame(first, recreated)
+            recreated.publicInfo()
+
+            assertEquals(listOf("first-fixture-token", "second-fixture-token", "first-fixture-token"),
+                server.requests.map { it.token })
+        }
     }
 
     @Test

@@ -96,6 +96,44 @@ class DefaultMediaRepositoryDetailTest {
     }
 
     @Test
+    fun seasonCastOnlyRequestsPeopleAndLeavesEpisodeBrowseFieldsUnchanged() = runTest(dispatcher) {
+        val requests = mutableListOf<Pair<Int?, String>>()
+        val actor = PersonDto(Id = "actor", Name = "常驻演员", Role = "主角",
+            Type = "Actor", PrimaryImageTag = "actor-image")
+        val guest = PersonDto(Id = "guest", Name = "客串演员", Role = "客串", Type = "GuestStar")
+        val repository = repository(object : EmbyApiStub() {
+            override suspend fun episodes(
+                seriesId: String, userId: String, seasonId: String?, limit: Int?, fields: String,
+            ): QueryResultDto<ItemDto> {
+                assertEquals("series-1", seriesId)
+                assertEquals("uid-1", userId)
+                assertEquals("season-1", seasonId)
+                requests += limit to fields
+                return if (fields == "People") {
+                    // Cast aggregation must work without episode IDs, artwork,
+                    // overviews, watch state or playback resources.
+                    QueryResultDto(Items = listOf(
+                        ItemDto(People = listOf(guest, actor)),
+                        ItemDto(People = listOf(actor)),
+                    ))
+                } else {
+                    QueryResultDto(Items = listOf(ItemDto(Id = "episode", SeriesId = seriesId)))
+                }
+            }
+        })
+
+        val cast = (repository.seasonCast("series-1", "season-1") as NovumResult.Success).value
+
+        assertEquals(listOf(24 to "People"), requests)
+        assertEquals(listOf("常驻演员", "客串演员"), cast.map { it.name })
+        assertEquals("主角", cast.first().role)
+        assertTrue(cast.first().imageUrl!!.contains("/Items/actor/Images/Primary"))
+        val episodes = (repository.episodes("series-1", "season-1") as NovumResult.Success).value
+        assertEquals(listOf("episode"), episodes.map { it.id })
+        assertEquals(listOf(24 to "People", null to EmbyApi.EPISODE_FIELDS), requests)
+    }
+
+    @Test
     fun seasonCastReturnsEmptyWhenPeopleMissing() = runTest(dispatcher) {
         val repository = repository(NoPeopleApi())
 

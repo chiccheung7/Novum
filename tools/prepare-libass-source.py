@@ -161,6 +161,7 @@ def main() -> None:
                 if source.is_file():
                     add_bytes(target, f"novum/libass-media/{relative.as_posix()}", source.read_bytes())
             add_bytes(target, "novum/gradle/libs.versions.toml", (REPO / "gradle/libs.versions.toml").read_bytes())
+            add_bytes(target, "novum/gradle/android-library.gradle", (REPO / "gradle/android-library.gradle").read_bytes())
             for licence in sorted((REPO / "docs/licenses").glob("*")):
                 if licence.is_file():
                     add_bytes(target, f"licenses/{licence.name}", licence.read_bytes())

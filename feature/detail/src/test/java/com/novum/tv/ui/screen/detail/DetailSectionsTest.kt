@@ -4,11 +4,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewResponder
+import androidx.compose.foundation.relocation.bringIntoViewResponder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -29,8 +35,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.novum.tv.model.Episode
 import com.novum.tv.model.CastMember
@@ -38,6 +46,7 @@ import com.novum.tv.model.Season
 import com.novum.tv.ui.theme.NovumTheme
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumType
+import com.novum.tv.ui.component.NovumButton
 import org.junit.Rule
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -348,6 +357,114 @@ class DetailSectionsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithContentDescription("S01E10 · 测试分集10").assertIsDisplayed().assertIsFocused()
+    }
+
+    @Test
+    fun horizontalEpisodeFocusMovesDoNotRepeatTheWholeSectionVisibilityRequest() {
+        val requests = mutableListOf<Rect>()
+        showEpisodeVisibilityFixture(requests)
+        composeRule.onNodeWithContentDescription("S01E01 · 测试分集1")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.waitForIdle()
+        val initialRequests = wholeEpisodeSectionRequests(requests)
+        assertEquals("Entering the cards reveals the complete section once", 1, initialRequests)
+
+        (2..4).forEach { index ->
+            composeRule.onNodeWithContentDescription("S01E0${index - 1} · 测试分集${index - 1}")
+                .performKeyInput { keyDown(Key.DirectionRight); keyUp(Key.DirectionRight) }
+            composeRule.onNodeWithContentDescription("S01E0$index · 测试分集$index")
+                .assertIsFocused().assertIsDisplayed()
+            assertEpisodeSectionInsideHost()
+            assertEquals("Horizontal focus keeps the same section geometry", initialRequests,
+                wholeEpisodeSectionRequests(requests))
+        }
+
+        composeRule.onNodeWithTag("detail-season-selector")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        assertEquals(initialRequests + 1, wholeEpisodeSectionRequests(requests))
+        composeRule.onNodeWithTag("detail-season-selector")
+            .performKeyInput { keyDown(Key.DirectionDown); keyUp(Key.DirectionDown) }
+        composeRule.onNodeWithContentDescription("S01E04 · 测试分集4").assertIsFocused().assertIsDisplayed()
+        assertEpisodeSectionInsideHost()
+        assertEquals("The selector-to-card handoff still reveals the card section", initialRequests + 2,
+            wholeEpisodeSectionRequests(requests))
+
+        composeRule.onNodeWithText("区外操作")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.onNodeWithContentDescription("S01E04 · 测试分集4")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        assertEquals("Re-entering the section must still reveal it", initialRequests + 3,
+            wholeEpisodeSectionRequests(requests))
+    }
+
+    @Test
+    fun focusedEpisodeSectionIsRevealedAgainWhenItsCardGeometryChanges() {
+        val requests = mutableListOf<Rect>()
+        val availableHeight = mutableStateOf(360.dp)
+        showEpisodeVisibilityFixture(requests, availableHeight = { availableHeight.value })
+        composeRule.onNodeWithContentDescription("S01E01 · 测试分集1")
+            .performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.waitForIdle()
+        val originalHeight = composeRule.onNodeWithTag("episode-strip").fetchSemanticsNode().boundsInRoot.height
+        requests.clear()
+        composeRule.runOnIdle { availableHeight.value = 220.dp }
+        composeRule.waitForIdle()
+        val updatedHeight = composeRule.onNodeWithTag("episode-strip").fetchSemanticsNode().boundsInRoot.height
+        assertTrue("The changed preview budget must resize the episode cards", updatedHeight < originalHeight)
+        composeRule.onNodeWithContentDescription("S01E01 · 测试分集1").assertIsFocused().assertIsDisplayed()
+        assertEpisodeSectionInsideHost()
+        assertEquals("Changed card geometry requests the complete section once", 1,
+            wholeEpisodeSectionRequests(requests))
+    }
+
+    @Suppress("DEPRECATION")
+    @OptIn(ExperimentalFoundationApi::class)
+    private fun showEpisodeVisibilityFixture(
+        requests: MutableList<Rect>,
+        availableHeight: () -> Dp = { 300.dp },
+    ) {
+        val responder = object : BringIntoViewResponder {
+            override fun calculateRectForParent(localRect: Rect) = localRect
+            override suspend fun bringChildIntoView(localRect: () -> Rect?) {
+                localRect()?.let(requests::add)
+            }
+        }
+        composeRule.setContent {
+            NovumTheme {
+                val selected = remember { mutableStateOf("ep-1") }
+                Column(Modifier.requiredSize(960.dp, 540.dp).testTag("episode-visibility-host")
+                    .bringIntoViewResponder(responder)) {
+                    NovumButton(onClick = {}) { androidx.tv.material3.Text("区外操作") }
+                    EpisodeStrip(
+                        episodes = (1..8).map { index ->
+                            Episode("ep-$index", "测试分集$index", 1, index, false, 0L, 45, null, overview = null)
+                        },
+                        episodesEmpty = false, episodesFailed = false,
+                        firstUnplayedId = "ep-1", anchorEpisodeId = null, selectedEpisodeId = selected.value,
+                        selectedSeason = Season("season-1", "第一季", 1, 8, 8),
+                        seasonFocus = remember { FocusRequester() }, logoUrl = null,
+                        episodeFocus = remember { FocusRequester() }, contextFocus = remember { FocusRequester() },
+                        onCardClick = {}, onFocusSelect = { selected.value = it }, onRetry = {},
+                        availableHeight = availableHeight(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun wholeEpisodeSectionRequests(requests: List<Rect>): Int {
+        composeRule.waitForIdle()
+        val height = composeRule.onNodeWithTag("episode-strip").fetchSemanticsNode().boundsInRoot.height
+        // Native card focus requests its image bounds. The explicit requester asks
+        // for the complete section, including its heading and two title lines.
+        return requests.count { kotlin.math.abs(it.height - height) < 1f }
+    }
+
+    private fun assertEpisodeSectionInsideHost() {
+        val host = composeRule.onNodeWithTag("episode-visibility-host").getUnclippedBoundsInRoot()
+        val strip = composeRule.onNodeWithTag("episode-strip").getUnclippedBoundsInRoot()
+        assertTrue("The heading remains visible", strip.top >= host.top)
+        assertTrue("The complete focused card remains visible", strip.bottom <= host.bottom)
     }
 
     @Test
