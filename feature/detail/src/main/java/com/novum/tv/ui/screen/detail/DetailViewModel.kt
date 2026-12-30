@@ -158,9 +158,10 @@ data class DetailUiState(
      * `episodes.firstOrNull { !it.played }` 实时推算，当前集会立刻跳到下一集，
      * 造成操作行图标/信息区"跳集"。锚点（[currentEpisodeId]）由进场 NextUp
      * 一次性确定、切季才清空，标记已看不会改它，故当前集保持稳定。
+     * 每个状态快照只解析一次，copy 使用新分集与定位重新解析。
      */
-    val currentEpisode: Episode?
-        get() = episodeContextId?.let { id -> episodes.firstOrNull { it.id == id } }
+    val currentEpisode: Episode? =
+        episodeContextId?.let { id -> episodes.firstOrNull { it.id == id } }
             ?: currentEpisodeId?.let { id -> episodes.firstOrNull { it.id == id } }
             ?: playTargetEpisode
 

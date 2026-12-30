@@ -212,7 +212,7 @@ class LinePickerViewModelTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
         viewModel.ensureLoaded()
         // Discovery shows the server early. Only the completed probe adds the pinned route.
-        viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
+        viewModel.awaitPinnedDirectory()
         viewModel.ensureLoaded()
         runCurrent()
         assertEquals(1, calls.size)
@@ -244,7 +244,8 @@ class LinePickerViewModelTest {
         val viewModel = viewModel(settings, holder, provider)
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pickerState.collect() }
         viewModel.ensureLoaded()
-        val original = viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
+        val original = viewModel.awaitPinnedDirectory()
+        runCurrent()
 
         settings.update { AppSettings() }
         viewModel.refresh()
@@ -287,7 +288,7 @@ class LinePickerViewModelTest {
         collectPinned(viewModel)
         viewModel.ensureLoaded()
         // Discovery can show the server before the completed result adds the pinned route.
-        val original = viewModel.pickerState.first { it.showList && it.currentUrl == option.baseUrl }
+        val original = viewModel.awaitPinnedDirectory()
         assertEquals(listOf(option.baseUrl, "https://server-a.example"), original.lines?.map { it.baseUrl })
         assertEquals(option.baseUrl, viewModel.pinned.first { it.isPinned }.url)
 
@@ -527,6 +528,13 @@ class LinePickerViewModelTest {
         assertEquals("https://line.example", result.currentUrl)
         assertEquals("https://line.example", result.currentLine(PinnedLine())?.value?.baseUrl)
     }
+
+    // combine can expose the final URL before merging the final list. Wait for both.
+    private suspend fun LinePickerViewModel.awaitPinnedDirectory(): LinePickerState =
+        pickerState.first {
+            it.showList && it.currentUrl == option.baseUrl &&
+                it.lines?.map { line -> line.baseUrl } == listOf(option.baseUrl, "https://server-a.example")
+        }
 
     private fun TestScope.collectPinned(viewModel: LinePickerViewModel) {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.pinned.collect() }

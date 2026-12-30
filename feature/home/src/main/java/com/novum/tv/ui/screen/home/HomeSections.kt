@@ -78,6 +78,7 @@ internal fun HomeSectionRow(
     upFocus: FocusRequester? = null,
     resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
     returnTarget: HomeRowReturn? = null,
+    prefetchEnabled: Boolean = true,
     onEntryClick: (HomeEntry) -> Unit,
 ) {
     // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存
@@ -106,6 +107,7 @@ internal fun HomeSectionRow(
         // 与 EntryCard 选图同口径：预取的图 = 显示的图
         prefetchUrl = { it.imageUrl ?: it.posterUrl },
         prefetchSize = prefetchSize,
+        prefetchEnabled = prefetchEnabled,
     ) { index, entry ->
         // 只为懒列表已组合且缺图的续播卡补查。离开首页或卡片换片即取消。
         val logo = entry.logoUrl?.takeIf(String::isNotBlank)
@@ -151,6 +153,7 @@ internal fun HomeLatestSection(
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     firstFocus: FocusRequester?,
     returnTarget: HomeRowReturn? = null,
+    prefetchEnabled: Boolean = true,
 ) {
     val listState = rememberHomeRowState(returnTarget)
     val viewAllFocus = remember(row.libraryId) { FocusRequester() }
@@ -184,6 +187,7 @@ internal fun HomeLatestSection(
         edgePadding = NovumDimens.SafeHorizontal,
         prefetchUrl = { it.posterUrl ?: it.imageUrl },
         prefetchSize = prefetchSize,
+        prefetchEnabled = prefetchEnabled,
     ) { index, entry ->
         EntryCard(
             entry = entry,

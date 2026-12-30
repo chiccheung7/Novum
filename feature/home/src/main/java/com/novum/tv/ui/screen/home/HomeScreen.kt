@@ -291,6 +291,21 @@ fun HomeContent(
     onContentReady: () -> Unit = {},
 ) {
     val contentHasFocus = remember { mutableStateOf(false) }
+    // Initial layout and restored focus take priority over offscreen image work.
+    // Rearm synchronously on each visibility change, then latch until Home leaves.
+    var prefetchReady by remember(isPageVisible) { mutableStateOf(false) }
+    LaunchedEffect(isPageVisible) {
+        if (!isPageVisible) return@LaunchedEffect
+        while (true) {
+            snapshotFlow { contentHasFocus.value }.first { it }
+            withFrameNanos { }
+            if (contentHasFocus.value) {
+                prefetchReady = true
+                return@LaunchedEffect
+            }
+        }
+    }
+    val prefetchEnabled = isPageVisible && prefetchReady
     val pendingHero by rememberUpdatedState(feed.heroPending)
     val reportContentReady by rememberUpdatedState(onContentReady)
     LaunchedEffect(Unit) {
@@ -443,7 +458,7 @@ fun HomeContent(
         // Start speculative full-screen decodes after the visible image has finished
         // its handoff. Startup otherwise loads three large backdrops together with
         // the visible cards, competing for decode memory and the first texture uploads.
-        if (settledBackdropUrl == currentBackdropUrl) {
+        if (prefetchEnabled && settledBackdropUrl == currentBackdropUrl) {
             PrefetchHeroBackdrops(pages, activePage)
         }
         LaunchedEffect(pages, activePage, heroActionsHaveFocus, choosingHeroPage, heroRotateIdleMs) {
@@ -623,6 +638,7 @@ fun HomeContent(
                             upFocus = firstFocus.takeIf { hasHeroArea },
                             resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
                             returnTarget = returnTarget.takeIf { returnKey == resumeRow.id },
+                            prefetchEnabled = prefetchEnabled,
                             // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
                             // 电影条目照旧走普通详情
                             onEntryClick = { entry ->
@@ -660,6 +676,7 @@ fun HomeContent(
                     },
                     returnTarget = returnTarget.takeIf { returnKey == rowKey },
                     firstFocus = firstFocus.takeIf { fallbackToLatest && index == 0 },
+                    prefetchEnabled = prefetchEnabled,
                 )
             }
         }

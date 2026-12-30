@@ -24,6 +24,7 @@ import coil3.annotation.DelicateCoilApi
 import coil3.intercept.Interceptor
 import coil3.request.ImageResult
 import com.novum.tv.ui.theme.NovumTheme
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
@@ -164,6 +165,72 @@ class NovumRowTest {
         } finally {
             SingletonImageLoader.setUnsafe(originalLoader)
             imageLoader.shutdown()
+        }
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun disabledPrefetchKeepsContentUsableAndResumesOnlyTheCurrentWindow() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val original = SingletonImageLoader.get(context)
+        val started = CopyOnWriteArrayList<String>()
+        val cancelled = CopyOnWriteArrayList<String>()
+        val resolved = CopyOnWriteArrayList<Int>()
+        val enabled = mutableStateOf(false)
+        val state = LazyListState()
+        val loader = ImageLoader.Builder(context).components {
+            add(object : Interceptor {
+                override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    val url = chain.request.data.toString()
+                    started += url
+                    try { awaitCancellation() } finally { cancelled += url }
+                }
+            })
+        }.build()
+        SingletonImageLoader.setUnsafe(loader)
+        try {
+            composeRule.setContent {
+                NovumTheme {
+                    NovumRow(
+                        elements = (0 until 80).toList(), key = { it }, listState = state,
+                        prefetchEnabled = enabled.value,
+                        prefetchUrl = { resolved += it; "test://poster/$it" },
+                    ) { _, item -> Text("item:$item", Modifier.size(220.dp, 160.dp)) }
+                }
+            }
+            composeRule.onNodeWithText("item:0").assertIsDisplayed()
+            composeRule.runOnIdle {
+                assertTrue(resolved.isEmpty())
+                assertTrue(started.isEmpty())
+                enabled.value = true
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(5_000) { started.size == 2 }
+            composeRule.runOnIdle { enabled.value = false }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(5_000) { cancelled.size == started.size }
+            val previousStarts = started.size
+            val previousResolutions = resolved.size
+            composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(30)
+            composeRule.onNodeWithText("item:30").assertIsDisplayed()
+            composeRule.runOnIdle {
+                assertEquals(previousStarts, started.size)
+                assertEquals(previousResolutions, resolved.size)
+                enabled.value = true
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(5_000) { started.size == previousStarts + 2 }
+            composeRule.runOnIdle {
+                val last = state.layoutInfo.visibleItemsInfo.last().index
+                assertEquals((last + 1..last + 6).toList(), resolved.drop(previousResolutions))
+                assertTrue(started.drop(previousStarts).all { it.removePrefix("test://poster/").toInt() > last })
+                enabled.value = false
+            }
+            composeRule.waitForIdle()
+            composeRule.waitUntil(5_000) { cancelled.size == started.size }
+        } finally {
+            SingletonImageLoader.setUnsafe(original)
+            loader.shutdown()
         }
     }
 

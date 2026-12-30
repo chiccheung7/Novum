@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
  *   按原图解码（仅暖磁盘，内存缓存打不中）。
  * @param listState 横向滚动状态，供页面在恢复焦点时定位刷新后移出视口的卡片。
  * @param cacheWindow 额外准备和保留的卡片范围，null 沿用列表默认策略。
+ * @param prefetchEnabled 页面就绪后允许预取，关闭时取消预取，保留可见内容和图片。
  * @param itemContent 单个条目的内容；`index` 可用于把首焦点定位到第一张卡。
  */
 @Composable
@@ -94,6 +95,7 @@ fun <T> NovumRow(
     prefetchSize: IntSize? = null,
     listState: LazyListState = rememberLazyListState(),
     cacheWindow: LazyLayoutCacheWindow? = null,
+    prefetchEnabled: Boolean = true,
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
     var focusedKey by remember { mutableStateOf<Any?>(null) }
@@ -117,7 +119,7 @@ fun <T> NovumRow(
     // 仅保留当前窗口，快速扫过长行时不累积已经离开视口的慢请求。
     val currentPrefetchUrl by rememberUpdatedState(prefetchUrl)
     val currentElements by rememberUpdatedState(elements)
-    if (prefetchUrl != null) {
+    if (prefetchUrl != null && prefetchEnabled) {
         val context = LocalContext.current
         val enqueueSize = prefetchSize
         LaunchedEffect(context, enqueueSize, listState) {

@@ -686,7 +686,7 @@ private fun DetailBody(
                             episodesFailed = state.episodesFailed,
                             episodesLoading = state.episodesLoading,
                             firstUnplayedId = firstUnplayedId,
-                            anchorEpisodeId = state.currentEpisodeId ?: state.playTargetEpisode?.id,
+                            anchorEpisodeId = state.currentEpisodeId ?: firstUnplayedId,
                             selectedEpisodeId = returnTarget?.id ?: currentEpisode?.id,
                             logoUrl = data.logoUrl,
                             episodeFocus = episodeFocus,

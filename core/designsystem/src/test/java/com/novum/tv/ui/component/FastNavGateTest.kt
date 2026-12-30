@@ -18,6 +18,7 @@ import org.junit.Test
  * 相邻导航键 ≤300ms 判快扫，窗口 450ms。
  *
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class FastNavGateTest {
     @Before fun resetTimer() = NovumFastNav.resetForTests()
 
@@ -31,7 +32,6 @@ class FastNavGateTest {
     }
 
     @Test
-    @OptIn(ExperimentalCoroutinesApi::class)
     fun rateDetectionClassifiesKeyStreams() = runTest {
         // t=0：首键，间隔无穷大（首键前无记录），不判快扫
         assertFalse(NovumFastNav.onNavKeyDown(nowMs = 1_000L))
@@ -80,5 +80,78 @@ class FastNavGateTest {
         load("idle")
         runCurrent()
         assertEquals(listOf("visible", "idle"), requests)
+    }
+
+    @Test
+    fun firstAndSlowNavigationKeysBrieflyDeferImagesWithoutActivatingFastNavigation() = runTest {
+        val clock = { 1_000L + currentTime }
+        repeat(2) {
+            assertFalse(NovumFastNav.onNavKeyDown(clock()))
+            assertFalse(NovumFastNav.isActive(clock()))
+            var loaded = false
+            launch { NovumFastNav.awaitIdle(clock); loaded = true }
+            runCurrent()
+            assertFalse(loaded)
+            advanceTimeBy(149)
+            runCurrent()
+            assertFalse(loaded)
+            advanceTimeBy(1)
+            runCurrent()
+            assertTrue(loaded)
+            advanceTimeBy(650)
+        }
+    }
+
+    @Test
+    fun furtherInteractionExtendsPendingWorkAndRemovedRequestsStayCancelled() = runTest {
+        val clock = { 1_000L + currentTime }
+        val loaded = mutableListOf<String>()
+        NovumFastNav.onUserInteraction(clock())
+        val removed = launch { NovumFastNav.awaitIdle(clock); loaded += "removed" }
+        launch { NovumFastNav.awaitIdle(clock); loaded += "visible" }
+        runCurrent()
+        advanceTimeBy(100)
+        removed.cancel()
+        NovumFastNav.onUserInteraction(clock())
+        advanceTimeBy(149)
+        runCurrent()
+        assertTrue(loaded.isEmpty())
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("visible"), loaded)
+    }
+
+    @Test
+    fun interactionPreservesRateDetectionAndCanOutlastTheFastWindow() = runTest {
+        assertFalse(NovumFastNav.onNavKeyDown(1_000L))
+        NovumFastNav.onUserInteraction(1_300L)
+        assertFalse(NovumFastNav.onNavKeyDown(1_401L))
+        val clock = { 2_000L + currentTime }
+        NovumFastNav.poke(clock())
+        var loaded = false
+        launch { NovumFastNav.awaitIdle(clock); loaded = true }
+        advanceTimeBy(400)
+        NovumFastNav.onUserInteraction(clock())
+        advanceTimeBy(50)
+        runCurrent()
+        assertFalse(NovumFastNav.isActive(clock()))
+        assertFalse(loaded)
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(loaded)
+    }
+
+    @Test
+    fun idleAndResetGatesDoNotDelayWork() = runTest {
+        val clock = { 1_000L + currentTime }
+        NovumFastNav.awaitIdle(clock)
+        assertEquals(0L, currentTime)
+        NovumFastNav.onNavKeyDown(clock())
+        NovumFastNav.poke(clock())
+        NovumFastNav.resetForTests()
+        NovumFastNav.awaitIdle(clock)
+        assertEquals(0L, currentTime)
+        assertFalse(NovumFastNav.isActive(clock()))
+        assertFalse(NovumFastNav.onNavKeyDown(clock()))
     }
 }

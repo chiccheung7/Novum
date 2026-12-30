@@ -1,9 +1,11 @@
 package com.novum.tv
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -23,6 +25,7 @@ import com.novum.tv.cast.dlnaReceivingEnabled
 import com.novum.tv.core.designsystem.R as DesignR
 import com.novum.tv.perf.attachJankStats
 import com.novum.tv.ui.NovumApp
+import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.screen.login.UhdBrowserAuthorization
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -71,6 +74,14 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("dlna", enabled)
         super.onSaveInstanceState(outState)
+    }
+
+    // androidx.core restricts its entire base class. This is Activity's public input callback,
+    // and calling super retains AndroidX's existing event dispatch.
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (shouldDeferImageLoading(event.action, event.keyCode)) NovumFastNav.onUserInteraction()
+        return super.dispatchKeyEvent(event)
     }
 
     private fun needsPermission() = Build.VERSION.SDK_INT >= 37 &&
@@ -138,3 +149,13 @@ class MainActivity : ComponentActivity() {
         const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }
+
+/** Cover the first key and page-return actions before dispatch reaches individual focus targets. */
+internal fun shouldDeferImageLoading(action: Int, keyCode: Int): Boolean =
+    action == KeyEvent.ACTION_DOWN && when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BACK -> true
+        else -> false
+    }
