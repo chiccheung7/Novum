@@ -55,7 +55,13 @@ python -m unittest discover -s tools -p 'test_*.py'
 python -m unittest discover -s tools/tcast -p 'test_*.py'
 ```
 
-两个 ARM 架构的 APK 在 `app/build/outputs/apk/debug/`。Release 签名使用本机未跟踪的 `keystore.properties`。不同签名的安装包不能互相覆盖。CI 配置按同一计划选择检查，纯文档和工具改动跳过 JDK、Android SDK 与 Gradle。标签推送、手动触发或无法确定 Git 起点时使用完整检查。此配置修改不改变 GitHub 中手动停用的工作流状态。真机范围见[电视检查表](tv-playback-validation.md)。
+两个 ARM 架构的 APK 在 `app/build/outputs/apk/debug/`。Release 签名使用本机未跟踪的 `keystore.properties`。不同签名的安装包不能互相覆盖。
+
+## GitHub Actions 与电视验收
+
+已启用的 [Android checks](../.github/workflows/ci.yml) 在推送和拉取请求时按上表选择检查。纯文档和工具改动跳过 JDK、Android SDK 与 Gradle。标签推送、手动触发或无法确定 Git 起点时使用完整检查。
+
+工作流不连接电视。日常改动先看自动化结果，发布前按风险挑选[电视实机检查](tv-playback-validation.md)。例如修改首页焦点和滚动时，验证遥控器导航、背景切换和详情返回。涉及播放器、字幕或解码时，再选相应片源和设备验证。
 
 源码仓库不提交预编译 FFmpeg AAR。未安装扩展时仍可用平台解码。需要本地软解回退时，先按 [FFmpeg 说明](ffmpeg.md)构建 `app/libs/media3-ffmpeg-decoder.aar`，再打包应用。
 

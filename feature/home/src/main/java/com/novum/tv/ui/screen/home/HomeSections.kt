@@ -149,6 +149,7 @@ internal fun HomeSectionRow(
 @Composable
 internal fun HomeLatestSection(
     row: HomeLatestRow,
+    onFocused: () -> Unit,
     onOpenDetail: (HomeEntry) -> Unit,
     onOpenLibrary: (libraryId: String, libraryName: String) -> Unit,
     firstFocus: FocusRequester?,
@@ -156,6 +157,8 @@ internal fun HomeLatestSection(
     prefetchEnabled: Boolean = true,
 ) {
     val listState = rememberHomeRowState(returnTarget)
+    // Observe both targets without changing directional focus search between rows.
+    val trackFocus = Modifier.onFocusChanged { if (it.hasFocus) onFocused() }
     val viewAllFocus = remember(row.libraryId) { FocusRequester() }
     val localFirstCardFocus = remember(row.libraryId) { FocusRequester() }
     val firstCardFocus = firstFocus ?: localFirstCardFocus
@@ -176,7 +179,7 @@ internal fun HomeLatestSection(
                 label = stringResource(R.string.home_view_all),
                 selected = false,
                 onClick = { onOpenLibrary(row.libraryId, row.libraryName) },
-                modifier = Modifier
+                modifier = trackFocus
                     .restoreHomeFocus(returnTarget, null)
                     .focusRequester(viewAllFocus)
                     .focusProperties {
@@ -201,7 +204,7 @@ internal fun HomeLatestSection(
                 entry.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
             }.takeIf { it.isNotEmpty() }?.joinToString(" · "),
             onClick = { onOpenDetail(entry) },
-            modifier = Modifier.restoreHomeFocus(returnTarget, index).then(
+            modifier = trackFocus.restoreHomeFocus(returnTarget, index).then(
                 if (index == 0) Modifier.focusRequester(firstCardFocus).focusProperties { up = viewAllFocus }
                 else Modifier,
             ),

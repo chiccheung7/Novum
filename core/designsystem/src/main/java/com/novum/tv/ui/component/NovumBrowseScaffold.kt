@@ -48,7 +48,7 @@ import com.novum.tv.ui.theme.NovumPalette
  * @param listState 可注入列表状态；有行级滚动语义时由宿主持有。
  * @param topInset 列表顶部留白。
  * @param includeTabInsetInFocusMargin 计算焦点边距时读取当前顶栏余量，避免滚动逐帧重组页面。
- * @param focusBottomMargin 专用焦点的底部余量；null 使用海报文字和缩放预算。
+ * @param focusBottomMargin 移焦时读取底部余量，返回 null 使用卡片文字和缩放预算。
  * @param firstFocus 首焦目标；null 表示页面自管。
  * @param focusEpoch 重锚版本号；null 表示仅首次挂载时抓焦。
  * @param enter 是否播放入场动画。
@@ -63,7 +63,7 @@ fun NovumBrowseScaffold(
     rowGap: Dp = NovumDimens.RowGap,
     focusTopMargin: Dp = NovumDimens.FocusBleed,
     includeTabInsetInFocusMargin: Boolean = false,
-    focusBottomMargin: Dp? = null,
+    focusBottomMargin: () -> Dp? = { null },
     firstFocus: FocusRequester? = null,
     focusEpoch: Any? = null,
     enter: Boolean = false,
@@ -101,13 +101,11 @@ fun NovumBrowseScaffold(
         val captionHeight = LocalDensity.current.mediaCardCaptionHeight()
         val focusGrowth = (NovumDimens.PosterCardWidth / POSTER_ASPECT + captionHeight) *
             (NovumFocusTokens.CardScale - 1f) / 2f
+        val cardBottomMargin = captionHeight + NovumDimens.SafeVertical + focusGrowth + COLUMN_BOTTOM_SETTLE_DEAD_ZONE
         NovumColumnFocusScrollScope(
             topMargin = focusTopMargin,
             includeTabInset = includeTabInsetInFocusMargin,
-            bottomMargin = focusBottomMargin ?: (captionHeight +
-                NovumDimens.SafeVertical +
-                focusGrowth +
-                COLUMN_BOTTOM_SETTLE_DEAD_ZONE),
+            bottomMargin = { focusBottomMargin() ?: cardBottomMargin },
         ) {
             LazyColumn(
                 state = listState,

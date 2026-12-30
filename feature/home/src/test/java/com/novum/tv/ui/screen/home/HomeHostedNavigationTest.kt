@@ -66,6 +66,49 @@ class HomeHostedNavigationTest {
     fun initialFocusCanMoveBetweenHeaderHeroAndContent() = verifyHomeNavigation("首页推荐作品")
 
     @Test
+    fun firstDownRevealsBothResumeCaptionsBeforeHorizontalNavigation() {
+        val listState = LazyListState()
+        val entries = List(4) { index ->
+            HomeEntry("episode-$index", "续播 $index", seriesId = "series-$index",
+                subtitle = "S01E0${index + 1} · 分集标题", progress = .5f, remainingMinutes = 20)
+        }
+        val feed = fixture("首页推荐作品").copy(resume = HomeRow(HOME_ROW_RESUME, entries))
+        composeRule.setContent {
+            NovumTheme {
+                HomeNavigationFixture {
+                    HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> }, listState = listState)
+                }
+            }
+        }
+        val play = composeRule.onNodeWithText("立即播放")
+        play.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        val first = composeRule.onNodeWithContentDescription(entries.first().title)
+        first.assertIsFocused().assertIsDisplayed()
+        val viewport = composeRule.onRoot().getUnclippedBoundsInRoot()
+        for (text in listOf(entries.first().title, requireNotNull(entries.first().subtitle))) {
+            val caption = composeRule.onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("Caption $text at $caption must fit inside $viewport after one Down",
+                caption.top >= viewport.top && caption.bottom <= viewport.bottom)
+        }
+        fun rowOffset() = listState.layoutInfo.visibleItemsInfo.single { it.key == HOME_ROW_RESUME }.offset
+        val afterDown = composeRule.runOnIdle {
+            assertEquals("A clipped library header should not bring its poster row into the viewport",
+                HOME_ROW_RESUME, listState.layoutInfo.visibleItemsInfo.last().key)
+            rowOffset()
+        }
+        first.performKeyInput { pressKey(Key.DirectionRight) }
+        val second = composeRule.onNodeWithContentDescription(entries[1].title)
+        second.assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals("Right must keep the row at its settled height", afterDown, rowOffset()) }
+        second.performKeyInput { pressKey(Key.DirectionUp) }
+        play.assertIsFocused().assertIsDisplayed()
+        composeRule.runOnIdle {
+            assertEquals(0, listState.firstVisibleItemIndex)
+            assertEquals(0, listState.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test
     fun movingUpFromEarlyResumeRevealsTheWholeLateHero() {
         val full = fixture("迟到的推荐")
         val feed = mutableStateOf(full.copy(hero = emptyList(), latest = emptyList()))

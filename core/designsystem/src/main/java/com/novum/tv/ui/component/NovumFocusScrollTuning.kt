@@ -230,49 +230,37 @@ fun NovumGridFocusScrollScope(
     bottomMargin: Dp,
     includeTabInset: Boolean = false,
     content: @Composable () -> Unit,
+) = NovumColumnFocusScrollScope(topMargin, { bottomMargin }, includeTabInset, content)
+
+/** Read the lower margin during focus transfer, before the next composition can update the page. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun NovumColumnFocusScrollScope(
+    topMargin: Dp,
+    bottomMargin: () -> Dp,
+    includeTabInset: Boolean,
+    content: @Composable () -> Unit,
 ) {
-    val topPx = with(LocalDensity.current) { topMargin.toPx() }
-    val bottomPx = with(LocalDensity.current) { bottomMargin.toPx() }
-    val bottomDeadZonePx = with(LocalDensity.current) { COLUMN_BOTTOM_SETTLE_DEAD_ZONE.toPx() }
+    val density = LocalDensity.current
+    val topPx = with(density) { topMargin.toPx() }
+    val bottomDeadZonePx = with(density) { COLUMN_BOTTOM_SETTLE_DEAD_ZONE.toPx() }
     val collapsingNavigation = LocalNovumTabNavigation.current.takeIf { includeTabInset }
-    val tabInsetPx = with(LocalDensity.current) { novumTabContentInset().toPx() }
+    val tabInsetPx = with(density) { novumTabContentInset().toPx() }
     // 根据卡片实际焦点缩放预留两侧出血。
     val overflowRatio = (NovumFocusTokens.CardScale - 1f) / 2f
-    val spec = remember(topPx, bottomPx, bottomDeadZonePx, overflowRatio, collapsingNavigation, tabInsetPx) {
+    val spec = remember(topPx, density, bottomMargin, bottomDeadZonePx, overflowRatio, collapsingNavigation, tabInsetPx) {
         // Read scroll position when calculating the focus scroll, not while
         // composing Home. A changing header must not rebuild the entire page
         // and replace its BringIntoViewSpec on every animation frame.
         asymmetricBringIntoViewSpec(
             topPx = { topPx + if (collapsingNavigation != null) (tabInsetPx - collapsingNavigation.scrollOffsetPx).coerceAtLeast(0f) else 0f },
-            bottomPx = bottomPx,
+            bottomPx = { with(density) { bottomMargin().toPx() } },
             overflowRatio = overflowRatio,
             bottomDeadZonePx = bottomDeadZonePx,
         )
     }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
-
-/**
- * 列表和网格共用的首尾不对称焦点滚动作用域。
- * 边距需包含 graphicsLayer 缩放产生的视觉溢出；底边优先保留文字块空间。
- *
- * @param topMargin 焦点图区与滚动视口顶边的最小距离。
- * @param bottomMargin 焦点图区与滚动视口底边的最小距离。
- * @param content 作用域内容。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun NovumColumnFocusScrollScope(
-    topMargin: Dp,
-    bottomMargin: Dp,
-    includeTabInset: Boolean = false,
-    content: @Composable () -> Unit,
-) = NovumGridFocusScrollScope(
-    topMargin = topMargin,
-    bottomMargin = bottomMargin,
-    includeTabInset = includeTabInset,
-    content = content,
-)
 
 /**
  * 首尾不对称滚动距离计算（列表/网格共享）。
@@ -289,7 +277,7 @@ fun NovumColumnFocusScrollScope(
  */
 private fun asymmetricBringIntoViewSpec(
     topPx: () -> Float,
-    bottomPx: Float,
+    bottomPx: () -> Float,
     overflowRatio: Float = 0f,
     bottomDeadZonePx: Float = 0f,
 ): BringIntoViewSpec =
@@ -304,7 +292,7 @@ private fun asymmetricBringIntoViewSpec(
             // 缩放溢出补偿：聚焦后视觉边界比布局边界多探出这么多
             val overflow = size * overflowRatio
             // 底边优先：文字块必须完整；顶边吃剩余空间
-            val effectiveBottom = minOf(bottomPx + overflow, maxOffset)
+            val effectiveBottom = minOf(bottomPx() + overflow, maxOffset)
             val effectiveTop = minOf(topPx() + overflow, maxOffset - effectiveBottom)
             val distance = when {
                 offset < effectiveTop -> offset - effectiveTop

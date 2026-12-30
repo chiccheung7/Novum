@@ -1,5 +1,7 @@
 package com.novum.tv.ui.screen.home
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,9 +34,10 @@ import com.novum.tv.ui.component.prefetchImages
 import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumPalette
 
-/**
- * 首页电影背景、独立纱罩与底色层。
- */
+/** The focused section can leave the Hero partly onscreen even when the list has settled. */
+internal enum class HomeFocusArea(val dissolve: Float) {
+    Hero(0f), Resume(HERO_EXIT_DISSOLVE), Library(1f),
+}
 
 /**
  * 全屏背景层：背景铺满视口，延伸到顶栏背后。
@@ -46,25 +49,28 @@ import com.novum.tv.ui.theme.NovumPalette
  * 图片就绪后再淡入，避免弱网切换作品时先淡出到黑屏。
  *
  * @param entry 当前背景条目；null 时显示灰渐变占位。
+ * @param focusArea 当前获焦区域决定背景至少淡出多少，控件失焦时保留上一状态。
  * @param progress 背景联动进度；绘制层读取 State 时只触发重绘，不触发重组。
  * @param driftPx 视差滞后下沉上限（px，f=1 时）。
  */
 @Composable
 internal fun FullScreenBackdrop(
     entry: HomeEntry?,
+    focusArea: HomeFocusArea,
     progress: State<Pair<Float, Float>>,
     driftPx: Float,
     onBackdropSettled: (String?) -> Unit,
     imageLoadEnabled: Boolean = true,
 ) {
     val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val focusFade = animateFloatAsState(focusArea.dissolve, tween(180), label = "Home backdrop")
     Box(modifier = Modifier.fillMaxSize().background(NovumPalette.Ink)) {
         Box(
             // A stable full-height canvas preserves the artwork composition while
             // the content moves. A short banner crops away a third of 16:9 images.
             modifier = Modifier.fillMaxWidth().height(height)
                 .graphicsLayer {
-                    alpha = 1f - progress.value.second
+                    alpha = 1f - maxOf(progress.value.second, focusFade.value)
                     translationY = -progress.value.first * driftPx
                 },
         ) {
@@ -209,12 +215,7 @@ internal val BACKDROP_DRIFT_DP = 24.dp
 /** 背景联动完全展开时的最大遮罩 alpha。 */
 private const val BACKDROP_DIM_MAX = 0.45f
 
-/**
- * Hero 完全离场（滚过自身高度）时的溶解程度：0.5 = 半黑。
- *
- * 用户口径：「翻到继续观看行时应该半黑，到下面时应该全黑」。整组 alpha
- * 到 0 才算全黑，所以这里取一半，再往下滚一个内容行补到 1。
- */
+/** 续播获焦时至少淡出一半，媒体库获焦时完全淡出。 */
 internal const val HERO_EXIT_DISSOLVE = 0.5f
 
 /**

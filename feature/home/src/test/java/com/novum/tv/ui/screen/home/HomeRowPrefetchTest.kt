@@ -51,6 +51,8 @@ class HomeRowPrefetchTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val original = SingletonImageLoader.get(context)
         val requests = CopyOnWriteArrayList<RowRequest>()
+        val logoLookups = CopyOnWriteArrayList<String>()
+        val cancelledLookups = CopyOnWriteArrayList<String>()
         val image = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).asImage()
         val loader = ImageLoader.Builder(context).components {
             add(object : Interceptor {
@@ -77,6 +79,7 @@ class HomeRowPrefetchTest {
                     id = "resume-$index",
                     title = "续播 $index",
                     imageUrl = "test://resume/$index",
+                    logoUrl = if (index == 0) null else "test://logo/$index",
                 )
             }),
             nextUp = null,
@@ -92,6 +95,14 @@ class HomeRowPrefetchTest {
                         HomeContent(
                             feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> },
                             isPageVisible = visible.value,
+                            resolveResumeLogo = { entry ->
+                                logoLookups += entry.id
+                                try {
+                                    awaitCancellation()
+                                } finally {
+                                    cancelledLookups += entry.id
+                                }
+                            },
                             onContentReady = { contentReadyReports++ },
                         )
                     }
@@ -101,8 +112,12 @@ class HomeRowPrefetchTest {
             val firstCard = composeRule.onNodeWithContentDescription("续播 0")
             header.assertIsFocused()
             firstCard.assertIsDisplayed()
-            composeRule.waitUntil(5_000) { requests.any { it.url == "test://resume/0" } }
+            composeRule.waitUntil(5_000) {
+                requests.any { it.url == "test://resume/0" } && requests.any { it.url == "test://logo/1" }
+            }
             composeRule.waitForIdle()
+            assertEquals("The header still owns focus, so no missing logo needs a detail lookup yet",
+                emptyList<String>(), logoLookups)
             // Four visible cards and the two-card composition cache do not reach
             // index 8. Its image is inside the six-image prefetch window only.
             assertEquals("Visible artwork may load while row prefetch waits for content focus",
@@ -112,6 +127,8 @@ class HomeRowPrefetchTest {
             header.performKeyInput { pressKey(Key.DirectionDown) }
             firstCard.assertIsFocused()
             composeRule.waitUntil(5_000) { speculativeActive() == 1 }
+            composeRule.waitUntil(5_000) { logoLookups.isNotEmpty() }
+            assertEquals(listOf("resume-0"), logoLookups)
             val firstStarts = speculativeStarts()
             composeRule.runOnIdle { assertEquals(1, contentReadyReports) }
 
@@ -121,29 +138,36 @@ class HomeRowPrefetchTest {
             assertEquals("Moving back to the header preserves the ready page's prefetch",
                 1, speculativeActive())
             assertEquals(firstStarts, speculativeStarts())
+            assertEquals(listOf("resume-0"), logoLookups)
+            assertEquals(emptyList<String>(), cancelledLookups)
 
             composeRule.runOnIdle { visible.value = false }
             composeRule.waitForIdle()
-            composeRule.waitUntil(5_000) { speculativeActive() == 0 }
+            composeRule.waitUntil(5_000) { speculativeActive() == 0 && cancelledLookups.isNotEmpty() }
+            assertEquals(listOf("resume-0"), cancelledLookups)
             composeRule.runOnIdle { visible.value = true }
             composeRule.waitForIdle()
             composeRule.mainClock.advanceTimeBy(1_000L)
             header.assertIsFocused()
             assertEquals("A returning page waits for content focus again",
                 firstStarts, speculativeStarts())
+            assertEquals(listOf("resume-0"), logoLookups)
             composeRule.runOnIdle { assertEquals(1, contentReadyReports) }
 
             header.performKeyInput { pressKey(Key.DirectionDown) }
             firstCard.assertIsFocused()
             composeRule.waitUntil(5_000) { speculativeActive() == 1 }
             assertEquals(firstStarts + 1, speculativeStarts())
+            composeRule.waitUntil(5_000) { logoLookups.size >= 2 }
+            assertEquals(listOf("resume-0", "resume-0"), logoLookups)
             composeRule.runOnIdle {
                 assertEquals("Prefetch readiness does not repeat the startup notification",
                     1, contentReadyReports)
                 visible.value = false
             }
             composeRule.waitForIdle()
-            composeRule.waitUntil(5_000) { speculativeActive() == 0 }
+            composeRule.waitUntil(5_000) { speculativeActive() == 0 && cancelledLookups.size >= 2 }
+            assertEquals(listOf("resume-0", "resume-0"), cancelledLookups)
         } finally {
             SingletonImageLoader.setUnsafe(original)
             loader.shutdown()

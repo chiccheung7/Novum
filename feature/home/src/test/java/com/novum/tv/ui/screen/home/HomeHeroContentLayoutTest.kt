@@ -16,6 +16,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
@@ -27,8 +28,10 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -44,9 +47,13 @@ import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import com.novum.tv.model.HOME_ROW_RESUME
 import com.novum.tv.model.HomeEntry
+import com.novum.tv.model.HomeFeed
+import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.component.NovumBackdropImage
+import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.theme.NovumTheme
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Before
@@ -69,9 +76,13 @@ class HomeHeroContentLayoutTest {
     private lateinit var fixtureLoader: ImageLoader
     private lateinit var pendingLogoStarted: CompletableDeferred<Unit>
     private lateinit var pendingLogoGate: CompletableDeferred<Unit>
+    private val imageRequests = CopyOnWriteArrayList<String>()
 
     @Before
+    @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
     fun installLogoFixture() {
+        // Robolectric resets uptime between cases, but the navigation gate can outlive it.
+        NovumFastNav.resetForTests()
         val context = ApplicationProvider.getApplicationContext<Context>()
         previousLoader = SingletonImageLoader.get(context)
         pendingLogoStarted = CompletableDeferred()
@@ -79,6 +90,7 @@ class HomeHeroContentLayoutTest {
         fixtureLoader = ImageLoader.Builder(context).components {
             add(object : Interceptor {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+                    imageRequests += chain.request.data.toString()
                     if (chain.request.data == "fixture://pending-logo") {
                         pendingLogoStarted.complete(Unit)
                         pendingLogoGate.await()
@@ -154,6 +166,69 @@ class HomeHeroContentLayoutTest {
         composeRule.waitForIdle()
         composeRule.waitUntil(5_000) { settled.value == url.value }
         assertEquals("Failed art must not show an unrelated title forever", Color.BLACK, centerPixel())
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun focusedRowsReleaseTheHeroBackdropAndUpRestoresIt() = checkRowBackdrops(withResume = true)
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun firstLibraryReleasesTheHeroBackdropWithoutAResumeRow() = checkRowBackdrops(withResume = false)
+
+    private fun checkRowBackdrops(withResume: Boolean) {
+        val heroUrl = "fixture://hero"
+        val feed = HomeFeed(
+            hero = listOf(HomeEntry("hero", "推荐", type = "Movie", backdropUrl = heroUrl)),
+            resume = if (withResume) HomeRow(HOME_ROW_RESUME, listOf(
+                HomeEntry("resume", "续播作品", backdropUrl = "fixture://resume"),
+            )) else null,
+            nextUp = null,
+            latest = listOf(HomeLatestRow("all", "全库追新", listOf(
+                HomeEntry("latest", "新片", backdropUrl = "fixture://latest"),
+            ))),
+        )
+        composeRule.setContent {
+            NovumTheme {
+                HomeNavigationFixture {
+                    HomeContent(feed, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+                }
+            }
+        }
+        // Each row has just one card. This point stays clear of the title, buttons and header.
+        fun brightness(): Int {
+            val bitmap = composeRule.onRoot().captureToImage().asAndroidBitmap()
+            return Color.red(bitmap.getPixel(bitmap.width * 3 / 4, bitmap.height / 3))
+        }
+        val play = composeRule.onNodeWithText("立即播放")
+        val resume = composeRule.onNodeWithContentDescription("续播作品")
+        val latest = composeRule.onNodeWithContentDescription("新片")
+        val viewAll = composeRule.onNodeWithText("查看全部")
+        play.assertIsFocused()
+        composeRule.waitUntil(5_000) { brightness() > 160 }
+        val full = brightness()
+        val initialRequests = imageRequests.toList()
+        assertEquals(setOf(heroUrl), initialRequests.toSet())
+        play.performKeyInput { pressKey(Key.DirectionDown) }
+        val dimmed = if (withResume) {
+            resume.assertIsFocused()
+            brightness().also { resume.performKeyInput { pressKey(Key.DirectionDown) } }
+        } else null
+        latest.assertIsFocused()
+        assertEquals("全库追新卡片获焦后应只显示底色", 0, brightness())
+        latest.performKeyInput { pressKey(Key.DirectionUp) }
+        viewAll.assertIsFocused()
+        assertEquals("查看全部仍属于全库追新", 0, brightness())
+        if (dimmed != null) {
+            assertTrue("续播背景应该变暗，实际亮度 $dimmed / $full", dimmed in 1..(full * 2 / 3))
+            viewAll.performKeyInput { pressKey(Key.DirectionUp) }
+            resume.assertIsFocused()
+            assertTrue("返回续播时恢复暗背景", brightness() in 1..(full * 2 / 3))
+            resume.performKeyInput { pressKey(Key.DirectionUp) }
+            play.assertIsFocused()
+            assertEquals("回到推荐时应恢复原图", full, brightness())
+        }
+        assertEquals("下移不请求卡片大图，回到顶部复用已显示的推荐图", initialRequests, imageRequests.toList())
     }
 
     @Test

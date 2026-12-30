@@ -57,6 +57,7 @@ import com.novum.tv.model.HomeFeed
 import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.common.userMessage
+import com.novum.tv.ui.component.COLUMN_BOTTOM_SETTLE_DEAD_ZONE
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.component.LocalNovumTabNavigation
@@ -317,7 +318,16 @@ fun HomeContent(
     val hostedNavigation = LocalNovumTabNavigation.current
     val navigationScope = rememberCoroutineScope()
     var heroNavigationJob by remember { mutableStateOf<Job?>(null) }
-    var resumeHasFocus by remember { mutableStateOf(false) }
+    // On a detail return, start with the saved row's backdrop before focus is restored.
+    var openedRow by rememberSaveable { mutableStateOf<String?>(null) }
+    var focusArea by remember {
+        val initialArea = when (openedRow) {
+            null -> HomeFocusArea.Hero
+            HOME_ROW_RESUME -> HomeFocusArea.Resume
+            else -> HomeFocusArea.Library
+        }
+        mutableStateOf(initialArea)
+    }
 
     // 当前展示作品同时驱动背景和 Hero 信息块。
     // 状态不随 feed 实例重建：ON_RESUME 静默刷新返回新 HomeFeed 时，
@@ -451,10 +461,10 @@ fun HomeContent(
     }
 
     // Stop both the timer and speculative requests while only the library rows are visible.
-    val heroVisible = isPageVisible && !backdropGone && displayEntry != null
+    val heroVisible = isPageVisible && focusArea != HomeFocusArea.Library && !backdropGone
     // Keep the scene stable throughout downward browsing and the reverse trip.
     // Resume the carousel only after the feature has returned to its resting position.
-    if (heroVisible && heroAtRest) {
+    if (heroVisible && heroAtRest && displayEntry != null) {
         // Start speculative full-screen decodes after the visible image has finished
         // its handoff. Startup otherwise loads three large backdrops together with
         // the visible cards, competing for decode memory and the first texture uploads.
@@ -485,7 +495,6 @@ fun HomeContent(
 
     // Save the originating row as well as the card. The same title can occur in several rows,
     // and a resume card links to a series whose ID differs from the episode on the card.
-    var openedRow by rememberSaveable { mutableStateOf<String?>(null) }
     var openedCard by rememberSaveable { mutableStateOf<String?>(null) }
     // Read the saved target on re-entry only. A click must not move the outgoing screen.
     var restoring by remember { mutableStateOf(openedRow != null) }
@@ -536,7 +545,7 @@ fun HomeContent(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 interactionTick++
-                if (event.key == Key.DirectionUp && resumeHasFocus && hasHeroArea) {
+                if (event.key == Key.DirectionUp && focusArea == HomeFocusArea.Resume && hasHeroArea) {
                     // A restored resume row can leave the Hero outside lazy composition.
                     // Scroll it into layout before requesting its action focus.
                     if (heroNavigationJob?.isActive != true) {
@@ -565,10 +574,11 @@ fun HomeContent(
         if (presented != null) {
             FullScreenBackdrop(
                 entry = presented,
+                focusArea = focusArea,
                 progress = backdropProgressState,
                 driftPx = backdropDriftPx,
                 onBackdropSettled = { url -> settledBackdropUrl = url },
-                imageLoadEnabled = isPageVisible && !backdropGone,
+                imageLoadEnabled = heroVisible,
             )
         }
 
@@ -587,7 +597,7 @@ fun HomeContent(
             includeTabInsetInFocusMargin = hostedNavigation != null,
             // Hero actions have no poster caption below them. Reusing the
             // poster's text budget scrolls an otherwise visible CTA on entry.
-            focusBottomMargin = NovumDimens.SafeVertical.takeIf { heroActionsHaveFocus },
+            focusBottomMargin = { NovumDimens.SafeVertical.takeIf { heroActionsHaveFocus } },
             firstFocus = returnTarget?.requester ?: firstFocus,
             focusEpoch = focusEpoch,
             enter = true,
@@ -604,6 +614,7 @@ fun HomeContent(
                             firstFocus = firstFocus,
                             onPlayFocused = onHeroPlayFocusChanged,
                             onActionFocusChanged = { focused ->
+                                if (focused) focusArea = HomeFocusArea.Hero
                                 if (focused || currentHasHeroArea) heroActionsHaveFocus = focused
                             },
                             onIndicatorFocusChanged = { choosingHeroPage = it },
@@ -629,14 +640,22 @@ fun HomeContent(
             }
             resume?.let { resumeRow ->
                 row(key = resumeRow.id) {
-                    Box(Modifier.onFocusChanged { resumeHasFocus = it.hasFocus }.focusGroup()) {
+                    // Keep the list's settling allowance inside this row. Exposing even a sliver
+                    // of the next library would measure its entire poster row on the first Down.
+                    val extraSpace = if (hasHeroArea && latest.isNotEmpty()) COLUMN_BOTTOM_SETTLE_DEAD_ZONE else 0.dp
+                    Box(
+                        Modifier.padding(bottom = extraSpace)
+                            .onFocusChanged { if (it.hasFocus) focusArea = HomeFocusArea.Resume }
+                            .focusGroup(),
+                    ) {
                         HomeSectionRow(
                             row = resumeRow,
                             showProgress = true,
                             showRating = false,
                             firstFocus = firstFocus.takeIf { fallbackToResume },
                             upFocus = firstFocus.takeIf { hasHeroArea },
-                            resolveResumeLogo = resolveResumeLogo.takeIf { isPageVisible },
+                            // Missing logos can require a detail request. Let the content take focus first.
+                            resolveResumeLogo = resolveResumeLogo.takeIf { prefetchEnabled },
                             returnTarget = returnTarget.takeIf { returnKey == resumeRow.id },
                             prefetchEnabled = prefetchEnabled,
                             // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
@@ -664,6 +683,7 @@ fun HomeContent(
                 val rowKey = "latest_${library.libraryId}"
                 HomeLatestSection(
                     row = library,
+                    onFocused = { focusArea = HomeFocusArea.Library },
                     onOpenDetail = { entry ->
                         openedRow = rowKey
                         openedCard = entry.id
