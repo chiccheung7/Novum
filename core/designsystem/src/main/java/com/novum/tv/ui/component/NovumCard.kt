@@ -131,6 +131,8 @@ fun NovumCard(
     onClick: (() -> Unit)? = null,
     /** 图标角标的无障碍状态描述，不显示为文字。 */
     badgeIconContentDescription: String? = null,
+    /** 快扫时暂停未完成的海报与字标请求，已经显示的图保持不变。 */
+    imageLoadEnabled: Boolean = true,
 ) {
     // 品牌三态映射进官方参数（容器色恒深灰不改白）
     val cardShape = CardDefaults.shape(NovumShapes.Card, NovumShapes.Card, NovumShapes.Card)
@@ -191,6 +193,7 @@ fun NovumCard(
                     progressText = progressText,
                     requestSize = imageRequestSize,
                     imageAlpha = imageAlpha,
+                    imageLoadEnabled = imageLoadEnabled,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -249,6 +252,7 @@ fun NovumCard(
                     progressText = progressText,
                     requestSize = imageRequestSize,
                     imageAlpha = imageAlpha,
+                    imageLoadEnabled = imageLoadEnabled,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -289,6 +293,7 @@ private fun CardImageLayer(
     requestSize: IntSize? = null,
     imageAlpha: Float = 1f,
     badgeIconContentDescription: String? = null,
+    imageLoadEnabled: Boolean = true,
 ) {
     Box(modifier = modifier.aspectRatio(aspectRatio)) {
         PosterArtwork(modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)))
@@ -299,6 +304,7 @@ private fun CardImageLayer(
                 contentDescription = null,
                 alignment = Alignment.TopCenter,
                 requestSize = requestSize,
+                imageLoadEnabled = imageLoadEnabled,
                 modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)),
             )
         }
@@ -329,6 +335,7 @@ private fun CardImageLayer(
                     contentDescription = null,
                     contentScale = ContentScale.Fit,
                     alignment = Alignment.TopStart,
+                    imageLoadEnabled = imageLoadEnabled,
                     modifier = Modifier.fillMaxWidth(0.46f).height(CARD_LOGO_HEIGHT)
                         .testTag("card-clearlogo"),
                 )

@@ -190,7 +190,7 @@ class HomeDetailNavigationTest {
                             popEnterTransition = { fadeIn(tween(300)) },
                             popExitTransition = { fadeOut(tween(300)) },
                         ) {
-                            composable<HomeRoute> {
+                            composable<HomeRoute>(popEnterTransition = { homePopEnterTransition(this) }) {
                                 Box(Modifier.fillMaxSize().testTag("home-destination")) {
                                     HomeContent(
                                         feed = HomeFeed(

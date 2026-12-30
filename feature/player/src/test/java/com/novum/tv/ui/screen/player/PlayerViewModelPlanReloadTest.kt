@@ -382,6 +382,71 @@ class PlayerViewModelPlanReloadTest {
         assertNull(vm.state.value.versionSwitchError)
     }
 
+    @Test
+    fun tenEpisodeHandOffsCombineVersionFailureRetryBackgroundAndLookupCancellation() = runTest {
+        val rows = (1..11).map { episode("ep-$it", it) }
+        val prefs = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined)
+        var cancelledLookups = 0
+        val media = seasonMedia(rows) {
+            try { awaitCancellation() } finally { cancelledLookups++ }
+        }
+        val settings = FakeSettingsRepository(AppSettings(versionStrategy = "ask"))
+        repeat(10) { index ->
+            val id = rows[index].id
+            val initial = plan("https://line-a.example").copy(
+                url = "https://fixture.test/$id/hd", mediaSourceId = "hd",
+            )
+            val playback = RecordingPlaybackRepository(initial)
+            val vm = viewModel(playback, settings, playbackPrefs = prefs, media = media, routeItemId = id)
+            advanceUntilIdle()
+            assertEquals(id, playback.calls.single().itemId)
+            assertEquals(rows.map { it.id }, vm.state.value.episodes.map { it.id })
+            vm.onStarted(0L)
+
+            playback.planFailure = NovumError.Network()
+            vm.selectMediaVersion("uhd", 10_000L)
+            advanceUntilIdle()
+            assertSame(initial, vm.state.value.data)
+            assertTrue(vm.state.value.versionSwitchError is NovumError.Network)
+            playback.planFailure = null
+            playback.nextPlan = initial.copy(url = "https://fixture.test/$id/uhd", mediaSourceId = "uhd", startPositionMs = 10_000L)
+            vm.selectMediaVersion("uhd", 10_000L)
+            advanceUntilIdle()
+            assertEquals("uhd", vm.state.value.data?.mediaSourceId)
+            assertEquals("uhd", prefs.get(id)?.mediaSourceId)
+
+            playback.nextPlan = playback.nextPlan.copy(startPositionMs = 12_000L)
+            vm.retryNextLine(12_000L, vm.state.value.data)
+            advanceUntilIdle()
+            assertEquals("https://line-a.example", playback.calls.last().excludeLine)
+            assertEquals(12_000L, playback.calls.last().startPositionMs)
+            vm.onScreenDetached(14_000L, playWhenReady = false)
+            assertTrue(vm.state.value.plan is UiState.Loading)
+            playback.nextPlan = playback.nextPlan.copy(startPositionMs = 14_000L)
+            vm.onScreenAttached()
+            advanceUntilIdle()
+            assertEquals(14_000L, playback.calls.last().startPositionMs)
+            assertFalse(vm.resumeWhenReady)
+            assertEquals("https://fixture.test/$id/uhd", vm.state.value.data?.url)
+
+            val pending = async { vm.loadEpisodeVersionChoice(rows[index + 1].id) }
+            runCurrent()
+            vm.onStopped(15_000L)
+            advanceUntilIdle()
+            assertNull(pending.await())
+            assertEquals(index + 1, cancelledLookups)
+            assertEquals(listOf(14_000L, 15_000L), playback.reports.filter { it.event == "stopped" }.map { it.positionMs })
+            val finalReports = playback.reports.toList()
+            vm.onProgress(16_000L)
+            vm.onStarted(0L)
+            advanceUntilIdle()
+            assertEquals(finalReports, playback.reports)
+            assertTrue(playback.calls.all { it.itemId == id })
+            vm.viewModelScope.cancel()
+        }
+        assertEquals(10, cancelledLookups)
+    }
+
     private fun episode(id: String, index: Int) = Episode(id, "Episode $index", 1, index,
         false, 0L, 24, null, overview = null)
 

@@ -1,10 +1,13 @@
 package com.novum.tv.benchmark
 
+import android.os.Trace
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMacrobenchmarkApi
+import androidx.benchmark.macro.ExperimentalMetricApi
 import androidx.benchmark.macro.FrameTimingMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
+import androidx.benchmark.macro.TraceSectionMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
@@ -12,7 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Startup and remote-navigation measurements. Profile generation has its own test class. */
-@OptIn(ExperimentalMacrobenchmarkApi::class)
+@OptIn(ExperimentalMacrobenchmarkApi::class, ExperimentalMetricApi::class)
 @RunWith(AndroidJUnit4::class)
 class StartupBenchmark {
     @get:Rule val benchmarkRule = MacrobenchmarkRule()
@@ -24,12 +27,48 @@ class StartupBenchmark {
     @Test
     fun coldStartupTiming() = benchmarkRule.measureRepeated(
         packageName = PACKAGE,
-        metrics = listOf(StartupTimingMetric()),
+        metrics = listOf(
+            StartupTimingMetric(),
+            TraceSectionMetric("Novum.StartToHomeFocus", TraceSectionMetric.Mode.First,
+                label = "homeFirstFocus", targetPackageOnly = false),
+        ),
         compilationMode = CompilationMode.Ignore(),
         startupMode = StartupMode.COLD,
         iterations = 5,
         setupBlock = { pressHome() },
-    ) { startActivityAndWait() }
+    ) {
+        Trace.beginSection("Novum.StartToHomeFocus")
+        try {
+            startActivityAndWait()
+            waitForHomeFocus()
+        } finally { Trace.endSection() }
+        waitForHomeContent()
+    }
+
+    @Test
+    fun detailReturnFrameTiming() {
+        var originalCard = ""
+        benchmarkRule.measureRepeated(
+            packageName = PACKAGE,
+            metrics = listOf(
+                FrameTimingMetric(),
+                TraceSectionMetric("Novum.DetailToHomeFocus", TraceSectionMetric.Mode.First,
+                    label = "detailReturnFocus", targetPackageOnly = false),
+            ),
+            compilationMode = CompilationMode.Ignore(),
+            startupMode = null,
+            iterations = 5,
+            setupBlock = {
+                navigateToHome()
+                navigateToResumeRow()
+                originalCard = openFocusedCardDetail()
+            },
+        ) {
+            Trace.beginSection("Novum.DetailToHomeFocus")
+            try { returnToHomeCard(originalCard) } finally { Trace.endSection() }
+            device.waitForIdle()
+        }
+    }
 
     @Test
     fun dpadScrollFrameTiming() = benchmarkRule.measureRepeated(

@@ -2,6 +2,9 @@ package com.novum.tv.core.player
 
 import java.io.Closeable
 import java.io.InterruptedIOException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.MediaType
@@ -14,6 +17,7 @@ import okio.buffer
 /** Owns the HTTP resources of one player, including its HTTP/1 fallback and subtitle requests. */
 class PlaybackHttpClient(configure: OkHttpClient.Builder.() -> Unit = {}) : Closeable {
     private val closed = AtomicBoolean()
+    private val cleanupScheduled = AtomicBoolean()
     private val lock = Any()
     private val active = mutableSetOf<Call>()
 
@@ -49,6 +53,18 @@ class PlaybackHttpClient(configure: OkHttpClient.Builder.() -> Unit = {}) : Clos
         .apply(configure)
         .build()
 
+    private val cleanup = FutureTask {
+        try {
+            // Conscrypt can write TLS close_notify when an idle socket is closed.
+            // Keep this work off the application/player thread during navigation.
+            client.connectionPool.evictAll()
+        } finally {
+            client.dispatcher.executorService.shutdown()
+        }
+        Unit
+    }
+    internal val cleanupComplete: Future<Unit> get() = cleanup
+
     /** Interrupt blocked socket reads before Media3 waits for its playback thread to stop. */
     internal fun cancelRequests() {
         val calls = synchronized(lock) {
@@ -61,10 +77,20 @@ class PlaybackHttpClient(configure: OkHttpClient.Builder.() -> Unit = {}) : Clos
         client.dispatcher.cancelAll()
     }
 
-    /** Finish after Media3 closes its sources so newly idle sockets are evicted too. */
+    /**
+     * Reject requests immediately, then evict newly idle connections on an IO worker.
+     * This lifetime is independent of the disposed screen and of a replacement player.
+     */
     override fun close() {
-        cancelRequests()
-        client.connectionPool.evictAll()
-        client.dispatcher.executorService.shutdown()
+        try {
+            cancelRequests()
+        } finally {
+            if (cleanupScheduled.compareAndSet(false, true)) HTTP_CLEANUP.execute(cleanup)
+        }
     }
+}
+
+// One shared executor avoids a new retained thread pool for every episode.
+private val HTTP_CLEANUP = Executors.newCachedThreadPool { task ->
+    Thread(task, "NovumHttpCleanup").apply { isDaemon = true }
 }

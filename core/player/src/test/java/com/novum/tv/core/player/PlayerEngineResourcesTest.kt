@@ -3,6 +3,7 @@ package com.novum.tv.core.player
 import android.content.Context
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.core.app.ApplicationProvider
+import java.util.concurrent.TimeUnit
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import okhttp3.Request
@@ -37,6 +38,7 @@ class PlayerEngineResourcesTest {
                 }
                 assertEquals(1, client.connectionPool.idleConnectionCount())
                 engine.release()
+                http.cleanupComplete.get(3, TimeUnit.SECONDS)
                 assertEquals("An exited playback must not retain its private keep-alive socket",
                     0, client.connectionPool.connectionCount())
                 assertTrue(client.dispatcher.executorService.isShutdown)
@@ -44,8 +46,7 @@ class PlayerEngineResourcesTest {
                 engine.release()
             } finally {
                 engine.release()
-                client.connectionPool.evictAll()
-                client.dispatcher.executorService.shutdownNow()
+                http.cleanupComplete.get(3, TimeUnit.SECONDS)
             }
         }
     }
@@ -57,6 +58,7 @@ class PlayerEngineResourcesTest {
         assertSame(failure, assertThrows(IllegalStateException::class.java) {
             PlayerEngineFactory.create(mediaHttp = http, createMedia3 = { throw failure })
         })
+        http.cleanupComplete.get(3, TimeUnit.SECONDS)
         assertTrue(http.client.dispatcher.executorService.isShutdown)
         assertEquals(0, http.client.connectionPool.connectionCount())
     }
@@ -80,6 +82,7 @@ class PlayerEngineResourcesTest {
                     http.client.newCall(request).execute().use { assertEquals("fixture", it.body.string()) }
                 }
                 first.release()
+                firstHttp.cleanupComplete.get(3, TimeUnit.SECONDS)
                 assertEquals(0, firstHttp.client.connectionPool.connectionCount())
                 assertEquals(1, secondHttp.client.connectionPool.idleConnectionCount())
                 assertFalse(secondHttp.client.dispatcher.executorService.isShutdown)
@@ -88,6 +91,8 @@ class PlayerEngineResourcesTest {
             } finally {
                 first.release()
                 second.release()
+                firstHttp.cleanupComplete.get(3, TimeUnit.SECONDS)
+                secondHttp.cleanupComplete.get(3, TimeUnit.SECONDS)
             }
         }
     }

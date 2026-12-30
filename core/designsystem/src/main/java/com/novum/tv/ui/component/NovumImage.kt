@@ -4,10 +4,15 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -52,6 +57,7 @@ import kotlinx.coroutines.launch
  * @param onLoadState 加载结果回调：true = 成功显示，false = 失败。供调用方
  *   在图片盖上来之后收起自己的占位内容（如 [NovumAvatar] 的首字）。
  * @param onSettled 图片淡入结束或加载失败时调用，供需要完整可见时长的轮播使用。
+ * @param imageLoadEnabled 是否允许新图请求。关闭时取消未完成请求，已经成功的图保持显示。
  */
 @Composable
 fun NovumImage(
@@ -63,16 +69,28 @@ fun NovumImage(
     requestSize: IntSize? = null,
     onLoadState: ((Boolean) -> Unit)? = null,
     onSettled: ((Boolean) -> Unit)? = null,
+    imageLoadEnabled: Boolean = true,
 ) {
     if (url.isNullOrBlank()) return
     val context = LocalContext.current
     // 快滚中每张缓存海报都可能在首帧就绪。只更新绘制层，省去重组后再显示的等待。
     // 换图或离开列表时同时取消旧图的淡入和完成回调。
-    key(context, url, requestSize) {
+    key(context, url, requestSize, contentScale) {
         val alpha = remember { mutableFloatStateOf(0f) }
+        var loaded by remember { mutableStateOf(false) }
+        val loadingAllowed by rememberUpdatedState(imageLoadEnabled)
+        val latestOnLoadState by rememberUpdatedState(onLoadState)
+        val latestOnSettled by rememberUpdatedState(onSettled)
         val scope = rememberCoroutineScope()
-        val model = remember(contentScale) { artworkImageRequest(context, url, requestSize, contentScale) }
         Box(modifier = modifier) {
+            // Keep the successful painter mounted. A paused, unfinished image must
+            // leave composition before Coil can read disk or decode its next result.
+            if (!imageLoadEnabled && !loaded) return@Box
+            val lifetime = remember { ImageRequestLifetime() }
+            DisposableEffect(lifetime) {
+                onDispose { lifetime.active = false }
+            }
+            val model = remember(contentScale) { artworkImageRequest(context, url, requestSize, contentScale) }
             AsyncImage(
                 model = model,
                 contentDescription = contentDescription,
@@ -82,27 +100,35 @@ fun NovumImage(
                     .matchParentSize()
                     .graphicsLayer { this.alpha = alpha.floatValue },
                 onSuccess = { value ->
-                    onLoadState?.invoke(true)
+                    if (!lifetime.active || (!loadingAllowed && !loaded)) return@AsyncImage
+                    loaded = true
+                    latestOnLoadState?.invoke(true)
                     if (value.result.dataSource != DataSource.NETWORK) {
                         alpha.floatValue = 1f
-                        onSettled?.invoke(true)
+                        latestOnSettled?.invoke(true)
                     } else {
                         scope.launch {
                             animate(0f, 1f, animationSpec = tween(durationMillis = IMAGE_FADE_MS)) { opacity, _ ->
                                 alpha.floatValue = opacity
                             }
-                            onSettled?.invoke(true)
+                            if (lifetime.active) latestOnSettled?.invoke(true)
                         }
                     }
                 },
                 onError = { value ->
+                    if (!lifetime.active || !loadingAllowed) return@AsyncImage
                     Log.e("NovumImage", LogRedaction.redact("load error: $url -> ${value.result.throwable}"))
-                    onLoadState?.invoke(false)
-                    onSettled?.invoke(false)
+                    latestOnLoadState?.invoke(false)
+                    latestOnSettled?.invoke(false)
                 },
             )
         }
     }
+}
+
+/** A disposed request cannot publish a late image result or completion callback. */
+private class ImageRequestLifetime {
+    var active = true
 }
 
 /** 行、网格和推荐背景共用预取预算。快滚结束后才为仍在窗口内的图片构造请求。 */

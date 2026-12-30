@@ -66,6 +66,7 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -91,6 +92,7 @@ import kotlinx.coroutines.launch
  *  [onOpenDetail]。null 时继续观看行整体回落 [onOpenDetail]（预览/测试用）。
  * @param onOpenLibrary 打开某个媒体库的网格页（「查看全部」），参数为库 id 与名称。
  * @param viewModel 页面 ViewModel。
+ * @param onContentReady 首屏数据与内容焦点就绪后通知启动报告，不等待图片下载。
  */
 @Composable
 fun HomeScreen(
@@ -101,6 +103,7 @@ fun HomeScreen(
     onOpenSeriesResume: ((String) -> Unit)? = null,
     onReauthenticate: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
+    onContentReady: () -> Unit = {},
 ) {
     val feedState by viewModel.feed.collectAsStateWithLifecycle()
     val focusEpoch by viewModel.focusEpoch.collectAsStateWithLifecycle()
@@ -222,20 +225,24 @@ fun HomeScreen(
                 listState = listState,
                 onFavorite = viewModel::toggleFavorite,
                 onRetry = viewModel::load,
+                onContentReady = onContentReady,
             )
 
             // 首屏用骨架屏而不是「正在加载…」：结构先到位，图片到达时不跳版
             UiState.Loading -> HomeSkeleton()
 
-            else -> HomeStateView(
-                state = state,
-                onRetry = viewModel::load,
-                onReturn = { context.findActivity()?.finish() },
-                onReauthenticate = { viewModel.reauthenticate(onReauthenticate) },
-                reauthenticating = reauthenticating,
-                reauthenticationError = reauthenticationError,
-                modifier = Modifier.align(Alignment.Center),
-            )
+            else -> {
+                SideEffect { onContentReady() }
+                HomeStateView(
+                    state = state,
+                    onRetry = viewModel::load,
+                    onReturn = { context.findActivity()?.finish() },
+                    onReauthenticate = { viewModel.reauthenticate(onReauthenticate) },
+                    reauthenticating = reauthenticating,
+                    reauthenticationError = reauthenticationError,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
         }
     }
 }
@@ -262,6 +269,7 @@ fun HomeScreen(
  * @param listState 外部注入的列表状态；首页 Back 处理需要将列表滚回顶部
  *  由 [HomeScreen] 持有并传入，单测直接渲染时用默认值。
  * @param isPageVisible 页面处于前台时允许 Hero 空闲轮播。
+ * @param onContentReady 推荐加载结束且内容获得焦点后通知一次，不等待图片下载。
  */
 @Composable
 fun HomeContent(
@@ -280,7 +288,17 @@ fun HomeContent(
     onFavorite: (HomeEntry, (Boolean) -> Unit) -> Unit = { _, _ -> },
     resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
     onRetry: () -> Unit = {},
+    onContentReady: () -> Unit = {},
 ) {
+    val contentHasFocus = remember { mutableStateOf(false) }
+    val pendingHero by rememberUpdatedState(feed.heroPending)
+    val reportContentReady by rememberUpdatedState(onContentReady)
+    LaunchedEffect(Unit) {
+        snapshotFlow { !pendingHero && contentHasFocus.value }.first { it }
+        // Keep observation outside composition so navigation does not recompose Home.
+        withFrameNanos { }
+        reportContentReady()
+    }
     val hostedNavigation = LocalNovumTabNavigation.current
     val navigationScope = rememberCoroutineScope()
     var heroNavigationJob by remember { mutableStateOf<Job?>(null) }
@@ -499,6 +517,7 @@ fun HomeContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onFocusChanged { contentHasFocus.value = it.hasFocus }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 interactionTick++

@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.IntSize
 import coil3.SingletonImageLoader
 import coil3.compose.asPainter
 import coil3.request.ImageRequest
@@ -33,6 +34,8 @@ import com.novum.tv.model.Episode
 import com.novum.tv.model.MediaDetail
 import com.novum.tv.ui.component.backdropRequestSize
 import com.novum.tv.ui.theme.NovumPalette
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** 标题、选集和演职员共用一张固定背景，滚动时只改变遮罩深度。 */
 @Composable
@@ -41,9 +44,10 @@ internal fun DetailBackdrop(
     episode: Episode?,
     listState: LazyListState,
     fullWidthText: Boolean,
+    imageLoadEnabled: Boolean = true,
 ) {
     Box(Modifier.fillMaxSize()) {
-        key(data.id) { DetailArtwork(data, episode) }
+        key(data.id) { DetailArtwork(data, episode, imageLoadEnabled) }
         Box(
             Modifier.fillMaxSize()
                 .background(if (fullWidthText) COMPACT_MASK else TEXT_MASK)
@@ -60,21 +64,24 @@ internal fun DetailBackdrop(
 
 /** 新图就绪后才覆盖旧画面。快速左右切集会取消在途请求，不会把迟到的分集图盖回去。 */
 @Composable
-private fun DetailArtwork(data: MediaDetail, episode: Episode?) {
+private fun DetailArtwork(data: MediaDetail, episode: Episode?, imageLoadEnabled: Boolean) {
     val context = LocalContext.current
     val size = backdropRequestSize(LocalWindowInfo.current.containerSize, LocalDensity.current)
     var failed by remember { mutableStateOf(emptySet<String>()) }
     val url = detailBackdropUrl(data, episode, failed)
     var current by remember { mutableStateOf<Painter?>(null) }
     var previous by remember { mutableStateOf<Painter?>(null) }
+    var displayedRequest by remember { mutableStateOf<Pair<String?, IntSize>?>(null) }
     val opacity = remember { Animatable(1f) }
-    LaunchedEffect(context, size, url) {
-        // 中途改选时先结束前一次过渡，等待期间保持完整的画面。
-        opacity.snapTo(1f)
-        previous = null
+    LaunchedEffect(context, size, url, imageLoadEnabled) {
+        // Cancellation leaves the last displayed artwork intact while focus moves.
+        if (!imageLoadEnabled) return@LaunchedEffect
+        val requestKey = url to size
+        if (displayedRequest == requestKey) return@LaunchedEffect
         val next = url?.let {
             val request = ImageRequest.Builder(context).data(it).size(size.width, size.height).build()
             val result = runCatchingSuspend { SingletonImageLoader.get(context).execute(request) }.getOrNull()
+            currentCoroutineContext().ensureActive()
             if (result !is SuccessResult) {
                 failed = failed + it
                 return@LaunchedEffect
@@ -84,6 +91,11 @@ private fun DetailArtwork(data: MediaDetail, episode: Episode?) {
         if (current == null && next == null) return@LaunchedEffect
         previous = current
         current = next
+        displayedRequest = requestKey
+    }
+    // A navigation pause cancels decoding while an already displayed fade can finish.
+    LaunchedEffect(current) {
+        if (current == null && previous == null) return@LaunchedEffect
         opacity.snapTo(0f)
         opacity.animateTo(1f, tween(220))
         previous = null

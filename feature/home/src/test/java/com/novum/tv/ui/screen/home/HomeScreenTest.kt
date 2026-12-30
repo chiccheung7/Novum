@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -587,6 +589,11 @@ class HomeScreenTest {
         composeRule.runOnIdle {
             feed.value = feed.value.copy(latest = listOf(HomeLatestRow("movies", "电影", cards.reversed())))
             home.value = true
+        }
+        // Restoration can retry after the offscreen card is laid out. A restored
+        // page no longer has a 500 ms entrance animation advancing the test clock.
+        composeRule.waitUntil(3_000) {
+            card.fetchSemanticsNode().config.getOrNull(SemanticsProperties.Focused) == true
         }
         card.assertIsDisplayed().assertIsFocused()
         val action = composeRule.onNodeWithText("查看全部")

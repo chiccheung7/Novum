@@ -91,7 +91,9 @@ import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.component.NovumFastNav
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Rule
 import org.junit.Before
 import org.junit.After
@@ -268,6 +270,142 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithText("测试剧集 · S01E01 · 超高清").assertIsFocused()
             .performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.runOnIdle { assertEquals(listOf(Triple("e1", 0L, "uhd")), plays) }
+    }
+
+    @Test
+    fun focusAndConfirmBeforeRecompositionKeepsTheNewEpisodesVersionWait() {
+        val response = CompletableDeferred<List<MediaVersionOption>>()
+        val requests = mutableListOf<String>()
+        val plays = mutableListOf<Triple<String, Long?, String?>>()
+        val model = mountSeriesFixture(
+            series(), versionWaitEpisodes(), versionStrategy = "ask",
+            loadVersions = { id -> requests += id; response.await() },
+            onPlay = { id, start, source -> plays += Triple(id, start, source) },
+        )
+        focusAndConfirmSecondEpisodeInOneFrame(model)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            assertEquals(listOf("e2"), requests)
+            assertTrue(plays.isEmpty())
+            response.complete(listOf(MediaVersionOption("b-hd", "B 高清"), MediaVersionOption("b-uhd", "B 超高清")))
+        }
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 高清").assertIsDisplayed()
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 超高清")
+            .performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals(listOf("e2"), requests)
+            assertEquals(listOf(Triple("e2", null, "b-uhd")), plays)
+        }
+    }
+
+    @Test
+    fun focusAndConfirmBeforeRecompositionPlaysTheNewEpisodeWhenOnlyOneVersionArrives() {
+        val response = CompletableDeferred<List<MediaVersionOption>>()
+        val requests = mutableListOf<String>()
+        val plays = mutableListOf<String>()
+        val model = mountSeriesFixture(
+            series(), versionWaitEpisodes(), versionStrategy = "ask",
+            loadVersions = { id -> requests += id; response.await() },
+            onPlay = { id, _, _ -> plays += id },
+        )
+        focusAndConfirmSecondEpisodeInOneFrame(model)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { response.complete(listOf(MediaVersionOption("b-only", "B 唯一版本"))) }
+        composeRule.runOnIdle {
+            assertEquals(listOf("e2"), requests)
+            assertEquals(listOf("e2"), plays)
+        }
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 唯一版本").assertDoesNotExist()
+    }
+
+    @Test
+    fun leavingTheConfirmedEpisodePreventsItsLateVersionsFromOpeningOrPlaying() {
+        val response = CompletableDeferred<List<MediaVersionOption>>()
+        val requests = mutableListOf<String>()
+        val plays = mutableListOf<String>()
+        val model = mountSeriesFixture(
+            series(), versionWaitEpisodes(), versionStrategy = "ask",
+            loadVersions = { id ->
+                requests += id
+                withContext(NonCancellable) { response.await() }
+            },
+            onPlay = { id, _, _ -> plays += id },
+        )
+        focusAndConfirmSecondEpisodeInOneFrame(model)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("S01E02 · 第二集").assertIsFocused()
+            .performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithContentDescription("S01E03 · 第三集").assertIsFocused()
+        composeRule.runOnIdle {
+            assertEquals("e3", model.state.value.currentEpisode?.id)
+            response.complete(listOf(MediaVersionOption("b-hd", "B 高清"), MediaVersionOption("b-uhd", "B 超高清")))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 高清").assertDoesNotExist()
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 超高清").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf("e2"), requests)
+            assertTrue(plays.isEmpty())
+        }
+        composeRule.onNodeWithContentDescription("S01E03 · 第三集")
+            .performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle { assertEquals(listOf("e3"), plays) }
+    }
+
+    @Test
+    fun pausingTheSameTargetCancelsItsWaitBeforeVersionsArrive() {
+        val owner = object : LifecycleOwner {
+            val registry = LifecycleRegistry(this)
+            override val lifecycle: Lifecycle get() = registry
+        }
+        val response = CompletableDeferred<List<MediaVersionOption>>()
+        val requests = mutableListOf<String>()
+        val plays = mutableListOf<String>()
+        composeRule.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
+        val model = mountSeriesFixture(
+            series(), versionWaitEpisodes(), versionStrategy = "ask", lifecycleOwner = owner,
+            loadVersions = { id -> requests += id; response.await() },
+            onPlay = { id, _, _ -> plays += id },
+        )
+        focusAndConfirmSecondEpisodeInOneFrame(model)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.STARTED }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            response.complete(listOf(MediaVersionOption("b-hd", "B 高清"), MediaVersionOption("b-uhd", "B 超高清")))
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("测试剧集 · S01E02 · B 高清").assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf("e2"), requests)
+            assertTrue(plays.isEmpty())
+        }
+    }
+
+    private fun versionWaitEpisodes() = listOf(
+        Episode("e1", "第一集", 1, 1, false, 0L, 45, null, overview = null,
+            versions = listOf(MediaVersionOption("a", "A"))),
+        Episode("e2", "第二集", 1, 2, false, 0L, 45, null, overview = null),
+        Episode("e3", "第三集", 1, 3, false, 0L, 45, null, overview = null,
+            versions = listOf(MediaVersionOption("c", "C"))),
+    )
+
+    private fun focusAndConfirmSecondEpisodeInOneFrame(model: DetailViewModel) {
+        composeRule.onNodeWithContentDescription("S01E01 · 第一集")
+            .performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.runOnIdle { assertEquals("e1", model.state.value.currentEpisode?.id) }
+        val second = composeRule.onNodeWithContentDescription("S01E02 · 第二集").fetchSemanticsNode()
+        val requestFocus = checkNotNull(second.config[SemanticsActions.RequestFocus].action)
+        val confirm = checkNotNull(second.config[SemanticsActions.OnClick].action)
+        // Run the real card's focus and OK callbacks in one UI turn. The old
+        // composition still belongs to episode A when B's wait is registered.
+        composeRule.runOnIdle {
+            assertTrue(requestFocus())
+            assertTrue(confirm())
+            assertEquals("e2", model.state.value.currentEpisode?.id)
+        }
     }
 
     @Test
@@ -1189,12 +1327,20 @@ class DetailScreenFocusTest {
         composeRule.onNode(hasText("第一集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("episode-strip-heading").assertIsDisplayed()
-        fun backdropPixel(): Int {
-            composeRule.mainClock.advanceTimeBy(500)
-            val bitmap = composeRule.onNodeWithTag("detail-test-host").captureToImage().asAndroidBitmap()
-            return bitmap.getPixel(bitmap.width - 18, bitmap.height / 3)
+        fun backdropPixel(expected: (Int) -> Boolean): Int {
+            var pixel = 0
+            composeRule.waitUntil(5_000) {
+                // The navigation gate uses the Android coroutine clock while
+                // the crossfade uses Compose frames. Await the displayed image.
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+                composeRule.mainClock.advanceTimeBy(32)
+                val bitmap = composeRule.onNodeWithTag("detail-test-host").captureToImage().asAndroidBitmap()
+                pixel = bitmap.getPixel(bitmap.width - 18, bitmap.height / 3)
+                expected(pixel)
+            }
+            return pixel
         }
-        val firstPixel = backdropPixel()
+        val firstPixel = backdropPixel { Color.red(it) > Color.green(it) }
         assertTrue("第一集的红色剧照应贯穿页面", Color.red(firstPixel) > Color.green(firstPixel))
 
         composeRule.onNodeWithContentDescription("S01E01 · 第一集").performKeyInput { pressKey(Key.DirectionRight) }
@@ -1204,7 +1350,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithTag("detail-episode-preview").assertDoesNotExist()
         composeRule.onNode(hasText("第二集简介") and hasAnyAncestor(hasTestTag("episode-strip")),
             useUnmergedTree = true).assertDoesNotExist()
-        val secondPixel = backdropPixel()
+        val secondPixel = backdropPixel { Color.green(it) > Color.red(it) }
         assertTrue("切换到第二集显示绿色剧照", Color.green(secondPixel) > Color.red(secondPixel))
         val card = composeRule.onNodeWithContentDescription("S01E02 · 第二集").fetchSemanticsNode().boundsInRoot
         val host = composeRule.onNodeWithTag("detail-test-host").fetchSemanticsNode().boundsInRoot
@@ -1216,7 +1362,7 @@ class DetailScreenFocusTest {
         composeRule.onNodeWithContentDescription("S01E02 · 第二集").performKeyInput { pressKey(Key.DirectionUp) }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail-preview-overview").assertTextEquals("剧集简介")
-        val seriesPixel = backdropPixel()
+        val seriesPixel = backdropPixel { Color.blue(it) > Color.green(it) }
         assertTrue("回到播放按钮后恢复蓝色剧集主视觉", Color.blue(seriesPixel) > Color.green(seriesPixel))
         composeRule.onNodeWithText("播放 S01E02").assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
@@ -1290,6 +1436,7 @@ class DetailScreenFocusTest {
         versionStrategy: String = "",
         playbackPrefs: ItemPlaybackPrefsStore = ItemPlaybackPrefsStore(temporaryFolder.newFile(), Dispatchers.Unconfined),
         loadVersions: suspend (String) -> List<MediaVersionOption> = { emptyList() },
+        lifecycleOwner: LifecycleOwner? = null,
         onPlay: (String, Long?, String?) -> Unit = { _, _, _ -> },
     ): DetailViewModel {
         val repository = object : MediaRepository by NoopMediaRepository {
@@ -1305,7 +1452,10 @@ class DetailScreenFocusTest {
             savedStateHandle = SavedStateHandle(mapOf("itemId" to detail.id)),
         )
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f, fontScale),
+                LocalLifecycleOwner provides (lifecycleOwner ?: LocalLifecycleOwner.current),
+            ) {
                 NovumTheme {
                     Box(Modifier.requiredSize(hostWidth, hostHeight).testTag("detail-test-host")) {
                         DetailScreen(onBack = {}, onPlay = onPlay, onOpenPerson = { _, _ -> }, viewModel = model)

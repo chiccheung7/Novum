@@ -23,6 +23,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.novum.tv.ui.component.LocalNovumTabNavigation
@@ -80,6 +82,7 @@ fun NovumNavHost(
     navController: NavHostController = rememberNavController(),
     navigationViewModel: NovumNavigationViewModel = hiltViewModel(),
     castViewModel: CastViewModel = hiltViewModel(),
+    onInitialContentReady: () -> Unit = {},
 ) {
     // Keep only the user's search inputs when the destination is popped. The
     // SearchScreen/ViewModel are recreated on return, so results load afresh.
@@ -112,6 +115,11 @@ fun NovumNavHost(
             state
         }
     } ?: Lifecycle.State.INITIALIZED
+    val reportInitialContentReady = rememberInitialContentReadyReporter(
+        entry = currentEntry,
+        destinationState = currentLifecycleState,
+        onContentReady = onInitialContentReady,
+    )
     val currentTab = currentEntry?.destination?.tabIndex()?.let { NovumNavTab.entries[it] }
     val tabNavigation = remember { NovumTabNavigationState() }
     val hasBrowseNavigation = currentTab != null
@@ -157,10 +165,11 @@ fun NovumNavHost(
                 composable<HomeRoute>(
                     enterTransition = { tabEnterTransition(this) },
                     exitTransition = { tabExitTransition(this) },
-                    popEnterTransition = { tabEnterTransition(this) },
+                    popEnterTransition = { homePopEnterTransition(this) },
                     popExitTransition = { tabExitTransition(this) },
                 ) {
                     HomeScreen(
+                        onContentReady = reportInitialContentReady,
                         modifier = Modifier.fillMaxSize().novumTabContentFocus(),
                         onOpenDetail = { itemId -> navController.navigate(DetailRoute(itemId)) },
                         // 继续观看行剧集卡：直达详情页的集级语境。
@@ -439,4 +448,39 @@ internal fun tabExitTransition(
     val fade = tween<Float>(TAB_TRANSITION_MS, easing = FastOutSlowInEasing)
     val slide = tween<IntOffset>(TAB_TRANSITION_MS, easing = FastOutSlowInEasing)
     return fadeOut(fade) + slideOutHorizontally(slide) { full -> (full * TAB_SLIDE_RATIO * -dir).toInt() }
+}
+
+/** Reveal a restored Home behind the departing detail, without two full-screen fades. */
+internal fun homePopEnterTransition(
+    scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+): EnterTransition? = if (scope.initialState.destination.hasRoute<DetailRoute>()) {
+    EnterTransition.None
+} else tabEnterTransition(scope)
+
+/** Home waits for its content. A restored child reports after its own resumed frame. */
+@Composable
+internal fun rememberInitialContentReadyReporter(
+    entry: NavBackStackEntry?,
+    destinationState: Lifecycle.State,
+    onContentReady: () -> Unit,
+): () -> Unit {
+    // Activity recreation must measure its new initial screen again.
+    var reported by remember { mutableStateOf(false) }
+    val latestOnContentReady by rememberUpdatedState(onContentReady)
+    val report = remember {
+        {
+            if (!reported) {
+                reported = true
+                latestOnContentReady()
+            }
+        }
+    }
+    LaunchedEffect(entry?.id, destinationState, reported) {
+        if (!reported && entry != null && !entry.destination.hasRoute<HomeRoute>() &&
+            destinationState.isAtLeast(Lifecycle.State.RESUMED)) {
+            withFrameNanos { }
+            report()
+        }
+    }
+    return report
 }

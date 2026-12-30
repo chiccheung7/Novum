@@ -135,6 +135,7 @@ internal fun EpisodeStrip(
     onPreviewActiveChanged: (Boolean) -> Unit = {},
     availableHeight: Dp? = null,
     maxCardWidth: Dp? = null,
+    imageLoadEnabled: Boolean = true,
 ) {
     val density = LocalDensity.current
     var headingHeight by remember { mutableStateOf(56.dp) }
@@ -353,9 +354,10 @@ internal fun EpisodeStrip(
                         episode = episode,
                         width = cardWidth,
                         logoUrl = logoUrl,
+                        imageLoadEnabled = imageLoadEnabled,
                         // 页面根据当前选中集决定切换语境或起播。
                         onClick = { onCardClick(episode.id) },
-                        // 焦点落到卡上即刷新该集信息，图标与背景随当前集更新。
+                        // Keep selection immediate. The page defers image and metadata work.
                         modifier = Modifier
                             // The row is a focus group; attach the Up route to each
                             // card so the focused child has a deterministic return
@@ -412,6 +414,7 @@ private fun EpisodeCard(
     logoUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    imageLoadEnabled: Boolean = true,
 ) {
     val runtime = episode.runtimeMinutes
     val progress = episode.progressRatio
@@ -442,6 +445,7 @@ private fun EpisodeCard(
         // 缺失时回落到剧集级 16:9 主视觉。
         imageUrl = episode.imageUrl?.takeIf(String::isNotBlank) ?: episode.seriesWideUrl,
         logoUrl = logoUrl,
+        imageLoadEnabled = imageLoadEnabled,
         // 未看完的集在卡底画进度条（与首页继续观看行同款 3dp 白条）
         progress = progress,
         progressText = remainingText,

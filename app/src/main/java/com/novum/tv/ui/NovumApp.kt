@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +64,14 @@ fun NovumApp(
     )
     val entry by entryViewModel.entry.collectAsStateWithLifecycle()
     val uiScale by appearanceViewModel.uiScale.collectAsStateWithLifecycle()
+    var initialContentReady by remember { mutableStateOf(false) }
+    ReportDrawnWhen {
+        when (entry) {
+            AppEntryViewModel.Entry.Loading -> false
+            AppEntryViewModel.Entry.LoggedIn -> initialContentReady
+            else -> true
+        }
+    }
 
     TvViewport(uiScale = uiScale) {
         NovumTheme {
@@ -76,7 +87,10 @@ fun NovumApp(
                             )
 
                             AppEntryViewModel.Entry.LoggedIn ->
-                                NovumNavHost(startDestination = HomeRoute, castViewModel = castViewModel)
+                                NovumNavHost(
+                                    startDestination = HomeRoute, castViewModel = castViewModel,
+                                    onInitialContentReady = { initialContentReady = true },
+                                )
 
                             AppEntryViewModel.Entry.LoggedOut ->
                                 NovumNavHost(startDestination = LoginRoute(), castViewModel = castViewModel)

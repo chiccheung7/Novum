@@ -37,9 +37,10 @@ RUN sdkmanager --sdk_root="${ANDROID_HOME}" \
         "platforms;${ANDROID_PLATFORM}" "build-tools;${ANDROID_BUILD_TOOLS}" platform-tools
 
 COPY tools/docker/entrypoint.sh /usr/local/bin/novum-build
+COPY tools/docker/prepare-ksp.sh /usr/local/bin/novum-prepare-ksp
 COPY tools/docker/sync-excludes /usr/local/share/novum/sync-excludes
-RUN sed -i 's/\r$//' /usr/local/bin/novum-build /usr/local/share/novum/sync-excludes \
-    && chmod +x /usr/local/bin/novum-build \
+RUN sed -i 's/\r$//' /usr/local/bin/novum-build /usr/local/bin/novum-prepare-ksp /usr/local/share/novum/sync-excludes \
+    && chmod +x /usr/local/bin/novum-build /usr/local/bin/novum-prepare-ksp \
     && mkdir -p /source /workspace /gradle-cache /output
 WORKDIR /workspace
 ENTRYPOINT ["/usr/local/bin/novum-build"]

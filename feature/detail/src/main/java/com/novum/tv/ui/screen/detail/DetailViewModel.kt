@@ -103,14 +103,14 @@ data class DetailUiState(
      * 从头播放/已看三个图标与页面背景跟随该集。**不再切换标题与简介**——
      * 剧集详情页信息块恒为剧集内容，分集标题与简介在选集卡下方。
      * null = 未手动选中（图标按默认播放目标集渲染）。进入路径：分集卡获得焦点
-     * （[selectEpisode]）或继续观看入口直达（路由 focusCurrentEpisode + NextUp
+     * （[DetailViewModel.focusEpisode]）或继续观看入口直达（路由 focusCurrentEpisode + NextUp
      * 锚点）；切季/整页重载清空。返回键直接退出详情页，不重置选中集。
      */
     val episodeContextId: String? = null,
 
     /**
      * 集级语境是否来自进场直达（继续观看入口）：true 时页面把首焦交给播放
-     * 按钮；用户浏览到分集卡时（[selectEpisode]）后置 false——焦点留在卡上，
+     * 按钮；用户浏览到分集卡时（[DetailViewModel.focusEpisode]）后置 false——焦点留在卡上，
      * 焦点保持在分集卡上不被抢走。
      */
     val episodeContextFromEntry: Boolean = false,
@@ -311,8 +311,11 @@ class DetailViewModel @Inject constructor(
 
     /** 版本记忆读取任务：播放目标变化时只保留最后一次结果。 */
     private var versionJob: Job? = null
+    private var playbackPrefsRevision = 0
     private var episodeVersionsJob: Job? = null
     private var episodeVersionsId: String? = null
+    private var episodeVersionsRevision = 0
+    private var episodeFocusJob: Job? = null
 
     // 只在详情页存在期间保留，浏览其他版本后直接离开不会覆盖上次播放记录。
     private val pendingSelections = mutableMapOf<String, DetailPreselection>()
@@ -339,8 +342,10 @@ class DetailViewModel @Inject constructor(
 
     /** 与播放器共用电影或分集 id。读盘期间的新预选始终优先。 */
     private fun refreshPlaybackPrefs() {
+        cancelEpisodeFocusWait()
         refreshEpisodeVersions()
         val targetId = _state.value.currentEpisode?.id ?: itemId
+        val revision = ++playbackPrefsRevision
         versionJob?.cancel()
         _state.update { state ->
             state.copy(
@@ -350,22 +355,31 @@ class DetailViewModel @Inject constructor(
         }
         versionJob = viewModelScope.launch {
             val stored = runCatchingSuspend { playbackPrefs.get(targetId) }.getOrNull()
-            if (isActive) _state.update { it.copy(rememberedPrefs = stored) }
+            if (isActive && playbackPrefsRevision == revision) _state.update { state ->
+                if ((state.currentEpisode?.id ?: itemId) == targetId) state.copy(rememberedPrefs = stored) else state
+            }
         }
     }
 
     /** 部分服务端的分集列表不带资源。只补查停留的那一集，切集时丢弃旧请求。 */
-    private fun refreshEpisodeVersions() {
+    private fun refreshEpisodeVersions(): Job? {
+        if (episodeFocusJob?.isActive == true) return null
         val episode = _state.value.currentEpisode?.takeIf { it.versions.isEmpty() }
-        if (episode?.id == episodeVersionsId && episodeVersionsJob?.isActive == true) return
+        if (episode?.id == episodeVersionsId && episodeVersionsJob?.isActive == true) return episodeVersionsJob
+        if (episode == null && episodeVersionsJob?.isActive != true) {
+            episodeVersionsId = null
+            episodeVersionsJob = null
+            return null
+        }
+        val revision = ++episodeVersionsRevision
         episodeVersionsJob?.cancel()
         episodeVersionsId = episode?.id
-        if (episode == null) return
+        episodeVersionsJob = null
+        if (episode == null) return null
         episodeVersionsJob = viewModelScope.launch {
-            delay(160)
             val options = runCatchingSuspend { repository.episodeVersions(episode.id).valueOrNull() }
                 .onFailure { logger.w(TAG, "分集版本读取失败", it) }.getOrNull().orEmpty()
-            if (!isActive || options.isEmpty()) return@launch
+            if (!isActive || episodeVersionsRevision != revision || options.isEmpty()) return@launch
             _state.update { state ->
                 if (state.currentEpisode?.id != episode.id || state.currentVersions.isNotEmpty()) state
                 else state.copy(episodes = state.episodes.map {
@@ -373,11 +387,34 @@ class DetailViewModel @Inject constructor(
                 })
             }
         }
+        return episodeVersionsJob
     }
 
-    /** 「每次询问」复用正在进行的分集请求。null 表示焦点已变，这次点击作废。 */
+    private fun cancelEpisodeFocusWait() {
+        episodeFocusJob?.cancel()
+        episodeFocusJob = null
+    }
+
+    private fun cancelEpisodeMetadataRequests() {
+        cancelEpisodeFocusWait()
+        playbackPrefsRevision++
+        versionJob?.cancel()
+        versionJob = null
+        episodeVersionsRevision++
+        episodeVersionsJob?.cancel()
+        episodeVersionsJob = null
+        episodeVersionsId = null
+    }
+
+    /** 确认当前集时立即补查，复用同集在途请求。null 表示确认目标已经失效。 */
     suspend fun awaitEpisodeVersions(episodeId: String): List<MediaVersionOption>? {
-        if (episodeVersionsId == episodeId) episodeVersionsJob?.join()
+        if (_state.value.currentEpisode?.id != episodeId) return null
+        val seasonRequest = episodesEpoch
+        refreshPlaybackPrefs()
+        val request = episodeVersionsJob
+        val revision = episodeVersionsRevision
+        request?.join()
+        if (seasonRequest != episodesEpoch || revision != episodeVersionsRevision) return null
         return _state.value.currentEpisode?.takeIf { it.id == episodeId }?.versions
     }
 
@@ -452,8 +489,7 @@ class DetailViewModel @Inject constructor(
         refreshJob?.cancel()
         episodesJob?.cancel()
         seasonCastJob?.cancel()
-        versionJob?.cancel()
-        episodeVersionsJob?.cancel()
+        cancelEpisodeMetadataRequests()
         loadJob = viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -563,6 +599,7 @@ class DetailViewModel @Inject constructor(
     /** 取消旧分集请求后再加载：连续切季只保留最后一次的结果。 */
     private fun launchEpisodes(seasonId: String, nextUpHint: Episode? = null) {
         episodesEpoch++
+        cancelEpisodeMetadataRequests()
         episodesJob?.cancel()
         _state.update { it.copy(episodesLoading = true) }
         episodesJob = viewModelScope.launch { loadEpisodes(seasonId, nextUpHint) }
@@ -595,8 +632,7 @@ class DetailViewModel @Inject constructor(
      */
     fun selectSeason(seasonId: String) {
         if (_state.value.selectedSeasonId == seasonId) return
-        versionJob?.cancel()
-        episodeVersionsJob?.cancel()
+        cancelEpisodeMetadataRequests()
         savedStateHandle[SELECTED_SEASON_KEY] = seasonId
         // 手动切季清空当前集定位——它只服务进场，换季后由切季首焦
         // （第一未看集）接管，旧季的集 id 留着会让信息块指向已不存在的卡
@@ -619,15 +655,29 @@ class DetailViewModel @Inject constructor(
         launchSeasonCast(seasonId)
     }
 
-    /**
-     * 分集卡获得焦点或用户确认（「点卡即播放」）：当前集切为该集
-     * 播放/从头播放/已看图标随之变化；页面用选集焦点状态控制背景、标题和简介的沉浸式预览。
-     * 选中走「留卡」规则：
-     * [DetailUiState.episodeContextFromEntry] 置 false，页面不抢焦点。
-     *
-     * @param episodeId 选中的分集 id。
-     */
+    /** 方向键浏览立即更新操作目标，停稳后才读取该集的偏好和缺失版本。 */
+    fun focusEpisode(episodeId: String) {
+        val state = _state.value
+        if (state.episodes.none { it.id == episodeId }) return
+        if (state.episodeContextId == episodeId && !state.episodeContextFromEntry) return
+        cancelEpisodeMetadataRequests()
+        _state.update {
+            it.copy(episodeContextId = episodeId, episodeContextFromEntry = false,
+                rememberedPrefs = it.rememberedPrefs?.takeIf { prefs -> prefs.itemId == episodeId },
+                preselection = pendingSelections[episodeId])
+        }
+        episodeFocusJob = viewModelScope.launch {
+            delay(EPISODE_FOCUS_SETTLE_MS)
+            if (_state.value.currentEpisode?.id != episodeId) return@launch
+            episodeFocusJob = null
+            refreshPlaybackPrefs()
+        }
+    }
+
+    /** 用户确认立即选择并加载，快速 OK 不等待焦点预览计时。 */
     fun selectEpisode(episodeId: String) {
+        if (_state.value.episodes.none { it.id == episodeId }) return
+        if (_state.value.currentEpisode?.id != episodeId) cancelEpisodeMetadataRequests()
         _state.update {
             it.copy(episodeContextId = episodeId, episodeContextFromEntry = false)
         }
@@ -1028,6 +1078,7 @@ class DetailViewModel @Inject constructor(
         } else response
         when (result) {
             is NovumResult.Success -> {
+                val previousTargetId = _state.value.currentEpisode?.id ?: itemId
                 _state.update {
                     // 提示集就在本季 → 记为「当前集」，页面据此初始化信息块
                     // 并把选集行滚动到该集；提示集不在（NextUp 陈旧/跨季竞态）则不设。
@@ -1050,8 +1101,12 @@ class DetailViewModel @Inject constructor(
                         episodeContextFromEntry = entryContext != null,
                     )
                 }
-                // 分集到达后播放目标才确定：此时才能按该集 id 读版本记忆
-                refreshPlaybackPrefs()
+                // A late initial list can follow a watch refresh that already enabled
+                // browsing. Preserve that card's pending focus wait when it is still current.
+                val targetId = _state.value.currentEpisode?.id ?: itemId
+                if (episodeFocusJob?.isActive != true || previousTargetId != targetId) {
+                    refreshPlaybackPrefs()
+                }
             }
 
             is NovumResult.Failure -> _state.update {
@@ -1064,3 +1119,4 @@ class DetailViewModel @Inject constructor(
 /** 日志标签（设置流失败留痕）。 */
 private const val TAG = "DetailVM"
 private const val SELECTED_SEASON_KEY = "detailSelectedSeason"
+internal const val EPISODE_FOCUS_SETTLE_MS = 450L

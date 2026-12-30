@@ -47,7 +47,7 @@ docker compose run --rm dev testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 [容器配置](../compose.yaml)只读挂载源码，独立保存工作副本和缓存，将 APK 和报告导出到 `docker-output/`。本机 SDK 路径和签名材料不随源码同步，详见[排除清单](../tools/docker/sync-excludes)。
 
-更新 `tools/docker/entrypoint.sh` 后，请重新构建所用镜像。容器运行 Gradle 前会移除 KSP 在 Debug 和 Release 下留下的空 `classes` 目录，避免下次增量编译时类路径快照数量发生变化。已有的类文件和编译缓存会保留。
+更新 `tools/docker/entrypoint.sh` 或 `tools/docker/prepare-ksp.sh` 后，请重新构建所用镜像。容器运行 Gradle 前会移除 KSP 在各变体下留下的空 `classes` 目录，覆盖 Debug、Release、benchmark 和测试变体，避免增量编译时类路径快照数量发生变化。已有类文件、非空目录、目录符号链接和编译缓存均保留。
 
 ## TCL 电视安装
 

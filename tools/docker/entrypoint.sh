@@ -88,12 +88,7 @@ elif [[ "${1:-}" == bash ]]; then
     "$@"
 else
     if [[ "$#" == 0 ]]; then set -- :app:assembleDebug; fi
-    # An incremental KSP run can leave an empty classes directory on its own classpath.
-    # Gradle then adds a snapshot on the next run. Keep all generated classes and caches.
-    for classes in {app,core/*,feature/*}/build/generated/ksp/{debug,release}/classes; do
-        if [[ -d "$classes" && ! -L "$classes" ]]; then
-            rmdir --ignore-fail-on-non-empty -- "$classes"
-        fi
-    done
+    # Preserve generated code and caches while removing empty KSP classpath entries.
+    /usr/local/bin/novum-prepare-ksp
     bash ./gradlew --no-daemon --max-workers=2 --console=plain "$@"
 fi

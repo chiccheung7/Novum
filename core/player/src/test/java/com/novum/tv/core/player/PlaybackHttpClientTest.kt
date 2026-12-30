@@ -66,6 +66,7 @@ class PlaybackHttpClientTest {
                 }
                 assertTrue(reading.await(3, TimeUnit.SECONDS))
                 http.close()
+                http.cleanupComplete.get(3, TimeUnit.SECONDS)
                 assertTrue("Cancellation must interrupt the read without waiting for its 20-second timeout",
                     read.get(3, TimeUnit.SECONDS) is IOException)
                 assertEquals(1, server.requestCount)
@@ -142,6 +143,7 @@ class PlaybackHttpClientTest {
                 assertEquals(1, http.client.connectionPool.idleConnectionCount())
                 http.close()
                 http.close()
+                http.cleanupComplete.get(3, TimeUnit.SECONDS)
                 assertEquals(0, fallback.connectionPool.connectionCount())
                 assertTrue(fallback.dispatcher.executorService.isShutdown)
             } finally { http.close() }

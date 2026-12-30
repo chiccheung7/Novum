@@ -12,11 +12,13 @@ android {
 
     defaultConfig {
         minSdk = 24
+        testApplicationId = "com.novum.tv.core.player.httpscheck"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -32,8 +34,12 @@ kotlin {
 }
 
 dependencies {
+    coreLibraryDesugaring(libs.tools.desugar.jdk.libs)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation("com.squareup.okhttp3:mockwebserver3:${libs.versions.okhttp.get()}")
+    androidTestImplementation("com.squareup.okhttp3:okhttp-tls:${libs.versions.okhttp.get()}")
     api(project(":libass-media"))
     testImplementation(project(":core:testing"))
     testImplementation("com.squareup.okhttp3:mockwebserver3:${libs.versions.okhttp.get()}")

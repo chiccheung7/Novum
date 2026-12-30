@@ -142,6 +142,7 @@ fun DetailScreen(
                             onPlay(id, startMs, sourceId ?: preselectedId)
                         },
                         onSelectEpisode = viewModel::selectEpisode,
+                        onFocusEpisode = viewModel::focusEpisode,
                         onOpenPerson = onOpenPerson,
                         onToggleFavorite = viewModel::toggleFavorite,
                         onConsumeFavoriteFailure = viewModel::consumeFavoriteFailure,
@@ -175,6 +176,7 @@ private fun DetailBody(
     state: DetailUiState,
     onPlay: (itemId: String, startPositionMs: Long?, mediaSourceId: String?) -> Unit,
     onSelectEpisode: (String) -> Unit,
+    onFocusEpisode: (String) -> Unit,
     onOpenPerson: (personId: String, personName: String) -> Unit,
     onToggleFavorite: () -> Unit,
     onConsumeFavoriteFailure: () -> Unit,
@@ -233,6 +235,11 @@ private fun DetailBody(
         mutableStateOf(state.episodeContextFromEntry)
     }
     val previewEpisode = currentEpisode.takeIf { episodePreviewActive }
+    val artworkScope = rememberCoroutineScope()
+    val artworkLoading = remember(data.id) { DetailArtworkLoadState(artworkScope) }
+    DisposableEffect(artworkLoading) {
+        onDispose { artworkLoading.cancel() }
+    }
     var informationHasFocus by remember { mutableStateOf(false) }
     var episodeSectionHasFocus by remember { mutableStateOf(false) }
     val density = LocalDensity.current
@@ -253,6 +260,7 @@ private fun DetailBody(
     var focusEpisodeAfterSeasonSwitch by remember { mutableStateOf(false) }
     val seasonSwitched = { seasonId: String ->
         if (seasonId != state.selectedSeasonId) {
+            artworkLoading.onNavigation()
             restoreEpisodeFocus = false
             focusEpisodeAfterSeasonSwitch = true
             onSelectSeason(seasonId)
@@ -364,8 +372,17 @@ private fun DetailBody(
     var versionPick by remember(data.id) { mutableStateOf<VersionPick?>(null) }
     var trackPickIsSubtitle by remember(targetId, version?.sourceId) { mutableStateOf<Boolean?>(null) }
     var waitingForVersions by remember { mutableStateOf<Job?>(null) }
+    var waitingForVersionsTargetId by remember { mutableStateOf<String?>(null) }
     DisposableEffect(targetId, lifecycleState) {
-        onDispose { waitingForVersions?.cancel() }
+        if (waitingForVersionsTargetId != null &&
+            (waitingForVersionsTargetId != targetId || !lifecycleState.isAtLeast(Lifecycle.State.RESUMED))) {
+            waitingForVersions?.cancel()
+        }
+        onDispose {
+            // Confirmation can select a new card before this composition observes it.
+            // The outgoing target must only cancel its own waiting operation.
+            if (waitingForVersionsTargetId == targetId) waitingForVersions?.cancel()
+        }
     }
     fun openVersionPick(episode: Episode?, byLongPress: Boolean, startMs: Long?, preselect: Boolean = false) {
         val prefix = episode?.let { ep ->
@@ -379,15 +396,21 @@ private fun DetailBody(
     // 普通播放无需等待元数据。「每次询问」遇到仍在加载的分集时复用该请求。
     fun requestPlay(episode: Episode?, startMs: Long?, byLongPress: Boolean) {
         waitingForVersions?.cancel()
+        waitingForVersionsTargetId = null
+        // Confirmation belongs to the focused card even before its preview has settled.
+        episode?.let { onSelectEpisode(it.id) }
         val ask = byLongPress || state.versionStrategy.equals(ASK_STRATEGY, ignoreCase = true)
         val candidates = episode?.versions ?: data.versions
         when {
             ask && candidates.size > 1 -> openVersionPick(episode, byLongPress, startMs)
-            ask && episode != null && candidates.isEmpty() -> waitingForVersions = scope.launch {
-                val loaded = onAwaitVersions(episode.id) ?: return@launch
-                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
-                if (loaded.size > 1) openVersionPick(episode.copy(versions = loaded), false, startMs)
-                else onPlay(episode.id, startMs, null)
+            ask && episode != null && candidates.isEmpty() -> {
+                waitingForVersionsTargetId = episode.id
+                waitingForVersions = scope.launch {
+                    val loaded = onAwaitVersions(episode.id) ?: return@launch
+                    if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
+                    if (loaded.size > 1) openVersionPick(episode.copy(versions = loaded), byLongPress, startMs)
+                    else onPlay(episode.id, startMs, null)
+                }
             }
             else -> onPlay(episode?.id ?: data.id, startMs, null)
         }
@@ -429,6 +452,7 @@ private fun DetailBody(
                 }
                 if (event.key == Key.DirectionUp || event.key == Key.DirectionDown ||
                     event.key == Key.DirectionLeft || event.key == Key.DirectionRight) {
+                    if (episodeSectionHasFocus) artworkLoading.onNavigation()
                     if (event.nativeKeyEvent.repeatCount == 0) NovumFastNav.onNavKeyDown()
                     else NovumFastNav.poke()
                 }
@@ -527,7 +551,8 @@ private fun DetailBody(
             // Enlarged UI and long text can require scrolling. Keep the card text
             // readable instead of shrinking the artwork into a narrow thumbnail.
             .coerceAtLeast(minOf(240.dp, maxHeight - NovumDimens.RowGap))
-        DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact)
+        DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact,
+            imageLoadEnabled = artworkLoading.imageLoadEnabled)
 
         val information: @Composable (Modifier) -> Unit = { infoModifier ->
             Column(
@@ -671,8 +696,9 @@ private fun DetailBody(
                             requestContextFocus = restoreEpisodeFocus || returningToCard,
                             onContextFocused = ::consumeEpisodeFocus,
                             onFocusSelect = { episodeId ->
+                                artworkLoading.onNavigation()
                                 episodePreviewActive = true
-                                onSelectEpisode(episodeId)
+                                onFocusEpisode(episodeId)
                             },
                             selectedSeason = selectedSeason.takeIf { state.seasons.size > 1 },
                             seasonFocus = seasonFocus,
@@ -690,7 +716,11 @@ private fun DetailBody(
                                 onRetryEpisodes()
                             },
                             upFocus = playFocus,
-                            onPreviewActiveChanged = { episodePreviewActive = it },
+                            onPreviewActiveChanged = {
+                                if (episodePreviewActive != it) artworkLoading.onNavigation()
+                                episodePreviewActive = it
+                            },
+                            imageLoadEnabled = artworkLoading.imageLoadEnabled,
                             availableHeight = episodeHeightBudget,
                             maxCardWidth = 240.dp,
                         )

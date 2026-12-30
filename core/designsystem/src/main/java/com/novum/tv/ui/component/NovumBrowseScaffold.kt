@@ -15,6 +15,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -83,8 +88,9 @@ fun NovumBrowseScaffold(
 
     // 机制④的动效侧：入场动画在绘制期读值（graphicsLayer 回调内），
     // 逐帧只重绘不重组，也不触发 Lazy 重测量
-    val enterAnim = remember { Animatable(if (enter) 0f else 1f) }
-    if (enter) {
+    val animateEntrance = rememberBrowseEntrance(enter)
+    val enterAnim = remember { Animatable(if (animateEntrance) 0f else 1f) }
+    if (animateEntrance) {
         LaunchedEffect(Unit) {
             enterAnim.animateTo(1f, animationSpec = tween(durationMillis = ENTER_ANIMATION_MS))
         }
@@ -224,4 +230,13 @@ internal class BrowseRepeatGate(private val intervalMs: Long = 80L) {
         }
         return false
     }
+}
+
+/** A saved destination is already revealed by NavHost's return transition. */
+@Composable
+internal fun rememberBrowseEntrance(enter: Boolean): Boolean {
+    var entered by rememberSaveable { mutableStateOf(false) }
+    val animate = remember(enter) { enter && !entered }
+    SideEffect { if (enter) entered = true }
+    return animate
 }
