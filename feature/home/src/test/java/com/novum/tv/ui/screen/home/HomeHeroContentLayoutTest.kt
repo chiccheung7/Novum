@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
@@ -55,6 +56,7 @@ import com.novum.tv.ui.component.NovumFastNav
 import com.novum.tv.ui.theme.NovumTheme
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.assertEquals
@@ -77,6 +79,7 @@ class HomeHeroContentLayoutTest {
     private lateinit var pendingLogoStarted: CompletableDeferred<Unit>
     private lateinit var pendingLogoGate: CompletableDeferred<Unit>
     private val imageRequests = CopyOnWriteArrayList<String>()
+    private val posterCancelled = CompletableDeferred<Unit>()
 
     @Before
     @Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
@@ -91,6 +94,13 @@ class HomeHeroContentLayoutTest {
             add(object : Interceptor {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                     imageRequests += chain.request.data.toString()
+                    if (chain.request.data == "fixture://0/10") {
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            posterCancelled.complete(Unit)
+                        }
+                    }
                     if (chain.request.data == "fixture://pending-logo") {
                         pendingLogoStarted.complete(Unit)
                         pendingLogoGate.await()
@@ -114,6 +124,78 @@ class HomeHeroContentLayoutTest {
     fun restoreLoader() {
         SingletonImageLoader.setUnsafe(previousLoader)
         fixtureLoader.shutdown()
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h720dp-land-mdpi")
+    fun onlyTheFocusedLibraryFetchesOffscreenPosters() {
+        val rows = listOf("电影", "剧集").mapIndexed { i, name ->
+            HomeLatestRow("library-$i", name, List(24) { index ->
+                HomeEntry("$i-$index", "$name $index", posterUrl = "fixture://$i/$index")
+            })
+        }
+        composeRule.setContent {
+            NovumTheme {
+                HomeContent(HomeFeed(emptyList(), null, nextUp = null, latest = rows),
+                    onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+            }
+        }
+        composeRule.onNodeWithContentDescription("电影 0").assertIsFocused()
+        val second = composeRule.onNodeWithContentDescription("剧集 0").assertIsDisplayed()
+        composeRule.waitUntil(5_000) { "fixture://0/12" in imageRequests && "fixture://1/0" in imageRequests }
+        composeRule.waitForIdle()
+        assertTrue("Unfocused library requested $imageRequests", (7..12).none { "fixture://1/$it" in imageRequests })
+        second.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.waitUntil(5_000) { posterCancelled.isCompleted && "fixture://1/10" in imageRequests }
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun returningToAMovedCardSkipsTheObsoletePosterWindow() {
+        val cards = List(30) { HomeEntry("id-$it", "电影 $it", posterUrl = "fixture://poster/$it") }
+        val row = HomeLatestRow("movies", "电影", cards)
+        val reordered = cards.toMutableList().apply { add(20, removeAt(2)) }
+        returnToCard(cards[2], listOf(row), listOf(row.copy(items = reordered)))
+        assertTrue("Obsolete posters requested $imageRequests", cards.take(8).none {
+            it != cards[2] && it.posterUrl in imageRequests
+        })
+    }
+
+    @Test
+    @Config(qualifiers = "w960dp-h540dp-land-mdpi")
+    fun returningToAMovedLibrarySkipsTheObsoleteRows() {
+        val rows = List(10) { i ->
+            HomeLatestRow("lib-$i", "分库 $i", listOf(HomeEntry("id-$i", "海报 $i", posterUrl = "fixture://row/$i")))
+        }
+        returnToCard(rows.first().items.first(), rows, rows.reversed())
+        assertTrue("Obsolete rows requested $imageRequests", "fixture://row/9" !in imageRequests && "fixture://row/8" !in imageRequests)
+    }
+
+    private fun returnToCard(target: HomeEntry, before: List<HomeLatestRow>, after: List<HomeLatestRow>) {
+        val home = mutableStateOf(true)
+        val feed = mutableStateOf(HomeFeed(emptyList(), null, nextUp = null, latest = before))
+        composeRule.setContent {
+            val saved = rememberSaveableStateHolder()
+            NovumTheme {
+                if (home.value) saved.SaveableStateProvider("home") {
+                    // Isolate visible artwork from the independent speculative requests.
+                    HomeContent(feed.value, onOpenDetail = { home.value = false }, onPlay = {},
+                        onOpenLibrary = { _, _ -> }, isPageVisible = false)
+                }
+            }
+        }
+        val card = composeRule.onNodeWithContentDescription(target.title)
+        card.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        card.assertDoesNotExist()
+        composeRule.runOnIdle {
+            imageRequests.clear()
+            feed.value = feed.value.copy(latest = after)
+            home.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000) { target.posterUrl in imageRequests }
+        card.assertIsDisplayed().assertIsFocused()
     }
 
     @Test

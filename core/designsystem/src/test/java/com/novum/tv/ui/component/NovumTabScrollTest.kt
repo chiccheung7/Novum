@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -127,6 +128,31 @@ class NovumTabScrollTest {
         composeRule.waitForIdle()
         assertEquals("Returning to the top restores the tabs' space", fullInsetPx, top(), 0.5f)
         assertEquals("Returning to the top restores the tabs themselves", 0f, tabsTop, 0.5f)
+    }
+
+    @Test
+    fun revealingAnIdleListAtTheTopSkipsMeasurementButResetsAPartialOffset() {
+        val navigation = NovumTabNavigationState()
+        val list = LazyListState()
+        composeRule.setContent {
+            CompositionLocalProvider(LocalNovumTabNavigation provides navigation) {
+                NovumTabScrollBinding(list)
+                LazyColumn(state = list, modifier = Modifier.height(180.dp)) {
+                    items(8) { Box(Modifier.height(90.dp)) }
+                }
+            }
+        }
+        composeRule.runOnIdle {
+            val original = list.layoutInfo
+            runBlocking { navigation.revealHeader() }
+            assertSame("An idle header reveal should reuse the current layout", original, list.layoutInfo)
+            runBlocking {
+                list.scrollToItem(0, 32)
+                assertEquals(32, list.firstVisibleItemScrollOffset)
+                navigation.revealHeader()
+            }
+            assertEquals(0, list.firstVisibleItemScrollOffset)
+        }
     }
 
     @Test

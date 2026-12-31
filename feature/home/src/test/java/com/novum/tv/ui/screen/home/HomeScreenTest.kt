@@ -602,6 +602,14 @@ class HomeScreenTest {
         action.assertDoesNotExist()
         composeRule.runOnIdle { home.value = true }
         action.assertIsDisplayed().assertIsFocused()
+        // The originating library may have been removed while its grid was open.
+        action.performSemanticsAction(SemanticsActions.OnClick)
+        action.assertDoesNotExist()
+        composeRule.runOnIdle {
+            feed.value = emptyFeed.copy(hero = listOf(HomeEntry("hero", "新推荐")))
+            home.value = true
+        }
+        composeRule.onNodeWithText("立即播放").assertIsDisplayed().assertIsFocused()
     }
 
     @Test

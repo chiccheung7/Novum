@@ -131,14 +131,44 @@ class HomeHeroLoadingTest {
     }
 
     @Test
-    fun aUserWhoMovedToTheHeaderKeepsThatFocusWhenHeroArrives() {
+    fun aLoadingConfirmationReleasedOnResumeDoesNotOpenItOrSwallowTheNextPress() {
         val feed = mutableStateOf(preview())
+        var played = 0
+        var opened = 0
         composeRule.setContent {
             NovumTheme { HomeNavigationFixture {
-                HomeContent(feed.value, onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
+                HomeContent(feed.value, onOpenDetail = { opened++ }, onPlay = { played++ }, onOpenLibrary = { _, _ -> })
+            } }
+        }
+        composeRule.onNodeWithText("推荐内容加载中").performKeyInput {
+            keyDown(Key.DirectionCenter)
+            pressKey(Key.DirectionDown)
+        }
+        val resume = composeRule.onNodeWithContentDescription("续播一").assertIsFocused()
+        composeRule.runOnIdle { feed.value = complete() }
+        resume.performKeyInput {
+            keyUp(Key.DirectionCenter)
+            pressKey(Key.DirectionUp)
+        }
+        composeRule.onNodeWithText("立即播放").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.runOnIdle {
+            assertEquals(0, opened)
+            assertEquals(1, played)
+        }
+    }
+
+    @Test
+    fun aUserWhoMovedToTheHeaderKeepsThatFocusWhenHeroArrives() {
+        val feed = mutableStateOf(LoadingHomeFeed)
+        composeRule.setContent {
+            NovumTheme { HomeNavigationFixture {
+                HomeContent(feed.value, focusEpoch = if (feed.value.isEmpty) 0 else 1,
+                    onOpenDetail = {}, onPlay = {}, onOpenLibrary = { _, _ -> })
             } }
         }
         composeRule.onNodeWithText("推荐内容加载中").performKeyInput { pressKey(Key.DirectionUp) }
+        composeRule.onNodeWithContentDescription("首页").assertIsFocused()
+        composeRule.runOnIdle { feed.value = preview() }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused()
         composeRule.runOnIdle { feed.value = complete() }
         composeRule.onNodeWithContentDescription("首页").assertIsFocused()

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -186,8 +187,11 @@ class DetailBackdropLoadingTest {
     }
 
     private fun awaitArtwork(url: String, color: Int) {
-        awaitEvent("artwork fetch return for $url") { url in returns }
-        composeRule.waitForIdle()
+        // The fixture records a return before Coil delivers the image. The first
+        // backdrop node only exists after Compose has applied the painter.
+        awaitEvent("displayable artwork for $url") {
+            url in successes && composeRule.onAllNodesWithTag("detail-backdrop").fetchSemanticsNodes().size == 1
+        }
         composeRule.mainClock.advanceTimeBy(1_000)
         composeRule.waitForIdle()
         assertDominantColor(color)

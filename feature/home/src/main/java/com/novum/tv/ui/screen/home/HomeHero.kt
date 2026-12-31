@@ -72,7 +72,6 @@ internal fun HeroSection(
 ) {
     val loading = entry == null
     val item = entry ?: HomeEntry("pending-hero", "")
-    var suppressConfirmation by remember { mutableStateOf(false) }
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val contentTopInset = novumTabContentInset() + 4.dp
     Box(
@@ -157,14 +156,6 @@ internal fun HeroSection(
                 ) {
                     HeroAction(onClick = { if (!loading) onPlay(item) }, primary = true,
                         modifier = Modifier.focusRequester(play)
-                            .onPreviewKeyEvent { event ->
-                                val confirm = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                                if (!confirm) return@onPreviewKeyEvent false
-                                if (event.type == KeyEventType.KeyDown && loading) suppressConfirmation = true
-                                if (!suppressConfirmation) return@onPreviewKeyEvent false
-                                if (event.type == KeyEventType.KeyUp) suppressConfirmation = false
-                                true
-                            }
                             .focusProperties { left = FocusRequester.Cancel; right = if (loading) FocusRequester.Cancel else detail }
                             .onFocusChanged { onPlayFocused?.invoke(it.isFocused) },
                     ) {

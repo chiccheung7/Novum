@@ -77,6 +77,7 @@ import kotlinx.coroutines.launch
  * @param listState 横向滚动状态，供页面在恢复焦点时定位刷新后移出视口的卡片。
  * @param cacheWindow 额外准备和保留的卡片范围，null 沿用列表默认策略。
  * @param prefetchEnabled 页面就绪后允许预取，关闭时取消预取，保留可见内容和图片。
+ * @param prefetchOnFocusOnly 只在卡片持有焦点时预取，避免纵向浏览时每行额外加载屏外图片。
  * @param itemContent 单个条目的内容；`index` 可用于把首焦点定位到第一张卡。
  */
 @Composable
@@ -96,6 +97,7 @@ fun <T> NovumRow(
     listState: LazyListState = rememberLazyListState(),
     cacheWindow: LazyLayoutCacheWindow? = null,
     prefetchEnabled: Boolean = true,
+    prefetchOnFocusOnly: Boolean = false,
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
     var focusedKey by remember { mutableStateOf<Any?>(null) }
@@ -122,10 +124,13 @@ fun <T> NovumRow(
     if (prefetchUrl != null && prefetchEnabled) {
         val context = LocalContext.current
         val enqueueSize = prefetchSize
-        LaunchedEffect(context, enqueueSize, listState) {
+        LaunchedEffect(context, enqueueSize, listState, prefetchOnFocusOnly) {
             val direction = PrefetchDirection()
             snapshotFlow {
-                val items = listState.layoutInfo.visibleItemsInfo
+                // An empty window cancels pending work. Read focus here so moving
+                // between cards never recomposes the row to update prefetch.
+                val items = if (prefetchOnFocusOnly && focusedKey == null) emptyList()
+                    else listState.layoutInfo.visibleItemsInfo
                 val visible = if (items.isEmpty()) IntRange.EMPTY else items.first().index..items.last().index
                 // 逐像素滚动会更新 layoutInfo，同一窗口仅在数据或取图规则变化时重算。
                 Triple(visible, currentElements, currentPrefetchUrl)

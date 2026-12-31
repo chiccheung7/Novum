@@ -1,6 +1,7 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
@@ -33,16 +34,21 @@ fun NovumTabScrollBinding(state: LazyGridState) {
 }
 
 @Composable
-private fun BindTabScroll(key: Any, offset: () -> Float, scrollToTop: suspend () -> Unit) {
+private fun BindTabScroll(key: ScrollableState, offset: () -> Float, scrollToTop: suspend () -> Unit) {
     val navigation = LocalNovumTabNavigation.current
     val owner = LocalLifecycleOwner.current
+    // scrollToItem forces a synchronous measurement even at the top. A running
+    // scroll must still be stopped, including during its first frame at zero.
+    val reveal: suspend () -> Unit = {
+        if (key.isScrollInProgress || offset() != 0f) scrollToTop()
+    }
     DisposableEffect(navigation, owner, key) {
-        navigation?.registerScrollSource(key, TabScrollSource(owner, offset, scrollToTop))
+        navigation?.registerScrollSource(key, TabScrollSource(owner, offset, reveal))
         onDispose { navigation?.unregisterScrollSource(key) }
     }
     // A restored grid may arrive after the navigation transition (async data).
     // Entering it from the tabs must start at the top just like an immediate page.
     LaunchedEffect(navigation, owner, key) {
-        if (navigation?.headerFocused == true && navigation.isCurrentPage(owner)) scrollToTop()
+        if (navigation?.headerFocused == true && navigation.isCurrentPage(owner)) reveal()
     }
 }

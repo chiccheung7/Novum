@@ -14,8 +14,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -30,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.tv.material3.Card
@@ -76,7 +82,7 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  *   focusedScale 设为 1f，避免两套动画叠加；
  * - **文字区（卡外）**：标题 [NovumType.BodyStrong] + 元数据 [NovumType.Caption]
  *   居中单行省略，间距 [NovumDimens.CardImageToTextGap]（8dp）；
- * - **Novum 叠加层**：占位分层（[PosterArtwork] 灰渐变恒居底层，加载中/失败
+ * - **Novum 叠加层**：占位分层（中性表面色恒居底层，加载中/失败
  *   永不黑卡）、观看进度条（[progress]）、右上角角标（[badge]）；
  * - **语义锚点**：contentDescription 挂整卡容器（无图卡不消失）。
  *
@@ -93,7 +99,7 @@ fun cardRequestSize(width: Dp, aspectRatio: Float, density: Density): IntSize {
  * @param badgeIcon 右上角角标图标（已看/未看状态对号等）；仅当 [badge] 为 null
  *   时渲染，胶囊尺寸与文案角标一致。
  * @param badgeIconTint 角标图标颜色；已看态传 [NovumPalette.Success]，null 使用纸白。
- * @param imageUrl 图地址；为空时回落渐变占位。
+ * @param imageUrl 图地址；为空时回落表面色占位。
  * @param logoUrl 图区**左上角**透明底标题图（Clearlogo）：首页继续观看行与详情页
  *   选集卡展示所属剧集的 clearlogo；null 不渲染。
  * @param progress 观看进度（0f–1f）；非空在图底画进度条。
@@ -136,17 +142,10 @@ fun NovumCard(
 ) {
     // 品牌三态映射进官方参数（容器色恒深灰不改白）
     val cardShape = CardDefaults.shape(NovumShapes.Card, NovumShapes.Card, NovumShapes.Card)
-    // 图文卡由外层 tvFocusScale 统一放大，官方缩放设为 1f，避免动画叠加。
-    // 纯图卡由官方 Card 提供聚焦缩放。
-    val imageOnlyScale = CardDefaults.scale(
+    // 图文卡由外层 tvFocusScale 统一放大，纯图卡由官方 Card 提供聚焦缩放。
+    val cardScale = CardDefaults.scale(
         scale = 1f,
-        focusedScale = NovumFocusTokens.CardScale,
-        pressedScale = 1f,
-    )
-    // 标准卡（图下文字）：官方缩放归零，整卡浮起交给容器上的 tvFocusScale
-    val noOfficialScale = CardDefaults.scale(
-        scale = 1f,
-        focusedScale = 1f,
+        focusedScale = if (showText) 1f else NovumFocusTokens.CardScale,
         pressedScale = 1f,
     )
     val cardColors = CardDefaults.colors(
@@ -161,23 +160,19 @@ fun NovumCard(
     val density = LocalDensity.current
     val imageRequestSize = width?.let { cardRequestSize(it, aspectRatio, density) }
 
-    if (showText) {
-        Column(
-            modifier = modifier
-                .then(sizeModifier)
-                .tvFocusScale(NovumFocusTokens.CardScale),
-            horizontalAlignment = if (alignTextStart) Alignment.Start else Alignment.CenterHorizontally,
-        ) {
-            // 官方 Card 只包图区；图文缩放由外层容器统一提供，语义锚点挂在 Card 上。
+    CardLayout(
+        modifier = modifier.then(sizeModifier),
+        showText = showText,
+        alignTextStart = alignTextStart,
+        image = { imageModifier ->
             Card(
                 onClick = onClick ?: {},
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = imageModifier
                     .legacyCardGlow(NovumShapes.Card)
                     .semantics(mergeDescendants = true) { contentDescription = title },
                 shape = cardShape,
                 colors = cardColors,
-                scale = noOfficialScale,
+                scale = cardScale,
                 border = novumCardBorder(),
                 glow = novumCardGlow,
             ) {
@@ -197,66 +192,52 @@ fun NovumCard(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Spacer(modifier = Modifier.height(NovumDimens.CardImageToTextGap))
+        },
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(top = NovumDimens.CardImageToTextGap),
+            // 标题用 100% 白，副题降一档：10ft 距离下卡名是主要辨认信息
+            style = NovumType.CardTitle,
+            color = NovumPalette.Paper,
+            maxLines = titleMaxLines,
+            minLines = titleMaxLines,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = if (alignTextStart) TextAlign.Start else TextAlign.Center,
+        )
+        if (showSubtitle) {
             Text(
-                text = title,
-                // 标题用 100% 白，副题降一档：10ft 距离下卡名是主要辨认信息
-                style = NovumType.CardTitle,
-                color = NovumPalette.Paper,
-                maxLines = titleMaxLines,
-                minLines = titleMaxLines,
+                text = subtitle.orEmpty(),
+                style = subtitleStyle,
+                color = subtitleColor,
+                maxLines = subtitleMaxLines,
+                minLines = subtitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = if (alignTextStart) TextAlign.Start else TextAlign.Center,
             )
-            if (showSubtitle) {
-                Text(
-                    text = subtitle.orEmpty(),
-                    style = subtitleStyle,
-                    color = subtitleColor,
-                    maxLines = subtitleMaxLines,
-                    minLines = subtitleMaxLines,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = if (alignTextStart) TextAlign.Start else TextAlign.Center,
-                )
-            }
+        }
+    }
+}
+
+/** 图文卡整体缩放，纯图卡直接挂在外层修饰符上。 */
+@Composable
+private inline fun CardLayout(
+    modifier: Modifier,
+    showText: Boolean,
+    alignTextStart: Boolean,
+    image: @Composable (Modifier) -> Unit,
+    caption: @Composable () -> Unit,
+) {
+    if (showText) {
+        Column(
+            modifier = modifier.tvFocusScale(NovumFocusTokens.CardScale),
+            horizontalAlignment = if (alignTextStart) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
+            image(Modifier.fillMaxWidth())
+            caption()
         }
     } else {
-        // 纯图卡：仅图区（语义锚点同样挂容器）
-        Card(
-            onClick = onClick ?: {},
-            modifier = modifier.then(sizeModifier)
-                .legacyCardGlow(NovumShapes.Card)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = title
-                },
-            shape = cardShape,
-            colors = cardColors,
-            scale = imageOnlyScale,
-            border = novumCardBorder(),
-            glow = novumCardGlow,
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspectRatio),
-            ) {
-                CardImageLayer(
-                    aspectRatio = aspectRatio,
-                    badge = badge,
-                    badgeIcon = badgeIcon,
-                    badgeIconTint = badgeIconTint,
-                    badgeIconContentDescription = badgeIconContentDescription,
-                    imageUrl = imageUrl,
-                    logoUrl = logoUrl,
-                    progress = progress,
-                    progressText = progressText,
-                    requestSize = imageRequestSize,
-                    imageAlpha = imageAlpha,
-                    imageLoadEnabled = imageLoadEnabled,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
+        image(modifier)
     }
 }
 
@@ -264,8 +245,8 @@ fun NovumCard(
  * 卡图区（标准卡图区共用）：占位分层 + 图 + 左上角 clearlogo + 进度条 + 右下角
  * 进度文案 + 右上角角标。
  *
- * 占位分层：[PosterArtwork] 恒为底层——加载中与加载失败
- * （NovumImage 的 alpha 停在 0）都透出灰渐变，卡片不再出现纯黑空卡；
+ * 占位分层：中性表面色恒为底层——加载中与加载失败
+ * （NovumImage 的 alpha 停在 0）都透出占位色，卡片不再出现纯黑空卡；
  * 图到达后 500ms 淡入覆盖。裁切对齐图顶部（构图主体在源图上部）。
  *
  * @param aspectRatio 图区宽高比。
@@ -296,8 +277,23 @@ private fun CardImageLayer(
     imageLoadEnabled: Boolean = true,
 ) {
     Box(modifier = modifier.aspectRatio(aspectRatio)) {
-        PosterArtwork(modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)))
-        if (imageUrl != null) {
+        // 常规卡片在图片节点上绘制底色与两条渐变。已看分集的半透明底色
+        // 仍单独合成，保留原有的叠色顺序和边缘效果。
+        val opacity = imageAlpha.coerceIn(0f, 1f)
+        if (opacity < 1f) PosterArtwork(Modifier.fillMaxSize().alpha(opacity))
+        val scrim = logoUrl != null || progress != null || progressText != null || badge != null || badgeIcon != null
+        val artwork = Modifier.fillMaxSize().drawWithContent {
+            if (opacity == 1f) drawRect(NovumPalette.Surface)
+            drawContent()
+            if (scrim) {
+                val remaining = (size.height - CARD_SCRIM_BAND.roundToPx()).coerceAtLeast(0f)
+                inset(0f, 0f, 0f, remaining) { drawRect(CARD_TOP_SCRIM) }
+                inset(0f, remaining, 0f, 0f) { drawRect(CARD_BOTTOM_SCRIM) }
+            }
+        }
+        if (imageUrl.isNullOrBlank()) {
+            Spacer(artwork)
+        } else {
             NovumImage(
                 url = imageUrl,
                 // 无障碍描述已挂卡容器（整卡一个语义节点），图区置空防双层播报
@@ -305,59 +301,35 @@ private fun CardImageLayer(
                 alignment = Alignment.TopCenter,
                 requestSize = requestSize,
                 imageLoadEnabled = imageLoadEnabled,
-                modifier = Modifier.fillMaxSize().alpha(imageAlpha.coerceIn(0f, 1f)),
-            )
-        }
-        // 有叠加内容时在上下缘增加黑色渐变，保证 logo、角标和进度文案可读。
-        if (logoUrl != null || progress != null || progressText != null ||
-            badge != null || badgeIcon != null
-        ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(CARD_SCRIM_BAND)
-                    .background(CARD_TOP_SCRIM),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(CARD_SCRIM_BAND)
-                    .background(CARD_BOTTOM_SCRIM),
+                modifier = artwork.alpha(opacity),
             )
         }
         // 左上角显示所属剧集的 clearlogo，不额外叠加文字标题。
         if (logoUrl != null) {
-            Box(Modifier.align(Alignment.TopStart).padding(CARD_LOGO_PADDING)) {
-                NovumImage(
-                    url = logoUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.TopStart,
-                    imageLoadEnabled = imageLoadEnabled,
-                    modifier = Modifier.fillMaxWidth(0.46f).height(CARD_LOGO_HEIGHT)
-                        .testTag("card-clearlogo"),
-                )
-            }
+            NovumImage(
+                url = logoUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.TopStart,
+                imageLoadEnabled = imageLoadEnabled,
+                modifier = Modifier.align(Alignment.TopStart).padding(CARD_LOGO_PADDING)
+                    .fillMaxWidth(0.46f).height(CARD_LOGO_HEIGHT).testTag("card-clearlogo"),
+            )
         }
         if (progress != null && progress > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
+            Spacer(
+                Modifier.align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
                     .height(3.dp)
                     .clip(NovumShapes.Pill)
-                    .background(NovumPalette.SurfaceHigh),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxSize()
-                        .background(NovumPalette.Accent),
-                )
-            }
+                    .drawBehind {
+                        drawRect(NovumPalette.SurfaceHigh)
+                        val width = (size.width * progress.coerceAtMost(1f)).roundToInt().toFloat()
+                        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - width else 0f
+                        drawRect(NovumPalette.Accent, Offset(left, 0f), Size(width, size.height))
+                    },
+            )
         }
         // 右下角进度文案（剩余时长）：与进度条同层，黑底胶囊兜亮底图可读性。
         // 进度文案与进度条错层显示；没有进度条时仍保持底部间距。

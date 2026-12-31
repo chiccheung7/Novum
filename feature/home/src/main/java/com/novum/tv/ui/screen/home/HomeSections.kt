@@ -1,13 +1,14 @@
 package com.novum.tv.ui.screen.home
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -51,8 +52,27 @@ private fun Modifier.restoreHomeFocus(target: HomeRowReturn?, index: Int?) =
 /** Keep the saved horizontal offset unless the card moved outside it during a refresh. */
 @Composable
 private fun rememberHomeRowState(target: HomeRowReturn?): LazyListState {
-    val state = rememberLazyListState()
     val index = target?.index
+    // Include the end of the old viewport in the usual (index, offset) save.
+    // A moved title can then start in view without composing the obsolete posters.
+    val saver = remember(index) {
+        listSaver<LazyListState, Int>(
+            save = { state ->
+                listOf(
+                    state.firstVisibleItemIndex,
+                    state.firstVisibleItemScrollOffset,
+                    state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: state.firstVisibleItemIndex,
+                )
+            },
+            restore = { saved ->
+                val (first, offset) = saved
+                val last = saved.getOrNull(2) ?: first
+                if (index != null && index !in first..last) LazyListState(index) else LazyListState(first, offset)
+            },
+        )
+    }
+    val state = rememberSaveable(saver = saver) { LazyListState(index ?: 0) }
+    // A smaller viewport or another refresh during restoration can still move the target.
     if (index != null) LaunchedEffect(state, index) {
         withFrameNanos { }
         if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) state.scrollToItem(index)
@@ -191,6 +211,7 @@ internal fun HomeLatestSection(
         prefetchUrl = { it.posterUrl ?: it.imageUrl },
         prefetchSize = prefetchSize,
         prefetchEnabled = prefetchEnabled,
+        prefetchOnFocusOnly = true,
     ) { index, entry ->
         EntryCard(
             entry = entry,
@@ -199,16 +220,22 @@ internal fun HomeLatestSection(
             showRating = true,
             usePoster = true,
             // 分库行第二行 = 发行年份 · 首个标签（题材第一个）
-            subtitleOverride = buildList {
-                entry.year?.let { add(it.toString()) }
-                entry.genres.firstOrNull()?.takeIf { it.isNotBlank() }?.let { add(it) }
-            }.takeIf { it.isNotEmpty() }?.joinToString(" · "),
+            subtitleOverride = entry.librarySubtitle(),
             onClick = { onOpenDetail(entry) },
             modifier = trackFocus.restoreHomeFocus(returnTarget, index).then(
                 if (index == 0) Modifier.focusRequester(firstCardFocus).focusProperties { up = viewAllFocus }
                 else Modifier,
             ),
         )
+    }
+}
+
+private fun HomeEntry.librarySubtitle(): String? {
+    val genre = genres.firstOrNull()?.takeIf(String::isNotBlank)
+    return when {
+        year == null -> genre
+        genre == null -> year.toString()
+        else -> "$year · $genre"
     }
 }
 

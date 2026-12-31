@@ -37,6 +37,31 @@ class NovumTabPageFocusTest {
     @get:Rule val composeRule = createComposeRule()
 
     @Test
+    fun pendingInitialFocusFollowsAReplacementTargetOnlyUntilFocusIsAcquired() {
+        val replacement = FocusRequester()
+        val other = FocusRequester()
+        var target by mutableStateOf(FocusRequester())
+        composeRule.setContent {
+            NovumTheme {
+                NovumInitialFocus(target, key = 1)
+                Column {
+                    NovumButton(onClick = {}, modifier = Modifier.focusRequester(other)) { Text("其他内容") }
+                    NovumButton(onClick = {}, modifier = Modifier.focusRequester(replacement)) { Text("新的落点") }
+                }
+            }
+        }
+        val first = composeRule.onNodeWithText("其他内容")
+        first.performSemanticsAction(SemanticsActions.RequestFocus).assertIsFocused()
+        composeRule.runOnIdle { target = replacement }
+        composeRule.mainClock.advanceTimeBy(240L)
+        val second = composeRule.onNodeWithText("新的落点")
+        second.assertIsFocused()
+        composeRule.runOnIdle { target = other }
+        composeRule.mainClock.advanceTimeBy(240L)
+        second.assertIsFocused()
+    }
+
+    @Test
     fun enteringContentIgnoresAnOutgoingPagesTargetEvenWhenItRegistersLast() {
         val oldOwner = Any()
         val newOwner = Any()

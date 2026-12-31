@@ -46,7 +46,9 @@ fun NovumInitialFocus(requester: FocusRequester, key: Any? = requester) {
         navigation?.registerContentTarget(focusOwner, requester, pageOwner)
         onDispose { navigation?.unregisterContentTarget(focusOwner) }
     }
-    LaunchedEffect(key, retainHeaderFocus, navigation?.scrollOwner) {
+    // A refreshed page may replace an unattached return target with its first item.
+    // Restart pending attempts, while keeping a completed hand-off scoped to the epoch.
+    LaunchedEffect(key, requester, retainHeaderFocus, pageOwner, navigation?.scrollOwner) {
         // A tab hand-off has already focused and marked this target. Releasing
         // retained navigation focus must not issue a second request to the same node.
         if (navigation?.hasEntered(focusOwner) == true) {
@@ -69,7 +71,8 @@ fun NovumInitialFocus(requester: FocusRequester, key: Any? = requester) {
             // each attempt so the focus request is not discarded by that transition.
             inputModeManager.requestInputMode(InputMode.Keyboard)
             withFrameNanos { }
-            if (navigation?.let { it.active && it.retainHeaderFocus } == true) return@LaunchedEffect
+            if (navigation?.isCurrentPage(pageOwner) == false ||
+                navigation?.let { it.active && it.retainHeaderFocus } == true) return@LaunchedEffect
             if (runCatching { requester.requestFocus() }.getOrDefault(false)) {
                 focusAcquired = true
                 navigation?.contentHadFocus = true

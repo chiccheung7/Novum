@@ -58,10 +58,12 @@ import com.novum.tv.model.HomeLatestRow
 import com.novum.tv.model.HomeRow
 import com.novum.tv.ui.common.userMessage
 import com.novum.tv.ui.component.COLUMN_BOTTOM_SETTLE_DEAD_ZONE
+import com.novum.tv.ui.component.LANDSCAPE_ASPECT
 import com.novum.tv.ui.component.LocalNovumToast
 import com.novum.tv.ui.component.novumTabContentInset
 import com.novum.tv.ui.component.LocalNovumTabNavigation
 import com.novum.tv.ui.component.NovumBrowseScaffold
+import com.novum.tv.ui.component.POSTER_ASPECT
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumPalette
 import com.novum.tv.ui.theme.NovumTheme
@@ -176,9 +178,7 @@ fun HomeScreen(
     // 首页 Back 分层：内容区先「回顶 + 焦点回 Hero 播放 CTA」，焦点已在播放
     // CTA（或无 Hero）才走二次退出——误按一次返回不会直接丢会话。
     BackHandler(enabled = isHomeResumed) {
-        // 首页尚未完成首屏加载时没有可恢复的焦点目标；继续走回顶和二次
-        // 退出门会把骨架页留在屏幕上，用户需要额外按两次返回才能离开。
-        // 此时直接结束 Activity，避免从其他页签返回首页骨架后再次叠加退出层。
+        // 只有加载占位时一次返回即可退出，不额外叠加回顶和退出确认。
         if (feedState is UiState.Loading) {
             context.findActivity()?.finish()
             return@BackHandler
@@ -209,10 +209,12 @@ fun HomeScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(NovumPalette.Ink)) {
+    // The initial request may replace HomeContent entirely with an empty or error page.
+    Box(modifier.fillMaxSize().background(NovumPalette.Ink).guardLoadingConfirmation { feedState is UiState.Loading }) {
         when (val state = feedState) {
-            is UiState.Success -> HomeContent(
-                feed = state.data,
+            // Keep the same list and confirmation key handler from the very first frame.
+            UiState.Loading, is UiState.Success -> HomeContent(
+                feed = (state as? UiState.Success)?.data ?: LoadingHomeFeed,
                 focusEpoch = focusEpoch,
                 onOpenDetail = onOpenDetail,
                 onOpenSeriesResume = onOpenSeriesResume,
@@ -229,9 +231,6 @@ fun HomeScreen(
                 onContentReady = onContentReady,
             )
 
-            // 首屏用骨架屏而不是「正在加载…」：结构先到位，图片到达时不跳版
-            UiState.Loading -> HomeSkeleton()
-
             else -> {
                 SideEffect { onContentReady() }
                 HomeStateView(
@@ -245,6 +244,23 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+/** Consume the entire press even if a different button is focused by the time OK is released. */
+@Composable
+private fun Modifier.guardLoadingConfirmation(loading: () -> Boolean): Modifier {
+    var held by remember { mutableStateOf<Key?>(null) }
+    return onPreviewKeyEvent { event ->
+        val key = event.key
+        if (key != Key.DirectionCenter && key != Key.Enter && key != Key.NumPadEnter) return@onPreviewKeyEvent false
+        // A fresh press also recovers if the previous key-up went to another window.
+        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+            held = key.takeIf { loading() }
+        }
+        if (held != key) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyUp) held = null
+        true
     }
 }
 
@@ -294,9 +310,11 @@ fun HomeContent(
     val contentHasFocus = remember { mutableStateOf(false) }
     // Initial layout and restored focus take priority over offscreen image work.
     // Rearm synchronously on each visibility change, then latch until Home leaves.
-    var prefetchReady by remember(isPageVisible) { mutableStateOf(false) }
-    LaunchedEffect(isPageVisible) {
-        if (!isPageVisible) return@LaunchedEffect
+    val awaitingRows = feed.heroPending && feed.isEmpty
+    val canPrefetch = isPageVisible && !awaitingRows
+    var prefetchReady by remember(canPrefetch) { mutableStateOf(false) }
+    LaunchedEffect(canPrefetch) {
+        if (!canPrefetch) return@LaunchedEffect
         while (true) {
             snapshotFlow { contentHasFocus.value }.first { it }
             withFrameNanos { }
@@ -306,7 +324,7 @@ fun HomeContent(
             }
         }
     }
-    val prefetchEnabled = isPageVisible && prefetchReady
+    val prefetchEnabled = canPrefetch && prefetchReady
     val pendingHero by rememberUpdatedState(feed.heroPending)
     val reportContentReady by rememberUpdatedState(onContentReady)
     LaunchedEffect(Unit) {
@@ -496,14 +514,15 @@ fun HomeContent(
     // Save the originating row as well as the card. The same title can occur in several rows,
     // and a resume card links to a series whose ID differs from the episode on the card.
     var openedCard by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastVisibleRow by rememberSaveable { mutableIntStateOf(-1) }
+    val saveOrigin: (String, String?) -> Unit = { row, card ->
+        openedRow = row
+        openedCard = card
+        lastVisibleRow = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+    }
     // Read the saved target on re-entry only. A click must not move the outgoing screen.
     var restoring by remember { mutableStateOf(openedRow != null) }
-    // Tab re-entry can restore a scrolled LazyListState while the Hero requester is detached.
-    // A detail return has an explicit card target and keeps its existing restoration path.
-    LaunchedEffect(listState) {
-        if (!restoring) listState.scrollToItem(0)
-    }
-    val returnKey = openedRow.takeIf { restoring }
+    val returnKey = if (restoring) openedRow else null
     val returnLibrary = if (returnKey == null) -1 else latest.indexOfFirst { "latest_${it.libraryId}" == returnKey }
     val returnItems = when {
         returnKey == null -> null
@@ -522,13 +541,23 @@ fun HomeContent(
             },
         )
     }
+    val rowIndex = (if (hasHeroArea) 1 else 0) +
+        if (returnLibrary >= 0) returnLibrary + (if (resume != null) 1 else 0) else 0
+    // Apply the position once, synchronously before the first layout. A launched
+    // coroutine can run after the old rows have already started their image loads.
+    DisposableEffect(listState) {
+        if (returnItems != null) {
+            if (rowIndex !in listState.firstVisibleItemIndex..lastVisibleRow) listState.requestScrollToItem(rowIndex)
+        } else if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            listState.requestScrollToItem(0)
+        }
+        onDispose { }
+    }
     if (restoring) {
-        val rowIndex = (if (hasHeroArea) 1 else 0) +
-            if (returnLibrary >= 0) returnLibrary + (if (resume != null) 1 else 0) else 0
         LaunchedEffect(listState, rowIndex, returnItems != null) {
             withFrameNanos { }
             if (returnItems == null) {
-                listState.scrollToItem(0)
+                if (listState.canScrollBackward) listState.scrollToItem(0)
                 restoring = false
                 openedRow = null
                 openedCard = null
@@ -542,6 +571,8 @@ fun HomeContent(
         modifier = Modifier
             .fillMaxSize()
             .onFocusChanged { contentHasFocus.value = it.hasFocus }
+            // A partial feed already has working cards. Only the pending Hero ignores OK.
+            .guardLoadingConfirmation { presented == null && hasHeroArea && focusArea == HomeFocusArea.Hero }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 interactionTick++
@@ -638,6 +669,10 @@ fun HomeContent(
                     }
                 }
             }
+            if (awaitingRows) {
+                row(key = "loading-resume") { HomeSkeletonRow(LANDSCAPE_ASPECT) }
+                row(key = "loading-posters") { HomeSkeletonRow(POSTER_ASPECT) }
+            }
             resume?.let { resumeRow ->
                 row(key = resumeRow.id) {
                     // Keep the list's settling allowance inside this row. Exposing even a sliver
@@ -661,8 +696,7 @@ fun HomeContent(
                             // 继续观看的意图是「回到那一集」：剧集卡直达集级语境
                             // 电影条目照旧走普通详情
                             onEntryClick = { entry ->
-                                openedRow = resumeRow.id
-                                openedCard = entry.id
+                                saveOrigin(resumeRow.id, entry.id)
                                 val seriesId = entry.seriesId
                                 if (seriesId != null && onOpenSeriesResume != null) {
                                     onOpenSeriesResume(seriesId)
@@ -685,13 +719,11 @@ fun HomeContent(
                     row = library,
                     onFocused = { focusArea = HomeFocusArea.Library },
                     onOpenDetail = { entry ->
-                        openedRow = rowKey
-                        openedCard = entry.id
+                        saveOrigin(rowKey, entry.id)
                         onOpenDetail(entry.seriesId ?: entry.id)
                     },
                     onOpenLibrary = { id, name ->
-                        openedRow = rowKey
-                        openedCard = null
+                        saveOrigin(rowKey, null)
                         onOpenLibrary(id, name)
                     },
                     returnTarget = returnTarget.takeIf { returnKey == rowKey },
