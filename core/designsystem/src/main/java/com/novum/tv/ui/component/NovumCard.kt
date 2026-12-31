@@ -1,6 +1,7 @@
 package com.novum.tv.ui.component
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -42,6 +44,7 @@ import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import coil3.size.SizeResolver
 import com.novum.tv.ui.theme.NovumDimens
 import com.novum.tv.ui.theme.NovumFocusTokens
 import com.novum.tv.ui.theme.NovumPalette
@@ -137,8 +140,10 @@ fun NovumCard(
     onClick: (() -> Unit)? = null,
     /** 图标角标的无障碍状态描述，不显示为文字。 */
     badgeIconContentDescription: String? = null,
-    /** 快扫时暂停未完成的海报与字标请求，已经显示的图保持不变。 */
-    imageLoadEnabled: Boolean = true,
+    /** 只在图区读取加载开关，滚动时切换取图无需重组卡片和标题。 */
+    imageLoadEnabled: () -> Boolean = { true },
+    /** 分库行可共用尺寸解析器，等卡片区可见后按预取尺寸取图。 */
+    imageSizeResolver: SizeResolver? = null,
 ) {
     // 品牌三态映射进官方参数（容器色恒深灰不改白）
     val cardShape = CardDefaults.shape(NovumShapes.Card, NovumShapes.Card, NovumShapes.Card)
@@ -165,10 +170,12 @@ fun NovumCard(
         showText = showText,
         alignTextStart = alignTextStart,
         image = { imageModifier ->
+            val interactions = remember { MutableInteractionSource() }
             Card(
+                interactionSource = interactions,
                 onClick = onClick ?: {},
                 modifier = imageModifier
-                    .legacyCardGlow(NovumShapes.Card)
+                    .legacyCardGlow(NovumShapes.Card, interactions)
                     .semantics(mergeDescendants = true) { contentDescription = title },
                 shape = cardShape,
                 colors = cardColors,
@@ -189,6 +196,7 @@ fun NovumCard(
                     requestSize = imageRequestSize,
                     imageAlpha = imageAlpha,
                     imageLoadEnabled = imageLoadEnabled,
+                    imageSizeResolver = imageSizeResolver,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -270,11 +278,12 @@ private fun CardImageLayer(
     logoUrl: String?,
     progress: Float?,
     progressText: String?,
-    modifier: Modifier = Modifier,
-    requestSize: IntSize? = null,
-    imageAlpha: Float = 1f,
-    badgeIconContentDescription: String? = null,
-    imageLoadEnabled: Boolean = true,
+    requestSize: IntSize?,
+    imageAlpha: Float,
+    badgeIconContentDescription: String?,
+    imageLoadEnabled: () -> Boolean,
+    imageSizeResolver: SizeResolver?,
+    modifier: Modifier,
 ) {
     Box(modifier = modifier.aspectRatio(aspectRatio)) {
         // 常规卡片在图片节点上绘制底色与两条渐变。已看分集的半透明底色
@@ -300,6 +309,7 @@ private fun CardImageLayer(
                 contentDescription = null,
                 alignment = Alignment.TopCenter,
                 requestSize = requestSize,
+                sizeResolver = imageSizeResolver,
                 imageLoadEnabled = imageLoadEnabled,
                 modifier = artwork.alpha(opacity),
             )

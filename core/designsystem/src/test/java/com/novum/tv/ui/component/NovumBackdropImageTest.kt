@@ -197,9 +197,7 @@ class NovumBackdropImageTest {
         show(mutableStateOf(value), windowSize = windowSize)
         awaitSettled(value)
         composeRule.runOnIdle { windowSize.value = IntSize(1280, 720) }
-        awaitEvent { requests.size == 2 }
-        composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.waitForIdle()
+        awaitSettled(value, occurrence = 2)
         assertEquals(listOf(IntSize(960, 540), IntSize(1280, 720)).map {
             val size = backdropRequestSize(it, Density(1f))
             Size(size.width, size.height)
@@ -311,10 +309,10 @@ class NovumBackdropImageTest {
         }
     }
 
-    private fun awaitSettled(url: String) {
-        awaitEvent { url in returns }
+    private fun awaitSettled(url: String, occurrence: Int = 1) {
+        awaitEvent { returns.count { it == url } >= occurrence }
         composeRule.mainClock.advanceTimeBy(1_000)
-        awaitEvent { url in settled }
+        awaitEvent { settled.count { it == url } >= occurrence }
     }
 
     private fun awaitEvent(condition: () -> Boolean) {

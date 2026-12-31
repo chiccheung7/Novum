@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -127,6 +129,56 @@ class HomeHeroContentLayoutTest {
     }
 
     @Test
+    fun measuredLibraryWaitsForCardsToEnterTheScreenAndUsesTheCurrentArtwork() {
+        val visibleHeight = mutableStateOf(0)
+        val movie = HomeEntry("movie", "电影", posterUrl = "fixture://old", imageUrl = "fixture://thumb",
+            year = 2026, genres = listOf("剧情"), rating = 8.2f)
+        val series = HomeEntry("series", "剧集", imageUrl = "fixture://fallback", subtitle = "已完结")
+        val row = mutableStateOf(HomeLatestRow("library", "最新入库", listOf(movie, series)))
+        composeRule.setContent {
+            NovumTheme {
+                // Robolectric disables lazy prefetch. Measure the real row before placing it.
+                Layout(content = {
+                    HomeLatestSection(row.value, {}, {}, { _, _ -> }, firstFocus = null)
+                }) { children, constraints ->
+                    val child = children.single().measure(constraints.copy(minHeight = 0))
+                    layout(child.width, constraints.maxHeight) {
+                        val height = visibleHeight.value
+                        if (height > 0) child.place(0, (constraints.maxHeight - height).coerceAtLeast(0))
+                    }
+                }
+            }
+        }
+        composeRule.runOnIdle {
+            assertTrue("Unplaced row loaded artwork: $imageRequests", imageRequests.isEmpty())
+            visibleHeight.value = 12
+            row.value = row.value.copy(items = listOf(movie.copy(posterUrl = "fixture://new"), series))
+        }
+        composeRule.runOnIdle {
+            assertTrue("Only the header entered the screen: $imageRequests", imageRequests.isEmpty())
+            visibleHeight.value = Int.MAX_VALUE
+        }
+        composeRule.onNodeWithText("2026 · 剧情").assertIsDisplayed()
+        composeRule.onNodeWithText("8.2").assertIsDisplayed()
+        composeRule.onNodeWithText("已完结").assertIsDisplayed()
+        composeRule.waitUntil(5_000) { imageRequests.size >= 2 }
+        assertEquals(listOf("fixture://fallback", "fixture://new"), imageRequests.sorted())
+
+        composeRule.runOnIdle { visibleHeight.value = 12 }
+        composeRule.onNodeWithText("2026 · 剧情").assertIsNotDisplayed()
+        composeRule.runOnIdle {
+            row.value = row.value.copy(items = listOf(movie.copy(posterUrl = "fixture://updated"), series))
+        }
+        composeRule.runOnIdle {
+            assertEquals(2, imageRequests.size)
+            visibleHeight.value = Int.MAX_VALUE
+        }
+        composeRule.onNodeWithText("2026 · 剧情").assertIsDisplayed()
+        composeRule.waitUntil(5_000) { imageRequests.size >= 3 }
+        assertEquals(listOf("fixture://fallback", "fixture://new", "fixture://updated"), imageRequests.sorted())
+    }
+
+    @Test
     @Config(qualifiers = "w960dp-h720dp-land-mdpi")
     fun onlyTheFocusedLibraryFetchesOffscreenPosters() {
         val rows = listOf("电影", "剧集").mapIndexed { i, name ->
@@ -207,7 +259,7 @@ class HomeHeroContentLayoutTest {
         ))
         composeRule.setContent {
             NovumTheme {
-                HomeSectionRow(row, showProgress = true, showRating = false, firstFocus = null,
+                HomeSectionRow(row, firstFocus = null,
                     resolveResumeLogo = { calls += it.id; "fixture://pending-logo" }, onEntryClick = {})
             }
         }

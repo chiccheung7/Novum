@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListDefaults
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +48,7 @@ import com.novum.tv.ui.theme.NovumPalette
  * 页面特有的 Back 分层与退出确认由宿主页处理。
  *
  * @param listState 可注入列表状态；有行级滚动语义时由宿主持有。
+ * @param cacheWindow 纵向列表的预布局范围，默认沿用 Compose 的滚动预取。
  * @param topInset 列表顶部留白。
  * @param includeTabInsetInFocusMargin 计算焦点边距时读取当前顶栏余量，避免滚动逐帧重组页面。
  * @param focusBottomMargin 移焦时读取底部余量，返回 null 使用卡片文字和缩放预算。
@@ -68,6 +71,7 @@ fun NovumBrowseScaffold(
     focusEpoch: Any? = null,
     enter: Boolean = false,
     backgroundColor: Color = NovumPalette.Ink,
+    cacheWindow: LazyLayoutCacheWindow = LazyListDefaults.cacheWindow(listState),
     content: NovumBrowseScope.() -> Unit,
 ) {
     NovumTabScrollBinding(listState)
@@ -109,6 +113,7 @@ fun NovumBrowseScaffold(
         ) {
             LazyColumn(
                 state = listState,
+                cacheWindow = cacheWindow,
                 modifier = Modifier
                     .fillMaxSize()
                     // Save this level of the nested lazy focus path for content restoration.

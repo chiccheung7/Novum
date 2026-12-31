@@ -10,7 +10,9 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListDefaults
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -72,6 +74,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+// 下移到首个分库时，下一行标题也可能进入视口。按常见电视布局提前排到第二行。
+private val HomeLibraryWindow = LazyLayoutCacheWindow(ahead = 480.dp)
+
 /**
  * 首页：应用第一屏。
  *
@@ -86,7 +91,7 @@ import kotlinx.coroutines.launch
  * - 卡片点击进入详情；Hero 播放 CTA 直接播放电影/分集，剧集先解析默认播放集。
  *
  * 同包分区件：[FullScreenBackdrop]（全屏背景，HomeBackdrop.kt）、[HeroSection]（信息块与播放、详情、收藏，HomeHero.kt）、
- * [HomeSectionRow]/[HomeLatestSection]/[EntryCard]（内容行族，HomeSections.kt）。
+ * [HomeSectionRow]/[HomeLatestSection]（内容行族，HomeSections.kt）。
  *
  * @param onOpenDetail 打开条目详情页。
  * @param onPlay 直接起播回调（参数为电影或具体分集 id，沿用播放器的续播规则）。
@@ -338,6 +343,8 @@ fun HomeContent(
     var heroNavigationJob by remember { mutableStateOf<Job?>(null) }
     // On a detail return, start with the saved row's backdrop before focus is restored.
     var openedRow by rememberSaveable { mutableStateOf<String?>(null) }
+    // 恢复焦点后 openedRow 会被清空，保留这次进入首页的来源。
+    val enteredAtTop = remember { openedRow == null }
     var focusArea by remember {
         val initialArea = when (openedRow) {
             null -> HomeFocusArea.Hero
@@ -541,8 +548,15 @@ fun HomeContent(
             },
         )
     }
-    val rowIndex = (if (hasHeroArea) 1 else 0) +
-        if (returnLibrary >= 0) returnLibrary + (if (resume != null) 1 else 0) else 0
+    val resumeIndex = if (hasHeroArea) 1 else 0
+    val firstLibraryIndex = resumeIndex + if (resume != null) 1 else 0
+    val rowIndex = if (returnLibrary >= 0) firstLibraryIndex + returnLibrary else resumeIndex
+    // 焦点会先于滚动到达首个分库。此时切换预取策略会丢弃已排好的下一行，
+    // 直到它的标题进入视口后再切换，避免在动画中重新创建整行卡片。
+    val warmThroughIndex = firstLibraryIndex + minOf(1, latest.lastIndex)
+    val initialRowsVisible by remember(listState, warmThroughIndex) {
+        derivedStateOf { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= warmThroughIndex }
+    }
     // Apply the position once, synchronously before the first layout. A launched
     // coroutine can run after the old rows have already started their image loads.
     DisposableEffect(listState) {
@@ -624,6 +638,11 @@ fun HomeContent(
             listState = listState,
             topInset = if (hasHeroArea) 0.dp else novumTabContentInset(),
             rowGap = HOME_ROW_GAP,
+            cacheWindow = if (enteredAtTop && hasHeroArea && prefetchEnabled &&
+                !feed.heroPending && latest.isNotEmpty() && !initialRowsVisible
+            ) {
+                HomeLibraryWindow
+            } else LazyListDefaults.cacheWindow(listState),
             focusTopMargin = NovumDimens.FocusBleed,
             includeTabInsetInFocusMargin = hostedNavigation != null,
             // Hero actions have no poster caption below them. Reusing the
@@ -685,8 +704,6 @@ fun HomeContent(
                     ) {
                         HomeSectionRow(
                             row = resumeRow,
-                            showProgress = true,
-                            showRating = false,
                             firstFocus = firstFocus.takeIf { fallbackToResume },
                             upFocus = firstFocus.takeIf { hasHeroArea },
                             // Missing logos can require a detail request. Let the content take focus first.

@@ -26,7 +26,7 @@ internal fun DetailBackdrop(
     episode: Episode?,
     listState: LazyListState,
     fullWidthText: Boolean,
-    imageLoadEnabled: Boolean = true,
+    imageLoadEnabled: () -> Boolean = { true },
 ) {
     Box(Modifier.fillMaxSize()) {
         key(data.id) { DetailArtwork(data, episode, imageLoadEnabled) }
@@ -46,11 +46,11 @@ internal fun DetailBackdrop(
 
 /** 新图就绪后才覆盖旧画面。快速左右切集会取消在途请求，不会把迟到的分集图盖回去。 */
 @Composable
-private fun DetailArtwork(data: MediaDetail, episode: Episode?, imageLoadEnabled: Boolean) {
+private fun DetailArtwork(data: MediaDetail, episode: Episode?, imageLoadEnabled: () -> Boolean) {
     var failed by remember { mutableStateOf(emptySet<String>()) }
     NovumBackdropImage(
         url = detailBackdropUrl(data, episode, failed),
-        imageLoadEnabled = imageLoadEnabled,
+        imageLoadEnabled = imageLoadEnabled(),
         fadeMillis = 220,
         onFailure = { failed = failed + it },
         modifier = Modifier.testTag("detail-backdrop"),

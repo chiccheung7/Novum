@@ -150,7 +150,7 @@ class NovumCardTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-mdpi")
+    @Config(sdk = [29, 35], qualifiers = "w960dp-h540dp-land-mdpi")
     fun glowAndOutlineMoveFromCaptionedToImageOnlyCard() {
         composeRule.setContent {
             NovumTheme {

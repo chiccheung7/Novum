@@ -78,6 +78,7 @@ import kotlinx.coroutines.launch
  * @param cacheWindow 额外准备和保留的卡片范围，null 沿用列表默认策略。
  * @param prefetchEnabled 页面就绪后允许预取，关闭时取消预取，保留可见内容和图片。
  * @param prefetchOnFocusOnly 只在卡片持有焦点时预取，避免纵向浏览时每行额外加载屏外图片。
+ * @param listModifier 只作用于横向卡片列表，不包含标题和「查看全部」。
  * @param itemContent 单个条目的内容；`index` 可用于把首焦点定位到第一张卡。
  */
 @Composable
@@ -98,6 +99,7 @@ fun <T> NovumRow(
     cacheWindow: LazyLayoutCacheWindow? = null,
     prefetchEnabled: Boolean = true,
     prefetchOnFocusOnly: Boolean = false,
+    listModifier: Modifier = Modifier,
     itemContent: @Composable LazyItemScope.(index: Int, element: T) -> Unit,
 ) {
     var focusedKey by remember { mutableStateOf<Any?>(null) }
@@ -187,7 +189,7 @@ fun <T> NovumRow(
                 cacheWindow = cacheWindow ?: LazyListDefaults.cacheWindow(listState),
                 contentPadding = effectiveContentPadding,
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
-                modifier = Modifier
+                modifier = listModifier
                     .fillMaxWidth()
                     // Complete the saved path from the page scroller to the card.
                     .focusRestorer()

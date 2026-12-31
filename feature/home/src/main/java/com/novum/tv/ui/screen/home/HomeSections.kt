@@ -15,12 +15,15 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.withFrameNanos
+import coil3.size.Size
+import coil3.size.SizeResolver
 import com.novum.tv.core.designsystem.R
 import com.novum.tv.model.HomeEntry
 import com.novum.tv.model.HomeLatestRow
@@ -35,6 +38,8 @@ import com.novum.tv.ui.component.cardRequestSize
 import com.novum.tv.ui.component.mediaGridCardWidth
 import com.novum.tv.ui.component.rememberMediaCardWidth
 import com.novum.tv.ui.theme.NovumDimens
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -84,16 +89,12 @@ private fun rememberHomeRowState(target: HomeRowReturn?): LazyListState {
  * 首页「继续观看」行：16:9 标准卡加观看进度条。
  *
  * @param row 区块数据。
- * @param showProgress 是否显示观看进度条。
- * @param showRating 是否显示评分角标。
  * @param firstFocus 非空时挂到第一张卡（首焦落点）。
  * @param onEntryClick 条目点击回调。
  */
 @Composable
 internal fun HomeSectionRow(
     row: HomeRow,
-    showProgress: Boolean,
-    showRating: Boolean,
     firstFocus: FocusRequester?,
     upFocus: FocusRequester? = null,
     resolveResumeLogo: (suspend (HomeEntry) -> String?)? = null,
@@ -101,7 +102,6 @@ internal fun HomeSectionRow(
     prefetchEnabled: Boolean = true,
     onEntryClick: (HomeEntry) -> Unit,
 ) {
-    // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存
     val density = LocalDensity.current
     val contentWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() } - NovumDimens.SafeHorizontal * 2
     val cardWidth = homeResumeCardWidth(contentWidth)
@@ -120,12 +120,11 @@ internal fun HomeSectionRow(
         listState = rememberHomeRowState(returnTarget),
         cacheWindow = cacheWindow,
         key = { it.id },
-        title = rowTitle(),
+        title = stringResource(R.string.home_row_resume),
         // 卡片可见边缘统一落在 [NovumDimens.SafeHorizontal] 对齐线上（出血留在 padding 内）
         edgePadding = NovumDimens.SafeHorizontal,
         itemSpacing = HOME_RESUME_CARD_GAP,
-        // 与 EntryCard 选图同口径：预取的图 = 显示的图
-        prefetchUrl = { it.imageUrl ?: it.posterUrl },
+        prefetchUrl = { it.resumeArtwork },
         prefetchSize = prefetchSize,
         prefetchEnabled = prefetchEnabled,
     ) { index, entry ->
@@ -141,13 +140,19 @@ internal fun HomeSectionRow(
                 }
             }
         }
-        // 图下两行卡文——第一行作品标题、第二行剧集
-        // SxxExx · 分集标题 / 电影 年份 · 总时长（数据层 subtitle 已按此拼好）
-        EntryCard(
-            entry = entry,
+        val remaining = entry.remainingMinutes?.let { stringResource(R.string.home_remaining_minutes, it) }
+        val subtitle = entry.subtitle.takeUnless { entry.seriesId == null && remaining != null }
+        NovumCard(
+            title = entry.title,
+            subtitle = subtitle,
+            showSubtitle = !subtitle.isNullOrBlank(),
+            alignTextStart = true,
             width = cardWidth,
-            showProgress = showProgress,
-            showRating = showRating,
+            aspectRatio = LANDSCAPE_ASPECT,
+            imageUrl = entry.resumeArtwork,
+            badge = if (entry.isNextUp) stringResource(R.string.home_next_up) else null,
+            progress = entry.progress,
+            progressText = remaining,
             logoUrl = logo ?: resolvedLogo,
             onClick = { onEntryClick(entry) },
             modifier = Modifier
@@ -180,19 +185,27 @@ internal fun HomeLatestSection(
     // Observe both targets without changing directional focus search between rows.
     val trackFocus = Modifier.onFocusChanged { if (it.hasFocus) onFocused() }
     val viewAllFocus = remember(row.libraryId) { FocusRequester() }
-    val localFirstCardFocus = remember(row.libraryId) { FocusRequester() }
-    val firstCardFocus = firstFocus ?: localFirstCardFocus
-    // 预取尺寸与 EntryCard 显示解码配对：同键直接落内存缓存。
-    // 分库行使用 2:3 海报卡。
+    val firstCardFocus = firstFocus ?: remember(row.libraryId) { FocusRequester() }
+    val postersVisible = remember(row.libraryId) { MutableStateFlow(false) }
     val density = LocalDensity.current
     val cardWidth = rememberMediaCardWidth(POSTER_ASPECT)
     val prefetchSize = remember(density, cardWidth) {
         cardRequestSize(cardWidth, POSTER_ASPECT, density)
     }
+    // Keep the image nodes in the premeasured row. Wait before fetching without
+    // recomposing every poster when the cards (not just the header) enter the screen.
+    val posterSize = remember(postersVisible, prefetchSize) {
+        val size = Size(prefetchSize.width, prefetchSize.height)
+        SizeResolver {
+            if (!postersVisible.value) postersVisible.first { it }
+            size
+        }
+    }
     NovumRow(
         elements = row.items,
         key = { it.id },
         title = row.libraryName,
+        listModifier = Modifier.onVisibilityChanged(minFractionVisible = 0f) { postersVisible.value = it },
         listState = listState,
         trailingContent = {
             NovumChip(
@@ -208,19 +221,24 @@ internal fun HomeLatestSection(
             )
         },
         edgePadding = NovumDimens.SafeHorizontal,
-        prefetchUrl = { it.posterUrl ?: it.imageUrl },
+        prefetchUrl = { it.libraryArtwork },
         prefetchSize = prefetchSize,
         prefetchEnabled = prefetchEnabled,
         prefetchOnFocusOnly = true,
     ) { index, entry ->
-        EntryCard(
-            entry = entry,
+        val subtitle = entry.librarySubtitle() ?: entry.subtitle
+        NovumCard(
+            title = entry.title,
+            subtitle = subtitle,
+            showSubtitle = !subtitle.isNullOrBlank(),
+            alignTextStart = true,
             width = cardWidth,
-            showProgress = false,
-            showRating = true,
-            usePoster = true,
-            // 分库行第二行 = 发行年份 · 首个标签（题材第一个）
-            subtitleOverride = entry.librarySubtitle(),
+            aspectRatio = POSTER_ASPECT,
+            imageUrl = entry.libraryArtwork,
+            imageSizeResolver = posterSize,
+            badge = remember(entry.rating) {
+                entry.rating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.US, "%.1f", it) }
+            },
             onClick = { onOpenDetail(entry) },
             modifier = trackFocus.restoreHomeFocus(returnTarget, index).then(
                 if (index == 0) Modifier.focusRequester(firstCardFocus).focusProperties { up = viewAllFocus }
@@ -239,57 +257,9 @@ private fun HomeEntry.librarySubtitle(): String? {
     }
 }
 
-/**
- * 首页条目卡片：继续观看行使用 16:9 标准卡，分库行使用 2:3 海报卡。
- *
- * @param entry 条目。
- * @param showProgress 是否显示进度条。
- * @param showRating 是否显示评分角标。
- * @param usePoster true 使用 2:3 海报卡并优先取 posterUrl；false 使用 16:9 标准卡。
- * @param onClick 点击回调。
- * @param modifier 外部修饰符（首焦索取器/焦点上报挂这里）。
- */
-@Composable
-private fun EntryCard(
-    entry: HomeEntry,
-    width: Dp,
-    showProgress: Boolean,
-    showRating: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    usePoster: Boolean = false,
-    logoUrl: String? = null,
-    /** 副标题覆盖（分库行用「发行年份 · 题材」）；null = 用 entry.subtitle。 */
-    subtitleOverride: String? = null,
-) {
-    val remaining = entry.remainingMinutes?.takeIf { showProgress }?.let {
-        stringResource(R.string.home_remaining_minutes, it)
-    }
-    val subtitle = if (showProgress && entry.seriesId == null && remaining != null) null else subtitleOverride ?: entry.subtitle
-    NovumCard(
-        title = entry.title,
-        alignTextStart = true,
-        subtitle = subtitle,
-        badge = if (showProgress && entry.isNextUp) {
-            stringResource(R.string.home_next_up)
-        } else {
-            entry.rating?.takeIf { showRating && it > 0f }?.let {
-                String.format(java.util.Locale.US, "%.1f", it)
-            }
-        },
-        imageUrl = if (usePoster) entry.posterUrl ?: entry.imageUrl else entry.imageUrl ?: entry.posterUrl,
-        // 继续观看行（16:9）卡图左上角挂所属剧集 clearlogo
-        // 分库行海报卡不挂（只针对继续观看行）
-        logoUrl = logoUrl,
-        progress = entry.progress.takeIf { showProgress },
-        progressText = remaining,
-        width = width,
-        aspectRatio = if (usePoster) POSTER_ASPECT else LANDSCAPE_ASPECT,
-        showSubtitle = !subtitle.isNullOrBlank(),
-        onClick = onClick,
-        modifier = modifier,
-    )
-}
+// Match each row's display and prefetch URLs, including the fallback artwork.
+private val HomeEntry.resumeArtwork get() = imageUrl ?: posterUrl
+private val HomeEntry.libraryArtwork get() = posterUrl ?: imageUrl
 
 /** Preserve the v0.3.0 resume layout without changing other landscape rows. */
 internal val HOME_RESUME_CARD_GAP = 16.dp
@@ -303,6 +273,3 @@ internal fun homeResumeColumns(width: Dp) = when {
 
 internal fun homeResumeCardWidth(width: Dp) =
     mediaGridCardWidth(width, homeResumeColumns(width), HOME_RESUME_CARD_GAP)
-
-@Composable
-private fun rowTitle(): String = stringResource(R.string.home_row_resume)

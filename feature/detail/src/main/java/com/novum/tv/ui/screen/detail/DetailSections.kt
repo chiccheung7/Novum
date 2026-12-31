@@ -2,6 +2,7 @@ package com.novum.tv.ui.screen.detail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
@@ -135,7 +136,7 @@ internal fun EpisodeStrip(
     onPreviewActiveChanged: (Boolean) -> Unit = {},
     availableHeight: Dp? = null,
     maxCardWidth: Dp? = null,
-    imageLoadEnabled: Boolean = true,
+    imageLoadEnabled: () -> Boolean = { true },
 ) {
     val density = LocalDensity.current
     var headingHeight by remember { mutableStateOf(56.dp) }
@@ -415,8 +416,8 @@ private fun EpisodeCard(
     width: Dp,
     logoUrl: String?,
     onClick: () -> Unit,
+    imageLoadEnabled: () -> Boolean,
     modifier: Modifier = Modifier,
-    imageLoadEnabled: Boolean = true,
 ) {
     val runtime = episode.runtimeMinutes
     val progress = episode.progressRatio
@@ -572,10 +573,12 @@ private fun CastAvatar(
 ) {
     androidx.compose.runtime.key(member.id, member.name, member.role, member.imageUrl) {
         var imageLoaded by remember { mutableStateOf(false) }
+        val interactions = remember { MutableInteractionSource() }
         ClassicCard(
+            interactionSource = interactions,
             onClick = { member.id?.let { id -> onOpenPerson(id, member.name) } },
             modifier = modifier.focusProperties { canFocus = member.id != null }
-                .legacyCardGlow(NovumShapes.PosterCard),
+                .legacyCardGlow(NovumShapes.PosterCard, interactions),
             shape = CardDefaults.shape(shape = NovumShapes.PosterCard),
             scale = CardDefaults.scale(focusedScale = NovumFocusTokens.CardScale),
             border = novumCardBorder(),

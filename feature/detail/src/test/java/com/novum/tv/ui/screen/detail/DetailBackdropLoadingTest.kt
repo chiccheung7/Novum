@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -67,6 +68,7 @@ class DetailBackdropLoadingTest {
     private val failures = CopyOnWriteArrayList<String>()
     private val holds = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val nonCancellable = ConcurrentHashMap.newKeySet<String>()
+    private var hostCompositions = 0
 
     @Before
     fun installLocalFetcher() {
@@ -134,8 +136,12 @@ class DetailBackdropLoadingTest {
         composeRule.waitForIdle()
         assertEquals(listOf("fixture://red", pending), starts)
         assertEquals("Pausing the replacement retains the displayed artwork", previousPixel, pixel())
-        composeRule.runOnIdle { enabled.value = true }
+        val before = composeRule.runOnIdle {
+            enabled.value = true
+            hostCompositions
+        }
         awaitArtwork("fixture://final-green", Color.GREEN)
+        composeRule.runOnIdle { assertEquals(before, hostCompositions) }
         val finalPixel = pixel()
         composeRule.runOnIdle { gate.complete(Unit) }
         awaitEvent("cancelled request late return") { pending in returns }
@@ -181,7 +187,8 @@ class DetailBackdropLoadingTest {
     ) {
         composeRule.setContent {
             Box(Modifier.size(320.dp, 180.dp).background(ComposeColor.Black).testTag("backdrop-host")) {
-                DetailBackdrop(data, focused.value, rememberLazyListState(), false, enabled.value)
+                SideEffect { hostCompositions++ }
+                DetailBackdrop(data, focused.value, rememberLazyListState(), false) { enabled.value }
             }
         }
     }

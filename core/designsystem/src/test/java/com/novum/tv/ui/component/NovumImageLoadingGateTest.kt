@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
@@ -127,20 +128,24 @@ class NovumImageLoadingGateTest {
     @Test
     fun pausedImageCreatesNoCoilRequestUntilEnabled() {
         val enabled = mutableStateOf(false)
+        var hostCompositions = 0
         composeRule.setContent {
+            SideEffect { hostCompositions++ }
             NovumImage("fixture://red", null, Modifier.size(64.dp).testTag("image"),
-                requestSize = IntSize(64, 64), imageLoadEnabled = enabled.value,
+                requestSize = IntSize(64, 64), imageLoadEnabled = { enabled.value },
                 onLoadState = { callbacks += "loaded:$it" })
         }
         composeRule.onNodeWithTag("image").assertExists()
         composeRule.mainClock.advanceTimeBy(1_000)
-        composeRule.runOnIdle {
+        val before = composeRule.runOnIdle {
             assertTrue(starts.isEmpty())
             assertTrue(fetches.isEmpty())
             assertTrue(callbacks.isEmpty())
             enabled.value = true
+            hostCompositions
         }
         awaitCallback("loaded:true")
+        composeRule.runOnIdle { assertEquals(before, hostCompositions) }
         assertEquals(listOf("fixture://red"), starts)
         assertEquals(listOf("fixture://red"), fetches)
     }
@@ -150,7 +155,7 @@ class NovumImageLoadingGateTest {
         val enabled = mutableStateOf(true)
         composeRule.setContent {
             NovumImage("fixture://red", null, Modifier.size(64.dp).testTag("image"),
-                requestSize = IntSize(64, 64), imageLoadEnabled = enabled.value,
+                requestSize = IntSize(64, 64), imageLoadEnabled = { enabled.value },
                 onSettled = { callbacks += "settled:$it" })
         }
         awaitCallback("settled:true")
@@ -173,7 +178,7 @@ class NovumImageLoadingGateTest {
         val enabled = mutableStateOf(true)
         composeRule.setContent {
             NovumImage(url, null, Modifier.size(64.dp).testTag("image"),
-                requestSize = IntSize(64, 64), imageLoadEnabled = enabled.value,
+                requestSize = IntSize(64, 64), imageLoadEnabled = { enabled.value },
                 onLoadState = { callbacks += "loaded:$it" })
         }
         awaitEvent("initial pending fetch") { url in fetches }
@@ -200,7 +205,7 @@ class NovumImageLoadingGateTest {
             Box(Modifier.size(64.dp).background(ComposeColor.Black).testTag("image")) {
                 val shownUrl = url.value
                 NovumImage(shownUrl, null, Modifier.size(64.dp), requestSize = IntSize(64, 64),
-                    imageLoadEnabled = enabled.value, onSettled = { callbacks += "$shownUrl:$it" })
+                    imageLoadEnabled = { enabled.value }, onSettled = { callbacks += "$shownUrl:$it" })
             }
         }
         awaitCallback("fixture://red:true")
@@ -294,7 +299,7 @@ class NovumImageLoadingGateTest {
                 Box(Modifier.padding(28.dp)) {
                     NovumCard(title = "选集卡", width = 160.dp, showText = showText,
                         imageUrl = "fixture://red", logoUrl = "fixture://green-logo",
-                        imageLoadEnabled = enabled.value, onClick = { clicked++ })
+                        imageLoadEnabled = { enabled.value }, onClick = { clicked++ })
                 }
             }
         }

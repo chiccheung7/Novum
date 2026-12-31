@@ -26,6 +26,7 @@ import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.decode.DataSource
 import coil3.size.Precision
+import coil3.size.SizeResolver
 import com.novum.tv.core.image.collectPrefetchWindow
 import com.novum.tv.core.log.LogRedaction
 import com.novum.tv.core.result.runCatchingSuspend
@@ -58,6 +59,7 @@ import kotlinx.coroutines.launch
  *   在图片盖上来之后收起自己的占位内容（如 [NovumAvatar] 的首字）。
  * @param onSettled 图片淡入结束或加载失败时调用，供需要完整可见时长的轮播使用。
  * @param imageLoadEnabled 是否允许新图请求。关闭时取消未完成请求，已经成功的图保持显示。
+ * @param sizeResolver 提供时优先于 [requestSize]，可在取图前等待布局条件满足。
  */
 @Composable
 fun NovumImage(
@@ -69,28 +71,33 @@ fun NovumImage(
     requestSize: IntSize? = null,
     onLoadState: ((Boolean) -> Unit)? = null,
     onSettled: ((Boolean) -> Unit)? = null,
-    imageLoadEnabled: Boolean = true,
+    imageLoadEnabled: () -> Boolean = { true },
+    sizeResolver: SizeResolver? = null,
 ) {
     if (url.isNullOrBlank()) return
+    // Observe the loading flag here so the card, badges and captions stay out of recomposition.
+    val enabled = imageLoadEnabled()
     val context = LocalContext.current
     // 快滚中每张缓存海报都可能在首帧就绪。只更新绘制层，省去重组后再显示的等待。
     // 换图或离开列表时同时取消旧图的淡入和完成回调。
-    key(context, url, requestSize, contentScale) {
+    key(context, url, requestSize, contentScale, sizeResolver) {
         val alpha = remember { mutableFloatStateOf(0f) }
         var loaded by remember { mutableStateOf(false) }
-        val loadingAllowed by rememberUpdatedState(imageLoadEnabled)
+        val loadingAllowed by rememberUpdatedState(enabled)
         val latestOnLoadState by rememberUpdatedState(onLoadState)
         val latestOnSettled by rememberUpdatedState(onSettled)
         val scope = rememberCoroutineScope()
         Box(modifier = modifier) {
             // Keep the successful painter mounted. A paused, unfinished image must
             // leave composition before Coil can read disk or decode its next result.
-            if (!imageLoadEnabled && !loaded) return@Box
+            if (!enabled && !loaded) return@Box
             val lifetime = remember { ImageRequestLifetime() }
             DisposableEffect(lifetime) {
                 onDispose { lifetime.active = false }
             }
-            val model = remember(contentScale) { artworkImageRequest(context, url, requestSize, contentScale) }
+            val model = remember {
+                artworkImageRequest(context, url, requestSize, contentScale, sizeResolver = sizeResolver)
+            }
             AsyncImage(
                 model = model,
                 contentDescription = contentDescription,

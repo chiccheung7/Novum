@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -327,9 +328,11 @@ private fun LoginChoiceGrid(content: @Composable RowScope.() -> Unit) {
 private fun LoginChoiceCard(title: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, logo: Int? = null, icon: ImageVector? = null) {
     val shape = RoundedCornerShape(12.dp)
+    val interactions = remember { MutableInteractionSource() }
     Card(
+        interactionSource = interactions,
         onClick = onClick,
-        modifier = modifier.legacyCardGlow(shape).semantics { role = Role.Button },
+        modifier = modifier.legacyCardGlow(shape, interactions).semantics { role = Role.Button },
         shape = CardDefaults.shape(shape),
         scale = CardDefaults.scale(focusedScale = NovumFocusTokens.CardScale),
         colors = CardDefaults.colors(

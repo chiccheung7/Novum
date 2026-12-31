@@ -551,8 +551,7 @@ private fun DetailBody(
             // Enlarged UI and long text can require scrolling. Keep the card text
             // readable instead of shrinking the artwork into a narrow thumbnail.
             .coerceAtLeast(minOf(240.dp, maxHeight - NovumDimens.RowGap))
-        DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact,
-            imageLoadEnabled = artworkLoading.imageLoadEnabled)
+        DetailBackdrop(data, previewEpisode, listState, fullWidthText = compact) { artworkLoading.imageLoadEnabled }
 
         val information: @Composable (Modifier) -> Unit = { infoModifier ->
             Column(
@@ -720,7 +719,7 @@ private fun DetailBody(
                                 if (episodePreviewActive != it) artworkLoading.onNavigation()
                                 episodePreviewActive = it
                             },
-                            imageLoadEnabled = artworkLoading.imageLoadEnabled,
+                            imageLoadEnabled = { artworkLoading.imageLoadEnabled },
                             availableHeight = episodeHeightBudget,
                             maxCardWidth = 240.dp,
                         )
